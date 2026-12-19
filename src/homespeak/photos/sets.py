@@ -142,6 +142,12 @@ class CardSet:
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
+def _folder_name(name: str) -> str:
+    """The screen's name, made safe for a path, plus a hash of it, so two names never share a folder (or a key)."""
+    import hashlib
+    return f"{_SAFE.sub('_', name)[:40]}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
+
+
 class CardSets:
     """Every screen's set, under one folder of the data directory."""
 
@@ -152,7 +158,7 @@ class CardSets:
     def for_screen(self, name: str, board: str, note: str) -> CardSet:
         s = self._sets.get(name)
         if s is None or s.board != board or s.note != note:
-            s = CardSet(self.folder / _SAFE.sub("_", name), board, note)
+            s = CardSet(self.folder / _folder_name(name), board, note)
             s.load()
             self._sets[name] = s
         return s
@@ -163,4 +169,15 @@ class CardSets:
     def forget(self, name: str) -> None:
         """The screen is gone (deleted): its set, key and all."""
         self._sets.pop(name, None)
-        shutil.rmtree(self.folder / _SAFE.sub("_", name), ignore_errors=True)
+        shutil.rmtree(self.folder / _folder_name(name), ignore_errors=True)
+
+    def forget_others(self, keep: set[str]) -> None:
+        """Every screen not in `keep` (deleted from the config): their sets and keys go."""
+        if not self.folder.is_dir():
+            return
+        wanted = {_folder_name(n) for n in keep}
+        for sub in self.folder.iterdir():
+            if sub.is_dir() and sub.name not in wanted:
+                shutil.rmtree(sub, ignore_errors=True)
+        for name in [n for n in self._sets if n not in keep]:
+            self._sets.pop(name, None)

@@ -94,7 +94,23 @@ def test_card_sets_forget(tmp_path):
     s = sets.for_screen("voice_dev", "sunton-4.3", "n")
     s.add((_photo(1),), b"\xff\xd8")
     sets.forget("voice_dev")
-    assert not (tmp_path / "voice_dev").exists() and sets.get("voice_dev") is None
+    assert not s.folder.exists() and sets.get("voice_dev") is None
+    a = sets.for_screen("a/b", "sunton-4.3", "n")
+    b = sets.for_screen("a_b", "sunton-4.3", "n")
+    assert a.folder != b.folder and a.key != b.key   # names that sanitise alike never share a key
+    sets.forget_others({"a_b"})
+    assert not a.folder.exists() and b.folder.exists() and sets.get("a/b") is None
+
+
+async def test_a_deleted_screen_loses_its_key_and_photos(tmp_path, fast):
+    eng, link, _src = await photo_screen(tmp_path, caps=CAPS)
+    folder = eng.cards.sets.get("voice_dev").folder
+    assert (folder / "key").exists()
+    for f in (tmp_path / "cfg").rglob("voice_dev.yaml"):
+        f.unlink()
+    eng.load()
+    assert not folder.exists()
+    await stop_engine(eng)
 
 
 def test_quiet_hours():
@@ -210,7 +226,7 @@ async def test_a_card_screen_gets_its_key_a_plan_and_every_item_in_small_chunks(
     # One chunk in flight: never two puts without an ack between them.
     kinds = [m[0] for m in link.msgs() if m[0] in (p2.CACHE_PUT,)]
     assert kinds
-    files = list((tmp_path / "data" / "photos-cache" / "card" / "voice_dev").glob("*.nsc"))
+    files = list(eng.cards.sets.get("voice_dev").folder.glob("*.nsc"))
     assert len(files) == 5 and all(not f.read_bytes()[16:].startswith(b"\xff\xd8") for f in files)
     assert "Testville" not in caplog.text
     stop.set()

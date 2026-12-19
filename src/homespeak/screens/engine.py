@@ -152,6 +152,12 @@ class ScreenEngine:
         if self.cards is None:
             from .cache_sync import CardSync
             self.cards = CardSync(self)
+        # A screen deleted from the config: its card sync stops, and its key and sealed photos are deleted (its card,
+        # if it comes back under another name, then holds nothing anyone can open).
+        for name in [n for n in self.cards.tasks if n not in self.docs]:
+            self.cards.stop(name)
+        if self.photos.data_root is not None:
+            self.cards.sets.forget_others(set(self.docs))
         if _loop_running():
             self.cards.refresh()
         for name in list(self.live):
@@ -1083,7 +1089,7 @@ class ScreenEngine:
 
     def _sync_camera(self, name: str, page_id: str) -> None:
         doc = self.docs.get(name) or {}
-        page = page_by_id(doc, page_id)
+        page = page_by_id(doc, page_id) if doc else None   # a screen just deleted from the config has no doc
         active = bool(page and page.get("type") == "doorbell" and doc.get("enabled")
                       and getattr(self.ha, "camera_jpeg", None))
         task = self._camera_tasks.get(name)
