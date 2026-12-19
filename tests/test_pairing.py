@@ -320,6 +320,24 @@ async def test_a_device_with_its_screen_file_already_there_is_that_device(stack)
     assert (await stack.next(ws))["screen"] == "nightstand-0000aa"
 
 
+async def test_a_screen_file_no_device_lists_becomes_a_device_when_paired_with_no_name(stack):
+    # screens/<hw>.yaml made ahead of pairing with no device listing it (a screen-only row on the Devices page),
+    # approved without a name or an area: the device is still written, so the voice engine knows the screen
+    Store(stack.cfgdir).save_screen("nightstand-a884fc", default_screen_doc("nightstand-a884fc"), "test")
+    ws, code = await stack.pair_link(hw="nightstand-a884fc", name="nightstand-a884fc")
+    status, res = await stack.approve(code["id"], code=code["code"], display=True)
+    assert status == 200 and res["ok"] and res["id"] == "nightstand-a884fc"
+    ok = await stack.next(ws)
+    assert ok["t"] == "pair.ok" and ok["screen"] == "nightstand-a884fc"
+    dev = yaml.safe_load((stack.cfgdir / "devices.yaml").read_text())["devices"]["nightstand-a884fc"]
+    assert dev["capabilities"] == ["display"] and dev["screen"] == "nightstand-a884fc"
+    row = (await (await stack.core.get("/api/devices/nightstand-a884fc")).json())
+    assert not (row.get("device") or row)["from_screen_only"]
+    async with stack.http.ws_connect(stack.url("/v1/screen?name=nightstand-a884fc"),
+                                     headers={"Authorization": f"Bearer {ok['token']}"}) as scr:
+        assert (await stack.next(scr))["t"] == "hello"
+
+
 def test_the_engine_only_pairs_a_slot_named_by_the_hardware_id(tmp_path):
     async def go():
         p = Pairing(TokenStore(tmp_path / "t.json"))
