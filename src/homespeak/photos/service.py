@@ -53,6 +53,7 @@ class Photos:
         self._shown: set[str] = set()
         self._season: tuple[Any, list[Photo]] = (None, [])   # ((day, albums, days), photos) for one day
         self._lock = asyncio.Lock()
+        self._gen = 0   # bumped on every new configuration: work started under an older one is dropped
         self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0, "pairs": 0, "season": 0}
 
     # ---------------------------------------------------------------- config
@@ -70,6 +71,7 @@ class Photos:
             self.cache.clear()  # frames of albums no longer chosen go
         self.doc, self._key = doc, key
         self._queue, self._shown, self._season = [], set(), (None, [])
+        self._gen += 1
         old, self.source = self.source, None
         if old is not None:
             asyncio.ensure_future(old.close()) if _loop_running() else None
@@ -119,11 +121,14 @@ class Photos:
         """A batch: up to SEASON_SHARE of it from the same time of year in earlier years (not shown yet), the rest
         picked at random from the albums, shuffled together."""
         assert self.source is not None
+        gen = self._gen
         have = {p.id for p in self._queue}
         season = [p for p in await self._in_season(today) if p.id not in self._shown and p.id not in have]
         random.shuffle(season)
         season = season[:round(BATCH * SEASON_SHARE)]
         picked = await self.source.pick(self.selection(), BATCH)
+        if gen != self._gen:   # picked from albums no longer chosen
+            return
         fresh = [p for p in picked if p.id not in self._shown]
         if not fresh and picked and not season:  # every one has been shown: a new round
             self._shown.clear()
@@ -149,34 +154,39 @@ class Photos:
             return None
         today = today or date.today()
         async with self._lock:
-            skipped = 0
-            while skipped < SKIP_LIMIT:
-                if len(self._queue) <= REFILL_AT:
-                    try:
-                        await self._refill(today)
-                        self.error = ""
-                    except PhotoError as e:
-                        self.error = str(e)
-                        log.warning("photos: %s", e)
-                        if not self._queue:
-                            return None
-                if not self._queue:
-                    log.info("photos: the chosen albums have no photos")
-                    return None
-                photo = self._queue.pop(0)
-                self._shown.add(photo.id)
-                if pairs_well(board, photo.width, photo.height):
-                    other = self._partner(board)
-                    if other is not None:
-                        self._shown.add(other.id)
-                        jpeg = await self.frame_pair(photo, other, board)
-                        if jpeg is not None:
-                            return Shot((photo, other), jpeg)
-                jpeg = await self.frame(photo, board)
-                if jpeg is not None:
-                    return Shot((photo,), jpeg)
-                skipped += 1
-            return None
+            gen = self._gen
+            shot = await self._next(board, today, gen)
+        return shot if gen == self._gen else None   # the albums changed while it was made
+
+    async def _next(self, board: str, today: date, gen: int) -> Shot | None:
+        skipped = 0
+        while skipped < SKIP_LIMIT and gen == self._gen and self.source is not None:
+            if len(self._queue) <= REFILL_AT:
+                try:
+                    await self._refill(today)
+                    self.error = ""
+                except PhotoError as e:
+                    self.error = str(e)
+                    log.warning("photos: %s", e)
+                    if not self._queue:
+                        return None
+            if not self._queue:
+                log.info("photos: the chosen albums have no photos")
+                return None
+            photo = self._queue.pop(0)
+            self._shown.add(photo.id)
+            if pairs_well(board, photo.width, photo.height):
+                other = self._partner(board)
+                if other is not None:
+                    self._shown.add(other.id)
+                    jpeg = await self.frame_pair(photo, other, board)
+                    if jpeg is not None:
+                        return Shot((photo, other), jpeg)
+            jpeg = await self.frame(photo, board)
+            if jpeg is not None:
+                return Shot((photo,), jpeg)
+            skipped += 1
+        return None
 
     async def _preview(self, photo: Photo) -> bytes | None:
         assert self.source is not None
@@ -190,6 +200,7 @@ class Photos:
     async def frame_pair(self, first: Photo, second: Photo, board: str) -> bytes | None:
         """Two photos side by side in one frame (cached as the pair), or None, and then the first goes alone."""
         assert self.source is not None
+        gen = self._gen
         key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board)
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
@@ -200,6 +211,8 @@ class Photos:
         if a is None or b is None:
             return None
         jpeg = await asyncio.to_thread(encode_pair, a, b, board, budget(board))
+        if gen != self._gen:   # the albums changed meanwhile: not this frame, and not into the new cache
+            return None
         if jpeg is None:
             log.info("photo pair too big for %s at quality 30", board or "the board")
             return None
@@ -210,6 +223,7 @@ class Photos:
 
     async def frame(self, photo: Photo, board: str) -> bytes | None:
         assert self.source is not None
+        gen = self._gen
         key = FrameCache.key(self.source.name, photo.id, board)
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
@@ -220,6 +234,8 @@ class Photos:
         if preview is None:
             return None
         jpeg = await asyncio.to_thread(encode, preview, board, budget(board))
+        if gen != self._gen:   # the albums changed meanwhile: not this frame, and not into the new cache
+            return None
         if jpeg is None:
             self.stats["skipped"] += 1
             log.info("photo skipped, too big for %s at quality 30", board or "the board")

@@ -672,3 +672,20 @@ async def test_a_photo_the_screen_never_acks_keeps_the_last_caption(tmp_path, mo
     await eng._photo_send("voice_dev", eng.docs["voice_dev"], shot)
     assert eng._photo_shown["voice_dev"] is before
     await stop_engine(eng)
+
+
+async def test_a_frame_made_while_the_albums_change_is_dropped(tmp_path):
+    src = FakeSource(n=4, portrait_every=0)
+    ph, _ = _photos(tmp_path, source=src)
+    real = src.image
+
+    async def image_then_change(photo):
+        data = await real(photo)
+        (tmp_path / "config" / "photos.yaml").write_text(pconfig.dump(
+            {"immich": {"url": "https://photos.example.lan"}, "albums": ["album-2"]}))
+        ph.load()                                     # the owner picks other albums mid-frame
+        return data
+
+    src.image = image_then_change
+    assert await ph.next("sunton-4.3") is None
+    assert ph.cache.stats()["frames"] == 0 and ph._queue == []
