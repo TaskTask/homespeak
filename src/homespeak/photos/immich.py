@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -14,6 +14,8 @@ import aiohttp
 from .base import Album, Person, Photo, PhotoError, Selection
 
 TIMEOUT_S = 20
+SEASON_PER_YEAR = 100   # photos at most from each earlier year's window, per album
+SEASON_YEARS = 60       # how far back the windows go at most
 MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 
 
@@ -83,10 +85,14 @@ class ImmichSource:
     async def _call(self, method: str, path: str, body: Any = None, raw: bool = False) -> Any:
         headers = {"x-api-key": self._key, "Accept": "application/octet-stream" if raw else "application/json"}
         try:
-            async with self._http().request(method, self.url + path, json=body, headers=headers) as r:
+            # no redirects: the key goes to this server and nowhere it points to
+            async with self._http().request(method, self.url + path, json=body, headers=headers,
+                                            allow_redirects=False) as r:
                 if r.status in (401, 403):
                     raise PhotoError(f"Immich refused the key ({r.status}): it needs album.read, asset.read and "
-                                     "asset.view")
+                                     "asset.view", refused=True)
+                if 300 <= r.status < 400:
+                    raise PhotoError(f"Immich answered {r.status} (a redirect; give the server's final address)")
                 if r.status >= 400:
                     raise PhotoError(f"Immich answered {r.status}")
                 if raw:
@@ -122,6 +128,32 @@ class ImmichSource:
             rows = (rows.get("assets") or {}).get("items") if isinstance(rows.get("assets"), dict) else rows.get("items")
         return [p for p in (to_photo(a) for a in rows or []) if p is not None]
 
+    async def _metadata(self, query: dict[str, Any], n: int) -> list[Photo]:
+        body = {"type": "IMAGE", "visibility": "timeline", "withExif": True, "withDeleted": False,
+                "size": max(1, min(1000, n)), **query}
+        rows = await self._call("POST", "/api/search/metadata", body)
+        items = ((rows or {}).get("assets") or {}).get("items") if isinstance(rows, dict) else rows
+        return [p for p in (to_photo(a) for a in items or []) if p is not None]
+
+    async def seasonal(self, selection: Selection, today: date, days: int) -> list[Photo]:
+        """Photos taken within `days` of today's date in earlier years, from the selected albums. Immich's
+        takenAfter/takenBefore go by the date the photo was taken (from its EXIF), not when it was uploaded.
+        One query per album for its oldest photo, then one per earlier year back to it."""
+        if days <= 0:
+            return []
+        out: dict[str, Photo] = {}
+        for album in selection.albums:
+            oldest = await self._metadata({"albumIds": [album], "order": "asc"}, 1)
+            if not oldest or oldest[0].taken is None:
+                continue
+            back = min(SEASON_YEARS, today.year - oldest[0].taken.year + 1)
+            for k in range(1, back + 1):
+                after, before = season_window(today, days, k)
+                for p in await self._metadata({"albumIds": [album], "takenAfter": after, "takenBefore": before},
+                                              SEASON_PER_YEAR):
+                    out.setdefault(p.id, p)
+        return list(out.values())
+
     async def pick(self, selection: Selection, n: int) -> list[Photo]:
         """Random photos from any of the selected albums (or people). Immich's albumIds match photos in all of the
         listed albums, so this is one query per album, sized by each album's share of the photos, then merged."""
@@ -148,3 +180,17 @@ class ImmichSource:
         if not isinstance(data, (bytes, bytearray)) or len(data) < 4:
             raise PhotoError("Immich sent no preview")
         return bytes(data)
+
+
+def _years_back(d: date, k: int) -> date:
+    try:
+        return d.replace(year=d.year - k)
+    except ValueError:  # 29 February
+        return d.replace(year=d.year - k, day=28)
+
+
+def season_window(today: date, days: int, k: int) -> tuple[str, str]:
+    """The window `days` either side of today's date, `k` years ago, as Immich's takenAfter/takenBefore."""
+    start = _years_back(today - timedelta(days=days), k)
+    end = _years_back(today + timedelta(days=days + 1), k)
+    return f"{start.isoformat()}T00:00:00.000Z", f"{end.isoformat()}T00:00:00.000Z"

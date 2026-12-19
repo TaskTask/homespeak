@@ -823,7 +823,7 @@ async function showSettings() {
   ]);
   const reload = () => showSettings().catch((x) => toast(x.message, true));
   const rows = (list) => list.map((svc) => serviceRow(svc, secrets, reload)).filter(Boolean);
-  const listed = new Set([...SERVICES, ...SIGNIN, ...ADVANCED].flatMap((s) => s.keys).concat(["IMMICH_API_KEY"]));
+  const listed = new Set([...SERVICES, ...SIGNIN, ...ADVANCED].flatMap((s) => s.keys).concat(["IMMICH_API_KEY", "IMMICH_KEY_URL"]));
   const others = Object.keys(secrets).filter((k) => !listed.has(k))
     .map((k) => ({ name: k, what: secrets[k].what, keys: [k] }));
 

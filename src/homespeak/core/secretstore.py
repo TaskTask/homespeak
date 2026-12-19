@@ -32,6 +32,7 @@ KNOWN = {
     "FASTMAIL_CALDAV_PASSWORD": "calendar app password (CalDAV)",
     "IMMICH_API_KEY": "Immich API key for the photo screensaver (read-only: album.read, person.read, asset.read, "
                       "asset.view); set it with the server under Settings, Photos",
+    "IMMICH_KEY_URL": "the Immich server IMMICH_API_KEY was entered for; the key is sent only there (set with it)",
 }
 
 

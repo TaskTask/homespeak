@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import date, datetime
 
 from .base import Album, Person, Photo, PhotoError, Selection
 
@@ -54,6 +54,26 @@ class FakeSource:
         if self.fail:
             raise PhotoError("fake source is down")
         return list(self.photos[:n]) if self.album.id in selection.albums else []
+
+    async def seasonal(self, selection: Selection, today: date, days: int) -> list[Photo]:
+        """Its photos taken within `days` of today's date in an earlier year."""
+        if self.fail:
+            raise PhotoError("fake source is down")
+        if self.album.id not in selection.albums or days <= 0:
+            return []
+        out = []
+        for p in self.photos:
+            if p.taken is None or p.taken.year >= today.year:
+                continue
+            for year in (p.taken.year - 1, p.taken.year, p.taken.year + 1):
+                try:
+                    there = today.replace(year=year)
+                except ValueError:
+                    there = today.replace(year=year, day=28)
+                if abs((p.taken.date() - there).days) <= days and year < today.year:
+                    out.append(p)
+                    break
+        return out
 
     async def image(self, photo: Photo) -> bytes:
         self.images += 1

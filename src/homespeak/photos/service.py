@@ -4,28 +4,36 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
 from . import config as pconfig
 from .base import Photo, PhotoError, PhotoSource, Selection
 from .cache import FrameCache
-from .frames import budget, encode
+from .frames import budget, encode, encode_pair, pairs_well
 
 log = logging.getLogger("homespeak.photos")
 
 BATCH = 50
 REFILL_AT = 10
 SKIP_LIMIT = 8   # photos in a row that could not be made into a frame before giving up for this round
+SEASON_SHARE = 0.75   # of each batch, from the same time of year in earlier years when there are enough
+PAIR_LOOKAHEAD = 30   # how far down the queue to look for a second photo to go beside a first
 
 
 @dataclass
 class Shot:
-    """A frame ready for a screen, with what the overlay says about it."""
-    photo: Photo
+    """A frame ready for a screen, with the photo (or two, side by side, left first) the overlay is about."""
+    photos: tuple[Photo, ...]
     jpeg: bytes
+
+    @property
+    def photo(self) -> Photo:
+        return self.photos[0]
 
 
 class Photos:
@@ -41,8 +49,9 @@ class Photos:
         self.error = ""
         self._queue: list[Photo] = []
         self._shown: set[str] = set()
+        self._season: tuple[Any, list[Photo]] = (None, [])   # ((day, albums, days), photos) for one day
         self._lock = asyncio.Lock()
-        self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0}
+        self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0, "pairs": 0, "season": 0}
 
     # ---------------------------------------------------------------- config
     def load(self) -> None:
@@ -52,13 +61,13 @@ class Photos:
         except PhotoError as e:
             log.warning("photos: %s", e)
             doc = pconfig.validate({})
-        key = pconfig.read_key(self.data_root)
+        key = pconfig.read_key(self.data_root, doc["immich"]["url"])
         if doc == self.doc and key == self._key and (self.source is not None or not self.configured_for(doc, key)):
             return
         if doc["albums"] != self.doc["albums"] and self.doc["albums"]:
             self.cache.clear()  # frames of albums no longer chosen go
         self.doc, self._key = doc, key
-        self._queue, self._shown = [], set()
+        self._queue, self._shown, self._season = [], set(), (None, [])
         old, self.source = self.source, None
         if old is not None:
             asyncio.ensure_future(old.close()) if _loop_running() else None
@@ -83,29 +92,66 @@ class Photos:
 
     def status(self) -> dict[str, Any]:
         return {"ready": self.ready(), "albums": len(self.doc["albums"]), "queued": len(self._queue),
+                "season_days": self.doc["season_days"], "in_season": len(self._season[1]),
                 "error": self.error, **self.stats, "cache": self.cache.stats()}
 
     # ---------------------------------------------------------------- frames
-    async def _refill(self) -> None:
+    async def _in_season(self, today: date) -> list[Photo]:
+        """The photos from around today's date in earlier years, asked of the source once a day. A failure means
+        none today (the rest of the albums still show), tried again with the next batch."""
+        days = int(self.doc.get("season_days") or 0)
+        seasonal = getattr(self.source, "seasonal", None)
+        if days <= 0 or seasonal is None:
+            return []
+        key = (today, tuple(self.doc["albums"]), days)
+        if self._season[0] != key:
+            try:
+                self._season = (key, list(await seasonal(self.selection(), today, days)))
+            except PhotoError as e:
+                log.info("photos: no same-time-of-year photos today: %s", e)
+                return []
+            log.info("photos: %d from around this date in earlier years", len(self._season[1]))
+        return self._season[1]
+
+    async def _refill(self, today: date) -> None:
+        """A batch: up to SEASON_SHARE of it from the same time of year in earlier years (not shown yet), the rest
+        picked at random from the albums, shuffled together."""
         assert self.source is not None
+        have = {p.id for p in self._queue}
+        season = [p for p in await self._in_season(today) if p.id not in self._shown and p.id not in have]
+        random.shuffle(season)
+        season = season[:round(BATCH * SEASON_SHARE)]
         picked = await self.source.pick(self.selection(), BATCH)
         fresh = [p for p in picked if p.id not in self._shown]
-        if not fresh and picked:  # every one has been shown: a new round
+        if not fresh and picked and not season:  # every one has been shown: a new round
             self._shown.clear()
             fresh = picked
-        have = {p.id for p in self._queue}
-        self._queue += [p for p in fresh if p.id not in have]
+        taken = have | {p.id for p in season}
+        rest = [p for p in fresh if p.id not in taken][:max(0, BATCH - len(season))]
+        batch = season + rest
+        random.shuffle(batch)
+        self.stats["season"] += len(season)
+        self._queue += batch
 
-    async def next(self, board: str) -> Shot | None:
-        """The next photo as a frame for `board`, or None when there is none to show (logged without names)."""
+    def _partner(self, board: str) -> Photo | None:
+        """The next photo of the same shape within PAIR_LOOKAHEAD, taken off the queue, or None."""
+        for i, p in enumerate(self._queue[:PAIR_LOOKAHEAD]):
+            if pairs_well(board, p.width, p.height):
+                return self._queue.pop(i)
+        return None
+
+    async def next(self, board: str, today: date | None = None) -> Shot | None:
+        """The next frame for `board`, or None when there is none to show (logged without names). A photo the
+        other way round to the screen (portrait on landscape) goes beside another like it when there is one."""
         if not self.ready():
             return None
+        today = today or date.today()
         async with self._lock:
             skipped = 0
             while skipped < SKIP_LIMIT:
                 if len(self._queue) <= REFILL_AT:
                     try:
-                        await self._refill()
+                        await self._refill(today)
                         self.error = ""
                     except PhotoError as e:
                         self.error = str(e)
@@ -117,11 +163,48 @@ class Photos:
                     return None
                 photo = self._queue.pop(0)
                 self._shown.add(photo.id)
+                if pairs_well(board, photo.width, photo.height):
+                    other = self._partner(board)
+                    if other is not None:
+                        self._shown.add(other.id)
+                        jpeg = await self.frame_pair(photo, other, board)
+                        if jpeg is not None:
+                            return Shot((photo, other), jpeg)
                 jpeg = await self.frame(photo, board)
                 if jpeg is not None:
-                    return Shot(photo, jpeg)
+                    return Shot((photo,), jpeg)
                 skipped += 1
             return None
+
+    async def _preview(self, photo: Photo) -> bytes | None:
+        assert self.source is not None
+        try:
+            return await self.source.image(photo)
+        except PhotoError as e:
+            self.stats["skipped"] += 1
+            log.info("photo skipped: %s", e)
+            return None
+
+    async def frame_pair(self, first: Photo, second: Photo, board: str) -> bytes | None:
+        """Two photos side by side in one frame (cached as the pair), or None, and then the first goes alone."""
+        assert self.source is not None
+        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board)
+        hit = await asyncio.to_thread(self.cache.get, key)
+        if hit is not None:
+            self.stats["cache_hits"] += 1
+            return hit
+        a = await self._preview(first)
+        b = await self._preview(second) if a is not None else None
+        if a is None or b is None:
+            return None
+        jpeg = await asyncio.to_thread(encode_pair, a, b, board, budget(board))
+        if jpeg is None:
+            log.info("photo pair too big for %s at quality 30", board or "the board")
+            return None
+        await asyncio.to_thread(self.cache.put, key, jpeg)
+        self.stats["frames"] += 1
+        self.stats["pairs"] += 1
+        return jpeg
 
     async def frame(self, photo: Photo, board: str) -> bytes | None:
         assert self.source is not None
@@ -131,11 +214,8 @@ class Photos:
             self.stats["cache_hits"] += 1
             return hit
         t0 = time.monotonic()
-        try:
-            preview = await self.source.image(photo)
-        except PhotoError as e:
-            self.stats["skipped"] += 1
-            log.info("photo skipped: %s", e)
+        preview = await self._preview(photo)
+        if preview is None:
             return None
         jpeg = await asyncio.to_thread(encode, preview, board, budget(board))
         if jpeg is None:

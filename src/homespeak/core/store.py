@@ -1148,4 +1148,6 @@ class Store:
                 raise StoreError(f"this token cannot restore files under {deny_prefix}")
         if not people and str(PEOPLE_FILE) in after:
             raise StoreError("people are changed on the web page only, signed in")
+        if not people and "photos.yaml" in after:
+            raise StoreError("the photo server is changed on the web page only, signed in")
         return self.commit(after, who, f"restore {e['when']} ({e['what']})")

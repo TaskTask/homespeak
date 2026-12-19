@@ -46,7 +46,7 @@ A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute
 `screensaver: kind: photos` turns a screen's idle clock into family photos (the plan and its privacy rules:
 [plans/2026-12-18-photo-screensaver.md](plans/2026-12-18-photo-screensaver.md)). The source and its albums are one
 choice for the house, under Settings > Photos (`photos.yaml` in the config directory; the key is `IMMICH_API_KEY`
-in the secrets store, written only from the page or the API, D70). Per screen:
+in the secrets store with the server it is for, `IMMICH_KEY_URL`, written only by a signed-in person, D73). Per screen:
 
 ```yaml
 screensaver:
@@ -64,12 +64,13 @@ screensaver:
 How it runs: the screen sleeps to the clock as before (`sleep_timeout`); `after` seconds from the last touch the
 engine picks a photo, makes its frame and shows the photo page (protocol 2 type 8, `cardPhoto`), then one frame a
 minute. Frames are made on the server for the board: filled and cropped around the centre (a portrait whole, on a
-blurred, darkened copy of itself), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
+blurred, darkened copy of itself, or beside a second portrait, each cropped to half the screen, D74), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
 quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 20 KB on the 800x480 boards,
 30 KB on the 7B. The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
 panel), and the photo's date and place follow the ack, so the text changes with the picture. Photos are drawn from
 Immich at random without repeats (50 at a time, "any of" the chosen albums, one query per album weighted by its
-size); videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
+size), up to 3 in 4 of each batch from around today's date in earlier years (`season_days` in `photos.yaml`, by
+the date taken, D75); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
 
 - A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
 - A voice reply covers the photo; the screen holds the next swap until it is gone. The doorbell and a pop-up

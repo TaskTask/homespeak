@@ -135,7 +135,7 @@ class ScreenEngine:
         self.clock: Callable[[], float] = time.monotonic
         self.photos: Any = None             # photos.service.Photos, made in load() unless a test set one
         self._photo_tasks: dict[str, asyncio.Task[Any]] = {}
-        self._photo_shown: dict[str, tuple[Any, bytes]] = {}  # screen -> (Photo, frame) on it now, in memory only
+        self._photo_shown: dict[str, tuple[Any, bytes]] = {}  # screen -> (photos, frame) on it now, in memory only
 
     def now(self) -> datetime:
         return self._now()
@@ -754,7 +754,7 @@ class ScreenEngine:
                         return
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
-                shot = await self.photos.next(str(doc.get("board") or ""))
+                shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
                 if (self.live.get(name) or {}).get("page") not in ("screensaver", PHOTO_PAGE):
                     return
                 if shot is None:
@@ -771,7 +771,7 @@ class ScreenEngine:
         live = self.live.setdefault(name, {})
         if live.get("page") != PHOTO_PAGE:
             # The page first (its date and place), then the frame: the screen fades the photo in.
-            self._photo_shown[name] = (shot.photo, shot.jpeg)
+            self._photo_shown[name] = (shot.photos, shot.jpeg)
             await self.show(name, PHOTO_PAGE)
             await self._photo_frame(name, shot.jpeg)
             return
@@ -779,7 +779,7 @@ class ScreenEngine:
         await self._photo_frame(name, shot.jpeg)
         if (self.live.get(name) or {}).get("page") != PHOTO_PAGE:
             return
-        self._photo_shown[name] = (shot.photo, shot.jpeg)
+        self._photo_shown[name] = (shot.photos, shot.jpeg)
         await self._publish_frame(doc, self._render(name, doc, PHOTO_PAGE))
 
     async def _photo_frame(self, name: str, jpeg: bytes, wait: bool = True) -> bool:
@@ -808,16 +808,17 @@ class ScreenEngine:
         return True
 
     def _photo_page(self, name: str, doc: dict[str, Any]) -> tuple[Any, ...]:
-        from ..photos.frames import taken_label
+        from ..photos.frames import caption
         settings = self._photo_settings(doc) or {"overlay": [], "transition": "dip"}
         overlay = settings["overlay"]
         show = (p2.SHOW_TIME if "time" in overlay else 0) | (p2.SHOW_DATE if "date" in overlay else 0)
         icon, value = 0, ""
         if "weather" in overlay:
             icon, value = weather_now(self.state_of(self._photo_weather_entity(doc)))
-        photo = (self._photo_shown.get(name) or (None, b""))[0]
-        taken = taken_label(photo.taken, local_now(doc, self.now())) if photo is not None and "photo_date" in overlay else ""
-        place = photo.place if photo is not None and "place" in overlay else ""
+        photos = (self._photo_shown.get(name) or ((), b""))[0]
+        taken, place = caption(photos, local_now(doc, self.now())) if photos else ("", "")
+        taken = taken if "photo_date" in overlay else ""
+        place = place if "place" in overlay else ""
         return p2.photo_page(settings["transition"], show, icon, 0xFFFF, value, taken, place)
 
     async def _photo_publish(self, name: str, doc: dict[str, Any], link: P2Link, frame: Any, force: bool) -> None:

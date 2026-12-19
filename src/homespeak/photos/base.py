@@ -8,7 +8,11 @@ from typing import Protocol
 
 class PhotoError(RuntimeError):
     """A source could not answer (not configured, refused the key, unreachable). Its text never holds the key,
-    the server's address, or anything about a photo."""
+    the server's address, or anything about a photo. `refused` is set when the server turned the key down."""
+
+    def __init__(self, text: str = "", refused: bool = False):
+        super().__init__(text)
+        self.refused = refused
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,9 @@ class PhotoSource(Protocol):
     async def people(self) -> list[Person]: ...
 
     async def pick(self, selection: Selection, n: int) -> list[Photo]: ...
+
+    # Optional: `seasonal(selection, today, days)`, the photos taken within `days` of today's date in earlier
+    # years. A source without it gets no same-time-of-year weighting.
 
     async def image(self, photo: Photo) -> bytes: ...
 
