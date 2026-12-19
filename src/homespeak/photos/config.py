@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """`photos.yaml` in the config directory: which source, where it is, and which albums the screensaver shows. Set
 from the page's Photos settings. The key is never here: it is IMMICH_API_KEY in the secrets store (or the
 environment). Album ids stay in the config directory on the server, never in a repo.

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The one interface every photo source implements (`PhotoSource`), and what it returns."""
 from __future__ import annotations
 

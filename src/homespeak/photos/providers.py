@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The photo sources by name. A new source is one module and one line here."""
 from __future__ import annotations
 

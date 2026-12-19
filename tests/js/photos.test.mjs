@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Settings > Photos (src/homespeak/core/ui/photos.js): what Save sends.
 import assert from "node:assert/strict";
 import { test } from "node:test";

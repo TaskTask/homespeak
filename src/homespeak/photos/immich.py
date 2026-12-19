@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Immich (https://immich.app), read over the LAN with Homespeak's own read-only API key (album.read, person.read,
 asset.read, asset.view). Only previews are fetched (`thumbnail?size=preview`, about 1440 px), never an original.
 Nothing in Immich is changed."""

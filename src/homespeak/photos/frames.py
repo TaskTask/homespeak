@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A screen frame from a photo: made on the server for the board it goes to, as one baseline JPEG within the
 board's byte budget (the spare's Wi-Fi is weak: 20 KB). Landscape photos fill the screen, cropped around the
 centre; a portrait one is shown whole on a blurred, darkened copy of itself, or (`encode_pair`) beside a second

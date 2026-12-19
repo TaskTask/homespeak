@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The encoded frames on disk, in the data directory's photos-cache (0700, never under a web route), so the next
 photo is ready before it is due and a reconnect costs no call to the source. Only the frames a screen gets: no
 originals, no previews, no EXIF (dates and places stay in memory). At most MAX_BYTES and MAX_AGE_S, oldest first."""

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The photos for the screens, in the screens process: the configured source, a queue of picked photos, and the
 encoded frames (`FrameCache`). One instance per process; the engine asks it for the next frame for a board."""
 from __future__ import annotations

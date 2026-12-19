@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Settings > Photos: the photo screensaver's source. Connect an Immich server (its address and Homespeak's own
 // read-only API key), then pick the album or albums the screens show. The key is write-only: the page never sees
 // it again. Album names come from the server each time; only their ids are saved.

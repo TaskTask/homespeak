@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A made-up source for tests and the editor: Pillow draws each picture, so no real photo is ever needed."""
 from __future__ import annotations
 

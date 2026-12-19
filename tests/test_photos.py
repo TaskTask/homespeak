@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The photo screensaver: the Immich source (a mock server), frames within each board's budget, the cache, the
 rotation on a protocol 2 screen, and the Photos settings API. Every picture here is drawn by Pillow at test time;
 names and places are made up."""
