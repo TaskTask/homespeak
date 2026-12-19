@@ -158,9 +158,17 @@ async def test_the_test_button_uses_typed_keys_without_saving_them(api):
 async def test_home_assistant_address_is_editable_and_restarts_both_engines(api):
     r = await api.put("/api/settings/integrations/home_assistant", json={"url": "ftp://nope"}, headers=api.h)
     assert r.status == 422
+    # the saved token never goes to a new address: it has to be typed with it
     r = await api.put("/api/settings/integrations/home_assistant", json={"url": "https://ha.home.lan:8123/"},
                       headers=api.h)
+    assert r.status == 422 and "token" in (await r.json())["error"] and api.calls == []
+    r = await api.post("/api/settings/integrations/home_assistant/test", json={"url": "https://evil.example"},
+                       headers=api.h)
+    assert r.status == 422 and api.calls == []
+    r = await api.put("/api/settings/integrations/home_assistant", headers=api.h,
+                      json={"url": "https://ha.home.lan:8123/", "secrets": {"HA_TOKEN": "new-token"}})
     assert r.status == 200, await r.text()
+    assert api.calls[-1][1]["Authorization"] == "Bearer new-token"
     assert _stored(api)["HA_URL"] == "https://ha.home.lan:8123"
     assert api.calls[-1][0] == "https://ha.home.lan:8123/api/config"
     assert api.restarts == [("voice", "screens")]

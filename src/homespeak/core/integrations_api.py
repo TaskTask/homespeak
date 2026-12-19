@@ -310,9 +310,13 @@ class IntegrationsAPI:
         if p.id == "tomtom":
             return "TomTom has no free test call: the key is checked the first time it's used."
         if p.id == "home_assistant":
-            base = _ha_url(url) if url else (self.core.secrets.get("HA_URL") or "")
+            saved = self.core.secrets.get("HA_URL") or ""
+            base = _ha_url(url) if url else saved
             if not base:
                 raise StoreError("enter Home Assistant's address")
+            if base != saved and not typed.get("HA_TOKEN"):
+                # the saved token only ever goes to the saved address: a new one needs the token typed with it
+                raise StoreError("enter the access token with the new address")
             status, data = await _get(base + "/api/config", {"Authorization": f"Bearer {key('HA_TOKEN')}"})
             if status == 401:
                 raise TestFailed("Home Assistant refused the token")
