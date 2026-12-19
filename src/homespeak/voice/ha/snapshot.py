@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A Home Assistant registry snapshot: areas, devices, entities and states.
 
 Taken from live HA by `voice-ents snapshot`, served by the fake HA in evals, and used to expand area includes.

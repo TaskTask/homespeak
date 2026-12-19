@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The reminder chime: three rising soft bell notes (about 0.9 s), sent as speech audio before the spoken
 reminder, so it needs nothing new on the device. Distinct from the timer and alarm rings (two-tone beeps)."""
 from __future__ import annotations

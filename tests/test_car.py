@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """send_to_car: the latest route's destination, or a named place, to a car's navigation through Home Assistant
 (rivian.send_location, faked: FakeHA records the call), which car, the dry run, the config, and failures."""
 import datetime as dt

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """What the laptop satellite plays: reply speech, a looping sleep sound (fades, ducking, sleep timer), and a
 timer ring. Pure numpy so it can be tested without a sound card; the output callback calls render()."""
 from __future__ import annotations

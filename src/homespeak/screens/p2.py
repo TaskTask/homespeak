@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Protocol 2 to a custom-firmware screen: the encoding, and a translator from the 1.0 frames `render()` builds.
 
 Ported from nightstand-screen `tools/protocol2/p2enc.py` (MIT, same owner), which is the reference and the source

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """get_travel_time (#30) with a fake routing provider, TomTom's answers parsed, the route map, the config, and
 "Answer:" kept out of replies. No network: the provider is faked, and its points are made up (travel/fake.py)."""
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The speaker-embedding model: 3D-Speaker's CAM++ (trained on VoxCeleb, English), run on the CPU by sherpa-onnx.
 
 Why this one (Dec 16 2026, nightstand-voice #14): CAM++ has 7.2 M parameters and 0.65 % EER on VoxCeleb1-O (the

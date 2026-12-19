@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Settings > Services > Home Assistant (the link's state, Test connection) and the Voice access page
 // (#settings/voice-access): which Home Assistant things voice can use, by area and device, with spoken names.
 // Changes stay a draft until Save; the server writes them into entities.yaml (core/voice_access.py, D68).

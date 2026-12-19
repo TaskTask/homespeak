@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The agent editor's voice previews (D66): a short cache, so the same voice, settings and text clicked again is
 served from memory instead of billed again, and a per-person limit on what reaches the provider.
 

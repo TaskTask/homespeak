@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Play test prompts through the default audio output.
 # usage: tests/prompts/play.sh NAME...   (e.g. what-time stop)
 #        tests/prompts/play.sh all

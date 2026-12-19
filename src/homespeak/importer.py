@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Make a Homespeak config directory from a nightstand-voice config (its voice.yaml, entities.yaml and persona
 files) and the environment it ran with (VOICE_SCREEN, VOICE_DEVICE_AGENTS, HUMAN_NAME, ...): what the old stack set
 in the stack's environment becomes plain config the web page edits.

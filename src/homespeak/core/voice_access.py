@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voice access: which Home Assistant entities voice can use, as the web page shows and changes it (D69).
 
 entities.yaml stays the only list of what voice can see (AGENTS.md). This module reads it against HA's registries

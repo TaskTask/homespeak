@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Sleep sounds. `voice-sounds build` turns each loop's source into build/sounds/<id>.nsnd.
 # Generated sounds are recipes the device plays itself, no stored audio.
 default: ocean

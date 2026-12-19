@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 - id: how-warm-in-here
   must_pass: true
   text: how warm is it in here

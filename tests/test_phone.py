@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """send_to_phone: the latest answer, route, recipe or list to a phone through Home Assistant's notify service (faked:
 FakeHA records the call), whose phone it is, the config, and what the hub keeps between conversations."""
 import datetime as dt

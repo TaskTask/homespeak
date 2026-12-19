@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Make the speaker-recognition eval's audio (evals/speakers/): synthetic voices only, never a real person's.
 
 The voices are espeak-ng's formant synthesis (no recorded speech goes into it), each a voice variant at its own pitch,

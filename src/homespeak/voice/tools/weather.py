@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """get_weather: the house's own forecast from Home Assistant's weather entity (weather.get_forecasts), with web
 search as the fallback when there is no weather entity or HA can't answer."""
 from __future__ import annotations

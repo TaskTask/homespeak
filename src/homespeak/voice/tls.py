@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """TLS for the device and screen links and the web page (#19). See docs/protocol.md, "TLS and the certificate pin".
 
 The server terminates TLS itself with a self-signed certificate it makes once and keeps on the data volume, so the

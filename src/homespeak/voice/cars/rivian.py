@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Rivian, through the unofficial Home Assistant integration bretterer/home-assistant-rivian (2.1.0, Dec 2026):
 its `rivian.send_location` action sends a location to a vehicle's navigation, which starts navigating there, or adds
 it as a stop if it's already navigating. It needs only the signed-in Rivian account, not a paired phone key.

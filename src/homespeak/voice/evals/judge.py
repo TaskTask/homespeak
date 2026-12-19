@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The `judge:` check: a cheap model grades an open-ended reply against a short rubric, through OpenRouter only.
 
 Verdicts are cached on disk (like the replay cache) by model, rubric, question, tools and reply, so a rerun with

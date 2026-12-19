@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Reminders (#1): set, edit ("move that to 8"), delete and list; spoken at the time. The eval clock: Thursday 22:30.
 - id: reminder-bins-7pm
   must_pass: true

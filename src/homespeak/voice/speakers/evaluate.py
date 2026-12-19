@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The speaker-recognition eval: the real model on synthetic voices (evals/speakers, made by
 tools/make_speaker_fixtures.py; never a real person's voice).
 

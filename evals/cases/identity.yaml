@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Who is talking, as the model is told it (speakers/identity.py, D56 to D65): every message's context ends with a
 # Speaker: line saying who is talking and how the server knows (signed in on the web page, recognised by voice), or
 # that nobody is (and the agent's human_name, Rocky's "Jordan", is only the default). The agent must never say it can't

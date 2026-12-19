@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Homespeak core: the web page and its API (port 8780), the config store, the secrets store. It never talks to a
 device; after a save it asks the voice engine to reload (localhost control API), which it does between turns."""
 from __future__ import annotations

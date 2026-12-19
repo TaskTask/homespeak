@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Device and screen sessions, wake arbitration, and the turn loop (listen -> brain -> speak -> follow-up)."""
 from __future__ import annotations
 

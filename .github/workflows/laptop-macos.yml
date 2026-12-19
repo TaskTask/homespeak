@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 name: Laptop client on macOS
 
 # The laptop client (voice-laptop) from a fresh install of just the laptop extra, on macOS: the wake word must work

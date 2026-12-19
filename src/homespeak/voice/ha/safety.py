@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Safe mode (#8): locks, garage doors and other security devices answer status questions and move only in their
 safe direction (lock, close). Everything else is refused here, on the server, before Home Assistant is called,
 whatever the model asks for.

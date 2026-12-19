@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Build NightstandVoice.app (universal, ad-hoc signed, hardened runtime) and zip it: build/NightstandVoice-<version>.zip
 # Run on a Mac with Xcode 16+ from clients/macos (CI: .github/workflows/macos.yml).
 set -euo pipefail

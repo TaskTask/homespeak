@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Clock times for alarms and "timer until 8 AM": parse what was said, find the next occurrence in local time
 (DST-aware), and say it back."""
 from __future__ import annotations

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Small checks on the web page's stylesheet (src/homespeak/core/ui/style.css). Run: node --test tests/js/
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """TomTom (#30): Routing calculateRoute with traffic, fuzzy Search biased around home, raster map tiles.
 
 https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/calculate-route

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """API keys from the environment: the *_API_KEY names, or the other names a secrets tool may give them."""
 from __future__ import annotations
 

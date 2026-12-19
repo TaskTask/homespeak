@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Localhost control API for the screen engine, plus the optional MQTT and Home Assistant loops.
 
 The loops start only when their env vars are set. MQTT uses the login `home-mqtt-homespeak`

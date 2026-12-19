@@ -1,8 +1,10 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Homespeak with docker compose. Every ${VAR} comes from the environment (an .env file beside this one); secret
 # ones are marked [secret]. Nothing secret lives in this file, the image or the config directory. See docs/deploy.md.
 services:
   homespeak:
-    image: ghcr.io/rgregg/homespeak:${HOMESPEAK_TAG:-latest}
+    image: ghcr.io/tasktask/homespeak:${HOMESPEAK_TAG:-latest}
     container_name: homespeak
     restart: unless-stopped
     ports:

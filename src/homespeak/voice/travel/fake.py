@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A provider for tests and evals: named places at made-up points, routes timed from the distance, and switches for
 "no route" and "the provider is down". Its points are invented and far from any real house."""
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Small audio helpers: levels, an energy VAD, resampling, WAV IO. 16-bit mono PCM throughout."""
 from __future__ import annotations
 

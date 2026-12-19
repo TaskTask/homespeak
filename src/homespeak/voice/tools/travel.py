@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """get_travel_time (#30): how long a drive takes with live traffic, from a routing provider (travel/, TomTom first),
 and a route map on the activating device's paired screen.
 

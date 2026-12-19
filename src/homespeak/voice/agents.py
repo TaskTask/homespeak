@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voice agents (#27): who answers, and in what voice. `agents:` in voice.yaml defines them; `agent:` is the default,
 and a device can have its own (`devices: <name>: agent:`, or VOICE_DEVICE_AGENTS=voice-bedroom=rocky,... in the
 environment, which wins, so switching needs no code or image change, only a redeploy).

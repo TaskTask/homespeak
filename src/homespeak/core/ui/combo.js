@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The entity picker: every <input list="…"> on the page (Home Assistant entities, pages, brightness sources)
 // gets this list instead of the browser's own. The browser's datalist only shows what matches the text already in
 // the box, so opening a filled-in picker showed one entity. Here, opening it (click, focus, arrow down) shows the

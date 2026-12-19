@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # The spoken test prompts (tests/prompts) as text cases, so the language side is checked without the room.
 # --say-all turns these into TTS -> STT checks too. The default clock is Thursday 2026-12-10, 22:30.
 - id: spoken-play-ocean-noise

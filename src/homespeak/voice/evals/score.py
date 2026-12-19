@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Structured checks for one eval step. Each check returns a failure message or nothing."""
 from __future__ import annotations
 

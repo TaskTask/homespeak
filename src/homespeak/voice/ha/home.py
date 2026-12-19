@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Where the home is, at town or city level, from Home Assistant's config (or zone.home).
 
 Only coordinates rounded to one decimal place (about 10 km) are kept, so the exact location never reaches the

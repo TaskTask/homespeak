@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voiceprints: per person, a few averaged speaker embeddings (one per place they enrolled: a nightstand, the web
 page), kept in the voice engine's data directory (`speakers.json`, mode 600). Never audio, never in the config
 directory or the repo. Deleting a person removes their prints from the file at once."""

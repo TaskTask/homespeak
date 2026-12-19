@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The web page's sign-in (standalone): one user, admin, with ADMIN_PASSWORD from the secrets. No password set: no
 page (only /healthz answers). A sign-in is a signed session cookie (HttpOnly, Secure, SameSite=Lax) carrying a random
 session id; the signing key is kept in the data directory so a restart doesn't sign everyone out, and the voice

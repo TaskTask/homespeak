@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The briefing on request (#4): "good morning", "what's my day look like?", "give me my briefing". The same
 template as the morning brief (brief.py): today's weather and the first thing on the calendar. the owner's call
 (2026-12-13): it is never said on its own after an alarm or timer, only when asked (`morning_brief:` stays off)."""

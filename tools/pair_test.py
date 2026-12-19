@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Act as a device that pairs with Homespeak, end to end, with no firmware (docs/protocol.md#pairing).
 
     python tools/pair_test.py --discover                       # find Homespeak over mDNS, then pair

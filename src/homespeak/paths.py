@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Where Homespeak keeps things. Everything to restore is in the config and data directories (the add-on later maps
 them onto addon_config and /data); the app directory holds what ships with the code (the base prompt, sounds)."""
 from __future__ import annotations

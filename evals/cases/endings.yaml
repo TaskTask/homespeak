@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Ending the conversation (Jordan, Dec 14: "I asked it to stop listening, but it keeps the mic on").
 # The hub ends the turn itself for "stop listening", "never mind", "that's all", "goodbye", "be quiet" and a bare
 # "stop" before the model is asked (devices/endings.py, tests/test_endings.py), so these text cases check the model

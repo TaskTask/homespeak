@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Markdown and HTML reports for an eval run, and the diff between two runs."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """What a car provider gives the send_to_car tool: the Home Assistant action that sends a destination to one of its
 cars. A provider is one module (rivian.py); Tesla or another make is another module with `action` and a line in
 providers.py. The tool makes the call (or, with `cars: dry_run:`, only logs it), so every provider goes through the

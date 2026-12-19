@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The Screen Designer's page type change (src/homespeak/core/ui/screens.js): what a page keeps when its type
 // changes, what it lists as dropped (the page asks before dropping anything), and that the result is a page the
 // server accepts (tests/test_screens.py checks the server side). Run: node --test tests/js/

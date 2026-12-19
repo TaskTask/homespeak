@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Homespeak image: one container, three supervised processes (voice engine, core, screen engine).
 # Stage 1 builds the sleep-sound .nsnd files (needs scipy/soundfile); stage 2 is the runtime.
 FROM python:3.12-slim AS sounds

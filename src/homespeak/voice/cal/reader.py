@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The calendar reader the tools use: events from a source (CalDAV, or the evals' fake), cached for a few minutes so
 the briefing and repeat questions don't ask the server every time."""
 from __future__ import annotations

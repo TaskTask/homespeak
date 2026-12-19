@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The voice server: device and screen WebSockets, sleep-sound files, and a small read-only web page."""
 from __future__ import annotations
 

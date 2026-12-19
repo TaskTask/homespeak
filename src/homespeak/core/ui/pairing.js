@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Pairing on the Devices page (docs/screen-protocol-2-only.md, step 1): devices waiting to pair, with Approve and
 // Reject, and each device's paired tokens on its editor page, with Revoke. Only a signed-in person reaches these
 // (the API refuses every API token under /api/pairing).

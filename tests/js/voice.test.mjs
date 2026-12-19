@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The Talk page's tap to talk (src/homespeak/core/ui/voice.js): the state machine, the hints it shows, the
 // resampler and the level meter. Run: node --test tests/js/
 import assert from "node:assert/strict";

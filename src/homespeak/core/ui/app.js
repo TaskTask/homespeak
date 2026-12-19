@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Homespeak's web page. Plain modules, no build step. Every URL is relative (ingress later: plan 2.9).
 import { mountDeviceEditor, mountDevicesList } from "./devices.js";
 import { buttonLabel, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";

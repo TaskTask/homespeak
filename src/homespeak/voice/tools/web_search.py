@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """web_search: one implementation for every brain, a short sourced answer from a model with web search."""
 from __future__ import annotations
 

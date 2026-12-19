@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Tap to talk on the Talk page. One tap starts listening; the words show as they are recognised; the turn ends on
 // its own when you stop talking (the server's end of speech, the same rules and timeouts as a nightstand), or at a
 // second tap; Cancel drops it. Then the answer streams in and, with "Speak replies" on, is spoken.

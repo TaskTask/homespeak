@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """show_recipe (#2): a recipe on the screen as a title, ingredients and numbered steps; the model only says a summary.
 
 The owner, Dec 14 2026: "can we change the way recipes are formatted as well, so they are more like a recipe, with

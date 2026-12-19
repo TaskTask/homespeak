@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Tools are written once and adapted to each vendor's format.
 
 A tool is a name, a description, a JSON schema for its input and an async handler. Handlers return a JSON-able dict;

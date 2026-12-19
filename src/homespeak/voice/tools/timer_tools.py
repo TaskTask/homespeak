@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Timers and alarms: set_timer, cancel_timer, list_timers, set_alarm, cancel_alarm, stop_timer_alert,
 snooze_alarm, get_time."""
 from __future__ import annotations

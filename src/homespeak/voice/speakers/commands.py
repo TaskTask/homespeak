@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voice enrollment on a device, handled by the hub before the model (like the conversation endings): "learn my
 voice" (with or without a name), the phrases to repeat, and "who am I?".
 

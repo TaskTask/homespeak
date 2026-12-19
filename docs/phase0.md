@@ -111,7 +111,7 @@ gets them from its own environment.
 ### Laptop client on the Surface Book (ReSpeaker as the mic)
 
 ```bash
-git clone https://github.com/rgregg/homespeak && cd homespeak
+git clone https://github.com/TaskTask/homespeak && cd homespeak
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[laptop]"                             # includes the wake word (onnxruntime); no openwakeword
 voice-laptop --fetch-wake-model --wake-model hey_jarvis   # optional: download the wake-word models now

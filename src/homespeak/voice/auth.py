@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Device tokens: each satellite and screen has its own random token; the server holds only SHA-256 hashes.
 
 DEVICE_TOKENS="voice-right=<sha256 hex>,nightstand-right=<sha256 hex>"

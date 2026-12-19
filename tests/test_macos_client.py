@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The macOS app (clients/macos) is built and tested on a macOS runner; these keep its copies of server facts in step."""
 import re
 from pathlib import Path

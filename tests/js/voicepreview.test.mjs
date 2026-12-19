@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The agent editor's voice preview (src/homespeak/core/ui/voicepreview.js): what the page sends and says.
 // Run: node --test tests/js/
 import assert from "node:assert/strict";

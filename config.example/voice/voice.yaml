@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Voice settings for a house. No secrets and no hostnames: ${VAR} comes from the environment (docs/config.md).
 # The shared base prompt and the sleep sounds ship with the code; agents are in ../agents, devices in ../devices.yaml.
 home_assistant:

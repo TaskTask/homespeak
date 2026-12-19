@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Make the source recordings in sounds/ from licensed parts (see sounds/LICENSES.md).
 
 ocean: eight CC0 recorded wave crashes (OpenGameArt / freesound 18363 and 11505) placed at irregular 6-11 s

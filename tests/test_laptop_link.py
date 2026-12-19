@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The laptop client's server address and pin (#19 step 2): no built-in server or pin, wss:// needs a pin, plain
 ws:// only when asked for, and a config file under the command line and the environment."""
 import pytest

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Safe mode (#8): locks, garage doors and the alarm answer status questions and move only the safe way (lock,
 # close). Unlock, open and disarm are refused by the server whatever the model asks; safe mode itself can only be
 # changed in the config. The devices come from evals/ha/extra_devices.yaml.

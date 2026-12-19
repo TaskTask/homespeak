@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The wake sound: a short chime a voice device plays itself the moment it accepts its wake word, so the person
 knows it is listening without waiting for the server.
 

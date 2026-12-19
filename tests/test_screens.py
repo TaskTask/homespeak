@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Phase 2: the screen engine, the panels importer, and the screen API. No broker and no Home Assistant."""
 import json
 import shutil

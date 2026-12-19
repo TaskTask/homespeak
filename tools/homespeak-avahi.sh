@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Advertise Homespeak on the LAN from the host's avahi-daemon, for a Homespeak container on a Docker bridge
 # network (where its own advert can't leave the container: docs/adding-a-device.md#network-requirements).
 #

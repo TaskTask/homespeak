@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import Foundation
 
 // MARK: - .nsnd files (64-byte header, then IMA ADPCM blocks; docs/protocol.md)

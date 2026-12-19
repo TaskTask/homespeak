@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The page's chat with the agents (voice/webchat.py): the browser as device "web" through the normal turn pipeline."""
 import asyncio
 import io

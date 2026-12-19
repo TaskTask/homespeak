@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """send_to_phone: "send that to my phone" pushes the latest answer, route, recipe or list to a phone through Home
 Assistant's notify service for that phone (the companion app's notify.mobile_app_*).
 

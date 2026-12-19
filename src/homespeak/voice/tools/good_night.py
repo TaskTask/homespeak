@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """good_night (#5): the bedtime routine from voice.yaml's good_night: (lights off, shades down, the usual sleep
 sound, and optionally lock up). Each device step is an ha_control call, so it gets exactly the checks a spoken
 request would: safe mode, read-only, confirmation, and no changes in the same exchange as a web search. The routine

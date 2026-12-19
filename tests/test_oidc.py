@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Unit and integration tests for generic OIDC Authorization Code + PKCE sign-in."""
 from __future__ import annotations
 

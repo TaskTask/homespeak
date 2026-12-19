@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A pop-up picture (a route map, #30) on a protocol 2 screen: the doorbell layout with one JPEG frame, back to the
 page it covered on a tap or the screen's timeout, and taken down by the engine if the screen never says so."""
 import asyncio

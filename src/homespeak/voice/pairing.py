@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Pairing a device with no token (`/v1/pair`) and the store of the per-device tokens it hands out.
 
 A device connects to `/v1/pair` over wss:// with no token and says `hello` with its hardware id, kind, firmware and

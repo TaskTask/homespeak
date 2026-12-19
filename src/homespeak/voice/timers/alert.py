@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """What a ringing timer says, and which spoken words stop it."""
 from __future__ import annotations
 

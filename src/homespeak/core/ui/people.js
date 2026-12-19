@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Settings > People (D55, D67): one record per person, added and changed here only (never by voice). Each person's
 // voice (speaker recognition, D37) sits on their row. The Settings shell (app.js showSettings) gives an empty
 // section.panel; renderPeople fills it, h2 included. The pure helpers are exported for tests/js/people.test.mjs.

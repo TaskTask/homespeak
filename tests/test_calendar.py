@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Calendar (#10), read-only, from a calendar source (the fake CalDAV account of the evals) through the reader."""
 import datetime as dt
 from pathlib import Path

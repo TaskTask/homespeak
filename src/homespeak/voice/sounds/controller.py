@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Server side of sleep sounds: decides play vs fetch, tracks what each device reports, remembers the last sound.
 
 The device owns the actual playing state and reports it with sound.state; the server only asks.

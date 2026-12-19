@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Every device, one record each, whatever it is: capabilities [voice] (a satellite or client with a device token),
 # [display] (a screen), or [voice, display] (one board that does both). More keys on the same record later: board
 # (esp32-s3, cyd, rpi, ...), sensors (light, temperature, humidity, presence: reported to Home Assistant).

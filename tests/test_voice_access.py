@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voice access (D69): the page's view of entities.yaml against HA, and its toggles written back into the file."""
 from __future__ import annotations
 

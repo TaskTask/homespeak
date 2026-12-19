@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 home_assistant: { url: "${HA_URL:-http://ha.invalid:8123}", entities: entities.yaml }
 sounds: sounds.yaml
 prompt: ../../prompts/base.md

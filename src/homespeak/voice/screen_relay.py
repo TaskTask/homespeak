@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Protocol 2 frames between a screen's link (`/v1/screen`, owned by this process) and the screens process.
 
 The screen sends binary protocol 2 frames on the same WebSocket as its JSON voice messages (one link for voice

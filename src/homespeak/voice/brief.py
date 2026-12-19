@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The morning brief (#4): when a morning alarm is stopped (not snoozed), a short spoken summary of today's weather
 and the first thing on the calendar. Built from a template, not by the model: it is quick, costs nothing, and
 calendar text (untrusted) is only read out, never interpreted. Said on its own after a morning alarm only with

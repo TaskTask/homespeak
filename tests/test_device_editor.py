@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Unified Device Editor, Logical Devices (0-or-1 Voice + 0-or-1 Display), HA Area/Entity endpoints,
 and Clean-Room MIT Embedded Screen Designer tests (including Node ES-module & WASM preview verification)."""
 from __future__ import annotations

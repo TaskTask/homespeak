@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """One container, three processes (plan U4): the voice engine, core (web page, config, secrets) and the screen
 engine. Each is restarted on its own when it exits, so editing a page or a crash in core never takes the voice
 engine (and a ringing alarm) down. Logs go to stdout. SIGTERM stops all three."""

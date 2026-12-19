@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Speaker recognition (nightstand-voice #14, D37). "learn my voice" and "who am I?" are the server's (the hub
 # answers them before the model, speakers/commands.py; the runner plays its part), so these check that the model
 # never gets them and that look-alikes still go to the model. `speaker:` is who recognition says is talking: "my

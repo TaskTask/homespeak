@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Settings > People's pure helpers (src/homespeak/core/ui/people.js).
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Unsaved changes, page-wide: each editor says when it has some (by a key of its own), and the browser asks before
 // the page is closed or reloaded while any are left. Editors show it inline (a small "Unsaved changes" beside an
 // enabled Save), never as a bar over the page.

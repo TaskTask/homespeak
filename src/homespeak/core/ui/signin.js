@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The sign-in page: supports optional OIDC SSO and the local admin password form.
 const form = document.getElementById("signin");
 const pw = document.getElementById("pw");

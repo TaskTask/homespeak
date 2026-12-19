@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Talking to an agent from the web page: the browser is a device called "web" that sends typed text or its mic
 (tap to talk), through the same brains, tools and safety checks as a nightstand. Core passes each message in over
 the localhost control API; the events come back as they happen (heard, reply text, tools, refusals) and every

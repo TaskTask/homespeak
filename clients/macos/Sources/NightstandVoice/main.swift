@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import AppKit
 
 // A menu bar app (LSUIElement): no Dock icon, no main window. Everything lives in AppDelegate.

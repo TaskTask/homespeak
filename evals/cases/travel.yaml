@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Travel times (#30): get_travel_time with a fake routing provider (evals/ha/fixtures.yaml travel:, made-up places
 # around a made-up home; travel/fake.py), never web_search and never a guess. It's Thursday 22:30.
 - id: travel-named-place

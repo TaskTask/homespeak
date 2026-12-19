@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import Foundation
 
 /// One entry of the server's `timers` list (a timer or an alarm). `endsAt` is server time (epoch seconds).

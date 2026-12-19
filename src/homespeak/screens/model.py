@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A screen's config: `screens/<name>.yaml`. The voice engine does not read these files.
 
 The shape is Homespeak's own. The importer fills it from an add-on's `panels.yaml`; the page and the

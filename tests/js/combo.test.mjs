@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The entity picker (src/homespeak/core/ui/combo.js) and the inline save controls (unsaved.js).
 import assert from "node:assert/strict";
 import { test } from "node:test";

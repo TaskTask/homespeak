@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Run eval cases through any brain against a fake house, and score them.
 
 Every case gets a fresh fake HA (the real registry snapshot plus the case's starting states), a fake device that

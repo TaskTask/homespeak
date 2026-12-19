@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The real speaker model (CAM++ through sherpa-onnx) on the synthetic voices in evals/speakers: nobody is taken for
 someone else, a stranger is never named, most phrases are named, and a voice can't take over another's voiceprint.
 

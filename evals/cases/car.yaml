@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Send to a car: send_to_car sends the latest route's destination (or a place named, or a calendar event's location)
 # to a car's navigation through Home Assistant's rivian.send_location (faked: the call is recorded). The eval house
 # has one made-up Rivian (evals/ha/fixtures.yaml cars:, dry_run off so the fake sees the call); the fake places are

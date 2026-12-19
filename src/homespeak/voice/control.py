@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The voice engine's control API for Homespeak core: localhost only, with a per-boot token the supervisor writes
 to the run directory. Core calls POST /reload after it saves an agent or a device's agent; GET /status feeds its
 Devices page; POST /chat, /chat/audio, /speak and /speak/preview (the agent editor's voice preview) carry the page's chat with the agents (webchat.py), and the

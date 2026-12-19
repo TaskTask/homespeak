@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Run repo eval cases through the real runner with a scripted model, so a case's structured checks (tools, HA
 calls and queries, timers, device messages, reply words) are tested against the real tools and the fake house
 without a model. The model's part is given per utterance: the tool calls it would make, then its reply.

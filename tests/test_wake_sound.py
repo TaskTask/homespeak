@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The wake sound: the chimes, the per-device setting, night, the config the server sends, the laptop client
 playing it (and gating its own mic and wake word around it), and the Devices page saving it."""
 from __future__ import annotations

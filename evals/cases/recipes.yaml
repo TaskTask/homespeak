@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Recipes on the screen (#2; Jordan, Dec 14 2026: "more like a recipe, with ingredients and instructions").
 # show_recipe puts a title, the ingredients and the steps on the screen (tools/recipe.py); the spoken reply is a
 # short natural summary, never the lists read out or markup.

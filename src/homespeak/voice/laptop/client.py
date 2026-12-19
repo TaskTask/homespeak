@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The laptop satellite: speaks the device protocol (docs/protocol.md) so a laptop with a USB mic (the ReSpeaker
 Lite) stands in for the nightstand's voice board.
 

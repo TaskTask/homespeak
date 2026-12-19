@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 - id: timer-10-min
   must_pass: true
   text: set a timer for 10 minutes

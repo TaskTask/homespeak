@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Words that end the conversation: "stop listening", "never mind", "that's all", "goodbye", "be quiet", "stop".
 
 The hub checks what was heard against these before the model is asked (devices/hub.py). A match ends the turn at

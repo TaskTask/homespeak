@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Sleep sounds. The device holds the pinned ocean; other loops must be fetched.
 - id: ocean-start
   must_pass: true

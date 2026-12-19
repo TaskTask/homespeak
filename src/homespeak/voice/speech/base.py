@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """STT and TTS adapters for the chain brain."""
 from __future__ import annotations
 

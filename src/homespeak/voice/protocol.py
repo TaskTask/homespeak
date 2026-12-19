@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Device <-> server wire format. See docs/protocol.md."""
 from __future__ import annotations
 

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Rebuild the icon files from brand/homespeak.svg (the mark), brand/homespeak-small.svg (its 16/32 px drawing) and
 # brand/homespeak-fullbleed.svg (square, for icons the system masks).
 # Needs rsvg-convert (librsvg) and Python with Pillow (for the .ico). Output: src/homespeak/core/ui/ (the web page)
