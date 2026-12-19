@@ -77,6 +77,12 @@ class FakeSource:
                     break
         return out
 
+    async def describe(self, ids: list[str]) -> list[Photo]:
+        if self.fail:
+            raise PhotoError("fake source is down")
+        by_id = {p.id: p for p in self.photos}
+        return [by_id.get(i, Photo(i, None, "")) for i in ids]
+
     async def image(self, photo: Photo) -> bytes:
         self.images += 1
         i = int(photo.id[1:])

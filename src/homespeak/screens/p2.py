@@ -88,6 +88,13 @@ def fnv1a(b):
 LAYOUT, SHOW, STATE, DELTA, SCREEN, POPUP, FRAME, RELEASE = 1, 2, 3, 4, 5, 6, 7, 8
 HELLO, NEED, ACK, RESYNC, TAP, OPEN, SLEEP, FRAME_ACK = 32, 33, 34, 35, 36, 37, 38, 39
 GRID, GRID2, ENTITIES, THERMO, DATA, SCREENSAVER, DOORBELL, PHOTO = 1, 2, 3, 4, 5, 6, 7, 8
+# The SD card cache (nightstand-screen docs/protocol-2.md and docs/plans/2026-12-18-sd-cache.md): only to a screen
+# whose hello caps say `cache`.
+CACHE_PLAN, CACHE_PUT, FRAME_FROM_CACHE, CACHE_KEY = 9, 10, 11, 12
+CACHE_STATE, CACHE_ACK, CACHE_MISS = 41, 42, 43
+SET_PHOTOS = 1
+CARD_READY, CARD_NONE, CARD_UNSUPPORTED, CARD_FAILED = 0, 1, 2, 3
+CACHE_CHUNK = 4096
 F_VALUE, F_SUB, F_LEVEL, F_ICON, F_COLOR, F_STATE, F_DETAIL, F_PERMILLE, F_SUMMARY, F_POINTS, F_LO, F_HI, \
     F_ACTIVE, F_ROWS = range(14)
 K_DIM, K_TIMEOUT, K_DATE, K_CLOCK12H = 1, 2, 3, 4
@@ -123,6 +130,23 @@ def msg_popup(kind, slot, fields):
 def msg_release():
     """The server stops driving the screen on protocol 2: it goes back to 1.0 at once."""
     return cbor([RELEASE])
+
+
+def msg_cache_plan(items, set_=SET_PHOTOS):
+    """[9, set, [[id, size], ...]]: the items the screen should hold; it deletes the rest of that set."""
+    return cbor([CACHE_PLAN, set_, [[bytes(i), int(n)] for i, n in items]])
+
+
+def msg_cache_put(item_id, offset, data):
+    return cbor([CACHE_PUT, bytes(item_id), offset, bytes(data)])
+
+
+def msg_frame_from_cache(seq, item_id):
+    return cbor([FRAME_FROM_CACHE, seq, bytes(item_id)])
+
+
+def msg_cache_key(key):
+    return cbor([CACHE_KEY, bytes(key)])
 
 
 def msg_frame(seq, jpeg, chunk=8192):

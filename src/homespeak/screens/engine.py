@@ -136,7 +136,8 @@ class ScreenEngine:
         self.clock: Callable[[], float] = time.monotonic
         self.photos: Any = None             # photos.service.Photos, made in load() unless a test set one
         self._photo_tasks: dict[str, asyncio.Task[Any]] = {}
-        self._photo_shown: dict[str, tuple[Any, bytes]] = {}  # screen -> (photos, frame) on it now, in memory only
+        self._photo_shown: dict[str, tuple[Any, Any]] = {}  # screen -> (photos, frame or CardRef) on it now, in memory only
+        self.cards: Any = None              # cache_sync.CardSync: SD card photo sets, made in load()
 
     def now(self) -> datetime:
         return self._now()
@@ -148,6 +149,17 @@ class ScreenEngine:
             from ..photos.service import Photos
             self.photos = Photos(self.root, data_dir())
         self.photos.load()
+        if self.cards is None:
+            from .cache_sync import CardSync
+            self.cards = CardSync(self)
+        # A screen deleted from the config: its card sync stops, and its key and sealed photos are deleted (its card,
+        # if it comes back under another name, then holds nothing anyone can open).
+        for name in [n for n in self.cards.tasks if n not in self.docs]:
+            self.cards.stop(name)
+        if self.photos.data_root is not None:
+            self.cards.sets.forget_others(set(self.docs))
+        if _loop_running():
+            self.cards.refresh()
         for name in list(self.live):
             if name not in self.docs:
                 self.live.pop(name, None)
@@ -160,6 +172,8 @@ class ScreenEngine:
     def stop(self) -> list[asyncio.Task[Any]]:
         """Cancel any active background camera stream tasks and return them so shutdown can await them."""
         tasks = [*self._camera_tasks.values(), *self._picture_tasks.values(), *self._photo_tasks.values()]
+        if self.cards is not None:
+            tasks += self.cards.stop()
         if self._series_task is not None:
             tasks.append(self._series_task)
             self._series_task = None
@@ -190,7 +204,8 @@ class ScreenEngine:
                         # what the screen itself said it is (its hello), for the device page's Screen model
                         "reported_board": (live.get("announcement") or {}).get("board") or "",
                         "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
-                        "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc)})
+                        "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc),
+                        **(self.cards.status(name) if self.cards is not None else {})})
         return {"ok": True, "screens": out, "ha": bool(self.ha and getattr(self.ha, "connected", False)),
                 "mqtt": mqtt_configured(), "credentials": CREDENTIALS}
 
@@ -774,7 +789,11 @@ class ScreenEngine:
                         return
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
-                shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
+                shot = self.cards.pick(name) if self.cards is not None else None
+                if shot is not None:
+                    shot = await self.cards.describe(name, shot)
+                else:
+                    shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
                 if (self.live.get(name) or {}).get("page") not in ("screensaver", PHOTO_PAGE):
                     return
                 if shot is None:
@@ -782,7 +801,11 @@ class ScreenEngine:
                         continue   # the top of the loop takes the screen back to its pages
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
-                await self._photo_send(name, doc, shot)
+                if not await self._photo_send(name, doc, shot) and self._photo_missed(name, shot):
+                    # Not on the screen's card after all: this time over Wi-Fi, as before the card.
+                    live_shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
+                    if live_shot is not None:
+                        await self._photo_send(name, doc, live_shot)
                 # Wait for the next photo, but not past the end of the hours (or anything else that ends them):
                 # the loop's top then puts the clock back.
                 due = time.monotonic() + self._every(doc)
@@ -796,24 +819,35 @@ class ScreenEngine:
         except Exception:  # noqa: BLE001 - the photos are not worth the screen; logged without a photo's details
             log.exception("%s: the photo screensaver stopped", name)
 
-    async def _photo_send(self, name: str, doc: dict[str, Any], shot: Any) -> None:
+    async def _photo_send(self, name: str, doc: dict[str, Any], shot: Any) -> bool:
+        """Puts the shot on the screen; False when it did not get there (no ack, or a card miss: _photo_missed)."""
         live = self.live.setdefault(name, {})
         if live.get("page") != PHOTO_PAGE:
             # The page first (its date and place), then the frame: the screen fades the photo in.
             self._photo_shown[name] = (shot.photos, shot.jpeg)
             await self.show(name, PHOTO_PAGE)
-            await self._photo_frame(name, shot.jpeg)
-            return
+            return await self._photo_frame(name, shot.jpeg)
         # The frame first, then its date and place once the screen says it is up (frameAck). Without the ack the
         # panel may still show the last photo, so its caption stays.
         if not await self._photo_frame(name, shot.jpeg):
-            return
+            return False
         if (self.live.get(name) or {}).get("page") != PHOTO_PAGE:
-            return
+            return True
         self._photo_shown[name] = (shot.photos, shot.jpeg)
         await self._publish_frame(doc, self._render(name, doc, PHOTO_PAGE))
+        return True
 
-    async def _photo_frame(self, name: str, jpeg: bytes, wait: bool = True) -> bool:
+    def _photo_missed(self, name: str, shot: Any) -> bool:
+        """The last photo was meant to come from the screen's card and the screen said it does not hold it."""
+        from .cache_sync import CardRef
+        live = self.live.get(name) or {}
+        if not isinstance(shot.jpeg, CardRef) or not live.pop("frame_missed", False):
+            return False
+        if self.cards is not None:
+            self.cards.missed(name, shot.jpeg)
+        return True
+
+    async def _photo_frame(self, name: str, jpeg: Any, wait: bool = True) -> bool:
         link = self._p2(name)
         if link is None:
             return False
@@ -822,13 +856,24 @@ class ScreenEngine:
         seq = self._picture_seq
         ack = asyncio.Event()
         live["frame_seq"], live["frame_wait"] = seq, ack
+        live.pop("frame_missed", None)
         t0 = time.monotonic()
-        ok = await link.send(p2.msg_frame(seq, jpeg, P2_FRAME_CHUNK))
+        from .cache_sync import CardRef
+        if isinstance(jpeg, CardRef):
+            ok = await link.send([p2.msg_frame_from_cache(seq, jpeg.id)])
+        else:
+            ok = await link.send(p2.msg_frame(seq, jpeg, P2_FRAME_CHUNK))
         if not wait or ok is False:
             return ok is not False
         try:
             await asyncio.wait_for(ack.wait(), PHOTO_ACK_TIMEOUT_S)
-            log.info("%s: photo %d bytes, on the panel in %.1f s", name, len(jpeg), time.monotonic() - t0)
+            if live.get("frame_missed"):
+                log.info("%s: photo not on the screen's card: sent live instead", name)
+                return False
+            if isinstance(jpeg, CardRef):
+                log.info("%s: photo from the screen's card, on the panel in %.1f s", name, time.monotonic() - t0)
+            else:
+                log.info("%s: photo %d bytes, on the panel in %.1f s", name, len(jpeg), time.monotonic() - t0)
         except asyncio.TimeoutError:
             log.info("%s: no frameAck for a photo in %.0f s", name, PHOTO_ACK_TIMEOUT_S)
             return False
@@ -958,6 +1003,14 @@ class ScreenEngine:
                 await self._detail(name, popup[1], entity, slot=msg[2])
         elif kind == p2.SLEEP and (len(msg) < 2 or msg[1] == scr.page_id):
             await self._sleep(name)
+        elif kind in (p2.CACHE_STATE, p2.CACHE_ACK):
+            if self.cards is not None:
+                self.cards.on_message(name, msg)
+        elif kind == p2.CACHE_MISS and len(msg) >= 2 and isinstance(msg[1], int):
+            waiter = live.get("frame_wait")
+            if isinstance(waiter, asyncio.Event) and msg[1] == live.get("frame_seq"):
+                live["frame_missed"] = True
+                waiter.set()
         elif kind == p2.FRAME_ACK and len(msg) >= 2 and isinstance(msg[1], int):
             live["acked"] = msg[1]
             waiter = live.get("frame_wait")
@@ -1011,6 +1064,8 @@ class ScreenEngine:
             page = startup_page(doc) or (doc["pages"][0]["id"] if doc["pages"] else "")
         if page:
             await self.show(name, page, force=True)
+        if self.cards is not None:
+            await self.cards.on_hello(name, link)
 
     async def _p2_frame(self, link: P2Link, messages: list[str], force: bool) -> None:
         if force:
@@ -1034,7 +1089,7 @@ class ScreenEngine:
 
     def _sync_camera(self, name: str, page_id: str) -> None:
         doc = self.docs.get(name) or {}
-        page = page_by_id(doc, page_id)
+        page = page_by_id(doc, page_id) if doc else None   # a screen just deleted from the config has no doc
         active = bool(page and page.get("type") == "doorbell" and doc.get("enabled")
                       and getattr(self.ha, "camera_jpeg", None))
         task = self._camera_tasks.get(name)
@@ -1440,3 +1495,11 @@ async def fetch_series(command: Callable[..., Awaitable[Any]], entity: str, wind
             continue
         changes.append((max(t, start_ts), _num(r.get("s") if "s" in r else r.get("state"))))
     return bucket_steps(sorted(changes, key=lambda c: c[0]), start_ts, end_ts, points)
+
+
+def _loop_running() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True

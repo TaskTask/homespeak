@@ -89,6 +89,30 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
   cached in the data volume (`photos-cache/`, mode 0700, 200 MB and 7 days at most, `homespeak photos clear-cache`)
   and the cache is cleared when the album choice changes.
 
+### Screens with an SD card
+
+A screen whose firmware says `cache` in its hello caps (the spare 4.3", nightstand-screen
+`docs/plans/2026-12-18-sd-cache.md`) keeps its photos on its own SD card, so a photo no longer travels over Wi-Fi at
+the moment it is due (Ryan's answers, 2026-12-18):
+
+- **The set.** About 300 frames per screen (`photos/sets.py`), made by the same picking and encoding as the live
+  photos, each sealed with AES-256-GCM under the screen's own key (`photos/seal.py`). The key is made here, kept in
+  `data/photos-cache/card/<screen>/key` (0600 in a 0700 folder), sent to the screen on every link up (`cacheKey`)
+  and held only in the screen's RAM: a card pulled out of the screen shows nothing. The set's index keeps item ids,
+  sizes and the source's photo ids only; dates and places stay in memory and are asked of the source again after a
+  restart (`describe`). A new album choice empties every set, and the screens then delete what they held. Each
+  night, the 30 photos shown longest ago leave the set and 30 new ones come in.
+- **Filling the card** (`screens/cache_sync.py`): a plan (`cachePlan`), the screen's answer with what it lacks
+  (`cacheState`), then 4 KB chunks (`cachePut`), one in flight, the next only after the screen's `cacheAck`. Back to
+  back from 22:00 to 07:00 in the screen's time zone, one every 2 s otherwise. Never during a voice turn or the
+  doorbell: the screen holds its ack back while either has it, and the engine sends nothing while it streams the
+  doorbell or a pop-up picture, or while a live photo frame is in flight. No ack for 120 s pauses the sync for
+  5 minutes.
+- **Showing one**: `frameFromCache` with the item's id, then the caption as before. A screen that turns out not to
+  hold it says `cacheMiss`, and that photo's turn goes to a live frame, as on a screen without a card.
+- **No card** (none, unreadable, no FAT filesystem, or failed): the screen says so in `cacheState`, gets no plan, and
+  its photos come live. `GET api/screens` shows `card` (status, free MB, set size, held, lacking).
+
 ## What the engine does, and what it does not
 
 MQTT starts only when `MQTT_HOST` is set, as `home-mqtt-homespeak` (`MQTT_USERNAME`, `MQTT_PASSWORD`,

@@ -177,6 +177,16 @@ class ImmichSource:
         random.shuffle(photos)
         return photos[:n]
 
+    async def describe(self, ids: list[str]) -> list[Photo]:
+        """The photos behind these ids (date and place again, for a cached frame after a restart): one
+        `GET /api/assets/{id}` each (`asset.read`). One that is gone comes back with no date or place."""
+        out = []
+        for i in ids:
+            row = await self._call("GET", f"/api/assets/{i}")
+            photo = to_photo(row) if isinstance(row, dict) else None
+            out.append(photo if photo is not None else Photo(i, None, ""))
+        return out
+
     async def image(self, photo: Photo) -> bytes:
         data = await self._call("GET", f"/api/assets/{photo.id}/thumbnail?size=preview", raw=True)
         if not isinstance(data, (bytes, bytearray)) or len(data) < 4:
