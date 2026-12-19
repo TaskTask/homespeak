@@ -243,7 +243,7 @@ function openAddDeviceDialog({ h, api, toast, areasInfo, agents, defaultAgent, o
     { class: "modal-subfields" },
     h("div", { class: "row" },
       h("div", {}, h("label", {}, "Voice satellite ID"), voiceIdInp),
-      h("div", {}, h("label", {}, "Voice agent"), agentSel)),
+      h("div", {}, h("label", {}, "Agent"), agentSel)),
   );
 
   const screenIdInp = h("input", {
@@ -329,7 +329,7 @@ function openAddDeviceDialog({ h, api, toast, areasInfo, agents, defaultAgent, o
           onchange: (e) => { voiceOn = e.target.checked; voiceFields.hidden = !voiceOn; },
         }),
         h("strong", {}, "Voice"),
-        h("span", { class: "hint inline-hint" }, "Satellite microphone, speaker & voice agent"),
+        h("span", { class: "hint inline-hint" }, "Satellite microphone, speaker & agent"),
       ),
       voiceFields,
       h("label", { class: "check" },

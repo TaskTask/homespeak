@@ -265,7 +265,7 @@ revokes the session and returns to `/signin` without an auto-login loop. Bearer 
   (`wake.web`, the user, the agent; recordings are kept like a device's). Tools that need a nightstand (timers,
   alarms, reminders, sleep sounds, recipes on the screen, good night) aren't offered there.
 
-- **Voice agents:** persona, default name (`{human}`), Mode & Model dropdowns (Standard vs. Realtime and friendly
+- **Agents:** persona, default name (`{human}`), Mode & Model dropdowns (Standard vs. Realtime and friendly
   model choices with optional custom OpenRouter model ID and effort), Voice dropdowns (Server default, ElevenLabs, or
   Fish Audio with human-readable voice/model names and optional custom voice ID), and optional Static lines table
   (Timer / Alarm alert, Reminder — spoken directly by TTS when configured, or default ringing/chime when blank). New

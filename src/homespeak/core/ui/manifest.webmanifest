@@ -1,7 +1,7 @@
 {
   "name": "Homespeak",
   "short_name": "Homespeak",
-  "description": "Talk to your voice agents and set them up",
+  "description": "Talk to your agents and set them up",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

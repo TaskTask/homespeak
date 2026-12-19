@@ -717,6 +717,9 @@ async def test_screen_designer_preview_draft_and_ui_clean_room_checks(device_api
     index_html = await (await c.get("/", headers=headers, allow_redirects=False)).text()
     assert 'data-tab="devices"' in index_html
     assert 'data-tab="screens"' not in index_html
+    # The agents tab says just "Agents"; its route stays #agents
+    assert '<a href="#agents" data-tab="agents">Agents</a>' in index_html
+    assert "Voice agent" not in index_html
 
     devices_js = await (await c.get("/ui/devices.js")).text()
     screens_js = await (await c.get("/ui/screens.js")).text()

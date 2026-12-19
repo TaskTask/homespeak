@@ -297,7 +297,7 @@ function micButton(onDone) {
   return btn;
 }
 
-// ------------------------------------------------------------------ voice agents
+// ------------------------------------------------------------------ agents
 let ttsCatalogCache = null;
 
 async function showAgents() {
@@ -318,7 +318,7 @@ async function showAgents() {
   const initialTts = ttsCatalogCache || options.tts || { vendors: {} };
   const form = a ? agentForm(a, options, initialTts) : null;
   main.replaceChildren(h("div", { class: "layout" },
-    h("div", {}, h("h2", {}, "Voice agents"), list, h("div", { class: "actions" }, add)),
+    h("div", {}, h("h2", {}, "Agents"), list, h("div", { class: "actions" }, add)),
     form ? form.el : h("p", { class: "muted" }, "No agents yet.")));
   if (form) {
     const activeName = a.name;
@@ -877,7 +877,7 @@ function household(house) {
   for (const inp of [start, end]) inp.addEventListener("input", () => { controls.set(true); setUnsaved("settings:night", true); });
   box.append(
     h("p", {}, "Devices that don't pick their own assistant use ", h("strong", {}, agentTitle(house.default_agent)), ". ",
-      h("a", { href: "#agents" }, "Change on the Voice agents page"), "."),
+      h("a", { href: "#agents" }, "Change on the Agents page"), "."),
     h("label", { for: "night-start" }, "Night hours"),
     h("div", { class: "night-row" }, start, h("span", { class: "hint" }, "to"), end, controls.render()),
     h("p", { class: "hint" }, "Wake chimes play at their night volume then."),
