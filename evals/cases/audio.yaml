@@ -1,0 +1,27 @@
+# Spoken cases: `say:` is synthesised once with ElevenLabs (cached), mixed with a background if given, and goes
+# through STT like a real turn. Skipped without ELEVENLABS_API_KEY.
+- id: audio-my-lamp-off
+  tags: [audio]
+  say: turn off my lamp
+  state: { light.bedside_lamp_north: on }
+  expect: { ha: [{ entity: light.bedside_lamp_north, service: turn_off }] }
+- id: audio-ocean-start
+  tags: [audio]
+  say: play ocean noise
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: audio-stop-over-ocean-night
+  tags: [audio, aec]
+  say: stop
+  background: ocean@3
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.stop }] }
+- id: audio-stop-over-ocean-loud
+  tags: [audio, aec]
+  say: stop
+  background: ocean@8
+  sound: { playing: true, sound: ocean, volume: 8 }
+  expect: { device: [{ t: sound.stop }] }
+- id: audio-timer
+  tags: [audio]
+  say: set a timer for five minutes
+  expect: { tools: [set_timer], timers: 1 }

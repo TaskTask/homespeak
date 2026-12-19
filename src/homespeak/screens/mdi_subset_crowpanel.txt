@@ -1,0 +1,73 @@
+# Vendored from rgregg/nightstand-screen assets/mdi_subset.txt (MIT, commit 17e4117): the icons in the CrowPanel 7.0's
+# subset font (env crowpanel-7, a 4 MB board). Homespeak refuses a save of a crowpanel-7 screen that names another
+# icon (screens/model.py), because the board would draw nothing for it. Refresh when that file changes.
+#
+# Material Design Icons kept in assets/mdi_subset.ttf, the icon font for boards with 4 MB flash
+# (the Elecrow CrowPanel 7.0, env crowpanel-7). The full font (assets/mdi.ttf, 7,447 icons, 1.3 MB)
+# does not fit next to two OTA app slots there. Regenerate after editing:
+#
+#   pip install fonttools && python tools/subset_mdi.py
+#
+# One MDI name per word (as on pictogrammers.com/library/mdi). The tool also keeps every codepoint
+# the firmware draws itself (0xF0xxx constants in src/). An icon the add-on sends that is not in
+# this list draws as nothing on that board, so add it here.
+
+# The add-on's defaults (ha_icons.py, ha_cards.py, sensor_display.py of rgregg/nspanel-lovelace-ui)
+account air-humidifier alert-circle alert-circle-outline arrow-bottom-left arrow-collapse-horizontal
+arrow-down arrow-expand-horizontal arrow-top-right arrow-up awning battery battery-charging battery-outline
+bell-ring blinds blinds-open brightness-5 brightness-7 calendar calendar-clock calendar-sync cancel
+cash chart-bell-curve check-circle check-circle-outline check-network-outline checkbox-blank-circle
+checkbox-marked-circle circle-slice-8 close close-circle-outline close-network-outline crop-portrait
+curtains curtains-closed delete door door-closed door-open fan fire flash garage garage-open gas-cylinder
+gate gate-open gauge gesture-tap-button hail home home-outline key light-switch lightbulb lock lock-open
+motion motion-sensor motion-sensor-off movie music music-note music-note-off null package package-up palette
+pause play power power-plug power-plug-off progress-alert ray-vertex robot robot-vacuum script script-text
+select shield shield-airplane shield-home shield-lock shield-off shuffle shuffle-disabled signal smog
+smoke smoke-detector smoke-detector-alert smoke-detector-variant smoke-detector-variant-alert snowflake
+speaker-off square square-outline stop switch temperature-celsius temperature-fahrenheit text thermometer
+timer timer-outline update vacuum vibrate video water water-off water-percent weather-cloudy weather-fog
+weather-hail weather-lightning weather-lightning-rainy weather-night weather-partly-cloudy weather-pouring
+weather-rainy weather-snowy weather-snowy-rainy weather-sunny weather-sunset-down weather-sunset-up
+weather-windy weather-windy-variant window-closed window-open window-shutter window-shutter-open
+
+# Home lab, network, storage, cameras, alerts, power, general UI
+access-point access-point-network access-point-off air-conditioner air-filter alert alert-box alert-decagram
+alert-octagon alert-octagram alert-outline apple application application-cog application-outline archive
+archive-outline arrow-down-bold arrow-down-thin arrow-left arrow-left-bold arrow-right arrow-right-bold
+arrow-up-bold arrow-up-thin autorenew backup-restore battery-10 battery-50 battery-90 battery-alert
+battery-high battery-low battery-medium bed bell bell-alert bell-off bell-outline bell-ring-outline
+brightness-4 brightness-6 brightness-auto calendar-alert calendar-check camera camera-off camera-outline
+car car-side cat cctv cctv-off ceiling-light certificate chart-areaspline chart-bar chart-box chart-donut
+chart-line chart-pie chart-timeline-variant check check-all check-bold checkbox-blank-circle-outline
+chevron-down chevron-left chevron-right chevron-up chip circle-small clock clock-alert clock-check
+clock-outline close-octagon close-thick cloud cloud-alert cloud-check cloud-download cloud-off-outline
+cloud-outline cloud-sync cloud-upload cloud-upload-outline cog cogs console console-line coolant-temperature
+counter cpu-64-bit current-ac current-dc database database-alert database-check database-off database-sync
+debian desk-lamp desktop-classic desktop-tower desktop-tower-monitor developer-board dishwasher
+dns docker dog doorbell doorbell-video dots-horizontal dots-vertical download download-network earth
+earth-off ethernet ethernet-cable ethernet-cable-off expansion-card eye eye-off fan-alert fan-off file
+file-chart file-document filter flash-alert flash-outline floor-lamp folder folder-network folder-outline
+format-list-bulleted fridge garage-variant gauge-empty gauge-full gauge-low hammer-wrench harddisk
+harddisk-plus harddisk-remove heart-pulse help-circle help-circle-outline history home-alert home-assistant
+home-automation home-battery home-city home-group home-lightning-bolt home-outline home-variant human
+human-greeting information information-outline ip ip-network key-variant kubernetes lamp lan lan-connect
+lan-disconnect lan-pending laptop led-strip lightbulb-group lightbulb-off lightbulb-outline lightning-bolt
+light-switch-off linux list-status lock-alert magnify memory menu meter-electric meter-electric-outline
+microsoft-windows microwave minus-circle monitor monitor-dashboard moon-waning-crescent motion-sensor
+nas network network-off network-outline network-strength-4 numeric package-variant package-variant-closed
+package-variant-closed-check page-next page-previous percent playlist-check plus-circle poll power-cycle
+power-off power-on power-plug-outline power-settings power-sleep power-socket power-standby printer
+printer-3d printer-3d-nozzle progress-check progress-clock progress-download progress-upload pulse
+raspberry-pi record record-rec refresh restore router router-network router-wireless router-wireless-off run
+security server server-minus server-network server-off server-plus server-security shield-alert shield-check
+shield-outline sigma sine-wave sleep sofa solar-panel solar-power speaker speedometer speedometer-medium
+speedometer-slow stove swap-vertical sync sync-alert sync-off television theme-light-dark thermometer-alert
+thermometer-high thermometer-low timer-sand tools transfer transfer-down transfer-up transmission-tower
+trending-down trending-neutral trending-up tumble-dryer tune tune-variant ubuntu umbrella upload
+upload-network video-off video-outline view-dashboard view-grid view-list vpn walk washing-machine
+water-alert water-outline water-pump weather-cloudy-alert weather-hazy weather-night-partly-cloudy
+weather-partly-rainy weather-partly-snowy weather-sunny-alert web webcam web-off wifi wifi-alert wifi-off
+wifi-strength-1 wifi-strength-2 wifi-strength-3 wifi-strength-4 wifi-strength-off-outline wrench
+
+# The lab wall screen's example config (docs/lab-wall-screen.md) and the entity icons it shows
+battery-charging-high battery-charging battery-high clock-time-five clock-outline

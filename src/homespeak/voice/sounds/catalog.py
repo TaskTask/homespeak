@@ -1,0 +1,144 @@
+"""The sleep-sound library (sounds.yaml)."""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..ha.entities import normalize
+
+GENERIC = {"sleep sounds", "sleep sound", "something to sleep to", "noise", "sounds", "the noise",
+           "background noise", "sleep noise", ""}
+MAX_VOLUME = 8
+DEFAULT_VOLUME = 3
+
+
+class CatalogError(ValueError):
+    pass
+
+
+@dataclass
+class Sound:
+    id: str
+    names: list[str]
+    display: str
+    icon: str
+    kind: str                      # loop | generated
+    source: str | None = None
+    loop_seconds: float | None = None
+    start: float | None = None
+    pinned: bool = False
+    fallback: str | None = None
+    recipe: dict[str, Any] = field(default_factory=dict)
+    license: str | None = None
+    rate: int = 24000
+    seamless: bool = False         # the source already loops end-to-start: use it whole, no cut or crossfade
+    local: bool = False            # came from the git-ignored local override (never commit or ship it)
+
+    @property
+    def offline(self) -> bool:
+        """Can play without the server once on the device (generated sounds and the pinned one)."""
+        return self.kind == "generated" or self.pinned
+
+
+@dataclass
+class Catalog:
+    default: str
+    sounds: dict[str, Sound]
+    base: Path
+    build_dir: Path
+
+    @classmethod
+    def parse(cls, text: str, base: Path, build_dir: Path | None = None,
+              local: dict[str, Any] | None = None) -> "Catalog":
+        d = yaml.safe_load(text) or {}
+        raw = {sid: dict(s) for sid, s in (d.get("sounds") or {}).items()}
+        for sid, over in ((local or {}).get("sounds") or {}).items():
+            # Override fields of a committed sound, or add a whole new local-only sound (it then needs a kind).
+            if sid not in raw and not (over or {}).get("kind"):
+                raise CatalogError(f"local sound {sid}: not in sounds.yaml, so it needs a full definition (kind:)")
+            raw.setdefault(sid, {}).update(over or {})
+            raw[sid]["_local"] = True
+        if (local or {}).get("default"):
+            d["default"] = local["default"]
+        sounds = {}
+        for sid, s in raw.items():
+            kind = s.get("kind")
+            if kind not in ("loop", "generated"):
+                raise CatalogError(f"{sid}: kind must be loop or generated")
+            if kind == "loop" and not s.get("source"):
+                raise CatalogError(f"{sid}: a loop needs a source")
+            if kind == "generated" and (s.get("recipe") or {}).get("noise") not in ("white", "pink", "brown", "surf"):
+                raise CatalogError(f"{sid}: recipe.noise must be white, pink, brown or surf")
+            sounds[sid] = Sound(id=sid, names=[str(n) for n in (s.get("names") or [sid])],
+                                display=s.get("display") or sid.title(), icon=s.get("icon") or "mdi:music-note",
+                                kind=kind, source=s.get("source"), loop_seconds=s.get("loop_seconds"),
+                                start=s.get("start"), pinned=bool(s.get("pinned")), fallback=s.get("fallback"),
+                                recipe=s.get("recipe") or {}, license=s.get("license"),
+                                rate=int(s.get("rate") or 24000), seamless=bool(s.get("seamless")),
+                                local=bool(s.get("_local")))
+        default = d.get("default")
+        if default not in sounds:
+            raise CatalogError(f"default {default!r} is not a sound")
+        for s in sounds.values():
+            if s.fallback and s.fallback not in sounds:
+                raise CatalogError(f"{s.id}: fallback {s.fallback} is not a sound")
+        seen: dict[str, str] = {}
+        for s in sounds.values():
+            for n in s.names:
+                k = normalize(n)
+                if k in seen and seen[k] != s.id:
+                    raise CatalogError(f"name {n!r} is used by {seen[k]} and {s.id}")
+                seen[k] = s.id
+        return cls(default=default, sounds=sounds, base=base, build_dir=build_dir or base / "build" / "sounds")
+
+    @classmethod
+    def load(cls, path: str | Path, build_dir: Path | None = None, local: str | Path | None = None) -> "Catalog":
+        """`local`: a git-ignored override file (default: $VOICE_SOUNDS_LOCAL, else sounds.local.yaml next to
+        sounds.yaml, if it exists) whose per-sound fields replace sounds.yaml's. For local experiments with audio
+        that may not be committed or shipped; see sounds/LICENSES.md."""
+        import os
+        p = Path(path)
+        lp = Path(local) if local else Path(os.environ.get("VOICE_SOUNDS_LOCAL") or p.parent / "sounds.local.yaml")
+        over = yaml.safe_load(lp.read_text()) if lp.exists() else None
+        return cls.parse(p.read_text(), p.parent, build_dir, over)
+
+    def match(self, spoken: str | None) -> str | None:
+        """A spoken or model-given name -> sound id. None for generic words ("sleep sounds") and no match."""
+        k = normalize(spoken or "")
+        if k in self.sounds:
+            return k
+        for s in self.sounds.values():
+            if k in {normalize(n) for n in s.names}:
+                return s.id
+        for suffix in (" sounds", " sound", " noise", " please"):
+            if k.endswith(suffix) and k[: -len(suffix)]:
+                r = self.match(k[: -len(suffix)])
+                if r:
+                    return r
+        return None
+
+    def is_generic(self, spoken: str | None) -> bool:
+        return normalize(spoken or "") in GENERIC
+
+    def nsnd_path(self, sid: str) -> Path:
+        """Local-override sounds build into a separate folder, so the committed build stays intact for evals and
+        images, and turning the override off goes straight back to it."""
+        s = self.sounds.get(sid)
+        if s is not None and s.local:
+            return self.build_dir.parent / f"{self.build_dir.name}-local" / f"{sid}.nsnd"
+        return self.build_dir / f"{sid}.nsnd"
+
+    def file_hash(self, sid: str) -> str | None:
+        p = self.nsnd_path(sid)
+        if not p.exists():
+            return None
+        return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+
+    def screen_catalog(self, available: set[str] | None = None) -> list[dict[str, Any]]:
+        return [{"id": s.id, "display": s.display, "icon": s.icon,
+                 "offline": s.offline or (available is not None and s.id in available)}
+                for s in self.sounds.values()]

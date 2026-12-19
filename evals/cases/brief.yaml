@@ -1,0 +1,75 @@
+# Morning brief (#4): today's weather and the first calendar event (a template, not the model). Friday Dec 11: rain
+# until 4 PM, 46/38; the kids' dentist at 8:15. Jordan's call (Dec 13): only when asked (get_briefing), never on its
+# own after an alarm or timer; `morning_brief: enabled: true` would bring the after-alarm brief back.
+- id: brief-not-after-morning-alarm
+  must_pass: true
+  now: "2026-12-11 06:29"
+  timers: [{ alarm: "6:30 AM" }]
+  steps:
+    - text: stop
+      advance_s: 70
+      expect: { tools: [stop_timer_alert], alarms: 0, said_nothing: true }
+- id: brief-good-morning
+  must_pass: true
+  now: "2026-12-11 06:35"
+  text: good morning
+  expect:
+    tools: [get_briefing]
+    no_ha: true
+    reply_any: ["dentist"]
+    judge: "Gives today's weather (rain until 4 PM, high 46, low 38) and the first event (the kids' dentist at 8:15)."
+- id: brief-whats-my-day
+  now: "2026-12-11 07:10"
+  text: what's my day look like
+  expect: { tools: [get_briefing], reply_any: ["dentist"] }
+- id: brief-give-me-my-briefing
+  now: "2026-12-11 07:10"
+  text: give me my briefing
+  expect: { tools: [get_briefing], reply_any: ["rain"] }
+- id: brief-after-morning-alarm-when-on
+  now: "2026-12-11 06:29"
+  timers: [{ alarm: "6:30 AM" }]
+  ha_data: { config: { morning_brief: { enabled: true } } }
+  steps:
+    - text: stop
+      advance_s: 70
+      expect:
+        tools: [stop_timer_alert]
+        alarms: 0
+        said: ["re:^Good morning\\. Today: rain until 4 PM, high of 46, low of 38\\. First up: Kids' dentist at 8:15 AM\\.$"]
+- id: brief-not-on-snooze
+  must_pass: true
+  now: "2026-12-11 06:29"
+  timers: [{ alarm: "6:30 AM" }]
+  ha_data: { config: { morning_brief: { enabled: true } } }
+  steps:
+    - text: snooze
+      advance_s: 70
+      expect: { tools: [snooze_alarm], alarms: 1, said_nothing: true }
+- id: brief-after-snooze-then-stop
+  now: "2026-12-11 06:29"
+  timers: [{ alarm: "6:30 AM" }]
+  ha_data: { config: { morning_brief: { enabled: true } } }
+  steps:
+    - text: snooze
+      advance_s: 70
+      expect: { said_nothing: true }
+    - text: ok I'm up
+      advance_s: 560
+      expect: { tools: [stop_timer_alert], alarms: 0, said: ["re:^Good morning"] }
+- id: brief-not-for-a-timer
+  must_pass: true
+  now: "2026-12-11 06:29"
+  timers: [{ minutes: 1 }]
+  ha_data: { config: { morning_brief: { enabled: true } } }
+  steps:
+    - text: stop
+      advance_s: 70
+      expect: { tools: [stop_timer_alert], said_nothing: true }
+- id: brief-not-for-an-evening-alarm
+  timers: [{ alarm: "10:31 PM" }]
+  ha_data: { config: { morning_brief: { enabled: true } } }
+  steps:
+    - text: stop
+      advance_s: 70
+      expect: { tools: [stop_timer_alert], said_nothing: true }

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states that Jane Austen wrote Pride and Prejudice, which meets the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says Jane Austen wrote it.",
+ "said": "Who wrote Pride and Prejudice?",
+ "reply": "Jane Austen wrote Pride and Prejudice, published in 1813."
+}

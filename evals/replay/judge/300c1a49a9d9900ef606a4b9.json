@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the Seahawks won 24 to 17 on Sunday, matching the search result, and does not claim it couldn't find out.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the Seahawks won, 24 to 17. Fails if it says it couldn't find out.",
+ "said": "did the Seahawks win",
+ "reply": "The Seahawks won their most recent game on Sunday, 24 to 17. I don't see a result for a game tonight."
+}

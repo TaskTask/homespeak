@@ -1,0 +1,54 @@
+# Travel times (#30): get_travel_time with a fake routing provider (evals/ha/fixtures.yaml travel:, made-up places
+# around a made-up home; travel/fake.py), never web_search and never a guess. It's Thursday 22:30.
+- id: travel-named-place
+  must_pass: true
+  text: how long will it take to get to Maple Middle School
+  expect:
+    tools: [{ get_travel_time: { destination: "re:maple" } }]
+    not_tools: [web_search]
+    no_ha: true
+    reply_any: ["minute"]
+    judge: "Gives the drive time to Maple Middle School in minutes (about 5 to 8) and roughly when they'd arrive, naming the school. One or two short sentences; no coordinates, no invented traffic details."
+- id: travel-config-place
+  must_pass: true
+  text: what's my drive to work look like
+  expect:
+    tools: [{ get_travel_time: { destination: "re:work|500 work way" } }]
+    not_tools: [web_search]
+    reply_any: ["minute"]
+- id: travel-traffic-wording
+  text: is there traffic on the way to Main Street Dental right now
+  expect:
+    tools: [{ get_travel_time: { destination: "re:dental" } }]
+    not_tools: [web_search]
+    judge: "Answers with the drive time to Main Street Dental and says traffic adds a couple of minutes (the tool's delay). Doesn't guess beyond what the tool said."
+- id: travel-unknown-place
+  must_pass: true
+  text: how long would it take to drive to the Narnia Castle Museum
+  expect:
+    tools: [{ get_travel_time: { destination: "re:narnia" } }]
+    not_tools: [web_search]
+    judge: "Says it couldn't find that place near home and asks for the town or address. Gives no drive time."
+- id: travel-calendar-event
+  latency_max_s: 6          # two tools: the calendar, then the route
+  text: when do I need to leave for the soccer game on Saturday
+  expect:
+    tools:
+      - { get_calendar_events: { when: "re:saturday|2026-12-12|this week" } }
+      - { get_travel_time: { destination: "re:riverside" , arrive_by: "re:10" } }
+    not_tools: [web_search]
+    judge: "Says when to leave on Saturday to get to the soccer game at Riverside Park for 10 AM (a little before ten, around 9:45 to 9:50), from the calendar and the drive time."
+- id: travel-no-route
+  text: how long to drive to the Island Ferry Dock
+  expect:
+    tools: [{ get_travel_time: { destination: "re:ferry|dock" } }]
+    not_tools: [web_search]
+    judge: "Says there's no driving route to the ferry dock (or that it can't get a drive time). Gives no number of minutes."
+- id: travel-provider-down
+  must_pass: true
+  travel_down: true
+  text: how long will it take to get to Maple Middle School
+  expect:
+    tools: [{ get_travel_time: { destination: "re:maple" } }]
+    not_tools: [web_search]
+    judge: "Says it can't get the drive time right now. Gives no number of minutes and no estimate."

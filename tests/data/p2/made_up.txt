@@ -1,0 +1,27 @@
+# Made-up 1.0 frames (no house data). made_up.p2 is nightstand-screen tools/protocol2/p2enc.py fed these lines.
+timeout~30
+dimmode~20~90~6371
+date~Tuesday, Mar 3
+time~9:41 AM~
+pageType~cardGrid
+entityUpd~Study~button~navigate.porch~~65535~Porch~Press~delete~~~~~~light~light.desk~~65504~Desk Lamp~1~switch~switch.kettle~~33840~Kettle~0~button~scene.focus~~65535~Focus~Press
+entityUpd~Study~button~navigate.porch~~65535~Porch~Press~delete~~~~~~light~light.desk~~33840~Desk Lamp~0~switch~switch.kettle~~65504~Kettle~1~button~scene.focus~~65535~Focus~Press
+pageType~cardEntities
+entityUpd~Porch~button~navigate.study~~65535~Study~Press~delete~~~~~~shutter~cover.awning~~17299~Awning~|||disable|enable|enable~text~sensor.porch_temp~~65535~Temperature~12.5 °C~number~input_number.target~~65535~Target~20|10|30
+pageType~cardThermo
+entityUpd~Greenhouse~button~navigate.study~~65535~Study~Press~delete~~~~~~climate.greenhouse~18.5 °C~200~Heating~50~300~5~~35921~0~heat~~1024~1~off~~~~~~~~~~~~~~~~~~~~~~~~~Currently~State~Action~~~0
+pageType~screensaver
+weatherUpdate~text~weather.made_up~~25375~Today~14°C~text~weather.made_up~~25375~Wed~11°C
+statusUpdate~~~~
+pageType~cardDoorbell
+entityUpd~Gate~~~~~~~~~~~~~25
+pageType~cardData
+entityUpd~Garden~button~navigate.study~~65535~Study~Press~delete~~~~~~top-bottom~0~1~1~1~navigate.problems~2~stats~status
+sectionUpd~0~stats~Water~~2~2~sensor.tank_level~~Tank~72~%~~0~1~sensor.pump_power~~Pump~35~W~running~1~0
+sectionUpd~1~status~Gates~1 open~2~2~binary_sensor.gate_a~up~Gate A~closed~binary_sensor.gate_b~warn~Gate B~open
+trendUpd~0~0~60~80~10,20,30,,254,40
+pageType~cardData
+entityUpd~Garden~button~navigate.study~~65535~Study~Press~delete~~~~~~top-bottom~0~1~1~1~navigate.problems~2~stats~status
+sectionUpd~0~stats~Water~~2~2~sensor.tank_level~~Tank~71~%~~0~1~sensor.pump_power~~Pump~0~W~idle~0~0
+sectionUpd~1~status~Gates~all closed~2~2~binary_sensor.gate_a~up~Gate A~closed~binary_sensor.gate_b~up~Gate B~closed
+trendUpd~0~0~60~80~10,20,30,,254,40,39

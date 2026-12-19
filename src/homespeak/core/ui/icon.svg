@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Homespeak">
+  <defs>
+    <linearGradient id="hs-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E5A6E"/>
+      <stop offset="1" stop-color="#123847"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#hs-bg)"/>
+  <!-- a house whose door is a voice: three level bars -->
+  <path d="M32 9.5 L55 29 H49.5 V51 a3 3 0 0 1 -3 3 H17.5 a3 3 0 0 1 -3 -3 V29 H9 Z" fill="#F7C873" stroke="#F7C873" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#123847">
+    <rect x="21.5" y="36" width="5" height="10" rx="2.5"/>
+    <rect x="29.5" y="30" width="5" height="22" rx="2.5"/>
+    <rect x="37.5" y="36" width="5" height="10" rx="2.5"/>
+  </g>
+</svg>

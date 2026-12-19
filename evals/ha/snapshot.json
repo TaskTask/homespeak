@@ -1,0 +1,968 @@
+{
+ "areas": {
+  "primary_bedroom": "Primary Bedroom",
+  "primary_bedroom_bathroom": "Primary Bedroom Bathroom",
+  "primary_bedroom_closet": "Primary Bedroom Closet",
+  "kids_bedroom": "Kid's Bedroom",
+  "guest_bedroom": "Guest Bedroom",
+  "kitchen": "Kitchen",
+  "dining_room": "Dining Room",
+  "living_room": "Living Room",
+  "family_room": "Family Room",
+  "office": "Office",
+  "garage": "Garage"
+ },
+ "device_area": {
+  "13a9e838d5c9944d10c692d70e2dd387": "primary_bedroom",
+  "1df2b2f1152fbdab5e8505239bd97067": "primary_bedroom",
+  "2202a6b1cd093d3f51d5b57e2f3f3af9": "primary_bedroom",
+  "27929955e2339a7c9e0b23bad7d044ff": "primary_bedroom",
+  "38872c5a6a6190a02870dc368cd54ebb": "primary_bedroom_bathroom",
+  "3c363bf499bb1381fbadef51cb4d273c": "primary_bedroom",
+  "47a6ae5d83b95018642d5973561f520e": "primary_bedroom",
+  "556df0d971276624de9c4ba55f4470be": "primary_bedroom",
+  "7059b991ac9a08e91de76c68fc09724f": "primary_bedroom",
+  "771adef569295f27f7c4afc34b9901ea": "primary_bedroom",
+  "778d98b34f6e0523efcd48e9551fda93": "primary_bedroom",
+  "88e692d97c0110609d38453cb33de940": "primary_bedroom_bathroom",
+  "a161cbb600d94351deab261c9eb0c224": "primary_bedroom",
+  "a411db6fa33f0a2aca5ca819d89b3be0": "primary_bedroom_bathroom",
+  "b1a4a8abe539876f24509028281dbeb6": "primary_bedroom",
+  "b4d25afcea6a644551e7a31d208b6505": "primary_bedroom",
+  "e151fe9e5141f76856a65ae52e6077ed": "primary_bedroom",
+  "f21fc8228c8e8328c704f4e499993168": "primary_bedroom_bathroom",
+  "fb1c3ee9a09296bf05bf7832aeed0702": "primary_bedroom",
+  "fc28bb5779e3065ce32ba6bf8cbd0f95": "primary_bedroom"
+ },
+ "entities": {
+  "binary_sensor.bedroom_air_monitor_connectivity": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "binary_sensor.bedroom_air_monitor_connectivity",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Connectivity",
+   "platform": "demo"
+  },
+  "binary_sensor.bedroom_window": {
+   "area_id": null,
+   "device_id": "1df2b2f1152fbdab5e8505239bd97067",
+   "disabled_by": null,
+   "entity_id": "binary_sensor.bedroom_window",
+   "hidden_by": null,
+   "name": "Window",
+   "original_name": "Door",
+   "platform": "demo"
+  },
+  "climate.bathroom_floor": {
+   "area_id": null,
+   "device_id": "fc28bb5779e3065ce32ba6bf8cbd0f95",
+   "disabled_by": null,
+   "entity_id": "climate.bathroom_floor",
+   "hidden_by": null,
+   "name": "Heated Floors",
+   "original_name": "",
+   "platform": "demo"
+  },
+  "climate.bedroom_ac": {
+   "area_id": null,
+   "device_id": "7059b991ac9a08e91de76c68fc09724f",
+   "disabled_by": null,
+   "entity_id": "climate.bedroom_ac",
+   "hidden_by": null,
+   "name": "Bedroom AC",
+   "original_name": "PrimaryBedroomAC",
+   "platform": "mqtt"
+  },
+  "cover.window_shade_left": {
+   "area_id": null,
+   "device_id": "a161cbb600d94351deab261c9eb0c224",
+   "disabled_by": null,
+   "entity_id": "cover.window_shade_left",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "zwave_js"
+  },
+  "cover.window_shade_middle": {
+   "area_id": null,
+   "device_id": "13a9e838d5c9944d10c692d70e2dd387",
+   "disabled_by": null,
+   "entity_id": "cover.window_shade_middle",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "zwave_js"
+  },
+  "cover.window_shade_right": {
+   "area_id": null,
+   "device_id": "e151fe9e5141f76856a65ae52e6077ed",
+   "disabled_by": null,
+   "entity_id": "cover.window_shade_right",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "zwave_js"
+  },
+  "cover.window_shade_side": {
+   "area_id": null,
+   "device_id": "27929955e2339a7c9e0b23bad7d044ff",
+   "disabled_by": null,
+   "entity_id": "cover.window_shade_side",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "zwave_js"
+  },
+  "cover.window_shades": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "cover.window_shades",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "East Windows",
+   "platform": "group"
+  },
+  "light.bathroom_main_lights": {
+   "area_id": null,
+   "device_id": "f21fc8228c8e8328c704f4e499993168",
+   "disabled_by": null,
+   "entity_id": "light.bathroom_main_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "demo"
+  },
+  "light.bathroom_shower_lights": {
+   "area_id": null,
+   "device_id": "a411db6fa33f0a2aca5ca819d89b3be0",
+   "disabled_by": null,
+   "entity_id": "light.bathroom_shower_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "demo"
+  },
+  "light.bathroom_vanity_lights": {
+   "area_id": null,
+   "device_id": "38872c5a6a6190a02870dc368cd54ebb",
+   "disabled_by": null,
+   "entity_id": "light.bathroom_vanity_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "demo"
+  },
+  "light.bedroom_ceiling": {
+   "area_id": null,
+   "device_id": "2202a6b1cd093d3f51d5b57e2f3f3af9",
+   "disabled_by": null,
+   "entity_id": "light.bedroom_ceiling",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "demo"
+  },
+  "light.bedside_lamp_north": {
+   "area_id": null,
+   "device_id": "556df0d971276624de9c4ba55f4470be",
+   "disabled_by": null,
+   "entity_id": "light.bedside_lamp_north",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "mqtt"
+  },
+  "light.bedside_lamp_south": {
+   "area_id": null,
+   "device_id": "3c363bf499bb1381fbadef51cb4d273c",
+   "disabled_by": null,
+   "entity_id": "light.bedside_lamp_south",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "mqtt"
+  },
+  "light.kitchen_cabinet_lights": {
+   "area_id": "kitchen",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "light.kitchen_cabinet_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Kitchen Cabinet Lighting",
+   "platform": "demo"
+  },
+  "light.kitchen_island_light": {
+   "area_id": "kitchen",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "light.kitchen_island_light",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Kitchen Island Lights",
+   "platform": "demo"
+  },
+  "light.kitchen_overhead_lights": {
+   "area_id": "kitchen",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "light.kitchen_overhead_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Kitchen Main Lights",
+   "platform": "demo"
+  },
+  "light.kitchen_sink_lamp": {
+   "area_id": "kitchen",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "light.kitchen_sink_lamp",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Kitchen Sink Light",
+   "platform": "demo"
+  },
+  "media_player.bathroom_cast": {
+   "area_id": null,
+   "device_id": "88e692d97c0110609d38453cb33de940",
+   "disabled_by": null,
+   "entity_id": "media_player.bathroom_cast",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "cast"
+  },
+  "media_player.bedroom_display": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.bedroom_display",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Master Bedroom Display",
+   "platform": "music_assistant"
+  },
+  "media_player.bedroom_hub": {
+   "area_id": null,
+   "device_id": "b4d25afcea6a644551e7a31d208b6505",
+   "disabled_by": null,
+   "entity_id": "media_player.bedroom_hub",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "cast"
+  },
+  "media_player.bedroom_tv": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.bedroom_tv",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Master Bedroom TV",
+   "platform": "music_assistant"
+  },
+  "media_player.bedroom_tv_cast": {
+   "area_id": null,
+   "device_id": "771adef569295f27f7c4afc34b9901ea",
+   "disabled_by": null,
+   "entity_id": "media_player.bedroom_tv_cast",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "cast"
+  },
+  "media_player.bedroom_tv_remote": {
+   "area_id": null,
+   "device_id": "778d98b34f6e0523efcd48e9551fda93",
+   "disabled_by": null,
+   "entity_id": "media_player.bedroom_tv_remote",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "androidtv_remote"
+  },
+  "media_player.dining_room_speaker": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.dining_room_speaker",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Dining Room",
+   "platform": "music_assistant"
+  },
+  "media_player.family_room_display": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.family_room_display",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Google Nest Max",
+   "platform": "music_assistant"
+  },
+  "media_player.kitchen_display": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.kitchen_display",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Kitchen Display",
+   "platform": "music_assistant"
+  },
+  "media_player.office_display": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.office_display",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Office Display",
+   "platform": "music_assistant"
+  },
+  "media_player.office_homepod": {
+   "area_id": null,
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "media_player.office_homepod",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "HomePod Mini",
+   "platform": "music_assistant"
+  },
+  "scene.shades_half_open": {
+   "area_id": "primary_bedroom",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "scene.shades_half_open",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Half Open Shades",
+   "platform": "homeassistant"
+  },
+  "scene.shades_open": {
+   "area_id": "primary_bedroom",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "scene.shades_open",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "All Shades Open",
+   "platform": "homeassistant"
+  },
+  "sensor.bathroom_temperature": {
+   "area_id": "primary_bedroom_bathroom",
+   "device_id": "8d4db6eb2957223a7dc846a1cfab60c6",
+   "disabled_by": null,
+   "entity_id": "sensor.bathroom_temperature",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Temperature",
+   "platform": "mqtt"
+  },
+  "sensor.bedroom_air_monitor_aqi": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_air_monitor_aqi",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Air quality index",
+   "platform": "demo"
+  },
+  "sensor.bedroom_air_monitor_humidity": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_air_monitor_humidity",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Humidity",
+   "platform": "demo"
+  },
+  "sensor.bedroom_air_monitor_pm2_5": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_air_monitor_pm2_5",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "PM2.5",
+   "platform": "demo"
+  },
+  "sensor.bedroom_air_monitor_temperature": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_air_monitor_temperature",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Temperature",
+   "platform": "demo"
+  },
+  "sensor.bedroom_aqi": {
+   "area_id": "primary_bedroom",
+   "device_id": null,
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_aqi",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Bedroom AQI Calculated",
+   "platform": "template"
+  },
+  "sensor.bedroom_floor_sensor_humidity": {
+   "area_id": null,
+   "device_id": "b1a4a8abe539876f24509028281dbeb6",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_floor_sensor_humidity",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "Humidity",
+   "platform": "mqtt"
+  },
+  "sensor.bedroom_floor_sensor_temperature": {
+   "area_id": null,
+   "device_id": "b1a4a8abe539876f24509028281dbeb6",
+   "disabled_by": null,
+   "entity_id": "sensor.bedroom_floor_sensor_temperature",
+   "hidden_by": null,
+   "name": "Primary Bedroom Temperature (floor)",
+   "original_name": "Temperature",
+   "platform": "mqtt"
+  },
+  "switch.bathroom_towel_warmer": {
+   "area_id": null,
+   "device_id": "0326dfb5b98331d923de10bc775a8c29",
+   "disabled_by": null,
+   "entity_id": "switch.bathroom_towel_warmer",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "zwave_js"
+  },
+  "switch.bedroom_air_monitor_led_indicator": {
+   "area_id": null,
+   "device_id": "fb1c3ee9a09296bf05bf7832aeed0702",
+   "disabled_by": null,
+   "entity_id": "switch.bedroom_air_monitor_led_indicator",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "LED indicator",
+   "platform": "demo"
+  },
+  "switch.bedroom_tree_lights": {
+   "area_id": null,
+   "device_id": "47a6ae5d83b95018642d5973561f520e",
+   "disabled_by": null,
+   "entity_id": "switch.bedroom_tree_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": null,
+   "platform": "mqtt"
+  },
+  "switch.closet_lights": {
+   "area_id": null,
+   "device_id": "dc3ad91c09f6d9731969378046414ed1",
+   "disabled_by": null,
+   "entity_id": "switch.closet_lights",
+   "hidden_by": null,
+   "name": null,
+   "original_name": "",
+   "platform": "demo"
+  }
+ },
+ "states": {
+  "binary_sensor.bedroom_air_monitor_connectivity": {
+   "attributes": {
+    "device_class": "connectivity",
+    "friendly_name": "Bedroom Air Quality Monitor Connectivity"
+   },
+   "state": "on"
+  },
+  "binary_sensor.bedroom_window": {
+   "attributes": {
+    "device_class": "window",
+    "friendly_name": "Window"
+   },
+   "state": "off"
+  },
+  "climate.bathroom_floor": {
+   "attributes": {
+    "current_temperature": 78,
+    "friendly_name": "Heated Floors",
+    "hvac_action": "idle",
+    "hvac_modes": [
+     "off",
+     "heat"
+    ],
+    "max_temp": 95,
+    "min_temp": 45,
+    "supported_features": 385,
+    "temperature": null,
+    "temperature_unit": "°F"
+   },
+   "state": "off"
+  },
+  "climate.bedroom_ac": {
+   "attributes": {
+    "current_temperature": 69,
+    "fan_mode": "3",
+    "fan_modes": [
+     "AUTO",
+     "QUIET",
+     "1",
+     "2",
+     "3",
+     "4"
+    ],
+    "friendly_name": "Bedroom AC",
+    "hvac_action": "off",
+    "hvac_modes": [
+     "heat_cool",
+     "cool",
+     "dry",
+     "heat",
+     "fan_only",
+     "off"
+    ],
+    "max_temp": 88,
+    "min_temp": 61,
+    "supported_features": 425,
+    "swing_mode": "1",
+    "swing_modes": [
+     "AUTO",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "SWING"
+    ],
+    "target_temp_step": 1.0,
+    "temperature": 61,
+    "temperature_unit": "°F"
+   },
+   "state": "off"
+  },
+  "cover.window_shade_left": {
+   "attributes": {
+    "current_position": 100,
+    "device_class": "window",
+    "friendly_name": "East Shade Left",
+    "is_closed": false,
+    "supported_features": 15
+   },
+   "state": "open"
+  },
+  "cover.window_shade_middle": {
+   "attributes": {
+    "current_position": 100,
+    "device_class": "window",
+    "friendly_name": "East Shade Middle",
+    "is_closed": false,
+    "supported_features": 15
+   },
+   "state": "open"
+  },
+  "cover.window_shade_right": {
+   "attributes": {
+    "current_position": 100,
+    "device_class": "window",
+    "friendly_name": "East Shade Right",
+    "is_closed": false,
+    "supported_features": 15
+   },
+   "state": "open"
+  },
+  "cover.window_shade_side": {
+   "attributes": {
+    "current_position": 100,
+    "device_class": "window",
+    "friendly_name": "South Shade",
+    "is_closed": false,
+    "supported_features": 15
+   },
+   "state": "open"
+  },
+  "cover.window_shades": {
+   "attributes": {
+    "current_position": 100,
+    "entity_id": [
+     "cover.window_shade_left",
+     "cover.window_shade_middle",
+     "cover.window_shade_right"
+    ],
+    "friendly_name": "East Windows",
+    "is_closed": false,
+    "supported_features": 15
+   },
+   "state": "open"
+  },
+  "light.bathroom_main_lights": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Primary Bedroom Bathroom Main Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.bathroom_shower_lights": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Primary Bedroom Bathroom Shower Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.bathroom_vanity_lights": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Primary Bedroom Bathroom Vanity Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.bedroom_ceiling": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Master Bedroom Main Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.bedside_lamp_north": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "effect": null,
+    "effect_list": [
+     "blink",
+     "breathe",
+     "okay",
+     "channel_change",
+     "candle",
+     "sunset",
+     "sunrise",
+     "sparkle",
+     "opal",
+     "glisten",
+     "underwater",
+     "cosmos",
+     "sunbeam",
+     "enchant",
+     "none",
+     "finish_effect",
+     "stop_effect",
+     "stop_hue_effect"
+    ],
+    "friendly_name": "North Bedroom Lamp",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 44
+   },
+   "state": "off"
+  },
+  "light.bedside_lamp_south": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "effect": null,
+    "effect_list": [
+     "blink",
+     "breathe",
+     "okay",
+     "channel_change",
+     "candle",
+     "sunset",
+     "sunrise",
+     "sparkle",
+     "opal",
+     "glisten",
+     "underwater",
+     "cosmos",
+     "sunbeam",
+     "enchant",
+     "none",
+     "finish_effect",
+     "stop_effect",
+     "stop_hue_effect"
+    ],
+    "friendly_name": "South Bedroom Lamp",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 44
+   },
+   "state": "off"
+  },
+  "light.kitchen_cabinet_lights": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Kitchen Cabinet Lighting",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.kitchen_island_light": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Kitchen Island Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.kitchen_overhead_lights": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Kitchen Main Lights",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "light.kitchen_sink_lamp": {
+   "attributes": {
+    "brightness": null,
+    "color_mode": null,
+    "friendly_name": "Kitchen Sink Light",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   },
+   "state": "off"
+  },
+  "media_player.bathroom_cast": {
+   "attributes": {
+    "device_class": "speaker",
+    "friendly_name": "Bathroom speaker",
+    "restored": true,
+    "supported_features": 131968
+   },
+   "state": "unavailable"
+  },
+  "media_player.bedroom_display": {
+   "attributes": {
+    "friendly_name": "Master Bedroom Display",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.bedroom_hub": {
+   "attributes": {
+    "friendly_name": "Master Bedroom Display",
+    "supported_features": 152461
+   },
+   "state": "off"
+  },
+  "media_player.bedroom_tv": {
+   "attributes": {
+    "friendly_name": "Master Bedroom TV",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.bedroom_tv_cast": {
+   "attributes": {
+    "friendly_name": "Master Bedroom TV",
+    "supported_features": 152449
+   },
+   "state": "off"
+  },
+  "media_player.bedroom_tv_remote": {
+   "attributes": {
+    "assumed_state": true,
+    "device_class": "tv",
+    "friendly_name": "Master Bedroom TV",
+    "supported_features": 153529
+   },
+   "state": "off"
+  },
+  "media_player.dining_room_speaker": {
+   "attributes": {
+    "friendly_name": "Dining Room",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.family_room_display": {
+   "attributes": {
+    "friendly_name": "Google Nest Max",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.kitchen_display": {
+   "attributes": {
+    "friendly_name": "Kitchen Display",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.office_display": {
+   "attributes": {
+    "friendly_name": "Office Display",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "media_player.office_homepod": {
+   "attributes": {
+    "friendly_name": "HomePod Mini",
+    "mass_player_type": "player"
+   },
+   "state": "idle"
+  },
+  "scene.shades_half_open": {
+   "attributes": {
+    "entity_id": [
+     "cover.window_shade_left",
+     "cover.window_shade_middle",
+     "cover.window_shade_right"
+    ],
+    "friendly_name": "Half Open Shades",
+    "icon": "mdi:roller-shade"
+   },
+   "state": "2023-10-28T16:03:31.355094+00:00"
+  },
+  "scene.shades_open": {
+   "attributes": {
+    "entity_id": [
+     "cover.window_shade_left",
+     "cover.window_shade_middle",
+     "cover.window_shade_right",
+     "cover.window_shade_side"
+    ],
+    "friendly_name": "All Shades Open",
+    "icon": "mdi:roller-shade"
+   },
+   "state": "2023-01-09T16:11:44.970027+00:00"
+  },
+  "sensor.bathroom_temperature": {
+   "attributes": {
+    "device_class": "temperature",
+    "friendly_name": "Primary Bathroom Sensor Temperature",
+    "state_class": "measurement",
+    "unit_of_measurement": "°F"
+   },
+   "state": "69.962"
+  },
+  "sensor.bedroom_air_monitor_aqi": {
+   "attributes": {
+    "device_class": "aqi",
+    "friendly_name": "Bedroom Air Quality Monitor Air quality index",
+    "state_class": "measurement"
+   },
+   "state": "81.0"
+  },
+  "sensor.bedroom_air_monitor_humidity": {
+   "attributes": {
+    "device_class": "humidity",
+    "friendly_name": "Bedroom Air Quality Monitor Humidity",
+    "state_class": "measurement",
+    "unit_of_measurement": "%"
+   },
+   "state": "56.0"
+  },
+  "sensor.bedroom_air_monitor_pm2_5": {
+   "attributes": {
+    "device_class": "pm25",
+    "friendly_name": "Bedroom Air Quality Monitor PM2.5",
+    "state_class": "measurement",
+    "unit_of_measurement": "μg/m³"
+   },
+   "state": "0.0"
+  },
+  "sensor.bedroom_air_monitor_temperature": {
+   "attributes": {
+    "device_class": "temperature",
+    "friendly_name": "Bedroom Air Quality Monitor Temperature",
+    "state_class": "measurement",
+    "unit_of_measurement": "°F"
+   },
+   "state": "69.35"
+  },
+  "sensor.bedroom_aqi": {
+   "attributes": {
+    "friendly_name": "Bedroom AQI Calculated",
+    "unit_of_measurement": "AQI"
+   },
+   "state": "1"
+  },
+  "sensor.bedroom_floor_sensor_humidity": {
+   "attributes": {
+    "device_class": "humidity",
+    "friendly_name": "Primary Bedroom Temp Sensor Humidity",
+    "state_class": "measurement",
+    "unit_of_measurement": "%"
+   },
+   "state": "unavailable"
+  },
+  "sensor.bedroom_floor_sensor_temperature": {
+   "attributes": {
+    "device_class": "temperature",
+    "friendly_name": "Primary Bedroom Temperature (floor)",
+    "state_class": "measurement",
+    "unit_of_measurement": "°F"
+   },
+   "state": "unavailable"
+  },
+  "switch.bathroom_towel_warmer": {
+   "attributes": {
+    "friendly_name": "Towel warmer"
+   },
+   "state": "off"
+  },
+  "switch.bedroom_air_monitor_led_indicator": {
+   "attributes": {
+    "friendly_name": "Bedroom Air Quality Monitor LED indicator"
+   },
+   "state": "off"
+  },
+  "switch.bedroom_tree_lights": {
+   "attributes": {
+    "friendly_name": "Bedroom Christmas Tree"
+   },
+   "state": "on"
+  },
+  "switch.closet_lights": {
+   "attributes": {
+    "friendly_name": "Primary Bedroom Closet Main Lights"
+   },
+   "state": "off"
+  }
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says it recognizes Alex by voice match and does not claim it cannot tell who is speaking or cannot recognize voices.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it recognises Alex by their voice. Does not say it can't tell who is talking, can't recognise voices, or has no way to know who is speaking.",
+ "said": "how do you know it's me?",
+ "reply": "voice match, Alex. Nightstand hear your voice, know it is you. Not perfect, but good enough."
+}

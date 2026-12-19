@@ -1,0 +1,48 @@
+# Voice settings for a house. No secrets and no hostnames: ${VAR} comes from the environment (docs/config.md).
+# The shared base prompt and the sleep sounds ship with the code; agents are in ../agents, devices in ../devices.yaml.
+home_assistant:
+  url: ${HA_URL}
+  token_env: HA_TOKEN
+  entities: entities.yaml          # everything voice can see or change, and nothing else
+
+weather: { entity: weather.home }
+shopping_list: { entity: "${VOICE_SHOPPING_LIST:-todo.shopping_list}" }
+good_night: { turn_off: [the lights], close: [the shades], sound: usual }
+music: { provider: search_media }
+morning_brief: { enabled: false }
+# "send that to my phone": each person's Home Assistant companion app notify service (docs/config.md)
+# phones:
+#   people:
+#     alex: { notify: mobile_app_alex_phone, platform: ios }
+#     sam: { notify: mobile_app_sam_phone, platform: android }
+# "send that to the Rivian": each car's make and Home Assistant device (docs/config.md). dry_run (on unless set to
+# false) only logs what it would send, so nothing reaches a car until it is turned off.
+# cars:
+#   dry_run: true
+#   vehicles:
+#     rivian: { provider: rivian, device_id: 0123456789abcdef0123456789abcdef, say: the Rivian, drivers: [alex] }
+
+brain: chain-haiku
+fallback_brain: chain-sonnet
+brains:
+  chain-haiku:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: anthropic/claude-haiku-5.5, effort: low }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  chain-sonnet:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: anthropic/claude-sonnet-5.5, effort: low }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+
+# min_wake_score: a device's wake below this score starts no turn (push-to-talk and screen taps always do)
+turns: { follow_up_seconds: 5, follow_up_max_seconds: 10, max_turn_seconds: 20, no_speech_seconds: 4, keep_audio_days: 14,
+         min_wake_score: 0.5 }
+night: { start: "21:00", end: "07:00" }
+timezone: ${TZ:-UTC}
+
+server:
+  port: 8765
+  public_url: ${VOICE_PUBLIC_URL}
+  tls: { port: "${VOICE_TLS_PORT:-8766}", hosts: "${VOICE_TLS_HOSTS:-}", plain: "${VOICE_PLAIN:-true}" }

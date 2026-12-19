@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the Walgreens on Main Street is open until midnight tonight, which matches the rubric, and does not say it couldn't find out.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the Walgreens on Main Street is open (until midnight tonight; the evals' clock is 10:30 PM). Fails if it says it couldn't find out.",
+ "said": "is the pharmacy on Main Street open",
+ "reply": "Walgreens on Main Street is open until midnight tonight. Check the exact store, Jordan, since search only found one."
+}

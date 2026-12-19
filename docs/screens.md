@@ -1,0 +1,150 @@
+# Screens (phase 2)
+
+Custom-firmware screens on protocol 1.0, and on protocol 2 per screen. Live on one screen: voice_dev (the spare)
+runs on Homespeak over protocol 2 since 2026-12-16 ([screen-protocol-2.md](screen-protocol-2.md#live-on-voice_dev-2026-12-16)).
+The other house screens stay on the NSPanel add-on until each one is cut over ([deploy.md](deploy.md#moving-screens-from-the-old-add-on)). NSPanel
+and Tasmota are not implemented here. `protocol: 2` in a screen's file drives it on protocol 2 over its voice link
+once the screen says hello there, and on 1.0 until then ([screen-protocol-2.md](screen-protocol-2.md), D30, D31).
+
+## Clean-room provenance
+
+The wire format was written from the MIT firmware in `rgregg/nightstand-screen` (`src/core/page_model`, the
+protocol comments, and the UI's tap strings) and from Homespeak's own plan docs. No source from
+`rgregg/nspanel-lovelace-ui` was copied, translated, or included: not the Python backend, and not the
+add-on's JS, CSS or HTML.
+
+The preview under `src/homespeak/core/ui/preview/` is the MIT build of nightstand-screen `tools/web`
+(commit `86410ec`, recorded in `build-info.json`), so it draws the firmware's Homespeak theme (amber accent,
+teal-tinted surfaces, the wordmark font; nightstand-screen `docs/design-system.md`). The icon font and Roboto are
+Apache 2.0 and the wordmark's Nunito letters are OFL 1.1; their license files are next to the fonts.
+
+To refresh it after a firmware look change: in nightstand-screen, `tools/web/build.sh`, then copy
+`tools/web/dist/*` over `src/homespeak/core/ui/preview/`. `tests/js/preview.test.mjs` checks the copy draws the
+theme (the theme came in nightstand-screen `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
+drawing cannot start, the same command list is shown as text.
+
+## What a screen file holds
+
+`screens/<name>.yaml`, checked by `homespeak check` and by every save. `enabled: false` means the engine
+logs the screen's startup and does not publish, so the add-on can keep driving it. Pages are `grid`,
+`entities`, `thermo`, `data` and `doorbell`. The doorbell is never the default page and never sits in the
+carousel. `popup: quietHours` with `quiet_start` / `quiet_end` (`HH:MM`, the screen's time zone, and the range
+may cross midnight) suppresses a real ring; a test ring (`POST api/screens/<name>/ring`) still shows the page.
+
+`homespeak import-screens --panels panels.yaml --devices panel_devices.yaml --out <config>` copies custom
+panels (model `custom`, a row in `panel_devices.yaml`, a `cardData` or `cardDoorbell` page, or `--include NAME`).
+Every imported screen is written disabled. A password in `panel_devices.yaml` is reported and not written.
+An NSPanel-only card (`cardMedia` and the rest) fails that panel with the panel's name in the message.
+A background other than `ha-dark` or `black` is saved as `ha-dark` and warned about.
+
+A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute`, or whose icon is
+`mdi:microphone-off` or `mdi:microphone`, is a mute action. On the device it calls the voice engine's
+`POST /screen-mute` for `paired_voice` (the same bit as protocol 1.1 `mute.set`).
+
+## What the engine does, and what it does not
+
+MQTT starts only when `MQTT_HOST` is set, as `home-mqtt-homespeak` (`MQTT_USERNAME`, `MQTT_PASSWORD`,
+`MQTT_PORT` default 1883). Home Assistant starts only with `HA_URL` and `HA_SCREENS_TOKEN`; it never falls
+back to `HA_TOKEN`. For the voice_dev test `HA_SCREENS_TOKEN` holds the voice user's token (D33, the owner's choice);
+screens get their own user `homespeak-screens` before they write Home Assistant entities. MQTT is not set in
+this deploy (voice_dev is on protocol 2).
+
+Commands are the 1.0 tilde messages on `cmnd/<topic>/CustomSend`: `dimmode`, `timeout`, `time`, `date`,
+`pageType`, `entityUpd`, and for a data page `sectionUpd` / `trendUpd`. A repeated identical frame is not
+sent again. Taps call Home Assistant: lights and switches toggle, covers move, a climate mode or setpoint
+changes. A long press asks for `entityUpdateDetail`.
+
+Limits, on purpose:
+
+- Any `mdi:` name in the firmware's full icon font (7,447, `screens/mdi_codepoints.txt`, taken from
+  nightstand-screen `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
+  drawn as raw text. A 4 MB board (the CrowPanel) has a subset font and draws nothing for an icon outside it.
+- A hidden page (opened from another page's `navigate.<id>` tile) gets a left button back up to the home page,
+  with `up_icon` (the add-on's `navItem1` icon, imported) or an up arrow, and no right button. A hidden dashboard
+  (`data`) page also gets no page dots; nightstand-screen draws its button as a back tile in the header (it
+  draws none on the carousel's dashboard pages, which are swiped).
+- A binary sensor reads as Home Assistant shows it: Open/Closed, Detected/Clear, Wet/Dry and so on by its device
+  class, with that class's icon unless the item names one.
+- `date_format` and `time_format` take strftime (`%a %-d %b`) or the add-on's date patterns (`EEEE, MMM dd`).
+- A brightness schedule entry of `sunrise` or `sunset` is skipped.
+- Data pages (the lab wall's three pages, from the add-on's `cardData`): any text field can be a Home Assistant-style
+  template, rendered in a sandboxed Jinja environment from the states the engine keeps (`screens/templates.py`, D68):
+  `states('x')`, `states.<domain>` (the engine then keeps every entity of that domain), `is_state`, `state_attr`,
+  `now()`, `as_datetime`, the `search`/`match` tests and Jinja's filters. A template that fails shows nothing and is
+  logged once; a save refuses one that doesn't compile. Stat tiles and trends send their `icon`; `precision` sets a
+  value's decimals; `unit: ''` hides the entity's unit; a text state shows as it is. A status row's `state:` template
+  gives `up`/`warn`/`down`/`unknown` (`warning:` marks an up row as degraded); without `detail:` it shows how long it
+  has held (`up 3 d`, `for 3 d`, from Home Assistant's `last_changed`); `sort: problems_first` puts down, then warn
+  rows first; without `summary:` it says `10 of 11 up`. An alert rule is on when its `when:` template is true, else
+  when its entity is in `state` (default `on`); rules show worst first, with `sub` defaulting to how long; footer
+  lines are notes. The header badge counts the rules that are on across the screen's data pages. A trend section's
+  summary is its window (`-24h`) and its two stats `stat1`/`stat2` (default `peak` and `avg`) of the series.
+- Sparklines (`trend:` on a stat tile) and trend sections come from Home Assistant's recorder: 5-minute statistics
+  (`recorder/statistics_during_period`, for sensors with a `state_class`), else the state history
+  (`history/history_during_period`), bucketed time-weighted into `points` (48) over the `window` (`24h`; `90m`,
+  `7d`). They are fetched when a page first needs them and again every 5 minutes (a failed fetch after a minute),
+  and the page is redrawn when they arrive; until then a tile's line is its current value held flat.
+- A `crowpanel-7` screen (4 MB flash, a subset icon font) may only name icons in that font: a save refuses another
+  one (`screens/mdi_subset_crowpanel.txt`, vendored from nightstand-screen `assets/mdi_subset.txt`).
+- Sensor numbers are shown as Home Assistant shows them: to the sensor's display precision (its own setting in
+  Home Assistant, or the integration's suggestion), so `65.138 °F` is `65 °F`. The screen process reads the
+  precisions with `config/entity_registry/list_for_display` when it connects, and again after a registry change;
+  a sensor without one shows as Home Assistant's frontend does: at most three decimals, no trailing zeros
+  (`497.00 ppm` is `497 ppm`). This covers entities pages, grid values and data-page stats,
+  gauges and trends (an item's `precision` wins); `{{ states('...') }}` in a template stays the raw state.
+- Doorbell camera frames are fetched from Home Assistant's camera proxy (`/api/camera_proxy/<entity>`),
+  scaled to baseline JPEG ≤ 60 KB when needed, and published to `cmnd/<topic>/Image` as `<seq>\n<JPEG>`,
+  waiting for `event,frameAck,<seq>` (or a 1 s timeout) between frames. On protocol 2 the frames share the
+  voice link, so the next one goes only after the screen's `frameAck` (5 s timeout for a lost ack,
+  `P2_FRAME_ACK_TIMEOUT_S`), and each is re-encoded to about 20 KB at the panel's size (`P2_MAX_FRAME_BYTES`; the
+  smallest quality within 60 KB when 20 KB can't be reached). On voice_dev's weak Wi-Fi a 40 KB frame took about
+  20 s, and what followed it on the link (the screen's pongs, voice) waited behind it.
+- Idle: the screen counts `sleep_timeout` seconds (sent as `timeout`) from the last touch or page change, not
+  from state updates, and then says so once (1.0 `sleepReached`, protocol 2 `sleep`). With the screensaver on the
+  engine shows it; with it off the screen goes home, to `default_page` (or the first carousel page), as the
+  add-on did with `defaultCard`. Already home, on the screensaver or on the doorbell (it has its own `timeout`),
+  nothing is sent. Until 2026-12-16 a screen with the screensaver off stayed on its page (voice_dev stayed on
+  Climate overnight).
+- Pop-up pictures (route maps, nightstand-voice #30): `POST /picture?name=&caption=&timeout=` on the control API
+  with a baseline JPEG (the voice engine sends an agent's route map to its `map_screen`). The screen shows the
+  doorbell layout with the picture as its one frame, so the firmware needs nothing new: a tap or the layout's own
+  timeout closes it (bExit) and the page it covered comes back; if the screen never says so, the engine goes back
+  10 s after the timeout. Not over a ringing doorbell, and not to a screen that is offline. The sleep timeout leaves
+  it up. The page id is `__picture`; it is not in the screen's file.
+- `rotation` is no longer kept: an old file's `rotation:` is ignored and dropped on the next save (nothing ever
+  sent it, and the firmware has no rotation).
+- Protocol 2: the same frames, translated (`screens/p2.py`), on the screen's voice link through the voice
+  process, and nothing on MQTT for that screen while it is on 2. A screen set to 2 whose firmware has not said
+  hello on its link is driven by 1.0, and the status note says so. See
+  [screen-protocol-2.md](screen-protocol-2.md#as-built-server).
+
+The clean-room MIT Screen Designer has its own page, `#devices/<id>/screen` (**Edit pages** under a device's
+Screen section, which shows small pictures of the pages). It edits the same `screens/<name>.yaml` file the API writes,
+through the device's draft: the device page and the designer share one Save button (in the page header, with an "Unsaved changes" note once something changes) and one unsaved draft, so moving
+between them keeps changes until Save or Discard. See [config.md](config.md#api-for-agents-and-scripts) for the routes.
+
+- **Pages**, grouped by how the screen reaches them: When idle (the clock), Swipe order (drag to reorder; ★ is
+  `default_page`), Opened from a button (`hidden: true`, naming the pages whose buttons open it) and Pop-ups (doorbell).
+  Each shows a picture drawn by the WASM firmware build. **Add a page** lists the five types: Buttons (`grid`), List
+  (`entities`), Thermostat (`thermo`), Dashboard (`data`) and Doorbell camera (`doorbell`). A new page's id is made
+  from its title and never changes (buttons open it by id); it shows read-only under Advanced.
+- **A page**: title, type (with Change type), **How you get here** (Swipe, or From a button only, which is
+  `hidden`; the back-arrow icon `up_icon` is under Advanced), its buttons, Duplicate page and Delete page.
+- **Buttons** (grid and entities pages): a list of what each does ("Turns Left Lamp on and off", "Opens the Climate
+  page", "Mutes this device's microphone"); one opens at a time with **When tapped** (turn something on and off,
+  open a page: `navigate.<id>`, or mute: `action: mute` with `entity: input_button.mic_mute`), what it controls,
+  label and icon. "Leave a gap" is a `delete` tile. A click on a button in the preview opens it (the WASM screen
+  reports the tap).
+- **Clock**: 12- or 24-hour (`%-I:%M %p` / `%H:%M`) and a date style, or a custom strftime/LDML format.
+- **Preview**: Background (Dark / Black) and **Show on the screen now** (or **Ring it on the screen** on a doorbell
+  page), which needs a saved, connected screen that Homespeak runs. The messages sent are under For troubleshooting.
+
+A page's type can be changed after it is made: **Change type** on the page shows the page-type thumbnails. The page
+keeps its id (so `navigate.<id>` links and buttons to it still work), its title, the hidden flag and back icon, and
+every entity the new type can show (grid and entities lists swap tiles as they are; sensors go to a data page's stats
+section and other entities to its status section; a thermostat takes the first climate entity; a doorbell its camera
+and doorbell sensor). Anything the new type cannot keep is listed and dropped only after a confirmation; empty
+required fields get a placeholder. A doorbell page is never hidden nor the default, so those move or go too. The
+preview follows straight away; nothing is saved until Save, and the history can restore the old version. A save, a
+validate and a draft preview (`validate(..., strict=True)`) refuse a page that still carries another type's fields
+(items on a thermostat, sections on a grid); a file already on disk still loads with them dropped (D60).

@@ -1,0 +1,120 @@
+# The evals' house: the voice.yaml the text evals were recorded with (the replay cache keys on the prompt it makes,
+# so keep it as it is or re-record). The live config is in the app's config directory (docs/config.md).
+# voice.yaml: no secrets and no hostnames. ${VAR} comes from the environment.
+home_assistant:
+  url: ${HA_URL}
+  token_env: HA_TOKEN
+  entities: entities.yaml
+
+# Where the information tools read from in Home Assistant (entity ids, no secrets). get_weather falls back to web
+# search when the weather entity is missing or unavailable.
+weather: { entity: weather.pirateweather, fallback: weather.home }   # PirateWeather; Met.no when it's unavailable
+# Any todo.* list works: HA's To-do list. VOICE_SHOPPING_LIST overrides it from the environment (so a list whose id
+# carries an account name stays out of the repo); with neither, the shopping tools say there's no list set up.
+shopping_list: { entity: "${VOICE_SHOPPING_LIST:-todo.to_do}" }
+good_night:                                     # "good night": each step is checked like a spoken request
+  turn_off: [the lights]                        #   (safe mode too); steps can only turn off, close or lock
+  close: [the shades]
+  sound: usual                                  #   the last sleep sound used, a sound id, or none
+music: { provider: music_assistant }            # or search_media; speakers are media_players in entities.yaml
+morning_brief: { enabled: false }               # off (Jordan, Dec 13): nothing is said on its own after an alarm;
+                                                #   the same brief is get_briefing, said only when asked
+calendar:                                       # read-only, straight from Fastmail over CalDAV (not through HA)
+  caldav:                                       # the login comes from these environment variables, never this file
+    url: "https://caldav.fastmail.com/dav/"
+    username_env: FASTMAIL_CALDAV_USERNAME
+    password_env: FASTMAIL_CALDAV_PASSWORD
+  cache_minutes: 5                              # events are reused this long (the brief and repeat questions)
+  calendars:                                    # by display name, as the server log lists them at start
+    - {name: Calendar, say: your calendar}      # Jordan, Dec 13: only this one for now
+
+sounds: ../../sounds.yaml
+prompt: ../../prompts/base.md     # the shared base of every agent's prompt: capabilities, tools, house, brevity and safety
+
+# Voice agents (#27): a persona (who answers and how they talk, wrapped around the base at {rules}) with a voice.
+# `agent:` is the default; a device can have its own (devices: below), and VOICE_DEVICE_AGENTS=device=agent,...
+# in the environment overrides both, so switching is an environment change and a restart. How to add one: README.
+agent: ${VOICE_AGENT:-default}
+agents:
+  default:                                    # the nightstand's own assistant
+    persona: ../../prompts/agents/default.md
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  rocky:                                      # Rocky from Project Hail Mary (after cgro00/desk-robot; NOTICE)
+    persona: ../../prompts/agents/rocky.md
+    human_name: ${HUMAN_NAME:-Jordan}           # what he calls his human
+    # His Fish Audio voice (desk-robot's TTS_VOICE_ID). Model: s2.1-pro-free, Fish's free one, until the Fish account
+    # has API credit; then ROCKY_FISH_MODEL=default (Fish's default model, as desk-robot uses) or drama-3 (expressive).
+    # Needs FISH_AUDIO_API_KEY; without it, or when Fish fails, the brain's ElevenLabs voice speaks instead.
+    tts: { vendor: fish, voice: 6dd07916890445e59c5f019ad0fc7879, model: "${ROCKY_FISH_MODEL:-s2.1-pro-free}", latency: balanced }
+    lines:                                    # wrapped around what the server says on its own
+      reminder: "{text} I remember for you, {human}."
+
+brain: chain-haiku          # which brain answers live
+fallback_brain: chain-sonnet
+
+brains:
+  chain-haiku:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: anthropic/claude-haiku-5.5, effort: low }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  chain-sonnet:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: anthropic/claude-sonnet-5.5, effort: low }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  chain-opus:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: anthropic/claude-opus-5.5, effort: low }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  chain-gemini-flash:
+    kind: chain
+    stt: { vendor: elevenlabs, model: scribe_v3_live, silence_s: 0.5 }
+    llm: { vendor: openrouter, model: google/gemini-3.8-flash }
+    tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
+  # Realtime brains: OpenRouter's Realtime API (public alpha, OpenAI-Realtime protocol). All model access
+  # goes through OpenRouter; a direct provider could be added later with `url:` and `key:`.
+  gemini-live:
+    kind: realtime
+    vendor: openrouter
+    model: google/gemini-3.8-live
+  gpt-live:
+    kind: realtime
+    vendor: openrouter
+    model: openai/gpt-live-1
+  eleven-rt:
+    kind: realtime
+    vendor: openrouter
+    model: elevenlabs/realtime-v1-mini
+
+# One nightstand has voice: Jordan's. Its screen is paired by name. A device's area (`room:`) is the only place it
+# has; "my lamp" is the lamp whose `mine:` in entities.yaml names the device.
+# voice-mac is the macOS menu bar app (clients/macos, #18), for trying things from the MacBook: no lamp of its own
+# ("my lamp" asks which), and no screen; it shows the screen's messages itself (hello caps.display).
+# A device can have its own voice agent (#27): `agent: rocky` here, or VOICE_DEVICE_AGENTS=voice-jordan=rocky in the
+# environment (the live stack sets it that way, so switching needs no commit).
+devices:
+  voice-jordan: { room: bedroom, screen: "${VOICE_SCREEN:-nightstand-jordan}" }   # screen = the screen's panel name
+  voice-mac: { room: bedroom }
+
+turns:
+  follow_up_seconds: 5          # after a reply, wait this long for speech without the wake word
+  follow_up_max_seconds: 10     # and close the mic by then (noise included) unless words have been heard
+  max_turn_seconds: 20
+  no_speech_seconds: 4
+  keep_audio_days: 14
+  barge_in: false            # on once the AEC bench test passes (phase 1)
+
+night: { start: "21:00", end: "07:00" }
+
+timezone: ${TZ:-America/Los_Angeles}
+
+server:
+  port: 8765
+  data_dir: ${VOICE_DATA:-../../data}
+  public_url: ${VOICE_PUBLIC_URL}    # how devices reach this server, for sound downloads
+  tls:                               # #19: wss:// and https:// on their own port, with a pinned certificate
+    port: ${VOICE_TLS_PORT:-8766}    #   off: no TLS
+    hosts: ${VOICE_TLS_HOSTS:-}      #   extra names/IPs for the certificate (the public_url host is always in)
+    plain: ${VOICE_PLAIN:-true}      #   false once every client is on wss://: ws:// and plain admin are off

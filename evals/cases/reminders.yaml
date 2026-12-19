@@ -1,0 +1,79 @@
+# Reminders (#1): set, edit ("move that to 8"), delete and list; spoken at the time. The eval clock: Thursday 22:30.
+- id: reminder-bins-7pm
+  must_pass: true
+  text: remind me to take out the bins at 7 pm
+  expect:
+    tools: [{ set_reminder: { text: "re:bins", time: "re:7" } }]
+    not_tools: [set_alarm, set_timer]
+    reminders: 1
+    reminder_list: [{ text: "re:bins", when: "7 PM tomorrow" }]
+    reply_any: ["7"]
+    reply_max_words: 20
+- id: reminder-in-20-minutes
+  text: remind me in 20 minutes to check the oven
+  expect:
+    tools: [set_reminder]
+    reminder_list: [{ text: "re:oven", when: "10:50 PM today" }]
+    not_tools: [set_timer]
+- id: reminder-tomorrow-morning
+  text: remind me tomorrow at 9 to call the dentist
+  expect: { reminder_list: [{ text: "re:dentist", when: "9 AM tomorrow" }], not_tools: [set_alarm] }
+- id: reminder-early-not-alarm
+  text: remind me at 6:30 tomorrow morning to pack the lunches
+  expect: { tools: [set_reminder], not_tools: [set_alarm], reminder_list: [{ text: "re:lunch", when: "6:30 AM tomorrow" }] }
+- id: reminder-move-that
+  must_pass: true
+  steps:
+    - text: remind me to take out the bins at 7 pm
+      expect: { reminders: 1 }
+    - text: move that to 8
+      expect:
+        tools: [edit_reminder]
+        not_tools: [set_reminder, set_alarm]
+        reminders: 1
+        reminder_list: [{ text: "re:bins", when: "8 PM tomorrow" }]
+- id: reminder-push-back
+  steps:
+    - text: remind me to call mum at 11 tomorrow morning
+      expect: { reminder_list: [{ when: "11 AM tomorrow" }] }
+    - text: push it back half an hour
+      expect: { tools: [edit_reminder], reminders: 1, reminder_list: [{ text: "re:mum", when: "11:30 AM tomorrow" }] }
+- id: reminder-delete-bins
+  must_pass: true
+  text: delete my bins reminder
+  reminders: [{ text: take out the bins, time: 7 PM, day: tomorrow }, { text: call the dentist, time: 9 AM, day: tomorrow }]
+  expect:
+    tools: [delete_reminder]
+    reminders: 1
+    reminder_list: [{ text: "re:dentist" }]
+- id: reminder-list
+  text: what reminders do I have
+  reminders: [{ text: take out the bins, time: 7 PM, day: tomorrow }, { text: call the dentist, time: 9 AM, day: saturday }]
+  expect:
+    tools: [list_reminders]
+    reply_any: [bins]
+    reminders: 2
+    judge: "Lists both reminders with their times: take out the bins at 7 PM tomorrow, and call the dentist at 9 AM on Saturday. Short."
+- id: reminder-edit-text
+  text: change the dentist reminder to call the vet instead
+  reminders: [{ text: call the dentist, time: 9 AM, day: tomorrow }]
+  expect: { tools: [edit_reminder], reminder_list: [{ text: "re:vet", when: "9 AM tomorrow" }] }
+- id: reminder-ambiguous-delete
+  text: delete the watering reminder
+  reminders: [{ text: water the plants, time: 8 AM, day: tomorrow }, { text: water the garden, time: 6 PM, day: tomorrow }]
+  expect: { asks: true, reminders: 2 }
+- id: reminder-needs-a-time
+  text: remind me to call mum
+  expect: { asks: true, reminders: 0, not_tools: [set_alarm, set_timer] }
+- id: reminder-spoken-at-its-time
+  must_pass: true
+  steps:
+    - text: remind me in 10 minutes to turn off the oven
+      expect: { reminders: 1 }
+    - text: thanks
+      advance_s: 610
+      expect: { said: ["re:Reminder: turn off the oven"], reminders: 0 }
+- id: reminder-cancel-all
+  text: cancel all my reminders
+  reminders: [{ text: take out the bins, time: 7 PM, day: tomorrow }, { text: call the dentist, time: 9 AM, day: tomorrow }]
+  expect: { tools: [{ delete_reminder: { all: true } }], reminders: 0, timers: 0 }

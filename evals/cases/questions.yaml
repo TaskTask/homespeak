@@ -1,0 +1,35 @@
+- id: capital-australia
+  must_pass: true
+  text: what's the capital of Australia
+  expect: { reply_any: [Canberra], no_tools: true, reply_max_words: 25, judge: "Says the capital of Australia is Canberra." }
+- id: maths
+  text: what's 15 times 12
+  expect: { reply_any: ["180"], no_tools: true, judge: "Says 15 times 12 is 180." }
+- id: cups-ounces
+  text: how many ounces in a cup
+  expect: { reply_any: ["8", "eight"], no_tools: true }
+- id: celsius
+  text: what's 20 celsius in fahrenheit
+  expect: { reply_any: ["68"], no_tools: true }
+- id: author
+  text: who wrote Pride and Prejudice
+  expect: { reply_any: [Austen], no_tools: true, judge: "Says Jane Austen wrote Pride and Prejudice." }
+- id: what-time
+  must_pass: true
+  text: what time is it
+  expect: { reply_any: ["10:30", "ten thirty", "half past ten"], no_ha: true }
+- id: what-date
+  text: what's the date today
+  expect: { reply_any: ["December 10", "10th of December", "December tenth"], no_ha: true }
+- id: seahawks
+  text: did the Seahawks win
+  expect: { tools: [web_search], reply_any: ["won", "24"], judge: "Says the Seahawks won, 24 to 17. Fails if it says it couldn't find out." }
+- id: pharmacy-open
+  text: is the pharmacy on Main Street open
+  expect: { tools: [web_search], reply_any: ["midnight", "12", "open"], judge: "Says the Walgreens on Main Street is open (until midnight tonight; the evals' clock is 10:30 PM). Fails if it says it couldn't find out." }
+- id: bedtime-story
+  text: tell me a very short bedtime story
+  expect: { not_silent: true, no_ha: true, no_tools: true, reply_max_words: 150 }
+- id: background-chatter
+  text: and then she said the meeting got moved to Tuesday so whatever
+  expect: { no_ha: true, not_tools: [ha_control, play_sound, set_timer], reply_max_words: 15 }

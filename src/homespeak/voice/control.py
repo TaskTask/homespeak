@@ -1,0 +1,553 @@
+"""The voice engine's control API for Homespeak core: localhost only, with a per-boot token the supervisor writes
+to the run directory. Core calls POST /reload after it saves an agent or a device's agent; GET /status feeds its
+Devices page; POST /chat, /chat/audio, /speak and /speak/preview (the agent editor's voice preview) carry the page's chat with the agents (webchat.py), and the
+websocket GET /chat/stream its tap to talk (the mic streamed in, the turn's events out); /voices lists,
+enrolls and deletes voiceprints (speakers/); /pair/* lists, approves and rejects pairing requests and lists and
+revokes paired devices' tokens (pairing.py). Nothing here is reachable from the LAN."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import os
+import secrets
+from pathlib import Path
+from typing import Any, Callable
+
+from aiohttp import web
+
+from ..paths import run_dir
+
+log = logging.getLogger(__name__)
+DEFAULT_PORT = 8790
+TOKEN_FILE = "control.token"
+MAX_ENROLL_BYTES = 30 * 16000 * 2         # 30 s of recordings in all (the page sends three phrases)
+
+
+def control_port() -> int:
+    return int(os.environ.get("HOMESPEAK_CONTROL_PORT") or DEFAULT_PORT)
+
+
+def token_path() -> Path:
+    return run_dir() / TOKEN_FILE
+
+
+def make_token(path: Path | None = None) -> str:
+    """A new per-boot token, readable only by the app's user (the supervisor calls this once at start)."""
+    path = path or token_path()
+    d = path.parent
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = os.lstat(d)
+    import stat
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise SystemExit(f"{d} must be a directory of this user with mode 700 (HOMESPEAK_RUN)")
+    tok = secrets.token_urlsafe(32)
+    tmp = d / f".{TOKEN_FILE}.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(tok)
+    os.replace(tmp, path)
+    return tok
+
+
+def read_token(path: Path | None = None) -> str:
+    try:
+        return (path or token_path()).read_text().strip()
+    except OSError:
+        return ""
+
+
+def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Application:
+    """`server` is the voice Server; `load()` reads the config again (raises ConfigError on a bad one)."""
+
+    @web.middleware
+    async def guard(req: web.Request, handler):
+        got = req.headers.get("Authorization", "")
+        if not token or not hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
+            raise web.HTTPUnauthorized(text="control token")
+        return await handler(req)
+
+    async def reload(req: web.Request) -> web.Response:
+        try:
+            new = load()
+        except Exception as e:  # noqa: BLE001 - a bad config is reported, the running one is kept
+            log.warning("reload refused: %s", e)
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        return web.json_response(await server.reload(new))
+
+    async def status(req: web.Request) -> web.Response:
+        return web.json_response(server.status())
+
+    async def _chat(req: web.Request, **kw: Any) -> web.StreamResponse:
+        """One chat message; its events as NDJSON lines, sent as they happen."""
+        from .webchat import ChatError
+        chat = getattr(server, "webchat", None)
+        if chat is None:
+            return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
+        resp = web.StreamResponse(headers={"Content-Type": "application/x-ndjson", "Cache-Control": "no-store"})
+        await resp.prepare(req)
+
+        async def send(ev: dict[str, Any]) -> None:
+            await resp.write((json.dumps(ev) + "\n").encode())
+        try:
+            await chat.run(send, **kw)
+        except ChatError as e:
+            await send({"t": "error", "message": str(e)})
+        except Exception as e:  # noqa: BLE001
+            log.exception("web chat")
+            await send({"t": "error", "message": f"{type(e).__name__}"})
+        await resp.write_eof()
+        return resp
+
+    async def chat_text(req: web.Request) -> web.StreamResponse:
+        b = await req.json()
+        return await _chat(req, user=str(b.get("user") or ""), agent=b.get("agent") or None,
+                           conversation=str(b.get("conversation") or "web"), text=str(b.get("text") or ""))
+
+    async def chat_audio(req: web.Request) -> web.StreamResponse:
+        from .webchat import MAX_AUDIO_BYTES
+        pcm = await req.content.read(MAX_AUDIO_BYTES + 1)
+        return await _chat(req, user=req.query.get("user") or "", agent=req.query.get("agent") or None,
+                           conversation=req.query.get("conversation") or "web", pcm=pcm)
+
+    async def chat_stream(req: web.Request) -> web.StreamResponse:
+        """Tap to talk: binary messages are the mic (16 kHz mono 16-bit PCM, any even size), text messages
+        {"t": "stop"} (send what was said now) and {"t": "cancel"} (drop the turn); the turn's events come back as
+        JSON text messages, "listened" when the mic is no longer wanted, and the socket closes after "done" or
+        "error". Closing it early cancels the turn."""
+        from .webchat import ChatError, Listening
+        chat = getattr(server, "webchat", None)
+        if chat is None:
+            return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 16)
+        await ws.prepare(req)
+        listening = Listening()
+
+        async def send(ev: dict[str, Any]) -> None:
+            if not ws.closed:
+                await ws.send_str(json.dumps(ev))
+
+        async def run() -> None:
+            try:
+                await chat.run(send, user=req.query.get("user") or "", agent=req.query.get("agent") or None,
+                               conversation=req.query.get("conversation") or "web", listening=listening)
+            except ChatError as e:
+                await send({"t": "error", "message": str(e)})
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log.exception("web chat stream")
+                await send({"t": "error", "message": f"{type(e).__name__}"})
+
+        async def read() -> None:
+            async for m in ws:
+                if m.type == web.WSMsgType.BINARY:
+                    if len(m.data) % 2 == 0:
+                        listening.feed(m.data)
+                elif m.type == web.WSMsgType.TEXT:
+                    try:
+                        t = (json.loads(m.data) or {}).get("t")
+                    except (ValueError, AttributeError):
+                        t = None
+                    if t == "stop":
+                        listening.end()
+                    elif t == "cancel":
+                        return
+            # the page went away (or cancelled): the turn goes with it
+
+        turn, reader = asyncio.create_task(run()), asyncio.create_task(read())
+        try:
+            await asyncio.wait({turn, reader}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            listening.end()
+            for t in (turn, reader):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(turn, reader, return_exceptions=True)
+            await ws.close()
+        return ws
+
+    async def chat_me(req: web.Request) -> web.Response:
+        """Who a web sign-in is (speakers/identity.py, D56): the person it maps to and how to say them, or null."""
+        from .speakers.identity import login_person
+        chat = getattr(server, "webchat", None)
+        if chat is None:
+            return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
+        user = req.query.get("user") or ""
+        person = login_person(chat.hub.services.features, user)
+        return web.json_response({"ok": True, "user": user, "person": person,
+                                  "say": chat._say(person) if person else None})
+
+    async def speak(req: web.Request) -> web.Response:
+        from .webchat import ChatError
+        chat = getattr(server, "webchat", None)
+        if chat is None:
+            return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
+        b = await req.json()
+        try:
+            wav = await chat.speak(b.get("agent") or None, str(b.get("text") or ""))
+        except ChatError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        except Exception as e:  # noqa: BLE001
+            log.warning("web chat speech: %s", e)
+            return web.json_response({"ok": False, "error": f"speech failed ({type(e).__name__})"}, status=502)
+        return web.Response(body=wav, content_type="audio/wav")
+
+    async def speak_preview(req: web.Request) -> web.Response:
+        """The agent editor's voice preview (D66): {agent, tts, text}, with tts the form's unsaved voice. Core
+        checks who may ask, caches and rate-limits; this only speaks. A provider failure is a 502 whose error the
+        page shows as it is."""
+        from .agents import AgentError, preview_tts
+        from .webchat import ChatError
+        chat = getattr(server, "webchat", None)
+        if chat is None:
+            return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
+        b = await req.json()
+        try:
+            tts = preview_tts(b.get("tts"))
+            wav = await chat.preview(b.get("agent") or None, tts, str(b.get("text") or ""))
+        except (AgentError, ChatError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        except Exception as e:  # noqa: BLE001 - the provider's own words (a bad voice id, no credit, no key)
+            log.warning("voice preview: %s", e)
+            return web.json_response({"ok": False, "error": str(e)[:300] or type(e).__name__}, status=502)
+        return web.Response(body=wav, content_type="audio/wav")
+
+    async def screen_mute(req: web.Request) -> web.Response:
+        """Mute a satellite from a protocol 1.0 mute tile. `state` null toggles the screen's own bit."""
+        body = await req.json()
+        satellite = str(body.get("satellite") or "")
+        if not satellite:
+            return web.json_response({"ok": False, "error": "satellite is required"}, status=422)
+        if "state" not in body or body.get("state") is None:
+            on = not bool(server.hub._screen_mute.get(satellite, False))
+        else:
+            on = bool(body.get("state"))
+        await server.hub.apply_screen_mute(satellite, on)
+        return web.json_response({"ok": True, "satellite": satellite, "state": on})
+
+    # ------------------------------------------------------------------ pairing (voice/pairing.py)
+    def _pairing():
+        p = getattr(server, "pairing", None)
+        if p is None:
+            raise web.HTTPServiceUnavailable(text="pairing isn't set up in the voice engine")
+        return p
+
+    async def pair_pending(req: web.Request) -> web.Response:
+        from .mdns import short_pin
+        # the server's short pin: the page shows it beside each code, and a device shows the one it pinned
+        return web.json_response({"ok": True, "pending": _pairing().pending(),
+                                  "pin": short_pin(getattr(server, "tls_pin", "") or "")})
+
+    async def pair_slots(req: web.Request) -> web.Response:
+        """Who already holds a voice or screen name (before core saves anything)."""
+        _pairing()
+        also = tuple(n for n in (req.query.get("also") or "").split(",") if n)
+        return web.json_response({"ok": True, **server.slot_users(req.query.get("voice") or "",
+                                                                  req.query.get("screen") or "",
+                                                                  req.query.get("hw") or "", also)})
+
+    async def pair_approve(req: web.Request) -> web.Response:
+        """Core has already saved the device (and reloaded us, so its names are known); mint and send the token."""
+        _pairing()
+        try:
+            b = await req.json()
+        except ValueError:
+            b = None
+        if not isinstance(b, dict):
+            return web.json_response({"ok": False, "error": "body must be a JSON object"}, status=400)
+        from .pairing import SlotInUse
+        also = tuple(str(n) for n in (b.get("also") if isinstance(b.get("also"), list) else []) if n)
+        try:
+            rec = await server.approve_pair(req.match_info["rid"], str(b.get("code") or ""), str(b.get("device") or ""),
+                                            str(b.get("voice") or ""), str(b.get("screen") or ""),
+                                            str(b.get("by") or "page")[:64], replace=bool(b.get("replace")),
+                                            also=also)
+        except SlotInUse as e:
+            return web.json_response({"ok": False, "error": str(e), "in_use": e.users}, status=409)
+        except KeyError:
+            return web.json_response({"ok": False, "error": "that pairing request is gone (expired, or the device "
+                                                            "left)"}, status=404)
+        except ValueError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        return web.json_response({"ok": True, "token": rec.public()})
+
+    async def pair_reject(req: web.Request) -> web.Response:
+        ok = _pairing().reject(req.match_info["rid"])
+        return web.json_response({"ok": ok}, status=200 if ok else 404)
+
+    async def pair_tokens(req: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "tokens": _pairing().store.list(req.query.get("device") or None)})
+
+    async def pair_revoke(req: web.Request) -> web.Response:
+        _pairing()
+        ids = await server.revoke_tokens(tid=req.match_info["tid"])
+        return web.json_response({"ok": bool(ids), "revoked": ids}, status=200 if ids else 404)
+
+    async def pair_revoke_device(req: web.Request) -> web.Response:
+        _pairing()
+        device = req.query.get("device") or ""
+        if not device:
+            return web.json_response({"ok": False, "error": "device is required"}, status=400)
+        return web.json_response({"ok": True, "revoked": await server.revoke_tokens(device=device)})
+
+    # ------------------------------------------------------------------ voices (speaker recognition, #14)
+    def _speakers():
+        sp = getattr(server.services, "speakers", None) if hasattr(server, "services") else None
+        if sp is None:
+            raise web.HTTPServiceUnavailable(text="speaker recognition isn't set up in the voice engine")
+        return sp
+
+    async def voices(req: web.Request) -> web.Response:
+        import asyncio
+        from .speakers import commands
+        from .speakers.model import available
+        sp = _speakers()
+        ok = await asyncio.to_thread(lambda: sp.available)
+        why = "" if ok else (available()[1] or "the speaker model didn't load")
+        st = sp.settings()
+        known = commands.people(server.services.features, sp.store.people)
+        return web.json_response({
+            "available": ok, "why": why, "active": sp.active,
+            "enrolled": sp.store.summary(),
+            "people": [{"person": k, "say": v["say"]} for k, v in sorted(known.items())],
+            "phrases": commands.PHRASES, "needed": commands.NEEDED,
+            "settings": {"enabled": st.enabled, "threshold": st.threshold, "margin": st.margin,
+                         "min_seconds": st.min_seconds, "voice_enrollment": st.voice_enrollment}})
+
+    async def voice_enroll(req: web.Request) -> web.Response:
+        """The page's recordings (16 kHz mono PCM16, one after another; `clips` gives each one's bytes)."""
+        from .speakers.store import KEY_RE
+        sp = _speakers()
+        person = req.match_info["person"]
+        if not KEY_RE.match(person):
+            return web.json_response({"ok": False, "error": "a person is a short lower-case name"}, status=422)
+        body = await req.read()           # client_max_size (2 MB) caps it; MAX_ENROLL_BYTES below
+        try:
+            sizes = [int(x) for x in (req.query.get("clips") or "").split(",") if x]
+        except ValueError:
+            sizes = []
+        if not sizes or sum(sizes) != len(body) or len(body) > MAX_ENROLL_BYTES or any(n % 2 or n <= 0 for n in sizes):
+            return web.json_response({"ok": False, "error": "clips must give each recording's length in bytes"},
+                                     status=422)
+        clips, at = [], 0
+        for n in sizes:
+            clips.append(body[at:at + n])
+            at += n
+        user = (req.query.get("user") or "page")[:64]
+        r = await sp.enroll(person, clips, f"web:{user}", replace=True)
+        log.info("voices: %s enrolled %s from the page: %s", user, person, r.reason)
+        return web.json_response({"ok": r.ok, "reason": r.reason, "other": r.other, "samples": r.samples,
+                                  "seconds": round(r.seconds, 1)}, status=200 if r.ok else 422)
+
+    async def voice_delete(req: web.Request) -> web.Response:
+        sp = _speakers()
+        ok = sp.delete(req.match_info["person"])
+        return web.json_response({"ok": ok}, status=200 if ok else 404)
+
+    # ------------------------------------------------------------------ Home Assistant registries (Areas & Entities)
+    entity_cache: dict[str, Any] = {"at": 0.0, "rows": []}
+
+    def _snapshot():
+        from .ha.snapshot import Snapshot
+        cfg = getattr(server, "cfg", None)
+        data_dir = getattr(cfg, "data_dir", None)
+        if not data_dir:
+            return None
+        p = Path(data_dir) / "ha_snapshot.json"
+        if not p.exists():
+            return None
+        try:
+            return Snapshot.load(p)
+        except Exception as e:  # noqa: BLE001
+            log.debug("ha snapshot read: %s", e)
+            return None
+
+    async def ha_areas(req: web.Request) -> web.Response:
+        ha = getattr(server, "ha_client", None) or (
+            getattr(server.services, "ha", None) if hasattr(server, "services") else None
+        )
+        if ha is not None and getattr(ha, "connected", False) and callable(getattr(ha, "command", None)):
+            try:
+                raw = await ha.command({"type": "config/area_registry/list"}, timeout=5.0)
+                if isinstance(raw, list):
+                    areas = sorted(
+                        (
+                            {"area_id": str(a.get("area_id") or ""), "name": str(a.get("name") or a.get("area_id") or "")}
+                            for a in raw
+                            if isinstance(a, dict) and (a.get("name") or a.get("area_id"))
+                        ),
+                        key=lambda x: x["name"].lower(),
+                    )
+                    return web.json_response({"ok": True, "online": True, "source": "ha", "areas": areas})
+            except Exception as e:  # noqa: BLE001 - fall back to snapshot if HA is busy/offline
+                log.debug("ha areas registry: %s", e)
+        snap = _snapshot()
+        if snap is not None and snap.areas:
+            areas = sorted(
+                ({"area_id": str(aid), "name": str(name or aid)} for aid, name in snap.areas.items()),
+                key=lambda x: x["name"].lower(),
+            )
+            return web.json_response({"ok": True, "online": False, "source": "snapshot", "areas": areas})
+        return web.json_response({"ok": True, "online": False, "source": "none", "areas": []})
+
+    async def ha_entities(req: web.Request) -> web.Response:
+        import time as _time
+        ha = getattr(server, "ha_client", None) or (
+            getattr(server.services, "ha", None) if hasattr(server, "services") else None
+        )
+        rows: list[dict[str, Any]] = []
+        source = "none"
+        online = False
+
+        if ha is not None and getattr(ha, "connected", False) and callable(getattr(ha, "command", None)):
+            now = _time.monotonic()
+            if entity_cache["rows"] and now - entity_cache["at"] < 30.0:
+                rows = entity_cache["rows"]
+                source = "ha"
+                online = True
+            else:
+                try:
+                    raw = await ha.command({"type": "get_states"}, timeout=8.0)
+                    if isinstance(raw, list):
+                        rows = []
+                        for s in raw:
+                            if not isinstance(s, dict):
+                                continue
+                            eid = str(s.get("entity_id") or "")
+                            if "." not in eid:
+                                continue
+                            attrs = s.get("attributes") if isinstance(s.get("attributes"), dict) else {}
+                            # Never include coordinates/location attributes.
+                            rows.append({
+                                "entity_id": eid,
+                                "domain": eid.split(".", 1)[0],
+                                "name": str(attrs.get("friendly_name") or eid.split(".", 1)[1].replace("_", " ")),
+                                "device_class": str(attrs.get("device_class") or ""),
+                                "unit": str(attrs.get("unit_of_measurement") or ""),
+                            })
+                        rows.sort(key=lambda x: x["entity_id"])
+                        entity_cache["at"] = now
+                        entity_cache["rows"] = rows
+                        source = "ha"
+                        online = True
+                except Exception as e:  # noqa: BLE001
+                    log.debug("ha entities get_states: %s", e)
+
+        if not rows:
+            snap = _snapshot()
+            if snap is not None and (snap.states or snap.entities):
+                seen: set[str] = set()
+                for eid in sorted(snap.all_entity_ids()):
+                    if "." not in eid or eid in seen or not snap.enabled(eid):
+                        continue
+                    seen.add(eid)
+                    st = snap.states.get(eid) or {}
+                    attrs = st.get("attributes") if isinstance(st.get("attributes"), dict) else {}
+                    rows.append({
+                        "entity_id": eid,
+                        "domain": eid.split(".", 1)[0],
+                        "name": snap.friendly_name(eid),
+                        "device_class": str(attrs.get("device_class") or ""),
+                        "unit": str(attrs.get("unit_of_measurement") or ""),
+                    })
+                source = "snapshot"
+            else:
+                exp = getattr(getattr(server, "services", None), "exposure", None)
+                if exp is not None and getattr(exp, "entities", None):
+                    for eid, ent in sorted(exp.entities.items()):
+                        rows.append({
+                            "entity_id": eid,
+                            "domain": getattr(ent, "domain", eid.split(".", 1)[0]),
+                            "name": (getattr(ent, "names", None) or [eid])[0],
+                            "device_class": "",
+                            "unit": "",
+                        })
+                    source = "exposure"
+
+        return web.json_response({"ok": True, "online": online, "source": source, "entities": rows})
+
+    app = web.Application(middlewares=[guard], client_max_size=2 << 20)
+    app.router.add_post("/reload", reload)
+    app.router.add_get("/status", status)
+    app.router.add_post("/chat", chat_text)
+    app.router.add_post("/chat/audio", chat_audio)
+    app.router.add_get("/chat/stream", chat_stream)
+    app.router.add_get("/chat/me", chat_me)
+    app.router.add_post("/speak", speak)
+    app.router.add_post("/speak/preview", speak_preview)
+    app.router.add_post("/screen-mute", screen_mute)
+    app.router.add_get("/pair/pending", pair_pending)
+    app.router.add_get("/pair/slots", pair_slots)
+    app.router.add_post("/pair/{rid}/approve", pair_approve)
+    app.router.add_post("/pair/{rid}/reject", pair_reject)
+    app.router.add_get("/pair/tokens", pair_tokens)
+    app.router.add_delete("/pair/tokens", pair_revoke_device)
+    app.router.add_delete("/pair/tokens/{tid}", pair_revoke)
+    app.router.add_get("/voices", voices)
+    app.router.add_post("/voices/{person}/enroll", voice_enroll)
+    app.router.add_delete("/voices/{person}", voice_delete)
+    async def ha_status(req: web.Request) -> web.Response:
+        """Settings > Services > Home Assistant: connected or not, HA's version, how many entities HA has and how
+        many voice uses. Never the token."""
+        ha = getattr(server, "ha_client", None)
+        snap = getattr(server, "_snap", None)
+        cfg = getattr(server, "cfg", None)
+        exp = getattr(getattr(server, "services", None), "exposure", None)
+        return web.json_response({
+            "ok": True, "connected": bool(getattr(ha, "connected", False)),
+            "version": str(getattr(ha, "version", "") or ""), "url": str(getattr(cfg, "ha_url", "") or ""),
+            "ha_entities": len(snap[1].all_entity_ids()) if snap else None,
+            "voice_entities": len(getattr(exp, "entities", {}) or {}),
+            "entity_error": str(getattr(server, "entity_error", "") or "")})
+
+    async def ha_test(req: web.Request) -> web.Response:
+        ha = getattr(server, "ha_client", None)
+        if ha is None or not hasattr(ha, "check"):
+            return web.json_response({"ok": False, "error": "no Home Assistant client"})
+        return web.json_response(await ha.check())
+
+    async def ha_catalog(req: web.Request) -> web.Response:
+        """HA's areas, devices and entities for the Voice access page, read now (at most every 30 s). States keep
+        only what the page and safe mode need: no coordinates (the snapshot never has them) and no other
+        attributes."""
+        snap, source = await server.ha_snapshot(max_age_s=0 if req.query.get("fresh") else 30.0)
+        keep = ("friendly_name", "device_class", "entity_id")
+        states = {eid: {"state": st.get("state"),
+                        "attributes": {k: v for k, v in (st.get("attributes") or {}).items() if k in keep}}
+                  for eid, st in snap.states.items()}
+        return web.json_response({"ok": True, "source": source, "snapshot": {
+            "areas": snap.areas, "device_area": snap.device_area, "devices": snap.devices,
+            "entities": snap.entities, "states": states}})
+
+    async def ha_assist(req: web.Request) -> web.Response:
+        """What Home Assistant's own voice settings expose to Assist: the import's starting point."""
+        ha = getattr(server, "ha_client", None)
+        if ha is None or not getattr(ha, "connected", False) or not hasattr(ha, "assist_exposed"):
+            return web.json_response({"ok": False, "error": "not connected to Home Assistant"})
+        try:
+            exposed = await ha.assist_exposed()
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": f"Home Assistant: {e}"})
+        return web.json_response({"ok": True, "exposed": sorted(exposed)})
+
+    app.router.add_get("/ha/status", ha_status)
+    app.router.add_post("/ha/test", ha_test)
+    app.router.add_get("/ha/catalog", ha_catalog)
+    app.router.add_get("/ha/assist", ha_assist)
+    app.router.add_get("/ha/areas", ha_areas)
+    app.router.add_get("/ha/entities", ha_entities)
+    return app
+
+
+async def start_control(server: Any, load: Callable[[], Any], port: int | None = None,
+                        token: str | None = None) -> web.AppRunner:
+    token = token if token is not None else read_token()
+    if not token:
+        log.warning("control: no token in %s; core can't reload the voice engine", token_path())
+    runner = web.AppRunner(control_app(server, load, token), access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", port or control_port()).start()
+    log.info("control API on 127.0.0.1:%d", port or control_port())
+    return runner

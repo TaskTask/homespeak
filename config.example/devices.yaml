@@ -1,0 +1,8 @@
+# Every device, one record each, whatever it is: capabilities [voice] (a satellite or client with a device token),
+# [display] (a screen), or [voice, display] (one board that does both). More keys on the same record later: board
+# (esp32-s3, cyd, rpi, ...), sensors (light, temperature, humidity, presence: reported to Home Assistant).
+# `room:` is the device's area (its Home Assistant area), the only place a device has. `agent:` picks a voice device's agent; without it, default_agent answers. The web page edits the agents.
+default_agent: default
+devices:
+  voice-left: { capabilities: [voice], room: bedroom, screen: screen-left, board: esp32-s3 }
+  screen-left: { capabilities: [display], room: bedroom, board: esp32-p4 }

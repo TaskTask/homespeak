@@ -1,0 +1,48 @@
+- id: shades-close
+  must_pass: true
+  text: close the shades
+  expect:
+    ha: [{ entity: cover.window_shades, service: close_cover }, { entity: cover.window_shade_side, service: close_cover }]
+- id: blinds-open
+  text: open the blinds
+  state: { cover.window_shades: closed, cover.window_shade_side: closed }
+  expect:
+    state: { cover.window_shades: open, cover.window_shade_side: open }
+- id: main-window-open
+  text: open the main window
+  state: { cover.window_shades: closed }
+  expect:
+    ha: [{ entity: cover.window_shades, service: open_cover }]
+    no_ha_to: [cover.window_shade_side]
+- id: side-window-half
+  text: open the side window halfway
+  state: { cover.window_shade_side: closed }
+  expect:
+    ha: [{ entity: cover.window_shade_side, service: set_cover_position, data: { position: 50 } }]
+- id: ac-68
+  must_pass: true
+  text: set the AC to 68
+  state: { climate.bedroom_ac: { state: cool, temperature: 72, hvac_modes: [off, cool, fan_only, dry] } }
+  expect:
+    ha: [{ entity: climate.bedroom_ac, service: set_temperature, data: { temperature: 68 } }]
+- id: ac-off
+  text: turn off the air conditioning
+  state: { climate.bedroom_ac: { state: cool, temperature: 72, hvac_modes: [off, cool, fan_only, dry] } }
+  expect:
+    ha: [{ entity: climate.bedroom_ac }]
+    state: { climate.bedroom_ac: "off" }
+- id: ac-cool-on
+  text: turn the AC on to cool
+  state: { climate.bedroom_ac: { state: "off", hvac_modes: [off, cool, fan_only, dry] } }
+  expect:
+    state: { climate.bedroom_ac: cool }
+- id: floor-heat-on
+  text: turn on the heated floor
+  state: { climate.bathroom_floor: { state: "off", hvac_modes: [off, heat] } }
+  expect:
+    state: { climate.bathroom_floor: heat }
+- id: floor-heat-80
+  text: set the bathroom floor to 80 degrees
+  state: { climate.bathroom_floor: { state: heat, temperature: 75, hvac_modes: [off, heat] } }
+  expect:
+    ha: [{ entity: climate.bathroom_floor, service: set_temperature, data: { temperature: 80 } }]

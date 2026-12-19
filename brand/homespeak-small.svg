@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Homespeak">
+  <!-- the 16 and 32 px drawing: the same mark on a 4-unit pixel grid, so the bars stay apart -->
+  <rect width="64" height="64" rx="12" fill="#174A5B"/>
+  <path d="M32 6 L60 30 H52 V56 H12 V30 H4 Z" fill="#F7C873"/>
+  <g fill="#123847">
+    <rect x="20" y="36" width="4" height="12"/>
+    <rect x="28" y="28" width="8" height="24"/>
+    <rect x="40" y="36" width="4" height="12"/>
+  </g>
+</svg>

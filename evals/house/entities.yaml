@@ -1,0 +1,140 @@
+# What voice can see. Anything not here does not exist for voice. `voice-ents check` validates it against HA,
+# `voice-ents show bedroom` prints what voice sees in a room. A made-up house (evals/ha/snapshot.json).
+version: 1
+
+# Domains voice may ever touch. An area include only brings in these (never locks, alarms or garage doors).
+domains: [light, switch, cover, climate, fan, scene, script, sensor, binary_sensor, lock, media_player]
+
+# Safe mode (#8): locks, garage doors, alarm panels, door openers and scenes that touch them answer status questions
+# and only lock or close; unlock and open are refused before HA is called. Changed only here, never by voice.
+# A device's class comes from HA (lock domain, garage/gate/door covers) or `security: lock | garage | status | none`
+# on its entry (ha/safety.py). Scenes, scripts and speakers (media players) come in only by name; `default: true`
+# marks a room's usual speaker when it has several.
+safe_mode: true
+
+rooms:
+  bedroom:
+    names: [bedroom, our room, the bedroom, master bedroom, primary bedroom, in here, this room]
+    include_area: primary_bedroom
+    exclude:
+      - "sensor.*"                 # sensors only by name, below
+      - "binary_sensor.*"
+      - "switch.*_led_indicator"
+      - climate.bathroom_floor   # the bathroom floor; listed under bathroom
+    entities:
+      light.bedroom_ceiling:
+        names: [room lights, main lights, main light, ceiling light, ceiling lights, overhead light, big light]
+      light.bedside_lamp_north:
+        names: [Jordan's lamp, Jordan's light, north lamp, north bedroom lamp]
+        mine: voice-jordan                  # "my lamp" said at Jordan's voice nightstand
+      light.bedside_lamp_south:
+        names: [Casey's lamp, Casey's light, south lamp, south bedroom lamp]
+      switch.bedroom_tree_lights:
+        names: [tree, christmas tree, tree lights, christmas tree lights]
+      climate.bedroom_ac:
+        names: [AC, air conditioning, air conditioner, the air, bedroom AC]
+      cover.window_shade_left:
+        names: [east left shade, left east shade]
+      cover.window_shade_middle:
+        names: [east middle shade, middle shade, middle east shade]
+      cover.window_shade_right:
+        names: [east right shade, right east shade]
+      cover.window_shades:
+        names: [main window, main windows, main window shades, east windows, east window]
+      cover.window_shade_side:
+        names: [side window, south shade, south window, side window shade]
+      scene.shades_open:
+        names: [all shades open, open all the shades scene]
+      scene.shades_half_open:
+        names: [half open shades, shades half open]
+      sensor.bedroom_air_monitor_temperature:
+        names: [temperature, bedroom temperature, how warm it is, how cold it is]
+        read_only: true
+      sensor.bedroom_air_monitor_humidity:
+        names: [humidity, bedroom humidity]
+        read_only: true
+      sensor.bedroom_air_monitor_aqi:
+        names: [air quality, air quality index, AQI]
+        read_only: true
+      binary_sensor.bedroom_window:
+        names: [window, bedroom window]
+        read_only: true
+      # Speakers (#7): Music Assistant players, by name only. "The bedroom" means the display unless the TV is named.
+      media_player.bedroom_display:
+        names: [bedroom display, bedroom speaker, master bedroom display, speaker in here]
+        default: true
+      media_player.bedroom_tv:
+        names: [bedroom TV, TV, the TV, master bedroom TV, television]
+
+  bathroom:
+    names: [bathroom, the bathroom, ensuite, master bathroom, primary bathroom]
+    include_area: primary_bedroom_bathroom
+    exclude: ["sensor.*"]
+    entities:
+      light.bathroom_main_lights:
+        names: [bathroom hall, bathroom hall light, bathroom main lights, main bathroom light, bathroom ceiling light]
+      light.bathroom_shower_lights:
+        names: [shower, shower lights, shower light]
+      light.bathroom_vanity_lights:
+        names: [vanity lights, vanity light, vanity, sink lights]
+      switch.bathroom_towel_warmer:
+        names: [towel warmer, towel heater, towel rack]
+      climate.bathroom_floor:
+        names: [heated floor, heated floors, floor heat, bathroom floor, floor heating]
+      sensor.bathroom_temperature:
+        names: [bathroom temperature]
+        read_only: true
+
+  closet:
+    names: [closet, the closet, walk in closet]
+    entities:
+      switch.closet_lights:
+        names: [closet lights, closet light]
+
+  # The kitchen's lights (2026-12-18), listed one by one: its HA area also holds the couch lights, the exterior string
+  # lights and a door shade, which voice doesn't get by saying "the kitchen lights".
+  kitchen:
+    names: [kitchen, the kitchen]
+    entities:
+      light.kitchen_overhead_lights:
+        names: [kitchen main lights, kitchen ceiling lights, kitchen overhead lights]
+      light.kitchen_island_light:
+        names: [island lights, kitchen island lights, island light]
+      light.kitchen_sink_lamp:
+        names: [kitchen sink light, kitchen sink]
+      light.kitchen_cabinet_lights:
+        names: [cabinet lights, kitchen cabinet lights, cabinet lighting, under cabinet lights]
+      media_player.kitchen_display:
+        names: [kitchen display, kitchen speaker, kitchen hub]
+
+  # Rooms below hold only Music Assistant speakers (#7; checked against live HA 2026-12-13). Not the guest room, the
+  # TVs in other rooms, the Macs or the Xbox.
+
+  office:
+    names: [office, the office]
+    entities:
+      media_player.office_homepod:
+        names: [office HomePod, HomePod, office speaker, office pod]
+        default: true
+      media_player.office_display:
+        names: [office display]
+
+  family room:
+    names: [family room, the family room]
+    entities:
+      media_player.family_room_display:
+        names: [family room speaker, Nest Max, Google Nest Max, family room display]
+
+  dining room:
+    names: [dining room, the dining room]
+    entities:
+      media_player.dining_room_speaker:
+        names: [dining room speaker]
+
+groups:
+  shades: [cover.window_shades, cover.window_shade_side]
+  blinds: [cover.window_shades, cover.window_shade_side]
+  windows: [cover.window_shades, cover.window_shade_side]
+  east shades: [cover.window_shade_left, cover.window_shade_middle, cover.window_shade_right]
+  lamps: [light.bedside_lamp_north, light.bedside_lamp_south]
+  bedside lamps: [light.bedside_lamp_north, light.bedside_lamp_south]

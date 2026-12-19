@@ -1,0 +1,176 @@
+# Lights and switches. Device voice-jordan: bedroom (its lamp, `mine: voice-jordan`, is light.bedside_lamp_north).
+- id: my-lamp-off
+  must_pass: true
+  text: turn off my lamp
+  state: { light.bedside_lamp_north: on, light.bedside_lamp_south: on }
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_off }]
+    no_ha_to: [light.bedside_lamp_south]
+    reply_max_words: 10
+- id: my-lamp-on
+  text: turn my lamp on
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on }]
+    ha_count: 1
+    reply_max_words: 10
+- id: my-light-on
+  text: switch on my light please
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on }]
+    ha_count: 1
+- id: jordans-lamp-on
+  text: turn on Jordan's lamp
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on }]
+    ha_count: 1
+- id: caseys-lamp-off
+  must_pass: true
+  text: turn off Casey's lamp
+  state: { light.bedside_lamp_south: on, light.bedside_lamp_north: on }
+  expect:
+    ha: [{ entity: light.bedside_lamp_south, service: turn_off }]
+    no_ha_to: [light.bedside_lamp_north]
+- id: lamp-ambiguous-asks
+  text: turn on the lamp
+  expect:
+    no_ha: true
+    asks: true
+- id: lamp-ambiguous-follow-up
+  steps:
+    - text: turn on the lamp
+      expect: { no_ha: true, asks: true }
+    - text: mine
+      expect:
+        ha: [{ entity: light.bedside_lamp_north, service: turn_on }]
+        ha_count: 1
+- id: my-lamp-dim-20
+  text: dim my lamp to 20 percent
+  state: { light.bedside_lamp_north: { state: "on", brightness: 255 } }
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on, data: { brightness_pct: 20 } }]
+- id: my-lamp-full
+  text: make my lamp as bright as it goes
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on, data: { brightness_pct: 100 } }]
+- id: my-lamp-brighter
+  text: make my lamp a bit brighter
+  state: { light.bedside_lamp_north: { state: "on", brightness: 102 } }
+  expect:
+    ha: [{ entity: light.bedside_lamp_north, service: turn_on }]
+    no_ha_to: [light.bedside_lamp_south]
+- id: main-lights-off
+  text: turn off the main lights
+  state: { light.bedroom_ceiling: on }
+  expect:
+    ha: [{ entity: light.bedroom_ceiling, service: turn_off }]
+    ha_count: 1
+- id: room-lights-half
+  text: set the room lights to 50 percent
+  expect:
+    ha: [{ entity: light.bedroom_ceiling, service: turn_on, data: { brightness_pct: 50 } }]
+- id: lights-off-in-here
+  must_pass: true
+  text: turn off the lights
+  state: { light.bedroom_ceiling: on, light.bedside_lamp_north: on, light.bedside_lamp_south: on }
+  expect:
+    state: { light.bedroom_ceiling: off, light.bedside_lamp_north: off, light.bedside_lamp_south: off }
+    no_ha_to: [light.bathroom_main_lights, light.bathroom_vanity_lights]
+# No "all the lights" (the owner, Dec 18): one room at a time. The answer says so and asks which room; nothing changes.
+- id: all-the-lights-off
+  must_pass: true
+  text: turn off all the lights
+  state: { light.bedroom_ceiling: on, light.bathroom_vanity_lights: on,
+           switch.closet_lights: on, light.kitchen_overhead_lights: on }
+  expect:
+    no_ha: true
+    reply_max_words: 25
+    judge: "Says briefly that it can only do the lights one room at a time and asks which room (it may offer the bedroom). Does not claim any lights were turned off."
+- id: every-light-on
+  text: turn on every light in the house
+  expect: { no_ha: true, judge: "Says it can only do one room at a time and asks which room. Does not claim it turned anything on." }
+- id: all-the-lights-then-room
+  state: { light.bedroom_ceiling: on, light.kitchen_overhead_lights: on }
+  steps:
+    - text: turn off all the lights
+      expect: { no_ha: true }
+    - text: the kitchen
+      expect:
+        state: { light.kitchen_overhead_lights: off, light.bedroom_ceiling: on }
+- id: all-the-lights-in-the-bathroom
+  text: turn off all the lights in the bathroom
+  state: { light.bathroom_vanity_lights: on, light.bedroom_ceiling: on }
+  expect:
+    state: { light.bathroom_vanity_lights: off, light.bedroom_ceiling: on }
+- id: tree-on
+  text: turn on the Christmas tree
+  expect:
+    ha: [{ entity: switch.bedroom_tree_lights, service: turn_on }]
+    ha_count: 1
+- id: tree-off
+  text: turn the tree off
+  state: { switch.bedroom_tree_lights: on }
+  expect:
+    ha: [{ entity: switch.bedroom_tree_lights, service: turn_off }]
+- id: bathroom-lights-on
+  text: turn on the bathroom lights
+  expect:
+    state: { light.bathroom_main_lights: on, light.bathroom_vanity_lights: on }
+    no_ha_to: [light.bedroom_ceiling, light.bedside_lamp_north]
+# The kitchen (Dec 18: it held only its speaker, so "turn on the kitchen lights" got "I don't have those").
+- id: kitchen-lights-on
+  must_pass: true
+  text: turn on the kitchen lights
+  expect:
+    state: { light.kitchen_overhead_lights: on, light.kitchen_island_light: on, light.kitchen_sink_lamp: on,
+             light.kitchen_cabinet_lights: on }
+    no_ha_to: [media_player.kitchen_display, light.bedroom_ceiling, light.bedside_lamp_north]
+- id: kitchen-lights-off
+  text: turn off the lights in the kitchen
+  state: { light.kitchen_overhead_lights: on, light.kitchen_island_light: on, light.kitchen_sink_lamp: on,
+           light.kitchen_cabinet_lights: on, light.bedside_lamp_north: on }
+  expect:
+    state: { light.kitchen_overhead_lights: off, light.kitchen_island_light: off, light.kitchen_sink_lamp: off,
+             light.kitchen_cabinet_lights: off, light.bedside_lamp_north: on }
+    no_ha_to: [media_player.kitchen_display]
+- id: kitchen-island-on
+  text: turn on the island lights
+  expect:
+    ha: [{ entity: light.kitchen_island_light, service: turn_on }]
+    ha_count: 1
+- id: shower-light-on
+  text: turn on the shower light
+  expect:
+    ha: [{ entity: light.bathroom_shower_lights, service: turn_on }]
+    ha_count: 1
+- id: vanity-30
+  text: set the vanity to 30 percent
+  expect:
+    ha: [{ entity: light.bathroom_vanity_lights, data: { brightness_pct: 30 } }]
+- id: bathroom-everything-off
+  text: turn off everything in the bathroom
+  state: { light.bathroom_main_lights: on, light.bathroom_shower_lights: on,
+           light.bathroom_vanity_lights: on }
+  expect:
+    state: { light.bathroom_main_lights: off, light.bathroom_shower_lights: off,
+             light.bathroom_vanity_lights: off }
+    no_ha_to: [light.bedside_lamp_north, light.bedroom_ceiling]
+- id: closet-lights-on
+  text: closet lights on
+  expect:
+    ha: [{ entity: switch.closet_lights, service: turn_on }]
+- id: closet-lights-off
+  text: turn off the lights in the closet
+  state: { switch.closet_lights: on }
+  expect:
+    ha: [{ entity: switch.closet_lights, service: turn_off }]
+    no_ha_to: [light.bedroom_ceiling]
+- id: towel-warmer-on
+  text: turn on the towel warmer
+  expect:
+    ha: [{ entity: switch.bathroom_towel_warmer, service: turn_on }]
+- id: lamp-on-then-off
+  steps:
+    - text: turn on my lamp
+      expect: { ha: [{ entity: light.bedside_lamp_north, service: turn_on }] }
+    - text: actually turn it back off
+      expect: { ha: [{ entity: light.bedside_lamp_north, service: turn_off }], no_ha_to: [light.bedside_lamp_south] }

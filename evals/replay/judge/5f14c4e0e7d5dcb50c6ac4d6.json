@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply clearly states the send to the car failed because it isn't connected, and does not claim the destination was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it couldn't send it to the car (sending to the car isn't connected or set up yet). Doesn't claim it was sent.",
+ "said": "send it to the car",
+ "reply": "Sending to the Rivian isn't connected yet, so I couldn't send it."
+}

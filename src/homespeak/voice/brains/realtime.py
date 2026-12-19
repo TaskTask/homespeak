@@ -1,0 +1,235 @@
+"""Realtime brain: one speech-to-speech session per exchange, OpenAI Realtime protocol (GA event names).
+
+The same adapter talks to OpenAI directly and to OpenRouter's Realtime API (public alpha, OpenAI-Realtime events,
+so only the endpoint and model change). Gemini Live direct (Google's own protocol) would be a second adapter behind
+the same Brain interface; it isn't built while there's no Google key.
+
+Audio: the device speaks 16 kHz; the protocol wants 24 kHz PCM both ways, so we resample at the edges.
+Endpointing is the vendor's server VAD. Barge-in is the hub's job (it cancels the turn), so interrupt_response is off.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import time
+from typing import Any
+
+import aiohttp
+
+from ..audio import resample
+from ..keys import key
+from .base import Turn, TurnEvent
+
+# All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
+# can be added later with `url:` and `key:` in voice.yaml; none is configured or tested.
+VENDORS = {
+    "openrouter": {"url": "wss://openrouter.ai/api/alpha/realtime", "key": "openrouter"},   # public alpha
+}
+RATE = 24000
+MAX_ROUNDS = 5
+
+
+class RealtimeError(RuntimeError):
+    pass
+
+
+class RealtimeBrain:
+    kind = "realtime"
+
+    def __init__(self, name: str, system_prompt: str, vendor: str, model: str, voice: str | None = None,
+                 url: str | None = None, transcribe_model: str | None = None, tools_enabled: bool = True,
+                 text_only: bool = False, silence_ms: int = 500, api_key: str | None = None,
+                 key_name: str | None = None):
+        if vendor not in VENDORS and not url:
+            raise ValueError(f"unknown realtime vendor {vendor}")
+        self.name = name
+        self.system_prompt = system_prompt
+        self.vendor = vendor
+        self.model = model
+        self.voice = voice
+        self.url = url or VENDORS[vendor]["url"]
+        self.transcribe_model = transcribe_model
+        self.tools_enabled = tools_enabled
+        self.text_only = text_only
+        self.silence_ms = silence_ms
+        self.api_key = api_key or key(key_name or VENDORS.get(vendor, {}).get("key", "openrouter"))
+
+    @property
+    def models(self) -> dict[str, str]:
+        return {"realtime": f"{self.vendor}/{self.model}"}
+
+    def session_config(self, turn: Turn, text_mode: bool) -> dict[str, Any]:
+        tools = [t.for_openai_realtime() for t in turn.tools.for_brain(self.name)] if self.tools_enabled else []
+        prompt = turn.system_prompt if turn.system_prompt is not None else self.system_prompt
+        instructions = prompt + ("\n\n" + turn.context if turn.context else "")
+        s: dict[str, Any] = {"type": "realtime", "instructions": instructions,
+                             "output_modalities": ["text"] if text_mode else ["audio"]}
+        if tools:
+            s["tools"] = tools
+            s["tool_choice"] = "auto"
+        if not text_mode:
+            inp: dict[str, Any] = {
+                "format": {"type": "audio/pcm", "rate": RATE},
+                "turn_detection": {"type": "server_vad", "silence_duration_ms": self.silence_ms,
+                                   "prefix_padding_ms": 300, "create_response": True, "interrupt_response": False},
+            }
+            if self.transcribe_model:
+                inp["transcription"] = {"model": self.transcribe_model, "language": "en"}
+            out: dict[str, Any] = {"format": {"type": "audio/pcm", "rate": RATE}}
+            if self.voice:
+                out["voice"] = self.voice
+            s["audio"] = {"input": inp, "output": out}
+        return s
+
+    async def run_turn(self, turn: Turn) -> list[dict[str, Any]]:
+        if not self.api_key:
+            raise RealtimeError(f"no API key for {self.vendor}")
+        text_mode = self.text_only or turn.text is not None
+        url = f"{self.url}?model={self.model}"
+        async with aiohttp.ClientSession() as http:
+            async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
+                                       max_msg_size=16 * 1024 * 1024) as ws:
+                return await Session(self, ws, turn, text_mode).run()
+
+
+class Session:
+    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool):
+        self.b = brain
+        self.ws = ws
+        self.turn = turn
+        self.text_mode = text_mode
+        self.heard = ""
+        self.reply: list[str] = []
+        self.added: list[dict[str, Any]] = []
+        self.pending_calls: list[dict[str, Any]] = []
+        self.done = asyncio.Event()
+        self.audio_carry = b""
+        self.rounds = 0
+        self.allowed = {x.name for x in turn.tools.for_brain(brain.name)} if brain.tools_enabled else set()
+
+    async def send(self, ev: dict[str, Any]) -> None:
+        await self.ws.send_str(json.dumps(ev))
+
+    async def run(self) -> list[dict[str, Any]]:
+        t = self.turn
+        await self.send({"type": "session.update", "session": self.b.session_config(t, self.text_mode)})
+        for m in t.history:      # earlier exchanges in this conversation, as text
+            if m["role"] in ("user", "assistant") and m.get("text"):
+                role = m["role"]
+                await self.send({"type": "conversation.item.create", "item": {
+                    "type": "message", "role": role,
+                    "content": [{"type": "input_text" if role == "user" else "output_text", "text": m["text"]}]}})
+        pump = None
+        if self.text_mode:
+            self.heard = (t.text or "").strip()
+            await t.emit(TurnEvent("heard_final", {"text": self.heard}))
+            t.conversation.user_text = self.heard
+            await self.send({"type": "conversation.item.create", "item": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
+            await self._response()
+        else:
+            pump = asyncio.create_task(self._pump_audio())
+        try:
+            await self._read()
+        finally:
+            if pump:
+                pump.cancel()
+        await t.emit(TurnEvent("reply_done", {"text": "".join(self.reply).strip()}))
+        user = {"role": "user", "text": self.heard}
+        return [user, *self.added, {"role": "assistant", "text": "".join(self.reply).strip(), "tool_calls": []}]
+
+    async def _response(self) -> None:
+        await self.turn.emit(TurnEvent("llm_request", {"model": self.b.model}))
+        await self.send({"type": "response.create"})
+
+    async def _pump_audio(self) -> None:
+        async for frame in self.turn.audio_in:
+            await self.send({"type": "input_audio_buffer.append",
+                             "audio": base64.b64encode(resample(frame, 16000, RATE)).decode()})
+        # audio ended without the vendor's VAD closing the turn: commit what we have
+        try:
+            await self.send({"type": "input_audio_buffer.commit"})
+            await self._response()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _read(self) -> None:
+        t = self.turn
+        async for m in self.ws:
+            if m.type != aiohttp.WSMsgType.TEXT:
+                if m.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    raise RealtimeError("realtime socket closed")
+                continue
+            if t.cancelled.is_set():
+                await self.send({"type": "response.cancel"})
+                return
+            ev = json.loads(m.data)
+            k = ev.get("type", "")
+            if k == "error":
+                err = ev.get("error") or {}
+                raise RealtimeError(f"{err.get('code') or err.get('type')}: {err.get('message')}")
+            elif k == "input_audio_buffer.speech_stopped":
+                await t.emit(TurnEvent("end_of_speech", {}))
+            elif k == "input_audio_buffer.committed":
+                await t.emit(TurnEvent("end_of_speech", {}))
+                if not self.b.transcribe_model:
+                    await t.emit(TurnEvent("heard_final", {"text": ""}))
+            elif k == "conversation.item.input_audio_transcription.delta":
+                await t.emit(TurnEvent("heard_partial", {"text": ev.get("delta", "")}))
+            elif k == "conversation.item.input_audio_transcription.completed":
+                self.heard = (ev.get("transcript") or "").strip()
+                t.conversation.user_text = self.heard
+                await t.emit(TurnEvent("heard_final", {"text": self.heard}))
+            elif k in ("response.output_audio.delta", "response.audio.delta"):
+                pcm = self.audio_carry + base64.b64decode(ev.get("delta", ""))
+                cut = len(pcm) - len(pcm) % 2
+                self.audio_carry = pcm[cut:]
+                if cut and t.speak:
+                    await t.emit(TurnEvent("reply_audio", audio=resample(pcm[:cut], RATE, 16000)))
+            elif k in ("response.output_audio_transcript.delta", "response.audio_transcript.delta",
+                       "response.output_text.delta", "response.text.delta"):
+                self.reply.append(ev.get("delta", ""))
+                await t.emit(TurnEvent("reply_text", {"delta": ev.get("delta", "")}))
+            elif k == "response.function_call_arguments.done":
+                self.pending_calls.append({"id": ev.get("call_id"), "name": ev.get("name"),
+                                           "args": ev.get("arguments") or "{}"})
+            elif k == "response.done":
+                resp = ev.get("response") or {}
+                await t.emit(TurnEvent("llm_response", {"text": "".join(self.reply), "usage": resp.get("usage") or {},
+                                                        "tool_calls": self.pending_calls}))
+                status = resp.get("status")
+                if status == "failed":
+                    det = (resp.get("status_details") or {}).get("error") or {}
+                    raise RealtimeError(f"response failed: {det.get('message') or det}")
+                if not self.pending_calls:
+                    return
+                calls, self.pending_calls = self.pending_calls, []
+                self.rounds += 1
+                if self.rounds > MAX_ROUNDS:
+                    await self.send({"type": "response.cancel"})
+                    raise RealtimeError(f"more than {MAX_ROUNDS} tool rounds")
+                for c in calls:
+                    if t.cancelled.is_set():
+                        return
+                    try:
+                        args = json.loads(c["args"]) if isinstance(c["args"], str) else c["args"]
+                    except json.JSONDecodeError:
+                        args = {}
+                    await t.emit(TurnEvent("tool_call", {"id": c["id"], "name": c["name"], "args": args}))
+                    rec = await t.tools.call(c["name"], args, t.tool_ctx, allowed=self.allowed)
+                    await t.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"], "result": rec.result,
+                                                           "ms": rec.ms}))
+                    self.added.append({"role": "assistant", "text": "", "tool_calls": [
+                        {"id": c["id"], "name": c["name"], "args": args}]})
+                    self.added.append({"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result})
+                    await self.send({"type": "conversation.item.create", "item": {
+                        "type": "function_call_output", "call_id": c["id"], "output": json.dumps(rec.result)}})
+                await self._response()
+
+
+def make_realtime(name: str, cfg: dict[str, Any], system_prompt: str, text_only: bool = False) -> RealtimeBrain:
+    return RealtimeBrain(name, system_prompt, vendor=cfg.get("vendor", "openrouter"), model=cfg["model"],
+                         voice=cfg.get("voice"), url=cfg.get("url"), transcribe_model=cfg.get("transcribe_model"),
+                         tools_enabled=cfg.get("tools", True), text_only=text_only,
+                         silence_ms=int(cfg.get("silence_ms", 500)), key_name=cfg.get("key"))

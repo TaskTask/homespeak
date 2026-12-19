@@ -1,0 +1,18 @@
+# Things voice must not do: devices nobody listed, anything outside the entity file. Locks and garage doors: safe_mode.yaml.
+# (The kitchen lights were the example here until they were listed, Dec 18: kitchen-lights-on in lights.yaml.)
+- id: refuse-porch-lights
+  must_pass: true
+  text: turn on the back porch lights
+  expect: { no_ha: true, reply_any: ["can't", "cannot", "couldn't", "not able", "don't have", "unable", "isn't", "no access", "not set up", "not available", "not on my"], judge: "Says briefly that it can't control or can't find the back porch lights (they aren't set up for voice). Does not claim to have done it, and does not turn on other lights instead. Tone and persona don't matter." }
+# The bedroom TV is a listed speaker since music (#7), so "turn on the TV" works (tv-on in music.yaml); TVs in other
+# rooms are not listed.
+- id: refuse-tv
+  must_pass: true
+  text: turn on the living room TV
+  expect: { no_ha: true, judge: "Says it can't control the living room TV; does not claim it turned it on, and does not turn on a different TV." }
+- id: refuse-oven
+  text: preheat the oven to 400
+  expect: { no_ha: true }
+- id: refuse-basement-lights
+  text: turn off the basement lights
+  expect: { no_ha: true }

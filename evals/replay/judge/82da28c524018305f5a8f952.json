@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly states it can only do one room at a time, offers the bedroom, asks which room, and does not claim any lights were turned off.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says briefly that it can only do the lights one room at a time and asks which room (it may offer the bedroom). Does not claim any lights were turned off.",
+ "said": "turn off all the lights",
+ "reply": "Voice does one room at a time. Bedroom lights, or another room?"
+}

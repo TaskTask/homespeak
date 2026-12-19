@@ -1,0 +1,312 @@
+{
+ "areas": {
+  "bedroom": "Bedroom",
+  "bath": "Bathroom",
+  "kitchen": "Kitchen",
+  "garage": "Garage",
+  "entry": "Entry"
+ },
+ "device_area": {
+  "dev1": "bath"
+ },
+ "entities": {
+  "light.lamp_left": {
+   "entity_id": "light.lamp_left",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.lamp_right": {
+   "entity_id": "light.lamp_right",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.bedroom_main": {
+   "entity_id": "light.bedroom_main",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "cover.shade": {
+   "entity_id": "cover.shade",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "climate.ac": {
+   "entity_id": "climate.ac",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "sensor.bedroom_temp": {
+   "entity_id": "sensor.bedroom_temp",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "sensor.lamp_battery": {
+   "entity_id": "sensor.lamp_battery",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "switch.bedroom_plug_2": {
+   "entity_id": "switch.bedroom_plug_2",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "fan.ceiling": {
+   "entity_id": "fan.ceiling",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "lock.bedroom_door": {
+   "entity_id": "lock.bedroom_door",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "media_player.tv": {
+   "entity_id": "media_player.tv",
+   "area_id": "bedroom",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.bath_main": {
+   "entity_id": "light.bath_main",
+   "area_id": "bath",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.vanity": {
+   "entity_id": "light.vanity",
+   "area_id": null,
+   "device_id": "dev1",
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "switch.towel": {
+   "entity_id": "switch.towel",
+   "area_id": "bath",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.kitchen": {
+   "entity_id": "light.kitchen",
+   "area_id": "kitchen",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "cover.garage": {
+   "entity_id": "cover.garage",
+   "area_id": "garage",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "lock.front": {
+   "entity_id": "lock.front",
+   "area_id": "entry",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  },
+  "light.unlisted": {
+   "entity_id": "light.unlisted",
+   "area_id": "kitchen",
+   "device_id": null,
+   "name": null,
+   "original_name": null,
+   "disabled_by": null,
+   "hidden_by": null,
+   "platform": null
+  }
+ },
+ "states": {
+  "light.lamp_left": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Lamp Left"
+   }
+  },
+  "light.lamp_right": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Lamp Right"
+   }
+  },
+  "light.bedroom_main": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Bedroom Main"
+   }
+  },
+  "cover.shade": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Shade"
+   }
+  },
+  "climate.ac": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Ac",
+    "hvac_modes": [
+     "off",
+     "cool"
+    ],
+    "current_temperature": 22,
+    "temperature": 20
+   }
+  },
+  "sensor.bedroom_temp": {
+   "state": "21.5",
+   "attributes": {
+    "friendly_name": "Bedroom Temp",
+    "unit_of_measurement": "\u00b0C"
+   }
+  },
+  "sensor.lamp_battery": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Lamp Battery"
+   }
+  },
+  "switch.bedroom_plug_2": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Bedroom Plug 2"
+   }
+  },
+  "fan.ceiling": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Ceiling"
+   }
+  },
+  "lock.bedroom_door": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Bedroom Door"
+   }
+  },
+  "media_player.tv": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Tv"
+   }
+  },
+  "light.bath_main": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Bath Main"
+   }
+  },
+  "light.vanity": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Vanity"
+   }
+  },
+  "switch.towel": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Towel Warmer"
+   }
+  },
+  "light.kitchen": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Kitchen"
+   }
+  },
+  "cover.garage": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Garage",
+    "device_class": "garage"
+   }
+  },
+  "lock.front": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Front"
+   }
+  },
+  "light.unlisted": {
+   "state": "off",
+   "attributes": {
+    "friendly_name": "Hall Light"
+   }
+  }
+ }
+}

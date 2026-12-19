@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly asks which destination to send to the car and does not claim anything was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks where to send the car (which place or destination), briefly. Doesn't claim anything was sent.",
+ "said": "send that to the Rivian",
+ "reply": "Question: where to go? Tell me the place, Jordan."
+}

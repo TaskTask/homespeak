@@ -1,0 +1,45 @@
+# Sleep sounds. `voice-sounds build` turns each loop's source into build/sounds/<id>.nsnd.
+# Generated sounds are recipes the device plays itself, no stored audio.
+default: ocean
+
+sounds:
+  ocean:
+    names: [ocean, ocean noise, ocean sounds, the waves, waves, the sea, sea, white noise, the ocean]
+    display: Ocean
+    icon: mdi:waves
+    kind: loop
+    source: sounds/ocean_source.flac
+    loop_seconds: 118          # 1.44 MB of ADPCM: fits the 1.45 MB pinned slot
+    pinned: true
+    fallback: surf
+  rain:
+    names: [rain, rain sounds, rainfall, the rain]
+    display: Rain
+    icon: mdi:weather-pouring
+    kind: loop
+    source: sounds/rain_source.flac
+    loop_seconds: 75
+  surf:
+    names: [surf, synthetic surf]
+    display: Surf
+    icon: mdi:wave
+    kind: generated
+    recipe: { noise: surf }
+  fan:
+    names: [fan, fan noise, the fan, fan sound]
+    display: Fan
+    icon: mdi:fan
+    kind: generated
+    recipe: { noise: brown, lowpass_hz: 1800 }
+  brown:
+    names: [brown noise, static]
+    display: Brown noise
+    icon: mdi:sine-wave
+    kind: generated
+    recipe: { noise: brown }
+  pink:
+    names: [pink noise]
+    display: Pink noise
+    icon: mdi:sine-wave
+    kind: generated
+    recipe: { noise: pink }

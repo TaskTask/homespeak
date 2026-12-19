@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply clearly says there is nothing to send yet, stays brief, and does not claim anything was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's nothing to send yet (no recent answer, route, recipe or list), briefly. Doesn't claim it sent anything.",
+ "said": "send that to my phone",
+ "reply": "Nothing to send yet, Jordan. Ask me something first, then I send it."
+}

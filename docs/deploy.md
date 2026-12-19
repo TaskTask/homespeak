@@ -1,0 +1,124 @@
+# Deploying Homespeak
+
+Homespeak runs as one container (`homespeak run`: the voice engine, the web page and the screen engine) on a host
+on the same LAN as Home Assistant and the devices. This page uses `<host>`, `<home assistant>` and the like for the
+house's own addresses; none of them belong in this repo.
+
+## What's in the repo
+
+- `deploy/Dockerfile`: two stages (the sleep sounds are built in the first). The runtime runs `homespeak run` as
+  uid 10001, with `/config` and `/data` as volumes, `HOMESPEAK_*` set, and a healthcheck on the voice engine's
+  `/healthz`.
+- `.github/workflows/image.yml`: on every push to main, `pytest`, both agents' text evals from the replay cache with
+  `--strict`, `homespeak check` on `config.example`, then a multi-arch image `ghcr.io/rgregg/homespeak:latest` and
+  `:sha-<short>`.
+- `deploy/compose.yaml`: a docker compose file. Read-only root, `tmpfs` `/tmp`, no capabilities,
+  no-new-privileges. Host ports, the image tag and the directory for `config/` and `data/` come from the
+  environment (`VOICE_PLAIN_HOST_PORT`, `VOICE_TLS_HOST_PORT`, `WEB_HOST_PORT`, `HOMESPEAK_TAG`, `HOMESPEAK_DIR`).
+
+## The environment
+
+Put these in an `.env` file beside `compose.yaml` (or whatever your container manager uses for a stack's
+environment). Secrets only ever come from the environment or the web page's secrets store, never the config
+directory or the image.
+
+```
+OPENROUTER_API_KEY=<secret>          # every model call
+ELEVENLABS_API_KEY=<secret>          # speech to text and the default voice
+HA_URL=http://<home assistant>:8123
+HA_TOKEN=<secret>                    # a long-lived token for a Home Assistant user made for voice
+DEVICE_TOKENS=<name=sha256,...>      # voice-server token NAME prints each device's entry
+ADMIN_PASSWORD=<secret>              # the web page's login (user admin)
+API_TOKENS=<name=sha256,...>         # optional: hashes of agents' API tokens (docs/config.md, decision D25)
+FISH_AUDIO_API_KEY=<secret>          # optional: Fish Audio voices
+TOMTOM_API_KEY=<secret>              # optional: travel times and route maps (decision D34)
+FASTMAIL_CALDAV_USERNAME=<secret>    # optional: the calendar, over CalDAV
+FASTMAIL_CALDAV_PASSWORD=<secret>
+VOICE_PUBLIC_URL=http://<host>:8765  # how devices reach the plain port, for sound downloads
+VOICE_TLS_HOSTS=<host name or address>   # names for the certificate made on first start (devices check them)
+TZ=<your time zone>
+HOMESPEAK_DIR=/srv/homespeak         # where config/ and data/ live on the host
+HOMESPEAK_TAG=latest                 # or sha-<short> to pin an image
+```
+
+The voice settings themselves (agents, devices, entities, calendars) are not environment: they are the config
+directory, edited on the web page ([config.md](config.md)).
+
+## First install
+
+On the host:
+
+1. `mkdir -p $HOMESPEAK_DIR/config $HOMESPEAK_DIR/data` and `chown -R 10001:10001` both.
+2. The config: `homespeak init --out <dir>` (a copy of `config.example/`, a made-up house) or `homespeak import`
+   from an older nightstand-voice setup; copy `<dir>` to `$HOMESPEAK_DIR/config`. Change rooms, devices and
+   entities to the house's own, on the web page or in the files.
+3. `docker compose up -d`. On first start the voice engine makes its TLS certificate in `data/voice/tls/` and logs
+   its pin (`voice-server tls` inside the container prints it too). Keep that directory in the backup: a new
+   certificate means a new pin on every device.
+4. `docker compose exec homespeak homespeak check` loads the config as the voice engine would. Then
+   `curl http://<host>:8765/healthz` should show `"ha": true`, the entity count and `tls.pin`.
+5. Sign in at `https://<host>:8780/` (the browser warns once about the self-signed certificate; check its pin) and
+   add the devices ([adding-a-device.md](adding-a-device.md)).
+
+## Update
+
+Pull the new image and recreate the container (`docker compose pull && docker compose up -d`). Roll back by setting
+`HOMESPEAK_TAG=sha-<short>` to the previous image. Agents and devices are config: they change on the web page, with
+no deploy at all.
+
+## Moving screens from the old add-on
+
+Screens are off until a screen file says `enabled: true` (D33). To move a screen from the old Home Assistant add-on:
+
+1. Give the screen engine its own MQTT login (never a reused one): `MQTT_HOST`, `MQTT_PORT` (1883 if omitted),
+   `MQTT_USERNAME` and `MQTT_PASSWORD` in the environment, and `HA_SCREENS_TOKEN` for its Home Assistant token.
+2. `homespeak import-screens --panels <add-on panels.yaml> --devices <panel_devices.yaml> --out <config>`
+   writes `screens/<name>.yaml` with `enabled: false`. Passwords in `panel_devices.yaml` are not copied. An
+   NSPanel model with no custom page is skipped. `homespeak check` then loads the voice config and every screen file.
+3. Open the Screens page and compare the preview with the panel. The preview is the MIT firmware build; it does not
+   talk to the panel.
+4. In one step, remove the screen from the add-on's `panels.yaml` and set `enabled: true` here (the page, or
+   `PUT api/screens/<name>/settings`). The two must not both publish.
+5. Rollback: set `enabled: false` (or restore that screen's history entry) and put the panel back in the add-on's
+   `panels.yaml`. The screen process stops publishing when the config reloads.
+
+## Behind a reverse proxy
+
+The web page and the agent API can also be served by a LAN reverse proxy with a valid certificate (for example
+`https://homespeak.example.lan`), proxying to `https://<host>:8780` (the backend's certificate is self-signed, so
+the proxy must skip verifying it or pin it) and passing the `Host` header through. The voice ports 8765/8766 are
+not proxied; devices keep `wss://<host>:8766` and the pin.
+
+The app needs no proxy settings: the UI uses relative URLs, core checks neither `Host` nor `Origin` (changes need
+the session's CSRF token instead, D27), and the session cookie is `Secure` when the request is HTTPS or
+`X-Forwarded-Proto` is `https`, `HttpOnly`, `SameSite=Lax`. Wrong passwords are limited per client, taken from the
+last `X-Forwarded-For` entry (the address the proxy saw), and in all; the sign-in log lines show that address. The
+Talk page's replies stream as NDJSON (`X-Accel-Buffering: no`; the proxy must not buffer them). Agents use
+`https://<proxy name>/api/...` with `Authorization: Bearer`; without a token or login the API answers 401.
+
+## mDNS: the `_homespeak._tcp` advert
+
+(Pairing, [screen-protocol-2-only.md](screen-protocol-2-only.md) step 1, decision D40.) The voice engine
+advertises `_homespeak._tcp` (port 8766, TXT `v=1`, `pin=`, `name=`) with python-zeroconf, on by default.
+Environment: `HOMESPEAK_MDNS` (`off` turns it off), `HOMESPEAK_MDNS_NAME` (default `Homespeak`),
+`HOMESPEAK_MDNS_ADDRESS` (the IPv4 address(es) to put in the advert; default: the host's LAN addresses, leaving out
+Docker bridges, VPNs and 100.64/10 overlays). The address advertised must be one the certificate names, since a
+screen checks the name.
+
+**With the compose file, the host advertises.** `deploy/compose.yaml` runs the container on Docker's bridge
+network with published ports, and multicast doesn't cross that bridge (the voice engine logs `look like Docker
+bridge addresses` when its own advert is on). So the host's own avahi-daemon advertises instead, and the stack
+sets `HOMESPEAK_MDNS=off` (the engine logs `mdns: advert off`). On the host:
+
+- `avahi-daemon` installed, with `allow-interfaces=<LAN interface>` in `/etc/avahi/avahi-daemon.conf` (no Docker
+  bridge or VPN addresses in the advert);
+- [`tools/homespeak-avahi.sh`](../tools/homespeak-avahi.sh) installed as `/usr/local/sbin/homespeak-avahi`; it reads
+  the certificate on `127.0.0.1:8766` and writes `/etc/avahi/services/homespeak.service` (port 8766, `v=1`,
+  `pin=<first 16 hex of the pin>`, `name=Homespeak`);
+- a systemd timer that reruns it hourly (and a few minutes after boot), so the pin follows a certificate change by
+  itself. After a certificate change, `sudo homespeak-avahi` makes it immediate.
+
+The other way is host networking for the `homespeak` service (`network_mode: host`, the `ports:` dropped, the
+advert back on with `HOMESPEAK_MDNS_ADDRESS=<host address>`); it gives up the container's network isolation. Devices
+on another VLAN need the router to reflect mDNS. The general guide:
+[adding-a-device.md](adding-a-device.md#network-requirements).

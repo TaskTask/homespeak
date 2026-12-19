@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The tool returned an empty list and the reply states the shopping list is empty, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the shopping list is empty.",
+ "said": "what's on the shopping list",
+ "reply": "Shopping list is empty."
+}

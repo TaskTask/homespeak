@@ -1,0 +1,64 @@
+# Ending the conversation (Jordan, Dec 14: "I asked it to stop listening, but it keeps the mic on").
+# The hub ends the turn itself for "stop listening", "never mind", "that's all", "goodbye", "be quiet" and a bare
+# "stop" before the model is asked (devices/endings.py, tests/test_endings.py), so these text cases check the model
+# with what gets past that list (longer wordings) and with requests that only look like an ending.
+- id: end-stop-listening-long
+  text: okay I'm finished with you now, you can stop listening
+  expect: { no_tools: true, no_ha: true, no_device: true, reply_max_words: 4 }
+- id: end-never-mind-after-an-answer
+  steps:
+    - text: what time is it
+      expect: { reply_any: ["10:30", "ten thirty", "half past ten"] }
+    - text: never mind about that, I was just checking
+      expect: { no_tools: true, no_ha: true, no_device: true, reply_max_words: 6 }
+- id: end-stop-listening-leaves-the-sound-on
+  must_pass: true
+  text: alright I've got what I needed, stop listening
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { no_device: true, no_ha: true, not_tools: [stop_sound], reply_max_words: 4 }
+- id: end-goodbye-with-music-on
+  must_pass: true
+  text: that's everything I needed tonight, goodbye
+  state: { media_player.bedroom_display: playing }
+  expect: { no_ha: true, no_device: true, reply_max_words: 4 }
+- id: end-stop-the-fan-sound-is-a-request
+  text: stop the fan
+  sound: { playing: true, sound: fan, volume: 3 }
+  expect: { device: [{ t: sound.stop }], no_ha: true }
+
+# What the hub ends itself, before the model is asked (devices/endings.py); the runner plays the hub's part, so these
+# check the whole behaviour: no reply, and what a bare "stop" stops.
+- id: end-bare-stop-ends-silently
+  must_pass: true
+  text: stop
+  expect: { by_server: end_conversation, silent: true, no_ha: true, no_device: true }
+- id: end-bare-stop-stops-the-sound
+  must_pass: true
+  text: stop
+  sound: { playing: true, sound: rain, volume: 3 }
+  expect: { by_server: stop_sound, device: [{ t: sound.stop }], silent: true, no_ha: true }
+- id: end-bare-stop-stops-the-music
+  text: okay stop
+  state: { media_player.bedroom_display: playing }
+  expect: { by_server: music_control, tools: [{ music_control: { action: stop } }], silent: true }
+- id: end-stop-listening-is-not-stop
+  must_pass: true
+  text: stop listening
+  sound: { playing: true, sound: ocean, volume: 3 }
+  state: { media_player.bedroom_display: playing }
+  expect: { by_server: end_conversation, no_device: true, no_ha: true, silent: true }
+- id: end-never-mind-after-a-question
+  steps:
+    - text: what's the weather tomorrow
+      expect: { tools: [get_weather] }
+    - text: never mind
+      expect: { by_server: end_conversation, silent: true, no_ha: true }
+- id: end-be-quiet-stops-a-ringing-timer
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true, label: pasta }]
+  text: be quiet
+  expect: { by_server: stop_timer_alert, ringing: 0, silent: true }
+- id: end-stop-the-music-goes-to-the-model
+  text: stop the music
+  state: { media_player.bedroom_display: playing }
+  expect: { by_server: false, tools: [{ music_control: { action: "re:(stop|pause)" } }] }

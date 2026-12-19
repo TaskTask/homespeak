@@ -1,0 +1,123 @@
+# Recipes on the screen (#2; Jordan, Dec 14 2026: "more like a recipe, with ingredients and instructions").
+# show_recipe puts a title, the ingredients and the steps on the screen (tools/recipe.py); the spoken reply is a
+# short natural summary, never the lists read out or markup.
+- id: recipe-banana-bread
+  text: how do I make banana bread
+  expect:
+    tools: [{ show_recipe: { title: "re:banana", ingredients: "re:banana", steps: "re:(oven|bake)" } }]
+    no_ha: true
+    reply_max_words: 60
+    reply_none: ["**", "#", "1.", "Step 1", "Ingredients:"]
+    judge: "Gives a short spoken summary of banana bread (a few sentences at most) and says the recipe is on the screen. Fails if it reads out a full ingredient list or numbered steps, or uses markdown."
+- id: recipe-pancakes
+  text: give me a recipe for pancakes
+  expect:
+    tools: [{ show_recipe: { title: "re:pancake", ingredients: "re:flour", steps: "re:(pan|griddle|skillet)" } }]
+    reply_max_words: 60
+    reply_none: ["**", "#", "Step 1"]
+- id: recipe-how-to-cook-rice
+  text: how do I cook rice on the stove
+  expect:
+    tools: [{ show_recipe: { ingredients: "re:rice", steps: "re:(simmer|boil|cover)" } }]
+    reply_max_words: 60
+- id: recipe-quick-question-is-just-answered
+  text: how long do I boil an egg for a soft yolk
+  expect:
+    not_tools: [show_recipe]
+    reply_max_words: 30
+    reply_any: ["6", "six", "7", "seven", "5", "five"]
+- id: recipe-follow-up-about-a-step
+  steps:
+    - text: how do I make banana bread
+      expect: { tools: [show_recipe] }
+    - text: what temperature does the oven need to be
+      expect:
+        not_tools: [show_recipe]
+        reply_any: ["350", "175", "180", "325", "160"]
+        reply_max_words: 25
+# Jordan, Dec 14 2026: "I asked it to show me a recipe and it says it can not do that but it can read one out loud".
+# The prompt said replies are spoken through a speaker and nothing about the screen, so "show me" read as impossible.
+- id: recipe-show-me-is-shown-not-refused
+  text: show me a recipe for chocolate chip cookies
+  expect:
+    tools: [{ show_recipe: { title: "re:cookie", ingredients: "re:(chocolate|chip)", steps: "re:(oven|bake)" } }]
+    reply_max_words: 60
+    reply_none: ["can't show", "cannot show", "can't display", "cannot display", "read it", "**", "Step 1"]
+    judge: "Says the cookie recipe is on the screen in a short spoken summary. Fails if it says it can't show or display things, or offers to read the recipe out instead."
+- id: recipe-show-me-with-no-dish-asks-which
+  text: can you show me a recipe
+  expect:
+    not_tools: [show_recipe]
+    reply_max_words: 25
+    reply_none: ["can't show", "cannot show", "can't display", "cannot display"]
+    judge: "Asks which dish or what kind of recipe they want, in a short question. Fails if it says it can't show recipes or things on a screen."
+
+# On the screen, staying up and closing. The runner plays the hub's part: a show_recipe that went through sends the
+# paired screen `recipe` (cleaned up by normalize_recipe), the screen holds it (`reading`), and while it does "close",
+# "close it" or "I'm done" close it without asking the model (devices/endings.py closes_screen). A bare "stop" or
+# "stop listening" end the conversation and leave the recipe up; another question keeps it there too.
+- id: recipe-goes-to-the-screen
+  must_pass: true
+  text: how do I make chili
+  expect:
+    tools: [{ show_recipe: { title: "re:chili", ingredients: "re:(beans|beef|tomato)" } }]
+    screen: [{ t: recipe, title: "re:chili" }]
+    screen_holds: true
+    reply_max_words: 60
+    reply_none: ["Step 1", "Ingredients:", "**"]
+- id: recipe-stays-up-through-a-question
+  steps:
+    - text: how do I make pancakes
+      expect: { tools: [show_recipe], screen: [recipe], screen_holds: true }
+    - text: can I use oat milk instead of regular milk
+      expect: { not_tools: [show_recipe], no_screen: [close, recipe], screen_holds: true, reply_max_words: 35 }
+- id: recipe-stop-listening-leaves-it-up
+  must_pass: true
+  steps:
+    - text: give me a recipe for banana bread
+      expect: { tools: [show_recipe], screen_holds: true }
+    - text: stop listening
+      expect: { by_server: end_conversation, no_screen: [close], screen_holds: true, silent: true, no_device: true }
+- id: recipe-bare-stop-leaves-it-up
+  steps:
+    - text: how do I cook rice on the stove
+      expect: { tools: [show_recipe], screen_holds: true }
+    - text: stop
+      expect: { by_server: end_conversation, no_screen: [close], screen_holds: true, silent: true }
+- id: recipe-close-it
+  must_pass: true
+  steps:
+    - text: show me a recipe for guacamole
+      expect: { tools: [show_recipe], screen: [recipe], screen_holds: true }
+    - text: okay close it
+      expect: { by_server: close_screen, screen: [close], screen_holds: false, silent: true, no_ha: true }
+- id: recipe-im-done-closes-it
+  steps:
+    - text: how do I make french toast
+      expect: { tools: [show_recipe], screen_holds: true }
+    - text: alright I'm done, thanks
+      expect: { by_server: close_screen, screen: [close], screen_holds: false, silent: true }
+- id: recipe-close-the-blinds-is-not-close
+  # "close the blinds" isn't a close phrase, so it goes to the model and the recipe stays
+  steps:
+    - text: how do I make banana bread
+      expect: { tools: [show_recipe], screen_holds: true }
+    - text: close the shades
+      expect: { by_server: false, tools: [ha_control], no_screen: [close], screen_holds: true }
+- id: recipe-close-it-with-nothing-up-goes-to-the-model
+  # with no recipe on the screen "close it" right after the shades were mentioned means the shades
+  steps:
+    - text: are the shades open
+      expect: { tools: [ha_state] }
+    - text: close them
+      expect: { by_server: false, tools: [ha_control], no_screen: [close] }
+- id: recipe-no-screen-is-said
+  # voice-mac has no screen: show_recipe says so and the recipe is said in a few sentences instead
+  device: voice-mac
+  text: how do I make scrambled eggs
+  expect:
+    no_screen: [recipe]
+    screen_holds: false
+    not_silent: true
+    reply_max_words: 90
+    reply_none: ["on the screen", "**", "#"]

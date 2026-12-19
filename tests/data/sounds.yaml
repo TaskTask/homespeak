@@ -1,0 +1,18 @@
+default: ocean
+sounds:
+  ocean:
+    names: [ocean, ocean noise, waves, white noise]
+    display: Ocean
+    kind: loop
+    source: ocean.flac
+    pinned: true
+  rain:
+    names: [rain, rainfall]
+    display: Rain
+    kind: loop
+    source: rain.flac
+  fan:
+    names: [fan, fan noise]
+    display: Fan
+    kind: generated
+    recipe: { noise: brown }

@@ -1,0 +1,394 @@
+# Wire protocol
+
+Protocol version **1.2** (see [Versions](#versions)). Two WebSocket endpoints on the voice server, on two ports
+(see [TLS and the certificate pin](#tls-and-the-certificate-pin)): `wss://<host>:8766` (TLS, the way every client
+should connect) and `ws://<host>:8765` (plain, only while clients move to TLS):
+
+| Endpoint | Who | Auth |
+|---|---|---|
+| `GET /v1/device?name=<device>` | the voice satellite (the ReSpeaker board later; `voice-laptop` and the Mac app `voice-mac` now) | `Authorization: Bearer <token>` |
+| `GET /v1/screen?name=<screen>` | the nightstand screen (ESP32-P4) | `Authorization: Bearer <token>` |
+| `GET /v1/pair` | a device with no token yet, asking to pair ([Pairing](#pairing)); wss:// only | none: a person approves it on the Devices page |
+
+Tokens: either typed in, or handed out by [pairing](#pairing). `voice-server token <name>` prints a random token
+and the `name=sha256` entry to add to `DEVICE_TOKENS` (the server only stores hashes). A paired device's token is
+kept as a hash in the data directory and may use the voice and screen names it was paired for; both kinds work side
+by side. Device names come from `devices:` in voice.yaml; screen names from each device's `screen:`. The token is
+checked before the name, so a token that doesn't open the name gets **401**: a bad token, a revoked one, a removed
+device's (its paired tokens go with it), and a name no device has. A device can take three 401s in a row as "removed
+from Homespeak, pair again". **404** (unknown name) comes only with a token that does open the name while no device
+has it: a `DEVICE_TOKENS` entry left behind after its device was removed, or a server with `allow_open`. A token
+revoked on the Devices page closes the links it opened with code **4004**; the device's reconnect then gets 401.
+
+Also HTTP: `GET /sounds/<id>.nsnd` (sleep-sound files, no auth: they're public-domain audio), `GET /healthz` and
+`GET /tls/cert.pem` (the server's certificate, public) on both ports. The web page and `/api/*` need the admin
+password: a browser signs in at `/signin` (a form; the session is shared with core's page on 8780, see
+[config.md](config.md#the-web-page-core-port-8780)), a script sends HTTP Basic with `ADMIN_PASSWORD` (there is no
+Basic challenge, so a browser never shows a password pop-up) and, with TLS on, are served only over `https://<host>:8766`: on the plain
+port a GET is redirected there (308) and anything else is refused (403), so the password and the turn audio never
+cross the LAN in clear.
+
+## TLS and the certificate pin
+
+(#19.) The server terminates TLS itself (aiohttp) on its own port, `server.tls.port` in voice.yaml (8766;
+`VOICE_TLS_PORT`). The certificate is self-signed and **pinned** by every client; no CA, public or private, is
+involved, and clients don't check names (the pin is stricter).
+
+- **The certificate.** Made by the server on its first start with TLS on, in the data volume
+  (`/data/tls/cert.pem`, `key.pem`, the key mode 0600 and never leaving the server): ECDSA P-384, signed with
+  SHA-384, valid for 20 years, `CA:TRUE` (so TLS stacks that want a trust anchor take it as its own root),
+  extended key usage serverAuth, and subject alt names for the host of `VOICE_PUBLIC_URL`, `VOICE_TLS_HOSTS`
+  (comma-separated) and localhost. It is never renewed or replaced by the server; a new one (after deleting
+  `/data/tls` or losing the volume) means pinning again on every client.
+- **The pin** is the SHA-256 of the certificate's DER bytes: 64 hex digits, the same value as
+  `openssl x509 -noout -fingerprint -sha256` and a browser's "SHA-256 fingerprint" (with colons). Clients accept
+  either form and any case. It isn't secret. The server logs it at every start (`tls: ... certificate pin
+  (sha256) AB:CD:...`), `/healthz` has it (`tls.pin`), and `voice-server tls` (in the container:
+  `docker exec nightstand-voice voice-server tls`) prints it with the PEM.
+- **A client** either compares the SHA-256 of the certificate the server presents with its pin (laptop client,
+  Mac app, scripts), or holds the PEM as its only trust anchor (an ESP32's mbedTLS) and checks the pin of that PEM
+  once when it is provisioned. Either way, the check happens in the handshake, before the bearer token is sent.
+  A wrong pin never connects; there is no "trust on first use" and no fallback to ws://.
+- **TLS versions.** TLS 1.3, or 1.2 with ECDHE and AES-GCM or ChaCha20 only (for an ESP32 build without 1.3).
+- **Sounds.** A device on wss:// gets `sound.fetch` URLs on the origin it connected to (`https://<host>:8766`),
+  so the file comes over the same pinned TLS. A device on ws:// still gets `VOICE_PUBLIC_URL`.
+
+**Moving every client to TLS.** `server.tls.plain` (`VOICE_PLAIN`, default true) keeps ws:// open beside wss://.
+The server logs once per link `... is on plain ws://; move it to wss://`, and `/healthz` lists the links still on
+ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`: the plain port then serves only
+`/healthz` (the container's healthcheck), `/sounds/` and `/tls/cert.pem`, and refuses `/v1/*` with 403.
+
+## Versions
+
+(#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
+misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
+a minor change, since both sides ignore what they don't know. This document is 1.2 (1.1 added the screen's
+`mute.set` and the `device`/`screen` fields of `mute`; 1.2 added `min_wake_score` and `wake_sound` to the device's
+`config` and the `config` message, [The wake sound](#the-wake-sound); an older peer just ignores them).
+
+- The device sends `proto` in `hello`; the server answers with its own in `welcome`. If the majors differ, the
+  server closes the link with code **4001** and a reason such as `protocol 2.0 not supported; server speaks 1.0`.
+  A device should show or log the reason and not retry until it is updated (the server would refuse again). A
+  device that sees another major in `welcome` should also stop.
+- A `hello` without `proto` (clients from before versions) is taken as 1.0, with a warning in the server log.
+  It will be refused from 2.0.
+- **`hello` comes first.** Anything other than `hello`, `ping` or `pong` before it, a text message or audio, closes
+  the link with code **4002** (`hello must come first ...`).
+- **Mic frames are exactly 640 bytes of PCM** (20 ms, plus the 4-byte header). Any other size closes the link with
+  code **4003** (`mic frames must be 640 bytes of PCM (got N)`): the VAD, the speech-start count and the quiet
+  timer all count frames as 20 ms. Malformed binary frames (shorter than the header, odd PCM length, unknown kind)
+  are still dropped silently.
+- The screen link: the server's `hello` to the screen carries `proto`. A screen may send its own
+  `hello{proto, fw}` (optional in 1.0); another major closes the screen link with 4001. A screen should check the
+  server's major in the server's `hello` and stop if it differs.
+
+Close codes 4000-4999 are the server's; the reason is UTF-8, at most 123 bytes.
+
+## Pairing
+
+(docs/screen-protocol-2-only.md, step 1.) A device that has only Wi-Fi finds the server and gets its own token
+with one approval on the web page; nothing is typed into the device.
+
+**Finding the server.** The voice engine advertises `_homespeak._tcp` over mDNS: port 8766 (wss://), TXT `v=1`,
+`pin=<first 16 hex digits of the certificate's SHA-256>` (the same pin as above, lower case) and `name=<the
+server's name>`. A device browses for it once Wi-Fi is up; a typed URL still wins. It fetches the certificate the
+server presents, checks that its SHA-256 starts with the advert's `pin`, and from then on talks only to that
+certificate (trust on first use, confirmed by the approval below). The advert is on by default
+(`HOMESPEAK_MDNS=off` turns it off; [deploy.md](deploy.md#mdns-the-_homespeak_tcp-advert) for containers). A
+device pinning on first use this way trusts whichever server answered the advert, so it shows that server's short
+pin with its code for the person approving to compare.
+
+**The pair link.** `GET /v1/pair` over wss:// only (refused with 403 on ws://, and so when TLS is off, since the
+token comes back on it), no
+`Authorization`. The device sends first, within 10 s:
+
+| Device → server | Fields |
+|---|---|
+| `hello` | `proto{major,minor}`, `hw` (the device's permanent ID, from its hardware, e.g. `nightstand-` and the last 6 hex digits of the MAC: 1-64 of `a-z 0-9 _ -`, starting with a letter or digit; it becomes the device's slot name, below), `kind` (`voice`, `display` or `both`), `fw`, `name` (a suggested label, at most 40 printable characters; default the `hw`) |
+| `ping` | answered with `pong` (the server also pings every 10 s and drops a link silent for 30 s) |
+
+| Server → device | Fields |
+|---|---|
+| `pair.code` | `code` (6 digits: show it), `pin` (the first 16 hex digits of the certificate's SHA-256: show it beside the code), `id`, `expires_in` (s, 600), `proto` |
+| `pair.ok` | `token` (keep it: it is never sent again), `device` (the logical device), `voice` (the name for `/v1/device?name=`: always the `hw`, or null), `screen` (the name for `/v1/screen?name=`: always the `hw`, or null), `pin` (the full 64-hex pin: store it as today). The link then closes with 1000. A device may refuse a `pair.ok` whose `voice` or `screen` isn't its `hw` |
+| `pair.rejected` | then close **4010** |
+| `pair.expired` | not approved in 10 minutes, or the same `hw` asked again; then close **4011** |
+| `pair.refused` | `reason`; then close **4002** (hello didn't come first), **4003** (a bad field), **4001** (another major) or **4029** (too many waiting) |
+
+The Devices page shows "*name* wants to pair, code *123456*" with Homespeak's own short pin. Someone signed in
+(password or OIDC; no API token of any scope) compares the code and the pin with the device's (a device paired by a
+rogue server shows that server's pin, so the pin is what catches a spoofed advert), picks a new or existing logical device, its voice and/or display
+slot, a friendly name and the area, and approves; or rejects.
+
+**The `hw` is the slot name** (decisions.md D46). A paired device's voice and display slots are named by its `hw`,
+never by its friendly name or anything typed: it connects as `/v1/device?name=<hw>` and `/v1/screen?name=<hw>`, its
+token opens only that name, and its screen's config is `screens/<hw>.yaml`. A new device's ID is the `hw` and its
+friendly name ("Bedroom") is only a label on the Devices page. Pairing onto an existing device sets the slots it
+pairs for to the `hw` (a display slot keeps its pages: they are copied to `screens/<hw>.yaml` unless that file is
+already there); whoever held the slot's old name counts as holding the slot. With no device picked, a device whose
+slot already is that `hw` is the one paired, not a new one. The device then connects to `/v1/device` or `/v1/screen` with
+`Authorization: Bearer <token>` like any other device (a device with `both` uses the one token on both). A slot
+another paired device already holds needs an explicit Replace on the page (that device's token is revoked and its
+link closed first); a name in `DEVICE_TOKENS` can't be paired over. If the engine can't approve after the page saved
+the device (it left, or the request expired), the save is undone.
+
+**Limits.** At most 5 new pair links per address in 10 minutes (more get HTTP 429 before the upgrade), 2 waiting
+per address and 16 in all; a request lives only as long as its link and never longer than 10 minutes; nothing is
+approved without a person. Pairing the same `hw` again replaces its earlier token (its links close with 4004);
+removing the device, or revoking its token on its editor page, does too. A paired device's voice or screen id is
+its `hw`: changing it by hand on the editor page leaves the device unable to connect until it pairs again.
+
+Text frames are JSON objects with a string `"t"`. Unknown `t` values are ignored by both sides, so either side
+can add messages without breaking the other. Either side may send `{"t":"ping"}`; the other answers
+`{"t":"pong"}`. The server pings every 10 s and drops a link silent for 30 s.
+
+## Audio frames (device link only)
+
+Binary frames: a 4-byte header then 16 kHz mono signed 16-bit little-endian PCM.
+
+| Byte | Field |
+|---|---|
+| 0 | kind: `0x01` mic (device → server), `0x02` speaker (server → device) |
+| 1 | turn number, low 8 bits (0 = not part of a turn, e.g. an announcement) |
+| 2–3 | sequence number, u16 LE, per direction per turn, wraps |
+
+Mic frames are exactly 20 ms (640 bytes of PCM); another size closes the link (4003, [Versions](#versions)). The device sends mic audio only while a turn is open (from
+`turn_start` until `turn_end`), including during `thinking`/`speaking`/follow-up; the server ignores what it
+doesn't need. If the speech-to-text hasn't ended the utterance, the server stops listening after 3 s without speech
+(or `max_turn_s`), and, with an STT that streams words (Scribe), after 4 s without a word. After a reply the mic is
+open at most `follow_up_max_seconds` (10 s) unless words have been heard by then, room noise included; someone who has
+started talking isn't cut off. "Stop listening", "never mind", "that's all", "goodbye", "be quiet" or a bare "stop"
+(and close variants) end the turn at once with `turn_end` `done`: no reply, no `reply_end`, no follow-up. Speaker frames carry reply speech; the server paces them so at most ~400 ms is queued on the device.
+The device drops speaker frames whose turn isn't the open turn (except turn 0).
+
+## Device → server
+
+| t | Fields | Meaning |
+|---|---|---|
+| `hello` | `proto{major,minor}`, `fw`, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?}`, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). |
+| `wake` | `word`, `score` 0–1, `at` (ms, device clock) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared; the highest score wins, ties go to the last room used. |
+| `mute` | `state` | Hardware mute switch. Muting ends any turn. |
+| `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
+| `sound.state` | `playing`, `sound`, `volume` 0–8, `ends_at` (server clock, s) or null | After any change, including fades finishing and the sleep timer running out. |
+| `sound.fetched` | `id`, `ok` | Result of a `sound.fetch`. |
+| `timer.rang` | `id` | The device started ringing a timer (from `ends_at`). The server marks it ringing if it hasn't already. |
+| `timer.stop` | `ids[]`? | The talk button stopped the ring. The server drops those ringing timers (all ringing ones if no `ids`). Re-sent after `welcome` if it happened while offline. |
+| `timer.snooze` | | A snooze button (the Mac app): as saying "snooze". Ringing alarms stop and come back in 9 minutes with the same name (a new id); ringing timers just stop. |
+
+## Server → device
+
+| t | Fields | Meaning |
+|---|---|---|
+| `welcome` | `proto{major,minor}`, `server_time` (epoch s), `config{follow_up_s, duck_db, max_turn_s, min_wake_score, wake_sound{sound, volume}}`, `timers[]` | Answer to `hello`. The device keeps `server_time − local time` to read `ends_at` values. `min_wake_score`: the server's floor for a wake (`turns.min_wake_score`). `wake_sound`: the chime to play on a wake, for now ([The wake sound](#the-wake-sound)). |
+| `config` | `config{...}` (1.2) | The same `config` object as in `welcome`, sent again whenever it changes for this device: its settings were saved on the Devices page, or night started or ended. Replace the whole config with it. |
+| `turn_start` | `turn` (1–255), `tap`?, `alert`? | A turn opened (after a wake, or a tap on the screen). Start streaming mic frames. `alert: true`: an alert turn, opened by the server while a timer rings so "stop" needs no wake word (below). |
+| `alert` | | In an alert turn: waiting for "stop"; let the ring sound again. |
+| `turn_reject` | `reason` (`other_device`) | Another device won arbitration. |
+| `listening` / `thinking` / `speaking` | | Phase changes, for the LED ring / sounds. |
+| `reply_end` | `follow_up_s` | Reply finished; listening for a follow-up without a wake word for this long. The server opens the follow-up (`listening`) only on 200 ms of steady speech, and keeps 300 ms from before it. It closes the follow-up's mic by `follow_up_max_seconds` (10 s) after `reply_end` with `turn_end` unless words were heard. |
+| `stop_playback` | `turn` | Drop queued reply audio now (cancel, mute, barge-in). |
+| `turn_end` | `turn`, `reason` (`done`, `timeout`, `cancelled`, `muted`, `error`) | The turn closed. Stop streaming mic audio. |
+| `turn_error` | `reason` (`brain`) | Both the brain and the fallback brain failed; the device should play its error earcon. The turn then ends normally. |
+| `timers` | `list[{id,kind,label,name,clock,duration_s,ends_at,ringing}]` | The full timer list for this device, whenever it changes. `kind` is `timer` or `alarm` (an alarm rings with its own sound, for up to 10 minutes); `name` is what to call it ("pasta timer", "5 minute timer", "8 AM alarm"); `clock` is an alarm's time; `ringing` is true from `ends_at` until it is stopped. |
+| `sound.play` | `sound`, `volume`?, `minutes`? | Play (or switch to) a sleep sound the device holds or can generate. Fade in ~2 s. `minutes` = sleep timer: fade out over the last 30 s. For the sound already playing it doesn't restart or fade: it only sets the sleep timer to `minutes` from now, or clears it when `minutes` is absent (how "stop the rain in 30 minutes" and "keep it on all night" reach the device). |
+| `sound.stop` | | Fade out ~3 s. |
+| `sound.volume` | `level` 0–8 | 8 is the cap; each step is 4 dB. |
+| `sound.fetch` | `id`, `url`, `size`, `hash`, `then_play{...}` | Download a .nsnd (check the hash before keeping it), reply `sound.fetched`, then act on `then_play` like a `sound.play`. The server waits up to 6 s for the answer. |
+
+### Timers ring on the device
+
+The server keeps the timer list (SQLite on the data volume, so it survives a restart) and pushes it on every
+change. Any number of timers can run at once. The device rings timers itself from `ends_at`, so a timer still
+rings if the server or Wi-Fi is down, and sends `timer.rang` when it starts. A timer rings until it is stopped,
+or for 5 minutes (`RING_MAX_S`), then the server drops it; it stays in the list meanwhile with `ringing: true`.
+
+Ways to stop a ring, all of which remove the timer from the list (the device stops ringing when a timer it
+rang leaves the list):
+
+- **Voice.** At `ends_at` the server opens an **alert turn** on the device (`turn_start{alert:true}`; not while
+  muted or while another turn is open, in which case it opens when that turn ends). It says which timer finished
+  ("The pasta timer is done.", or "The 5 minute timer and the tea timer are done." when several end together; a
+  timer that ends while the alert is open is announced too), sends `alert`, and listens without a wake word.
+  "Stop", "OK", "thanks", "got it" and the like stop every ringing timer at once, matched on the transcript
+  without asking the model. Anything else goes to the brain as a normal exchange (it can still call
+  `stop_timer_alert`, or set another timer), then the turn goes back to `alert`. The turn ends when nothing rings,
+  or after 12 utterances. If the device or the screen cancels an alert turn while something still rings, the server
+  opens a new one 0.5 s later (naming only timers not yet named), and any turn that ends while a timer it never
+  named rings is followed by one, so voice can always stop a ringing timer.
+- **The talk button** (Enter on the laptop) while ringing: `timer.stop`, instead of starting a turn.
+- **The Mac app**: its hotkey, a click on its icon or its talk button while ringing (`timer.stop`), Stop next to a
+  ringing timer (`timer.stop{ids}`), or Snooze (`timer.snooze`).
+- **The screen**: `timer.cancel{id}` or `timer.stop`.
+- **A tool**: `cancel_timer` (by label, by original duration, or all) and `stop_timer_alert`.
+
+The alert sound: three two-tone notes (1.2 s), then 2.8 s of quiet, repeating, distinct from the turn sounds.
+The device holds it quiet while someone is talking or a reply plays (`listening`/`thinking`/`speaking`) and lets
+it sound in `alert` and idle. A sleep sound is ducked by `duck_db` while a timer rings.
+
+**No echo cancellation (the laptop).** The ring plays from the same laptop the mic is on, so the laptop sends
+silence while a ring burst sounds (and 0.5 s after, for output latency and room echo), as it already does while a
+reply plays. "Stop" is heard in the 2.3 s quiet part of each 4 s cycle; once the server hears speech it sends
+`listening` and the ring holds until the answer is done. A board with echo cancellation doesn't need the gating,
+but the quiet gaps still help.
+
+### The wake sound
+
+(1.2, decision D59.) A device plays a short chime itself the moment it accepts its wake word, so the person knows
+it heard them without waiting for the server. The setting is per device (`wake_sound:` in devices.yaml, the Devices
+page; [config.md](config.md#the-config-directory)); the server sends what to play now in `config.wake_sound`:
+
+| Field | Values |
+|---|---|
+| `sound` | `soft`, `bell`, `low`, or `off` |
+| `volume` | 0-8 (the sleep sounds' scale: 8 is full scale, each step 4 dB); 0 plays nothing |
+
+The server picks the day or night volume (`night:` in voice.yaml, the house's time zone) and sends `config` again
+when night starts or ends, so the device needs no clock or time zone for it. The chimes are 16 kHz mono 16-bit, under
+0.25 s, starting and ending at zero: `src/homespeak/core/ui/wake/<sound>.wav` (MIT, ours; `voice/sounds/wake.py`
+makes them). A device that gets no `wake_sound` (a server before 1.2) plays nothing.
+
+When the device plays it:
+
+- **Only for a wake its own guards accepted** (the laptop: `--wake-threshold` 0.5 for `--wake-patience` 3 chunks in a
+  row) **and whose score is at least `min_wake_score`**, so a near miss the server would ignore stays silent.
+  Push to talk (score 1) chimes too.
+- **Not** while muted, while a turn is open, or when the wake stops a ringing timer (it sends `timer.stop`
+  instead). **Once per wake**: a second wake before `turn_start` doesn't chime again.
+- **Nothing more** after it: if the server gives the turn to another device (`turn_reject`), or ignores the wake,
+  the device plays no second ("error") sound. With two devices in earshot both may chime; only the winner listens.
+
+**No echo cancellation (the laptop).** The chime plays from the laptop's own speakers, so from the chime's start until
+0.2 s after its end (output latency and room echo) the laptop ignores its wake word. It does **not** silence the
+mic for it: the first version did (silence from the chime's start to 0.2 s after, about 0.45 s after the wake), and
+on Dec 17 "hey jarvis, what time is it" said in one breath was heard once as "Bye, visit." and once only from
+"time" (the final put "what" back), while waiting for the chime was heard right both times. The chimes are short,
+tonal and sit above most speech energy (nothing under 500 Hz), and score at room-noise level on the `hey_jarvis`
+model (at most 0.3 for one 80 ms chunk, against a threshold of 0.5 for 3 in a row; `tests/test_wake_sound.py`).
+`voice-laptop --wake-sound-gate` brings the silence back for comparison. A board with echo cancellation (the
+ReSpeaker Lite's XU316) cancels the chime itself; check at bring-up (#45).
+
+### Reminders
+
+Reminders live only on the server (SQLite on the data volume); the device isn't told about them. At the due time,
+when the device is connected and no turn is open and nothing rings, the server sends speaker frames with turn 0:
+a three-note chime (about 0.9 s) and then the spoken reminder ("Reminder: take out the bins."), and the screen
+gets `reply{text, final: true}` with the same words. If it can't then, it tries again when the device says
+`hello` or a turn ends, for up to 6 hours. Nothing new is needed on the device: it already plays turn-0 audio.
+
+### Morning brief
+
+When a morning alarm (one that rang between 4 AM and noon) is stopped by any of the ways above, but not snoozed,
+and `morning_brief:` is on in voice.yaml, the server waits for the alert turn to end and then says the brief the
+same way as a reminder (turn 0 audio, no chime, and `reply` to the screen).
+`morning_brief:` is off in the house (the owner, Dec 13): the brief is said only when asked, as an ordinary turn
+(get_briefing).
+
+### Ducking
+
+While a turn is open the device lowers its sleep sound by `duck_db` (18 dB) and restores it after `turn_end`.
+
+## Screen ↔ server
+
+Binary frames on this link carry screen protocol 2 (CBOR, [screen-protocol-2.md](screen-protocol-2.md)) between
+a screen whose firmware has it and the screen engine. The voice server does not read them: it relays them to the
+screens process (`ws://127.0.0.1:8791/p2?name=<screen>`, the control token) from the screen's first binary frame,
+replays the screen's last `hello` when that relay reconnects, and drops them while the screens process is down.
+A screen is driven on protocol 2 only when its `screens/<name>.yaml` says `protocol: 2`; otherwise the hello goes
+unanswered and the screen stays on 1.0 (MQTT).
+
+The screen never carries audio. Server → screen:
+
+| t | Fields |
+|---|---|
+| `hello` | `proto{major,minor}`, `server_time` |
+| `satellite` | `online` |
+| `mute` | `state` (muted at all), `device` (the device's own switch), `screen` (the screen's mute button, 1.1) |
+| `state` | `phase` (`idle`, `listening`, `thinking`, `speaking`), `turn`, `follow_up`? |
+| `level` | `db` (mic level, ~10 Hz while listening) |
+| `heard` | `text`, `final`. Never sent empty: when nothing is heard (noise opened a follow-up window) the screen gets no `heard` at all, so the answer it shows stays |
+| `reply` | `text`, `final`. A final `reply` with empty text only after words were heard (the model acted and said nothing); none when nothing was heard |
+| `timers` | `list[...]` as above |
+| `sounds` | `catalog[{id,display,icon,offline}]`, `default`, `last` |
+| `sound` | `playing`, `sound`, `volume`, `ends_at` |
+| `refused` | `reason` (`safe_mode`), `text`: the server refused a request (unlocking, opening the garage); show `text` as it is, whatever the reply says |
+| `error` | `message` (a screen request failed, e.g. the speaker is offline) |
+| `recipe` | `title`, `serves`?, `time`?, `ingredients[str]`, `steps[str]`: a recipe for the screen to show as a recipe (title, Ingredients, numbered Instructions) and hold like a long reply. Sent after show_recipe succeeds, before the spoken summary's `reply`; plain text, cleaned up by the server (no bullets, numbers or markdown in the items; at most 40 ingredients and 25 steps). Not sent to a device's own display |
+| `close` | (none): close the long reply the screen holds. Sent only while the screen says `reading`, when "close", "close that", "done" or the like was said; that turn ends with no reply |
+
+Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `tap_listen`, `cancel`, `sound.toggle`, `sound.play{sound}`, `sound.stop`,
+`sound.volume{level}`, `sound.minutes{n}` (n = null clears the sleep timer), `timer.cancel{id}`, `timer.stop`
+(stop every ringing timer), `reading{on}`, `mute.set{state}` (1.1).
+
+**Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:
+while muted, its wakes are ignored, no turn opens (taps and alert turns included) and its mic audio is dropped; a
+turn that is open ends with `turn_end` `muted`. The device itself isn't told and keeps its own switch; the server
+mutes it if either says so. The screen mute is kept while the device reconnects (its `hello` with `mute: false`
+doesn't clear it), but not across a server restart. The answer is `mute` with `state` (either), `device` and
+`screen`: a mute button shows `state` and sends `mute.set` with `!screen` (unmuting from the screen leaves a
+device muted by its own switch muted).
+
+**Held replies.** The screen decides which replies to keep up after the turn (instructions: one that doesn't fit on
+it, or a list of steps; nightstand-screen `core/voice_state.*`) and says `reading{on: true}` while it holds one (or
+is about to: the turn's final reply is one), `reading{on: false}` when it goes (closed, timed out, replaced), and
+again after a reconnect. While it is `reading`, "close", "close it/that/this", "done", "I'm done", "all done",
+"I'm finished", "dismiss that" (and filler: "okay, I'm done, thanks") end the conversation without asking the
+model and send `close` (`devices/endings.py` `closes_screen`, logged as `close_screen`). A bare "stop" or "stop
+listening" never close it: they end the conversation and the reply stays. Without a held reply these words
+behave as before ("close that" goes to the model; "done" ends the conversation).
+
+### A device with its own display
+
+A device that says `caps.display: true` in `hello` (the Mac app, voice-mac) gets the screen's messages on its own
+device link as well: `state`, `level`, `heard`, `reply`, `refused`, `sound`, `sounds` and `error`, the same
+messages and fields as above, whether or not a screen is paired with it. It doesn't get the screen's `timers`,
+`mute` or `satellite` (it has its own `timers`, and knows its link and mute). It doesn't need the screen → server
+messages: it starts turns with `wake`, stops rings with `timer.stop` and snoozes with `timer.snooze`.
+
+For countdowns the screen uses `timers`: `ends_at` is in server time (from `hello`), `name` is the label to show,
+and `ringing` marks the chips to flash. During an alert turn `state` carries `alert: true` with phase
+`speaking` (the announcement) and `listening`, and `reply` carries the announcement text, after that `speaking`
+state (a screen clears the words when a turn opens).
+
+### The screen firmware: 1.0 and TLS
+
+In [nightstand-screen](https://github.com/rgregg/nightstand-screen) (`src/board/voice_link.cpp`, links2004
+WebSockets on arduino-esp32, `core/panel_config.cpp`, `core/voice_state.cpp`):
+
+1. **wss:// URLs.** The settings page's "Voice server" takes `wss://host[:port]` (default port 8766) or
+   `ws://host[:port]` (8765, only while the server keeps plain on).
+2. **The pin.** "Voice certificate pin (SHA-256)" takes the pin in either form (`AB:CD:...` or hex); blank means
+   the default built into the firmware (`kVoiceDefaultPin`), if the build sets one. A wss:// URL with a pin that isn't 64 hex
+   digits isn't saved. Moving the same host from ws:// to wss:// keeps the stored token; another host drops it.
+3. **Connecting.** The screen opens one TLS connection without sending anything, takes the certificate the server
+   presents, and keeps it only if the SHA-256 of its DER is the pin (a wrong pin logs the certificate it saw and
+   retries every 30 s, never connecting). It then connects with `beginSslWithCA(host, port, path, pem)`, that
+   certificate as mbedTLS's only trust anchor (it is `CA:TRUE`), so the bearer token goes only to the pinned
+   server. The URL's host must be in the certificate's names (the voice host's IP is). The voice task's stack is
+   12 KB on wss:// (6 KB on ws://), and mbedTLS allocates its buffers in PSRAM
+   (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). The authenticated settings page shows the free memory and the link's
+   state.
+4. **Versions.** The screen sends `{"t":"hello","proto":{"major":1,"minor":0},"fw":"<git version>"}` first on
+   every connect, reads `proto` in the server's `hello`, and stops the link (no reconnect until rebooted) if the
+   major isn't 1.
+
+## .nsnd sleep-sound files
+
+64-byte header, then IMA ADPCM. All little-endian.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `NSND` |
+| 4 | 2 | version (1) |
+| 6 | 2 | codec (1 = IMA ADPCM) |
+| 8 | 4 | sample rate (24000) |
+| 12 | 4 | sample count |
+| 16 | 4 | CRC32 of the data after the header |
+| 20 | 2 | block bytes (512) |
+| 22 | 1 | channels (1) |
+| 23 | 1 | flags (bit 0 = loop; the loop point is the end of the file) |
+| 24 | 8 | reserved (0) |
+| 32 | 32 | id, UTF-8, zero-padded |
+
+Each 512-byte block: int16 first sample, u8 step index, u8 0, then 1016 samples as nibbles, low nibble first
+(1017 samples per block). `sounds/nsnd.py` and `sounds/adpcm.py` are the reference; `tests/test_sounds.py` has a
+golden vector for the firmware to match.

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states 3 miles is 15,840 feet, which is correct (5,280 ft per mile times 3) and matches the rubric exactly.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says 3 miles is 15,840 feet.",
+ "said": "How many feet are in 3 miles?",
+ "reply": "3 miles is 15,840 feet."
+}

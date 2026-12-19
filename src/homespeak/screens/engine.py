@@ -1,0 +1,1152 @@
+"""The screen engine: one protocol driver per screen, Home Assistant state, MQTT when it is configured.
+
+A screen with `enabled: false` is never published to, so importing a live panel cannot take it over. MQTT is
+used only when MQTT_HOST is set; this process does not invent a broker login. Home Assistant is used only
+with HA_SCREENS_TOKEN (for now the voice user's token, D33; its own user `homespeak-screens` later).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from . import p2
+from . import protocol as wire
+from . import templates as tpl
+from .model import ScreenError, load_dir, local_now
+from .render import (PICTURE_PAGE, driver_for, in_quiet_hours, light_detail, page_by_id, picture_frame, render,
+                     shutter_detail, startup_page, wake_page)
+
+log = logging.getLogger("homespeak.screens")
+
+SERIES_TTL_S = 300          # sparklines and trends: fetched from the recorder when first shown, then every 5 minutes
+SERIES_RETRY_S = 60         # a fetch that failed is tried again after a minute
+
+CREDENTIALS = (
+    "Screens read Home Assistant with HA_URL and HA_SCREENS_TOKEN (the voice user's token is fine for now, D33). "
+    "Protocol 1.0 also needs MQTT (MQTT_HOST, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD), with its own login; "
+    "a screen on protocol 2 needs none."
+)
+
+
+class MemoryBus:
+    """An MQTT stand-in for tests. `publish` records; nothing leaves the process."""
+
+    def __init__(self) -> None:
+        self.out: list[tuple[str, bytes | str]] = []
+
+    async def publish(self, topic: str, payload: bytes | str, retain: bool = False) -> bool:
+        self.out.append((topic, payload))
+        return True
+
+
+class NullBus:
+    """Drops publishes. Used until MQTT_HOST is set, so a running process does not invent a broker."""
+
+    async def publish(self, topic: str, payload: bytes | str, retain: bool = False) -> bool:
+        return False
+
+
+P2_WINDOW = 4          # state and delta messages a screen may hold unacked
+P2_ACK_TIMEOUT_S = 10  # unacked that long: forget the window and send the whole page again
+P2_FRAME_CHUNK = 8192
+FRAME_INTERVAL_S = 1.0       # protocol 1.0: the next camera frame after its frameAck or this, whichever is first
+P2_FRAME_ACK_TIMEOUT_S = 5.0  # protocol 2: the next frame only after its frameAck; a lost ack gives up after this
+# Protocol 2 frames share the voice link, which is the screen's Wi-Fi: voice_dev (RSSI about -75) loses a quarter of
+# its 1400-byte packets, so a 40 KB camera JPEG took about 20 s to get through. Re-encoded to this size, a frame is
+# half the packets, and the screen's pings and voice wait half as long behind it.
+P2_MAX_FRAME_BYTES = 20 * 1024
+PICTURE_GRACE_S = 10  # a picture whose screen never said it closed (a lost tap or timeout) is taken down after this
+
+_P2_POPUP = {"light": (p2.P_LIGHT, "popupLight"), "shutter": (p2.P_SHUTTER, "popupShutter")}
+
+
+class P2Link:
+    """One screen's protocol 2 link, through the voice process's relay. `active` once its `hello` came in and
+    the screen's config asks for protocol 2; until then the screen is on 1.0 and this link sends nothing."""
+
+    def __init__(self, send: Callable[[bytes], Awaitable[bool]], owner: Any = None):
+        self.send_raw = send
+        self.owner = owner
+        self.active = False
+        self.screen = p2.Screen()
+        self.hello: list[Any] = []
+        self.unacked: dict[int, float] = {}  # seq -> when sent
+        self.dirty = False
+        self.sent_bytes = 0
+        self.since = time.monotonic()
+
+    def window_full(self, now: float) -> bool:
+        if self.unacked and now - min(self.unacked.values()) > P2_ACK_TIMEOUT_S:
+            # Acks stopped: start over with a whole page, which the screen applies whatever it missed.
+            self.unacked.clear()
+            self.screen.shown = None
+        return len(self.unacked) >= P2_WINDOW
+
+    async def send(self, messages: list[bytes]) -> bool:
+        ok = True
+        for m in messages:
+            if p2.kind_of(m) in (p2.STATE, p2.DELTA):
+                self.unacked[p2.decode(m)[0][2]] = time.monotonic()
+            if await self.send_raw(m) is False:
+                ok = False
+            else:
+                self.sent_bytes += len(m)
+        return ok
+
+    def acked(self, seq: int) -> None:
+        for s in [s for s in self.unacked if s <= seq]:
+            del self.unacked[s]
+
+
+class ScreenEngine:
+    def __init__(self, root: Path, ha: Any | None = None, bus: Any | None = None,
+                 now: Any | None = None, voice_mute: Any | None = None):
+        self.root = Path(root)
+        self.ha = ha
+        self.bus = bus if bus is not None else MemoryBus()
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self.voice_mute = voice_mute
+        self.docs: dict[str, dict[str, Any]] = {}
+        self.live: dict[str, dict[str, Any]] = {}
+        self.actions: list[dict[str, Any]] = []
+        self._last: dict[str, list[str]] = {}
+        self._camera_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._picture_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._picture_seq = 0
+        self.p2links: dict[str, P2Link] = {}
+        # recorder series for sparklines: (entity, window s, points) -> (fetched at, values); `_series_wanted` holds
+        # the keys a render asked for that are missing or stale, fetched by `refresh_series`.
+        self._series: dict[tuple[str, int, int], tuple[float, list[float | None]]] = {}
+        self._series_wanted: set[tuple[str, int, int]] = set()
+        self._series_task: asyncio.Task[Any] | None = None
+        self.clock: Callable[[], float] = time.monotonic
+
+    def now(self) -> datetime:
+        return self._now()
+
+    def load(self) -> None:
+        self.docs = load_dir(self.root)
+        for name in list(self.live):
+            if name not in self.docs:
+                self.live.pop(name, None)
+                self._sync_camera(name, "")
+        for name, doc in self.docs.items():
+            if not doc["enabled"]:
+                self._sync_camera(name, "")
+        log.info("screens: %s", ", ".join(self.docs) or "none configured")
+
+    def stop(self) -> list[asyncio.Task[Any]]:
+        """Cancel any active background camera stream tasks and return them so shutdown can await them."""
+        tasks = [*self._camera_tasks.values(), *self._picture_tasks.values()]
+        if self._series_task is not None:
+            tasks.append(self._series_task)
+            self._series_task = None
+        self._camera_tasks.clear()
+        self._picture_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        return tasks
+
+    def state_of(self, entity: str) -> dict[str, Any] | None:
+        """The entity's state, with `display_precision` from Home Assistant's entity registry when it has one."""
+        if self.ha is None:
+            return None
+        st = self.ha.state(entity)
+        precision = getattr(self.ha, "display_precision", None)
+        dp = precision(entity) if st is not None and callable(precision) else None
+        return st if dp is None else {**st, "display_precision": dp}
+
+    def status(self) -> dict[str, Any]:
+        out = []
+        for name, doc in self.docs.items():
+            live = self.live.get(name) or {}
+            out.append({"name": name, "enabled": doc["enabled"], "topic": doc["topic"], "online": bool(live.get("online")),
+                        "page": live.get("page") or "", "firmware": (live.get("announcement") or {}).get("firmware", ""),
+                        "board": (live.get("announcement") or {}).get("board") or doc.get("board") or "",
+                        # what the screen itself said it is (its hello), for the device page's Screen model
+                        "reported_board": (live.get("announcement") or {}).get("board") or "",
+                        "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
+                        "note": self._p2_note(name, doc), **self._p2_status(name)})
+        return {"ok": True, "screens": out, "ha": bool(self.ha and getattr(self.ha, "connected", False)),
+                "mqtt": mqtt_configured(), "credentials": CREDENTIALS}
+
+    async def reload(self) -> dict[str, Any]:
+        self.load()
+        self._sync_watch()
+        for name, link in list(self.p2links.items()):
+            doc = self.docs.get(name)
+            wants = bool(doc and doc["enabled"] and doc["protocol"] == wire.PROTOCOL_2)
+            if link.active and not wants:
+                await self.p2_release(name)
+            elif wants and not link.active and link.hello:
+                # Turned on while the screen's link was already up: its hello came before; take it up now.
+                await self._p2_hello(name, link, link.hello)
+        for name, doc in self.docs.items():
+            live = self.live.get(name)
+            if not (doc["enabled"] and live and live.get("online")):
+                continue
+            page = str(live.get("page") or "")
+            if page == "screensaver" and not doc["screensaver"]["enabled"]:
+                page = ""
+            if page and page != "screensaver" and page_by_id(doc, page) is None:
+                page = ""
+            if not page:
+                page = startup_page(doc)
+            if not page:
+                continue
+            self._last.pop(doc["topic"], None)
+            try:
+                await self.show(name, page, force=True)
+            except (ScreenError, KeyError) as e:
+                log.warning("reload %s: %s", name, e)
+        return self.status()
+
+    async def on_result(self, panel: str, payload: str) -> None:
+        """A message on `tele/<panel>/RESULT`."""
+        name = self._by_topic(panel)
+        if name is None:
+            log.debug("ignored event from %s: not one of our screens", panel)
+            return
+        doc = self.docs[name]
+        event = wire.parse_event(payload)
+        if event is None:
+            return
+        live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
+        if event.kind == "startup" and event.announcement:
+            link = self.p2links.get(name)
+            if link and link.active:
+                # The screen fell back to 1.0 (its link was down 60 s) or never took 2: serve it 1.0.
+                log.info("%s announced on MQTT: protocol 2 off until its next hello", name)
+                link.active = False
+            live["online"] = True
+            live["announcement"] = _ann_dict(event.announcement)
+            if not doc["enabled"]:
+                log.info("%s announced (%s) but is disabled; not driving it", name, event.announcement.firmware)
+                return
+            if event.announcement.device == "" and doc.get("board") == "":
+                log.warning("%s announced without device=: treating it as custom firmware anyway", name)
+            page = startup_page(doc) or (doc["pages"][0]["id"] if doc["pages"] else "")
+            if page:
+                self._last.pop(doc["topic"], None)
+                await self.show(name, page, force=True)
+            return
+        if not doc["enabled"] or not live.get("online"):
+            return
+        if event.kind == "renderCurrentPage":
+            self._last.pop(doc["topic"], None)
+            await self.show(name, live.get("page") or startup_page(doc), force=True)
+        elif event.kind == "sleepReached":
+            await self._sleep(name)
+        elif event.kind == "pageOpenDetail":
+            await self._detail(name, event.page, event.entity)
+        elif event.kind == "buttonPress2":
+            await self._press(name, event.entity, event.action, event.value)
+        elif event.kind == "frameAck":
+            live["acked"] = event.seq
+            waiter = live.get("frame_wait")
+            expected = live.get("frame_seq")
+            if isinstance(waiter, asyncio.Event) and (expected is None or event.seq == expected):
+                waiter.set()
+
+    async def show(self, name: str, page_id: str, force: bool = False) -> FrameResult:
+        doc = self._enabled(name)
+        if not page_id:
+            raise ScreenError(f"{name} has no page to show")
+        frame = self._render(name, doc, page_id)
+        live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
+        previous = live.get("page") or ""
+        entering = (page_by_id(doc, page_id) or {}).get("type") == "doorbell"
+        if entering and previous not in ("", "screensaver", page_id) and not _is_doorbell(doc, previous):
+            live["doorbell_from"] = previous
+        if _is_doorbell(doc, previous) and previous != page_id:
+            live["doorbell_from"] = ""
+        live["page"] = page_id
+        await self._publish_frame(doc, frame, force=force)
+        self._sync_camera(name, page_id)
+        if page_id != PICTURE_PAGE:
+            self._cancel_picture(name)
+        return FrameResult(frame)
+
+    def _render(self, name: str, doc: dict[str, Any], page_id: str) -> Any:
+        """render(), and the pop-up picture, which is not a page in the screen's file."""
+        if page_id == PICTURE_PAGE:
+            pic = (self.live.get(name) or {}).get("picture") or {}
+            return picture_frame(doc, self.state_of, str(pic.get("caption") or ""), int(pic.get("timeout") or 60),
+                                 self.now())
+        frame = render(doc, page_id, self.state_of, self.now(), unit_system=self.unit_system(),
+                       domain=self.domain_entities, series=self.series)
+        if self._series_wanted:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return frame
+            self.kick_series()
+        return frame
+
+    def domain_entities(self, domain: str) -> list[str]:
+        """A domain's entity ids, for a template that reads `states.<domain>` (the engine watches the domain)."""
+        fn = getattr(self.ha, "entities_in", None)
+        return list(fn(domain)) if callable(fn) else []
+
+    # ---------------------------------------------------------------- recorder series (sparklines, trends)
+
+    def series(self, entity: str, window_s: int, points: int) -> list[float | None] | None:
+        """The last fetched series for a sparkline, or None before the first fetch. Asking marks a missing or stale
+        one to fetch; the page is drawn again when it arrives."""
+        key = (entity, int(window_s), int(points))
+        hit = self._series.get(key)
+        if hit is None or self.clock() - hit[0] >= SERIES_TTL_S:
+            self._series_wanted.add(key)
+        return hit[1] if hit else None
+
+    def kick_series(self) -> None:
+        """Fetch wanted series in the background, then draw the pages on screen again."""
+        if not self._series_wanted or self.ha is None or not callable(getattr(self.ha, "command", None)):
+            return
+        if self._series_task is not None and not self._series_task.done():
+            return
+        self._series_task = asyncio.create_task(self._series_then_redraw(), name="screen-series")
+
+    async def _series_then_redraw(self) -> None:
+        if await self.refresh_series():
+            await self.tick()
+
+    async def refresh_series(self) -> bool:
+        """Fetch every wanted series; True when one arrived or changed."""
+        command = getattr(self.ha, "command", None)
+        if not callable(command):
+            return False
+        changed = False
+        wanted, self._series_wanted = self._series_wanted, set()
+        for key in sorted(wanted):
+            entity, window_s, points = key
+            end = self.now()
+            try:
+                values = await fetch_series(command, entity, window_s, points, end)
+            except Exception as e:  # noqa: BLE001 - a sparkline is not worth stopping the screen
+                log.warning("sparkline %s: %s", entity, e)
+                old = self._series.get(key)
+                # keep the old line; try again in a minute
+                self._series[key] = (self.clock() - SERIES_TTL_S + SERIES_RETRY_S, old[1] if old else [None] * points)
+                continue
+            old = self._series.get(key)
+            self._series[key] = (self.clock(), values)
+            changed = changed or old is None or old[1] != values
+        return changed
+
+    async def show_picture(self, name: str, jpeg: bytes, caption: str, timeout_s: int) -> dict[str, Any]:
+        """A picture (a route map, #30) as a pop-up: the doorbell layout with this JPEG as its one frame. A tap or
+        the screen's timer closes it (bExit) and the page it covered comes back; if the screen never says so, the
+        engine goes back itself a little after the timeout. Not over a ringing doorbell, and only on a screen that
+        is online."""
+        doc = self._enabled(name)
+        live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
+        if not live.get("online"):
+            raise ScreenError(f"{name} is not online")
+        if not jpeg[:2] == b"\xff\xd8" or _is_progressive_jpeg(jpeg) or len(jpeg) > MAX_FRAME_BYTES - 12:
+            raise ScreenError("the picture must be a baseline JPEG under 60 KB")
+        current = str(live.get("page") or "")
+        if _is_doorbell(doc, current):
+            raise ScreenError(f"{name} is showing the doorbell")
+        if current != PICTURE_PAGE:
+            live["picture_from"] = current
+        self._picture_seq = self._picture_seq % 60000 + 1
+        seq = self._picture_seq
+        live["picture"] = {"caption": caption[:60], "timeout": max(5, min(600, int(timeout_s))), "seq": seq}
+        await self.show(name, PICTURE_PAGE, force=True)
+        link = self._p2(name)
+        if link is not None:
+            ok = await link.send(p2.msg_frame(seq, jpeg, P2_FRAME_CHUNK))
+        else:
+            ok = await self.bus.publish(wire.image_topic(doc["topic"]), f"{seq}\n".encode() + jpeg)
+        self._cancel_picture(name)
+        self._picture_tasks[name] = asyncio.create_task(
+            self._picture_expiry(name, seq, live["picture"]["timeout"] + PICTURE_GRACE_S), name=f"picture-{name}")
+        self.actions.append({"screen": name, "action": "picture", "bytes": len(jpeg)})
+        return {"ok": ok is not False, "page": PICTURE_PAGE}
+
+    def _cancel_picture(self, name: str) -> None:
+        task = self._picture_tasks.pop(name, None)
+        if task and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _picture_expiry(self, name: str, seq: int, after_s: float) -> None:
+        await asyncio.sleep(after_s)
+        live = self.live.get(name) or {}
+        if live.get("page") == PICTURE_PAGE and (live.get("picture") or {}).get("seq") == seq:
+            log.info("%s: picture timed out without a close from the screen; going back", name)
+            await self._picture_back(name)
+
+    async def _picture_back(self, name: str) -> None:
+        doc = self.docs[name]
+        live = self.live.setdefault(name, {})
+        prev = str(live.pop("picture_from", "") or "")
+        live.pop("picture", None)
+        back = prev if prev == "screensaver" or (prev and page_by_id(doc, prev)) else wake_page(doc)
+        if back:
+            await self.show(name, back)
+
+    async def ring(self, name: str) -> dict[str, Any]:
+        """Show the doorbell page as a test ring, quiet hours included (a test is deliberate)."""
+        doc = self._enabled(name)
+        page = next((p for p in doc["pages"] if p["type"] == "doorbell"), None)
+        if page is None:
+            raise ScreenError(f"{name} has no doorbell page")
+        await self.show(name, page["id"], force=True)
+        self.actions.append({"screen": name, "action": "ring", "entity": page["doorbell"]})
+        return {"ok": True, "page": page["id"]}
+
+    async def consider_doorbell(self, entity: str, previous: str | None, current: str | None) -> None:
+        """A state change. A binary sensor rings on off→on; an event rings when its timestamp changes to a recent one."""
+        for name, doc in self.docs.items():
+            if not doc["enabled"]:
+                continue
+            for page in doc["pages"]:
+                if page["type"] != "doorbell" or page["doorbell"] != entity:
+                    continue
+                if not _rang(page, previous, current, local_now(doc, self.now())):
+                    continue
+                if page["popup"] == "never":
+                    continue
+                if page["popup"] == "quietHours" and in_quiet_hours(page, local_now(doc, self.now())):
+                    log.info("%s doorbell during quiet hours; leaving the screen as it is", name)
+                    continue
+                await self.show(name, page["id"], force=True)
+
+    async def on_ha(self, entity: str, previous: str | None, current: str | None) -> None:
+        """A Home Assistant state change: ring a doorbell on the rising edge, then refresh a page that shows it."""
+        await self.consider_doorbell(entity, previous, current)
+        await self.refresh_current(entity)
+
+    async def refresh_current(self, entity: str) -> None:
+        for name, doc in self.docs.items():
+            live = self.live.get(name) or {}
+            page_id = live.get("page")
+            if not doc["enabled"] or not page_id:
+                continue
+            frame = self._render(name, doc, page_id)
+            if entity not in frame.entities:
+                continue
+            await self._publish_frame(doc, frame)
+
+    def _enabled(self, name: str) -> dict[str, Any]:
+        doc = self.docs.get(name)
+        if doc is None:
+            raise ScreenError(f"no screen {name!r}")
+        if not doc["enabled"]:
+            raise ScreenError(f"{name} is disabled; enable it when this screen is ready to leave the add-on")
+        return doc
+
+    def unit_system(self) -> str | None:
+        return getattr(self.ha, "unit_system", None) or None
+
+    def watched_entities(self) -> set[str]:
+        """Entity ids this process asks Home Assistant to keep. Everything else stays out of the cache."""
+        return self._watched()[0]
+
+    def watched_domains(self) -> set[str]:
+        """Domains a data page's template reads whole (`states.switch`): every entity in them is kept."""
+        return self._watched()[1]
+
+    def _watched(self) -> tuple[set[str], set[str]]:
+        found: set[str] = set()
+        domains: set[str] = set()
+
+        def text(value: Any) -> None:
+            ents, doms = tpl.refs(value)
+            found.update(ents)
+            domains.update(doms)
+
+        def add(entity: Any) -> None:
+            text = str(entity or "")
+            if "." in text and not text.startswith("navigate.") and text != "delete":
+                found.add(text)
+
+        for doc in self.docs.values():
+            for key in ("sleep_brightness", "screen_brightness"):
+                if isinstance(doc.get(key), str):
+                    add(doc[key])
+            for page in doc["pages"]:
+                if page["type"] in ("grid", "entities"):
+                    for item in page["items"]:
+                        add(item.get("entity"))
+                elif page["type"] == "thermo":
+                    add(page.get("entity"))
+                elif page["type"] == "doorbell":
+                    add(page.get("doorbell"))
+                elif page["type"] == "data":
+                    for sec in page["sections"]:
+                        add(sec.get("entity"))
+                        for value in (sec.get("summary"), sec.get("title"), *(sec.get("footer") or [])):
+                            text(value)
+                        for row in list(sec.get("entities") or []) + list(sec.get("rules") or []):
+                            if isinstance(row, dict):
+                                add(row.get("entity"))
+                                for value in row.values():
+                                    text(value)
+        return found, domains
+
+    def _sync_watch(self) -> None:
+        watch = getattr(self.ha, "watch", None)
+        if callable(watch):
+            entities, domains = self._watched()
+            if domains:
+                watch(entities, domains=domains)
+            else:
+                watch(entities)
+
+    def _by_topic(self, panel: str) -> str | None:
+        for name, doc in self.docs.items():
+            if doc["topic"] == panel:
+                return name
+        return None
+
+    async def _publish_frame(self, doc: dict[str, Any], frame: Any, force: bool = False) -> None:
+        name = self._by_topic(doc["topic"])
+        link = self._p2(name) if name else None
+        if link is not None:
+            await self._p2_frame(link, frame.messages, force)
+            return
+        topic = wire.command_topic(doc["topic"])
+        # Skip a repeat of the same payload so a state that did not change does not rebuild the page.
+        # startup, renderCurrentPage and reload pass force, because the panel may have rebooted or
+        # missed the previous copy while the broker was down.
+        if not force and self._last.get(doc["topic"]) == frame.messages:
+            return
+        self._last.pop(doc["topic"], None)
+        sent = True
+        for message in frame.messages:
+            ok = await self.bus.publish(topic, message)
+            if ok is False:
+                sent = False
+        if sent:
+            self._last[doc["topic"]] = list(frame.messages)
+
+    async def _detail(self, name: str, popup: str, entity: str, slot: int | None = None) -> None:
+        doc = self.docs[name]
+        if popup == "popupLight":
+            fields = light_detail(entity, self.state_of)
+        elif popup == "popupShutter":
+            fields = shutter_detail(entity, self.state_of)
+        else:
+            return
+        link = self._p2(name)
+        if link is not None:
+            if slot is not None:
+                kind = p2.P_LIGHT if popup == "popupLight" else p2.P_SHUTTER
+                await link.send([p2.msg_popup(kind, slot, fields[1:])])
+            return
+        await self.bus.publish(wire.command_topic(doc["topic"]), wire.detail_upd(fields))
+
+    async def _press(self, name: str, entity: str, action: str, value: str) -> None:
+        doc = self.docs[name]
+        live = self.live.setdefault(name, {})
+        if entity.startswith("navigate."):
+            target = entity.split(".", 1)[1]
+            if page_by_id(doc, target):
+                await self.show(name, target)
+            return
+        if action == "bExit":
+            if live.get("page") == PICTURE_PAGE:
+                await self._picture_back(name)
+                return
+            if live.get("page") == "screensaver":
+                back = wake_page(doc)
+            elif _is_doorbell(doc, live.get("page")):
+                prev = str(live.get("doorbell_from") or "")
+                back = prev if prev and page_by_id(doc, prev) else wake_page(doc)
+                live["doorbell_from"] = ""
+            else:
+                fallback = doc["default_page"] or wake_page(doc)
+                back = fallback if fallback and fallback != live.get("page") else wake_page(doc)
+            if back and back != "screensaver":
+                await self.show(name, back)
+            return
+        page = page_by_id(doc, live.get("page") or "")
+        if page and _item_action(page, entity) == "mute":
+            await self._mute(name, doc, action, value)
+            return
+        await self._service(name, entity, action, value)
+
+    async def _mute(self, name: str, doc: dict[str, Any], action: str, value: str) -> None:
+        on = value != "0" if action == "OnOff" and value else True
+        # A plain button toggles. We don't know the voice side's current bit here; the voice engine does.
+        if action == "button":
+            on = True
+            self.actions.append({"screen": name, "action": "mute-toggle"})
+        else:
+            self.actions.append({"screen": name, "action": "mute", "state": on})
+        if self.voice_mute and doc.get("paired_voice"):
+            await self.voice_mute(doc["paired_voice"], None if action == "button" else on)
+
+    async def _service(self, name: str, entity: str, action: str, value: str) -> None:
+        domain = entity.split(".", 1)[0]
+        call = _service_call(domain, entity, action, value, self.state_of)
+        if call is None:
+            log.info("%s: ignored %s %s on %s", name, action, value, entity)
+            return
+        self.actions.append({"screen": name, **call})
+        if self.ha is None:
+            return
+        await self.ha.call_service(call["domain"], call["service"], call.get("data") or {},
+                                   target={"entity_id": entity})
+        await self.refresh_current(entity)
+
+    async def tick(self) -> None:
+        """Resend the clock and a brightness schedule when the minute changes. An unchanged frame is not published."""
+        for name, doc in self.docs.items():
+            live = self.live.get(name) or {}
+            page_id = live.get("page") or ""
+            if not doc["enabled"] or not live.get("online") or not page_id:
+                continue
+            try:
+                frame = self._render(name, doc, page_id)
+            except KeyError:
+                continue
+            await self._publish_frame(doc, frame)
+
+    # ---------------------------------------------------------------- protocol 2
+
+    def _p2(self, name: str) -> P2Link | None:
+        """The screen's protocol 2 link when it drives the screen; None while the screen is on 1.0."""
+        link = self.p2links.get(name)
+        doc = self.docs.get(name)
+        if link is None or not link.active or not doc or not doc["enabled"] or doc["protocol"] != wire.PROTOCOL_2:
+            return None
+        return link
+
+    def _p2_note(self, name: str, doc: dict[str, Any]) -> str:
+        if doc["protocol"] != wire.PROTOCOL_2:
+            return ""
+        link = self.p2links.get(name)
+        if link is None:
+            return "protocol 2 asked; no link from the screen yet, driving 1.0"
+        if not link.active:
+            return "protocol 2 asked; the screen has not said hello on its link, driving 1.0"
+        return ""
+
+    def _p2_status(self, name: str) -> dict[str, Any]:
+        link = self._p2(name)
+        if link is None:
+            return {}
+        minutes = max((time.monotonic() - link.since) / 60, 1 / 60)
+        return {"p2": {"layouts": len(link.screen.cached), "unacked": len(link.unacked),
+                       "bytes_per_minute": round(link.sent_bytes / minutes)}}
+
+    def p2_attach(self, name: str, send: Callable[[bytes], Awaitable[bool]], owner: Any = None) -> P2Link:
+        """The voice process's relay opened a link for screen `name` (it says hello next, or replays it)."""
+        link = P2Link(send, owner)
+        self.p2links[name] = link
+        return link
+
+    def p2_detach(self, name: str, owner: Any = None) -> None:
+        link = self.p2links.get(name)
+        if link is not None and (owner is None or link.owner is owner):
+            self.p2links.pop(name, None)
+            log.info("%s: protocol 2 link closed", name)
+
+    async def p2_release(self, name: str) -> None:
+        """`[8]`: the screen goes back to 1.0 now, and is served 1.0 from its next startup on MQTT."""
+        link = self.p2links.get(name)
+        if link is None:
+            return
+        await link.send_raw(p2.msg_release())
+        link.active = False
+        log.info("%s: released to protocol 1.0", name)
+
+    async def p2_message(self, name: str, data: bytes) -> None:
+        link = self.p2links.get(name)
+        if link is None:
+            return
+        try:
+            msg = p2.parse(data)
+        except p2.P2Error as e:
+            log.warning("%s: protocol 2: %s", name, e)
+            return
+        kind = msg[0]
+        if kind == p2.HELLO:
+            await self._p2_hello(name, link, msg)
+            return
+        if self._p2(name) is not link:
+            return
+        live = self.live.setdefault(name, {"online": True, "page": "", "announcement": None, "doorbell_from": ""})
+        scr = link.screen
+        if kind == p2.ACK and len(msg) >= 3 and isinstance(msg[2], int):
+            link.acked(msg[2])
+            if link.dirty and not link.window_full(time.monotonic()):
+                link.dirty = False
+                await self._p2_refresh(name)
+        elif kind == p2.NEED and len(msg) >= 2 and isinstance(msg[1], int):
+            await link.send(scr.need(msg[1]))
+        elif kind == p2.RESYNC:
+            link.unacked.clear()
+            await link.send(scr.resync())
+        elif kind == p2.TAP and len(msg) >= 4 and msg[1] == scr.page_id:
+            entity = self._p2_entity(scr, msg[2])
+            if entity:
+                value = msg[4] if len(msg) > 4 and isinstance(msg[4], str) else ""
+                await self._press(name, entity, str(msg[3]), value)
+        elif kind == p2.OPEN and len(msg) >= 3 and msg[1] == scr.page_id and isinstance(msg[2], int):
+            entity, item = scr.ents.get(msg[2], ("", ""))
+            popup = _P2_POPUP.get(item)
+            if entity and popup:
+                await self._detail(name, popup[1], entity, slot=msg[2])
+        elif kind == p2.SLEEP and (len(msg) < 2 or msg[1] == scr.page_id):
+            await self._sleep(name)
+        elif kind == p2.FRAME_ACK and len(msg) >= 2 and isinstance(msg[1], int):
+            live["acked"] = msg[1]
+            waiter = live.get("frame_wait")
+            expected = live.get("frame_seq")
+            if isinstance(waiter, asyncio.Event) and (expected is None or msg[1] == expected):
+                waiter.set()
+
+    async def _sleep(self, name: str) -> None:
+        """The screen's sleep timeout passed on its page (1.0 `sleepReached`, protocol 2 `sleep`). With the
+        screensaver on it is shown; with it off the screen goes home (the default page), as the add-on did with
+        `defaultCard`. Already home, on the screensaver or on the doorbell (its own timeout), nothing is sent."""
+        doc = self.docs[name]
+        current = str(self.live.get(name, {}).get("page") or "")
+        if current in ("screensaver", PICTURE_PAGE) or _is_doorbell(doc, current):
+            return
+        target = "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc)
+        if target and target != current:
+            await self.show(name, target)
+
+    @staticmethod
+    def _p2_entity(scr: p2.Screen, target: Any) -> str:
+        if isinstance(target, int):
+            return scr.ents.get(target, ("", ""))[0]
+        return target if isinstance(target, str) else ""
+
+    async def _p2_hello(self, name: str, link: P2Link, msg: list[Any]) -> None:
+        """`[32, [2, 0], fw, board, w, h, caps, [hashes]]`. Taken up only for an enabled screen whose config says
+        `protocol: 2`. Otherwise the answer is `[8]`: a no-op for a screen that is on 1.0, and the way back for one
+        still on 2 (a release that could not be sent while the relay was down)."""
+        if len(msg) < 8 or not isinstance(msg[7], list):
+            log.warning("%s: protocol 2 hello without its fields", name)
+            return
+        link.hello = msg
+        doc = self.docs.get(name)
+        if not doc or not doc["enabled"] or doc["protocol"] != wire.PROTOCOL_2:
+            log.info("%s said protocol 2 hello; its config keeps it on 1.0", name)
+            link.active = False
+            await link.send_raw(p2.msg_release())
+            return
+        link.screen.hello([h for h in msg[7] if isinstance(h, int)])
+        link.unacked.clear()
+        link.dirty = False
+        link.active = True
+        live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
+        live["online"] = True
+        live["announcement"] = {"device": "custom", "firmware": str(msg[2]), "screen": "", "board": str(msg[3]),
+                                "caps": [], "model": ""}
+        log.info("%s on protocol 2 (%s, %s, %d layouts held)", name, msg[2], msg[3], len(link.screen.cached))
+        page = str(live.get("page") or "")
+        if page != "screensaver" and not page_by_id(doc, page):
+            page = startup_page(doc) or (doc["pages"][0]["id"] if doc["pages"] else "")
+        if page:
+            await self.show(name, page, force=True)
+
+    async def _p2_frame(self, link: P2Link, messages: list[str], force: bool) -> None:
+        if force:
+            link.screen.shown = None
+            link.screen.settings = {}
+        if link.window_full(time.monotonic()):
+            link.dirty = True  # sent, merged, on the next ack: the screen sees the newest value of each field
+            return
+        await link.send(link.screen.feed_frame(messages))
+
+    async def _p2_refresh(self, name: str) -> None:
+        doc = self.docs[name]
+        page_id = (self.live.get(name) or {}).get("page") or ""
+        if not page_id:
+            return
+        try:
+            frame = self._render(name, doc, page_id)
+        except KeyError:
+            return
+        await self._publish_frame(doc, frame)
+
+    def _sync_camera(self, name: str, page_id: str) -> None:
+        doc = self.docs.get(name) or {}
+        page = page_by_id(doc, page_id)
+        active = bool(page and page.get("type") == "doorbell" and doc.get("enabled")
+                      and getattr(self.ha, "camera_jpeg", None))
+        task = self._camera_tasks.get(name)
+        if not active:
+            if task and not task.done():
+                task.cancel()
+            self._camera_tasks.pop(name, None)
+            return
+        if task and not task.done():
+            return
+        self._camera_tasks[name] = asyncio.create_task(self._camera_loop(name, page_id), name=f"doorbell-{name}")
+
+    async def _camera_loop(self, name: str, page_id: str) -> None:
+        """One JPEG at a time. On 1.0, on cmnd/<panel>/Image as ``<seq>\\n<bytes>``, the next frame after its
+        frameAck or one second. On 2, in chunks on the voice link, which the frames share with speech and the
+        screen's heartbeat: the next frame goes only after the screen acks this one (or P2_FRAME_ACK_TIMEOUT_S, for
+        a lost ack), so the link never fills up with frames the screen has not drawn yet."""
+        seq = 0
+        try:
+            while True:
+                doc = self.docs.get(name)
+                live = self.live.get(name) or {}
+                if not doc or not doc.get("enabled") or live.get("page") != page_id:
+                    return
+                page = page_by_id(doc, page_id)
+                if not page or page.get("type") != "doorbell":
+                    return
+                budget = P2_MAX_FRAME_BYTES if self._p2(name) is not None else MAX_FRAME_BYTES
+                jpeg = await self._fetch_jpeg(str(page.get("camera") or ""), str(doc.get("board") or ""), budget)
+                if jpeg is None:
+                    await asyncio.sleep(1)
+                    continue
+                seq += 1
+                payload = f"{seq}\n".encode() + jpeg
+                ack = asyncio.Event()
+                live["frame_seq"] = seq
+                live["frame_wait"] = ack
+                link = self._p2(name)
+                if link is not None:
+                    ok = await link.send(p2.msg_frame(seq, jpeg, P2_FRAME_CHUNK))
+                    wait = P2_FRAME_ACK_TIMEOUT_S
+                else:
+                    ok = await self.bus.publish(wire.image_topic(doc["topic"]), payload)
+                    wait = FRAME_INTERVAL_S
+                if ok is False:
+                    await asyncio.sleep(1)
+                    continue
+                try:
+                    await asyncio.wait_for(ack.wait(), wait)
+                except asyncio.TimeoutError:
+                    if link is not None:
+                        log.info("%s: no frameAck for camera frame %d in %.0f s; sending the next", name, seq, wait)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            current = self.live.get(name)
+            if current:
+                current.pop("frame_wait", None)
+                current.pop("frame_seq", None)
+
+    async def _fetch_jpeg(self, entity: str, board: str = "", max_bytes: int = 0) -> bytes | None:
+        fetch = getattr(self.ha, "camera_jpeg", None)
+        if not entity or fetch is None:
+            return None
+        try:
+            data = await fetch(entity)
+        except Exception as e:  # noqa: BLE001 - a camera blip must not take the screen down
+            log.warning("doorbell camera %s: %s", entity, e)
+            return None
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 4 or data[0] != 0xFF or data[1] != 0xD8:
+            log.warning("doorbell camera %s did not return a JPEG", entity)
+            return None
+        raw = bytes(data)
+        budget = (max_bytes or MAX_FRAME_BYTES) - 12
+        if len(raw) <= budget and not _is_progressive_jpeg(raw):
+            return raw
+        fitted = await asyncio.to_thread(_fit_jpeg, raw, board, budget, MAX_FRAME_BYTES - 12)
+        if fitted is None:
+            log.warning("doorbell camera frame is %d bytes; the panel drops anything over 60KB", len(raw))
+            return None
+        return fitted
+
+
+class FrameResult:
+    def __init__(self, frame: Any):
+        self.page = frame.page_id
+        self.messages = frame.messages
+        self.note = frame.note
+
+
+def _ann_dict(ann: Any) -> dict[str, Any]:
+    return {"device": ann.device, "firmware": ann.firmware, "screen": ann.screen, "board": ann.board,
+            "caps": sorted(ann.caps), "model": ann.model}
+
+
+def _is_doorbell(doc: dict[str, Any], page_id: str | None) -> bool:
+    page = page_by_id(doc, page_id or "")
+    return bool(page and page["type"] == "doorbell")
+
+
+def _item_action(page: dict[str, Any], entity: str) -> str:
+    for it in page.get("items") or []:
+        if it.get("entity") == entity:
+            return it.get("action") or ""
+    return ""
+
+
+def _service_call(domain: str, entity: str, action: str, value: str, ha: Any) -> dict[str, Any] | None:
+    st = ha(entity) or {"state": "off", "attributes": {}}
+    if domain in ("light", "switch", "input_boolean") and action in ("button", "OnOff"):
+        if action == "OnOff":
+            turn_on = value == "1"
+        else:
+            turn_on = st.get("state") != "on"
+        service = "turn_on" if turn_on else "turn_off"
+        return {"domain": domain, "service": service, "entity": entity}
+    if domain == "cover" and action in ("up", "down", "stop", "button", "positionSlider"):
+        if action == "positionSlider":
+            return {"domain": "cover", "service": "set_cover_position", "entity": entity,
+                    "data": {"position": _clamp(value)}}
+        service = {"up": "open_cover", "down": "close_cover", "stop": "stop_cover",
+                   "button": "toggle"}.get(action, "")
+        if action == "button":
+            service = "close_cover" if st.get("state") == "open" else "open_cover"
+        return {"domain": "cover", "service": service, "entity": entity}
+    if domain == "light" and action == "brightnessSlider":
+        pct = _clamp(value)
+        return {"domain": "light", "service": "turn_on", "entity": entity,
+                "data": {"brightness_pct": pct}}
+    if domain == "climate" and action == "hvac_action":
+        return {"domain": "climate", "service": "set_hvac_mode", "entity": entity, "data": {"hvac_mode": value}}
+    if domain == "climate" and action == "tempUpd":
+        return {"domain": "climate", "service": "set_temperature", "entity": entity,
+                "data": {"temperature": _tenths(value)}}
+    if domain == "climate" and action == "tempUpdHighLow" and "|" in value:
+        high, _, low = value.partition("|")
+        return {"domain": "climate", "service": "set_temperature", "entity": entity,
+                "data": {"target_temp_high": _tenths(high), "target_temp_low": _tenths(low)}}
+    if domain in ("button", "input_button") and action == "button":
+        return {"domain": domain, "service": "press", "entity": entity}
+    if domain == "scene" and action == "button":
+        return {"domain": "scene", "service": "turn_on", "entity": entity}
+    if domain == "script" and action == "button":
+        return {"domain": "script", "service": "turn_on", "entity": entity}
+    return None
+
+
+def _clamp(value: str) -> int:
+    try:
+        return max(0, min(100, int(float(value))))
+    except ValueError:
+        return 0
+
+
+def _tenths(value: str) -> float:
+    try:
+        return int(value) / 10
+    except ValueError:
+        return 0
+
+
+def _rang(page: dict[str, Any], previous: str | None, current: str | None, now: datetime) -> bool:
+    if not current or current == previous:
+        return False
+    if page["doorbell"].startswith("binary_sensor."):
+        return previous in (None, "off", "unknown", "unavailable") and current == "on"
+    if page["doorbell"].startswith("event."):
+        try:
+            stamp = datetime.fromisoformat(current.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=now.tzinfo)
+        age = abs((now - stamp).total_seconds())
+        return age < 120
+    return False
+
+
+MAX_FRAME_BYTES = 60 * 1024
+_BOARD_SIZE = {"waveshare-7b": (1024, 600), "sunton-4.3": (800, 480), "crowpanel-7": (800, 480)}
+
+
+def _is_progressive_jpeg(data: bytes) -> bool:
+    """Walk JPEG markers to spot SOF2 (0xFFC2, progressive), which LVGL's TJpgDec cannot decode."""
+    i = 2
+    n = len(data)
+    while i + 3 < n:
+        if data[i] != 0xFF:
+            return False
+        while i < n and data[i] == 0xFF:
+            i += 1
+        if i >= n:
+            return False
+        marker = data[i]
+        i += 1
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker == 0xDA:  # Start of Scan: image data follows
+            return False
+        if marker == 0xC2:  # SOF2 progressive
+            return True
+        if marker == 0xC0:  # SOF0 baseline
+            return False
+        if i + 2 > n:
+            return False
+        seg_len = (data[i] << 8) | data[i + 1]
+        if seg_len < 2:
+            return False
+        i += seg_len
+    return False
+
+
+def _fit_jpeg(data: bytes, board: str, max_bytes: int, hard_max: int = 0) -> bytes | None:
+    """Scale to the panel geometry and re-encode as baseline JPEG within max_bytes when Pillow is available. With
+    hard_max, max_bytes is a target: when no quality reaches it, the smallest encoding within hard_max."""
+    try:
+        import io
+        from PIL import Image
+    except ImportError:
+        return None
+    w, h = _BOARD_SIZE.get(board, (800, 480))
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            rgb = img.convert("RGB")
+            rgb.thumbnail((w, h))
+            smallest = b""
+            for quality in (80, 65, 50, 38, 28, 20):
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality, progressive=False, optimize=True)
+                out = buf.getvalue()
+                if len(out) <= max_bytes:
+                    return out
+                if not smallest or len(out) < len(smallest):
+                    smallest = out
+    except Exception:  # noqa: BLE001
+        return None
+    return smallest if smallest and len(smallest) <= hard_max else None
+
+
+def mqtt_configured() -> bool:
+    return bool(os.environ.get("MQTT_HOST"))
+
+
+def screens_port() -> int:
+    return int(os.environ.get("HOMESPEAK_SCREENS_PORT") or 8791)
+
+
+async def serve() -> None:
+    """Control API on localhost. MQTT and Home Assistant start only when their own env vars are set."""
+    import signal
+
+    from ..paths import config_dir
+    from .service import Control
+
+    engine = ScreenEngine(config_dir(), bus=NullBus())
+    try:
+        engine.load()
+    except ScreenError as e:
+        log.error("screen config: %s", e)
+        raise SystemExit(2) from None
+    control = Control(engine)
+    runner = await control.start()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
+    try:
+        await stop.wait()
+    finally:
+        await runner.cleanup()
+
+
+# ---------------------------------------------------------------- recorder series
+
+def _ts(value: Any) -> float | None:
+    """A recorder timestamp: epoch seconds or milliseconds, or ISO text."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) / 1000.0 if value > 1e11 else float(value)
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def bucket_means(samples: list[tuple[float, float]], start: float, end: float, points: int,
+                 sample_s: float = 300.0) -> list[float | None]:
+    """5-minute statistics (each `(start, mean)` covering `sample_s`) as `points` time-weighted means over
+    [start, end); a bucket no sample overlaps is None (a gap)."""
+    width = (end - start) / points
+    sums = [0.0] * points
+    weights = [0.0] * points
+    for t0, value in samples:
+        t1 = t0 + sample_s
+        first = max(0, int((max(t0, start) - start) // width))
+        for i in range(first, points):
+            b0, b1 = start + i * width, start + (i + 1) * width
+            if b0 >= t1:
+                break
+            overlap = min(t1, b1) - max(t0, b0)
+            if overlap > 0:
+                sums[i] += value * overlap
+                weights[i] += overlap
+    return [sums[i] / weights[i] if weights[i] else None for i in range(points)]
+
+
+def bucket_steps(changes: list[tuple[float, float | None]], start: float, end: float,
+                 points: int) -> list[float | None]:
+    """State history (each `(time, value)` holds until the next; None is a non-number) as `points`
+    time-weighted means over [start, end)."""
+    segments = []
+    for i, (t0, value) in enumerate(changes):
+        t1 = changes[i + 1][0] if i + 1 < len(changes) else end
+        if value is not None and t1 > t0:
+            segments.append((t0, t1, value))
+    out: list[float | None] = []
+    width = (end - start) / points
+    for i in range(points):
+        b0, b1 = start + i * width, start + (i + 1) * width
+        total = weight = 0.0
+        for t0, t1, value in segments:
+            overlap = min(t1, b1) - max(t0, b0)
+            if overlap > 0:
+                total += value * overlap
+                weight += overlap
+        out.append(total / weight if weight else None)
+    return out
+
+
+async def fetch_series(command: Callable[..., Awaitable[Any]], entity: str, window_s: int, points: int,
+                       end: datetime) -> list[float | None]:
+    """A sparkline's values from Home Assistant's recorder: 5-minute statistics (`recorder/statistics_during_period`,
+    sensors with a state_class), else the state history (`history/history_during_period`)."""
+    end_ts = end.timestamp()
+    start_ts = end_ts - window_s
+    start_iso = datetime.fromtimestamp(start_ts, timezone.utc).isoformat()
+    end_iso = datetime.fromtimestamp(end_ts, timezone.utc).isoformat()
+    stats = await command({"type": "recorder/statistics_during_period", "start_time": start_iso,
+                           "end_time": end_iso, "statistic_ids": [entity], "period": "5minute",
+                           "types": ["mean"]}, timeout=30.0)
+    rows = (stats or {}).get(entity) if isinstance(stats, dict) else None
+    samples = [(t, v) for t, v in ((_ts(r.get("start")), _num(r.get("mean"))) for r in rows or []
+                                   if isinstance(r, dict)) if t is not None and v is not None]
+    if samples:
+        return bucket_means(samples, start_ts, end_ts, points)
+    hist = await command({"type": "history/history_during_period", "start_time": start_iso, "end_time": end_iso,
+                          "entity_ids": [entity], "minimal_response": True, "no_attributes": True,
+                          "significant_changes_only": False}, timeout=30.0)
+    rows = (hist or {}).get(entity) if isinstance(hist, dict) else None
+    changes: list[tuple[float, float | None]] = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        t = _ts(r.get("lu") if "lu" in r else r.get("last_updated") or r.get("last_changed"))
+        if t is None:
+            continue
+        changes.append((max(t, start_ts), _num(r.get("s") if "s" in r else r.get("state"))))
+    return bucket_steps(sorted(changes, key=lambda c: c[0]), start_ts, end_ts, points)

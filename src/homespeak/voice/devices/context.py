@@ -1,0 +1,35 @@
+"""The "Now:" line given to the brain with each request: time, place, what's playing, timers."""
+from __future__ import annotations
+
+import datetime as dt
+from zoneinfo import ZoneInfo
+
+
+def describe_now(services, device: str, room: str, speaker: str | None = None) -> str:
+    now = dt.datetime.fromtimestamp(services.now(), ZoneInfo(services.timezone))
+    d = services.sounds.dev(device)
+    if d.playing:
+        s = services.catalog.sounds.get(d.sound)
+        sound = f"{s.display if s else d.sound} playing at volume {d.volume}"
+        if d.ends_at and d.ends_at > services.now():
+            end = dt.datetime.fromtimestamp(d.ends_at, ZoneInfo(services.timezone))
+            sound += f", sleep timer: fades out at {end.strftime('%-I:%M %p')}"
+    else:
+        sound = "none playing"
+    timers = services.timers.list(device)
+    ringing = [t.name for t in timers if t.ringing]
+    n_alarms = sum(t.kind == "alarm" for t in timers)
+    ring_s = f" Ringing now: {', '.join(ringing)}." if ringing else ""
+    store = getattr(services, "reminders", None)
+    n_rem = len(store.list(device)) if store is not None else 0
+    ring_s += f" Reminders: {n_rem}." if n_rem else ""
+    home = getattr(services.ha, "home", None)
+    home_s = f" Home: {home.describe()}." if home else ""
+    # A house (security) alarm is not an alarm clock: name it, so "is the alarm on?" with no alarm clock set isn't
+    # answered from the alarm-clock count above
+    x = getattr(services, "exposure", None)
+    panels = [e for e in (x.entities.values() if x else ()) if e.domain == "alarm_control_panel"]
+    sec_s = f" Security alarm: {panels[0].names[0]} (the house alarm, not an alarm clock)." if panels else ""
+    spk_s = f" Speaker: {speaker}." if speaker else ""
+    return (f"[Now: {now.strftime('%A %B %-d %Y, %-I:%M %p')}.{home_s} Nightstand: {room}. "
+            f"Sleep sound: {sound}. Timers: {len(timers) - n_alarms}. Alarms: {n_alarms}.{ring_s}{sec_s}{spk_s}]")

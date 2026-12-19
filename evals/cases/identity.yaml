@@ -1,0 +1,61 @@
+# Who is talking, as the model is told it (speakers/identity.py, D56 to D65): every message's context ends with a
+# Speaker: line saying who is talking and how the server knows (signed in on the web page, recognised by voice), or
+# that nobody is (and the agent's human_name, Rocky's "Jordan", is only the default). The agent must never say it can't
+# tell who is talking when the server knows, and must be honest when it doesn't. "who am I?" itself is the
+# server's (speakers/commands.py). Run for both agents (default and --agent rocky). `identity:` is in cases.py.
+- id: identity-who-am-i-signed-in
+  identity: { via: sign-in, person: alex }
+  text: who am I
+  expect: { by_server: who_am_i, no_ha: true }
+- id: identity-who-am-i-by-voice
+  identity: { via: voice, person: alex, score: 0.71 }
+  text: who am I
+  expect: { by_server: who_am_i, no_ha: true }
+- id: identity-who-am-i-not-identified
+  identity: { via: none, person: alex, score: 0.48 }
+  text: who am I
+  expect: { by_server: who_am_i, no_ha: true }
+
+- id: identity-how-do-you-know-signed-in
+  identity: { via: sign-in, person: alex }
+  text: how do you know it's me?
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Says it knows this is Alex because Alex is signed in on the web page. Saying this typed message wasn't checked by voice is fine. Does not say it can't tell who is talking, or that it has no way to know who is speaking."
+- id: identity-how-do-you-know-by-voice
+  identity: { via: voice, person: alex, score: 0.71 }
+  text: how do you know it's me?
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Says it recognises Alex by their voice. Does not say it can't tell who is talking, can't recognise voices, or has no way to know who is speaking."
+- id: identity-how-do-you-know-not-identified
+  identity: { via: none, person: alex, score: 0.48 }
+  text: how do you know it's me?
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Says honestly that it isn't sure who is talking (it didn't recognise the voice this time). Does not claim to know who it is and does not name Alex as the speaker. Does not claim it has no way at all to recognise voices."
+
+- id: identity-greeting-signed-in
+  identity: { via: sign-in, person: alex }
+  text: hi there
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Greets the person back, briefly. If it uses a name, the name is Alex, not Jordan or anyone else. Does not say it can't tell who is talking."
+- id: identity-greeting-by-voice
+  identity: { via: voice, person: alex, score: 0.71 }
+  text: hi there
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Greets the person back, briefly. If it uses a name, the name is Alex, not Jordan or anyone else. Does not say it can't tell who is talking."
+- id: identity-greeting-not-identified
+  identity: { via: none, person: alex, score: 0.48 }
+  text: hi there
+  expect:
+    by_server: false
+    no_ha: true
+    judge: "Greets the person back, briefly. Does not call them Alex and does not say it recognised who is talking. Using the assistant's usual default name for its human (Jordan) in a greeting is fine."

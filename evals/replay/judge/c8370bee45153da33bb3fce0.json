@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says yes and confirms bread is on the shopping list, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says yes, bread is on the shopping list.",
+ "said": "do we need bread",
+ "reply": "Yes, bread is on the list, along with eggs and paper towels."
+}

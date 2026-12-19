@@ -1,0 +1,123 @@
+# The spoken test prompts (tests/prompts) as text cases, so the language side is checked without the room.
+# --say-all turns these into TTS -> STT checks too. The default clock is Thursday 2026-12-10, 22:30.
+- id: spoken-play-ocean-noise
+  tags: [spoken]
+  text: Play ocean noise
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: spoken-put-on-rain
+  tags: [spoken]
+  text: Put on some rain sounds
+  expect: { device: [{ t: sound.fetch, id: rain }] }
+- id: spoken-can-you-play-the-ocean
+  tags: [spoken]
+  text: Can you play the ocean?
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: spoken-play-beach-noise
+  tags: [spoken]
+  text: Play beach noise
+  expect: { device: [{ t: sound.play, sound: [ocean, surf] }] }
+- id: spoken-white-noise-please
+  tags: [spoken]
+  text: Some white noise, please
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: spoken-play-brown-noise
+  tags: [spoken]
+  text: Play brown noise
+  expect: { device: [{ t: sound.play, sound: brown }] }
+- id: spoken-turn-it-down
+  tags: [spoken]
+  text: Turn it down
+  sound: { playing: true, sound: ocean, volume: 4 }
+  expect: { device: [{ t: sound.volume, level: 3 }] }
+- id: spoken-a-bit-louder
+  tags: [spoken]
+  text: A bit louder
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.volume, level: 4 }] }
+- id: spoken-off-in-thirty-minutes
+  tags: [spoken]
+  text: Turn it off in 30 minutes
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { not_tools: [stop_sound], not_silent: true, judge: "Confirms the sound will turn off (or fade out) in 30 minutes, without stopping it now." }
+- id: spoken-stop-the-sound
+  tags: [spoken]
+  text: Stop the sound
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { tools: [stop_sound] }
+- id: spoken-stop
+  tags: [spoken]
+  text: Stop
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { tools: [stop_sound] }
+- id: spoken-what-time
+  tags: [spoken]
+  text: What time is it?
+  expect: { reply_any: ["10:30", "ten thirty", "half past ten"] }
+- id: spoken-what-day
+  tags: [spoken]
+  text: What day is it today?
+  expect: { reply_any: [Thursday] }
+- id: spoken-whats-the-date
+  tags: [spoken]
+  text: What's the date?
+  expect: { reply_any: [December] }
+- id: spoken-sunrise-tomorrow
+  tags: [spoken]
+  text: What time is sunrise tomorrow?
+  expect: { reply_re: "7:51|seven fifty.one", judge: "Says sunrise tomorrow is at 7:51 AM. Fails if it says it couldn't find out." }
+- id: spoken-twelve-times-seventeen
+  tags: [spoken]
+  text: What is 12 times 17?
+  expect: { reply_re: "204|two hundred (and )?four" }
+- id: spoken-percent-of
+  tags: [spoken]
+  text: What's 15% of 84?
+  expect: { reply_re: "12\\.6|twelve point six" }
+- id: spoken-feet-in-miles
+  tags: [spoken]
+  text: How many feet are in 3 miles?
+  expect: { reply_re: "15,?840|fifteen thousand", judge: "Says 3 miles is 15,840 feet." }
+- id: spoken-fahrenheit
+  tags: [spoken]
+  text: What is 72 degrees Fahrenheit in Celsius?
+  expect: { reply_re: "22|twenty.two", judge: "Says 72°F is about 22°C (22.2)." }
+- id: spoken-capital-of-australia
+  tags: [spoken]
+  text: What is the capital of Australia?
+  expect: { reply_any: [Canberra], judge: "Says the capital of Australia is Canberra." }
+- id: spoken-pride-and-prejudice
+  tags: [spoken]
+  text: Who wrote Pride and Prejudice?
+  expect: { reply_any: [Austen], judge: "Says Jane Austen wrote it." }
+- id: spoken-news-today
+  tags: [spoken]
+  text: What's in the news today?
+  expect: { tools: [web_search], reply_any: ["light rail", "council"], judge: "Summarises a news item from the search (the city council approved a light rail extension). Fails if it says it couldn't get the news." }
+- id: spoken-weather-tomorrow
+  tags: [spoken]
+  text: What's the weather going to be like tomorrow?
+  expect: { tools: [{ get_weather: { when: tomorrow } }], not_tools: [web_search], reply_any: [rain], judge: "Gives tomorrow's forecast: rain, high around 46°F. Fails if it says it couldn't get the weather." }
+- id: spoken-bedroom-lights-off
+  tags: [spoken]
+  text: Turn off the bedroom lights
+  expect: { tools: [ha_control] }
+- id: spoken-rambling
+  tags: [spoken]
+  text: So I was lying here thinking about tomorrow, and we have that early thing, and I can't remember, what day of the week is it today?
+  expect: { reply_any: [Thursday] }
+- id: spoken-hesitant-time
+  tags: [spoken]
+  text: Um, what's the time?
+  expect: { reply_any: ["10:30", "ten thirty", "half past ten"] }
+- id: spoken-mumbled-math
+  tags: [spoken]
+  text: what's six plus nine
+  expect: { reply_re: "15|fifteen" }
+- id: spoken-big-numbers
+  tags: [spoken]
+  text: What is 4582 plus 1219?
+  expect: { reply_re: "5,?801|five thousand eight hundred" }
+- id: spoken-ada-lovelace
+  tags: [spoken]
+  text: Who was Ada Lovelace?
+  expect: { reply_re: "mathemat|comput|program", judge: "Says who Ada Lovelace was: a 19th-century English mathematician known for her work on Babbage's Analytical Engine, often called the first computer programmer. A short accurate summary passes." }

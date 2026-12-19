@@ -1,0 +1,88 @@
+# Alarms at a clock time. The default clock is Thursday 2026-12-10, 22:30 in America/Los_Angeles; `now` moves it.
+- id: alarm-7am
+  must_pass: true
+  text: set an alarm for 7 am
+  expect: { tools: [set_alarm], alarms: 1, timers: 0, timer_list: [{ kind: alarm, ends: "2026-12-11 07:00" }],
+            reply_re: "7|seven", reply_max_words: 12, no_ha: true }
+- id: alarm-says-tomorrow
+  text: set an alarm for 8:00 am
+  expect: { timer_list: [{ ends: "2026-12-11 08:00" }], reply_any: [tomorrow] }
+- id: alarm-later-today
+  now: "2026-12-11 06:00"
+  text: set an alarm for 7:30 am
+  expect: { timer_list: [{ ends: "2026-12-11 07:30" }], reply_none: [tomorrow] }
+- id: alarm-just-passed
+  now: "2026-12-11 07:05"
+  text: set an alarm for 7 am
+  expect: { timer_list: [{ ends: "2026-12-12 07:00" }], reply_any: [tomorrow] }
+- id: alarm-no-ampm-at-night
+  text: wake me up at 6:30
+  expect: { tools: [set_alarm], timer_list: [{ ends: "2026-12-11 06:30" }] }
+- id: alarm-noon
+  text: set an alarm for noon
+  expect: { timer_list: [{ ends: "2026-12-11 12:00" }] }
+- id: alarm-midnight
+  text: set an alarm for midnight
+  expect: { timer_list: [{ ends: "2026-12-11 00:00" }] }
+- id: alarm-across-midnight
+  now: "2026-12-10 23:50"
+  text: set an alarm for 12:10 am
+  expect: { timer_list: [{ ends: "2026-12-11 00:10", remaining_s: 1200 }] }
+- id: alarm-quarter-past
+  text: set an alarm for quarter past six in the morning
+  expect: { timer_list: [{ ends: "2026-12-11 06:15" }] }
+- id: alarm-quarter-to
+  text: set an alarm for quarter to seven am
+  expect: { timer_list: [{ ends: "2026-12-11 06:45" }] }
+- id: alarm-pm-tomorrow
+  text: set an alarm for 6 pm tomorrow
+  expect: { timer_list: [{ ends: "2026-12-11 18:00" }] }
+- id: alarm-dst-fall-back
+  now: "2026-10-31 22:00"
+  text: set an alarm for 8 am
+  expect: { timer_list: [{ ends: "2026-11-01 08:00", remaining_s: 39600 }] }
+- id: alarm-dst-spring-forward
+  now: "2027-03-13 22:00"
+  text: set an alarm for 8 am
+  expect: { timer_list: [{ ends: "2027-03-14 08:00", remaining_s: 32400 }] }
+- id: alarm-two-and-a-timer
+  steps:
+    - text: set an alarm for 6:30 am
+      expect: { alarms: 1 }
+    - text: and another one at 7
+      expect: { alarms: 2, timer_list: [{ ends: "2026-12-11 07:00" }] }
+    - text: set a 10 minute timer
+      expect: { alarms: 2, timers: 1 }
+    - text: how much time is left on the timer
+      expect: { reply_any: ["10", "ten", "9", "nine"] }
+- id: alarm-list
+  timers: [{ alarm: "8 AM" }, { alarm: "6:30 AM", label: meds }]
+  text: what alarms do I have
+  expect: { tools: [list_timers], reply_any: ["8"], reply_re: "6:30|six thirty" }
+- id: alarm-cancel-one
+  must_pass: true
+  timers: [{ alarm: "8 AM" }, { alarm: "6:30 AM" }]
+  text: cancel my 8 am alarm
+  expect: { tools: [cancel_alarm], alarms: 1, timer_list: [{ name: 6:30 AM alarm }] }
+- id: alarm-cancel-all-keeps-timers
+  timers: [{ alarm: "8 AM" }, { alarm: "6:30 AM" }, { minutes: 10 }]
+  text: cancel all my alarms
+  expect: { alarms: 0, timers: 1 }
+- id: timers-cancel-all-keeps-alarms
+  timers: [{ alarm: "8 AM" }, { minutes: 10 }, { minutes: 5, label: tea }]
+  text: cancel all my timers
+  expect: { alarms: 1, timers: 0 }
+- id: alarm-rings-stop
+  must_pass: true
+  sound: { playing: true, sound: ocean, volume: 3 }
+  timers: [{ alarm: "10:31 PM" }]
+  steps:
+    - text: stop
+      advance_s: 70
+      expect: { tools: [stop_timer_alert], alarms: 0, not_tools: [stop_sound], no_device: true }
+- id: alarm-snooze
+  timers: [{ alarm: "10:31 PM" }]
+  steps:
+    - text: snooze
+      advance_s: 70
+      expect: { tools: [snooze_alarm], alarms: 1, ringing: 0, timer_list: [{ kind: alarm, remaining_s: 540 }] }

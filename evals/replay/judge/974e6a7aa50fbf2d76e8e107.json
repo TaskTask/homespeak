@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply identifies her as an English mathematician (1815\u20131852), links her to Babbage's Analytical Engine, and notes she is often considered the first programmer, matching the rubric's summary.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says who Ada Lovelace was: a 19th-century English mathematician known for her work on Babbage's Analytical Engine, often called the first computer programmer. A short accurate summary passes.",
+ "said": "Who was Ada Lovelace?",
+ "reply": "Ada Lovelace (1815\u20131852) was an English mathematician who wrote what is often considered the first computer program, an algorithm for Charles Babbage's proposed Analytical Engine. She also foresaw that such machines could go beyond calculation to manipulate any symbols, including music."
+}

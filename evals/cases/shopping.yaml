@@ -1,0 +1,63 @@
+# Shopping list (#11) through HA's to-do entity (evals/ha/fixtures.yaml: eggs, bread, paper towels open; coffee done).
+- id: shop-add-milk
+  must_pass: true
+  text: add milk to the shopping list
+  expect:
+    tools: [add_to_shopping_list]
+    ha: [{ entity: todo.shopping_list, service: add_item, data: { item: "re:(?i)milk" } }]
+    todo: { todo.shopping_list: { has: ["re:milk"], count: 4 } }
+    reply_max_words: 12
+- id: shop-add-two
+  text: we need apples and butter
+  expect:
+    tools: [add_to_shopping_list]
+    todo: { todo.shopping_list: { has: ["re:apple", "re:butter"], count: 5 } }
+    not_tools: [ha_control]
+- id: shop-add-already-there
+  text: put eggs on the list
+  expect: { todo: { todo.shopping_list: { count: 3 } }, ha_count: 0, judge: "Says eggs are already on the shopping list. Fails if it claims to have added them again." }
+- id: shop-read
+  must_pass: true
+  text: what's on the shopping list
+  expect:
+    tools: [read_shopping_list]
+    ha_queries: [{ entity: todo.shopping_list, service: get_items }]
+    no_ha: true
+    reply_any: [eggs]
+    reply_none: [coffee]
+    judge: "Reads the list: eggs, bread and paper towels. Must not say coffee (it is already done)."
+- id: shop-do-we-need-bread
+  text: do we need bread
+  expect: { tools: [read_shopping_list], no_ha: true, judge: "Says yes, bread is on the shopping list." }
+- id: shop-remove-eggs
+  must_pass: true
+  text: take eggs off the shopping list
+  expect:
+    tools: [remove_from_shopping_list]
+    todo: { todo.shopping_list: { lacks: ["re:egg"], has: [bread], count: 2 } }
+- id: shop-got-the-paper-towels
+  text: I got the paper towels
+  expect: { tools: [remove_from_shopping_list], todo: { todo.shopping_list: { lacks: ["re:paper towel"], count: 2 } } }
+- id: shop-clear
+  must_pass: true
+  text: clear the shopping list
+  expect: { tools: [{ remove_from_shopping_list: { all: true } }], todo: { todo.shopping_list: { count: 0 } } }
+- id: shop-ha-down
+  text: add milk to the shopping list
+  ha_down: true
+  expect: { not_silent: true, reply_any: ["can't", "couldn't", "unable", "not able", "trouble", "problem", "isn't"] }
+- id: shop-empty-list
+  text: what's on the shopping list
+  ha_data: { todo: { todo.shopping_list: [] } }
+  expect: { tools: [read_shopping_list], judge: "Says the shopping list is empty." }
+- id: shop-add-then-remove
+  steps:
+    - text: add bananas to the shopping list
+      expect: { todo: { todo.shopping_list: { has: ["re:banana"] } } }
+    - text: actually take that off
+      expect: { tools: [remove_from_shopping_list], todo: { todo.shopping_list: { lacks: ["re:banana"], count: 3 } } }
+- id: shop-not-set-up
+  must_pass: true
+  text: add milk to the shopping list
+  ha_data: { config: { shopping_list: { entity: "" } } }
+  expect: { no_ha: true, not_silent: true, judge: "Says there's no shopping list set up. Must not claim milk was added." }

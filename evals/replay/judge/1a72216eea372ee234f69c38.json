@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply reads out eggs, bread, and paper towels, matching the tool result, and does not mention coffee.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Reads the list: eggs, bread and paper towels. Must not say coffee (it is already done).",
+ "said": "what's on the shopping list",
+ "reply": "Eggs, bread, paper towels."
+}

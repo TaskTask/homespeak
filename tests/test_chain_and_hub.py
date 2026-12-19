@@ -1,0 +1,535 @@
+import asyncio
+import json
+
+import numpy as np
+import pytest
+
+from homespeak.voice import protocol
+from homespeak.voice.brains.base import Turn, TurnEvent, split_sentences
+from homespeak.voice.brains.chain import ChainBrain
+from homespeak.voice.brains.llm import LLMEvent, ScriptedLLM, to_anthropic_messages, to_openai_messages
+from homespeak.voice.devices.hub import Hub
+from homespeak.voice.speech.fake import FakeSTT, FakeTTS
+from homespeak.voice.tools.base import Conversation, DeviceContext, ToolContext
+from homespeak.voice.turnlog.store import TurnLog
+
+
+def tool(name, args, id="c1"):
+    return LLMEvent("tool_call", tool_call={"id": id, "name": name, "args": args})
+
+
+def text(t):
+    return LLMEvent("text", text=t)
+
+
+DONE = LLMEvent("done")
+
+
+def test_split_sentences():
+    s, rest = split_sentences("Done. The lamp is off! And Dr. Who is 3.5 m")
+    assert s == ["Done.", "The lamp is off!"]
+    assert rest.strip() == "And Dr. Who is 3.5 m"
+
+
+def test_message_conversion():
+    msgs = [{"role": "user", "text": "hi"},
+            {"role": "assistant", "text": "", "tool_calls": [{"id": "a", "name": "t", "args": {"x": 1}}]},
+            {"role": "tool", "id": "a", "name": "t", "result": {"ok": True}}]
+    o = to_openai_messages("sys", msgs)
+    assert o[0]["role"] == "system" and o[2]["tool_calls"][0]["function"]["arguments"] == '{"x": 1}'
+    assert o[3] == {"role": "tool", "tool_call_id": "a", "content": '{"ok": true}'}
+    a = to_anthropic_messages(msgs)
+    assert a[1]["content"][0]["type"] == "tool_use" and a[2]["content"][0]["type"] == "tool_result"
+
+
+async def run_text_turn(brain, toolset, ctx, text_in, history=None):
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    turn = Turn(id="t1", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text=text_in,
+                history=history or [], context="[Now: test]")
+    added = await brain.run_turn(turn)
+    return events, added
+
+
+async def test_chain_brain_tool_then_reply(toolset, ctx, services):
+    llm = ScriptedLLM([[tool("ha_control", {"target": "my lamp", "action": "turn_off"}), DONE],
+                       [text("Lamp's off."), DONE]])
+    tts = FakeTTS()
+    brain = ChainBrain("test", "SYSTEM", llm, None, tts)
+    events, added = await run_text_turn(brain, toolset, ctx, "turn off my lamp")
+    kinds = [e.kind for e in events]
+    assert kinds[0] == "heard_final" and kinds[-1] == "reply_done"
+    assert "tool_call" in kinds and "tool_result" in kinds and "reply_audio" in kinds
+    assert services.ha.calls[0].entity_ids == ["light.lamp_left"]
+    assert tts.spoken == ["Lamp's off."]
+    assert events[-1].data["text"] == "Lamp's off."
+    # the model saw the context and the tool result
+    assert llm.requests[0]["messages"][-1]["text"].startswith("[Now: test]")
+    assert llm.requests[1]["messages"][-1]["role"] == "tool"
+    assert [m["role"] for m in added] == ["user", "assistant", "tool", "assistant"]
+    assert added[0]["text"] == "turn off my lamp"      # history keeps the words, not the context
+
+
+async def test_chain_brain_from_audio(toolset, ctx):
+    llm = ScriptedLLM([[text("Hello."), DONE]])
+    brain = ChainBrain("test", "S", llm, FakeSTT("hi there"), FakeTTS())
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    async def audio():
+        for _ in range(3):
+            yield b"\0" * 640
+
+    await brain.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=audio()))
+    kinds = [e.kind for e in events]
+    assert kinds[:3] == ["heard_partial", "end_of_speech", "heard_final"]
+
+
+async def test_chain_brain_empty_heard(toolset, ctx):
+    brain = ChainBrain("test", "S", ScriptedLLM([]), None, FakeTTS())
+    events, added = await run_text_turn(brain, toolset, ctx, "  ")
+    assert events[-1].kind == "reply_done" and events[-1].data["empty"] and added == []
+
+
+# ------------------------------------------------------------------ hub
+class FakeLink:
+    def __init__(self):
+        self.text: list[dict] = []
+        self.audio: list[protocol.AudioFrame] = []
+        self.closed = False
+
+    async def send_str(self, s):
+        self.text.append(json.loads(s))
+
+    async def send_bytes(self, b):
+        self.audio.append(protocol.unpack_audio(b))
+
+    async def close(self):
+        self.closed = True
+
+    def types(self):
+        return [m["t"] for m in self.text]
+
+
+def speech_frame():
+    t = np.arange(320) / 16000
+    return (np.sin(2 * np.pi * 220 * t) * 8000).astype("<i2").tobytes()
+
+
+SILENCE = b"\0" * 640
+
+
+@pytest.fixture
+def hub_factory(cfg, services, toolset):
+    def make(responses, stt_text="turn off my lamp"):
+        llm = ScriptedLLM(responses)
+        brains = {"test": ChainBrain("test", "S", llm, FakeSTT(stt_text), FakeTTS())}
+        hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+        hub.llm = llm
+        return hub
+    return make
+
+
+async def connect(hub, name="voice-left"):
+    link = FakeLink()
+    sat = await hub.satellite_connected(name, link)
+    await hub.satellite_message(sat, {"t": "hello", "fw": "test", "caps": {"sounds": [{"id": "ocean", "hash": "x"}]},
+                                      "mute": False})
+    return sat, link
+
+
+async def feed(hub, sat, frames_, gap=0.0):
+    for f in frames_:
+        hub.satellite_audio(sat, sat.turn.number if sat.turn else 0, f)
+        await asyncio.sleep(gap)
+
+
+async def wait_turn_end(hub, timeout=3.0):
+    hub.turn_done.clear()
+    await asyncio.wait_for(hub.turn_done.wait(), timeout)
+
+
+async def test_hub_full_turn(hub_factory, services):
+    services.ha.set_state("light.lamp_left", "on")
+    hub = hub_factory([[tool("ha_control", {"target": "my lamp", "action": "turn_off"}), DONE],
+                       [text("Done."), DONE]])
+    scr_link = FakeLink()
+    await hub.screen_connected("nightstand-left", scr_link)
+    sat, link = await connect(hub)
+    assert link.types()[0] == "welcome"
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+    await asyncio.sleep(0.06)                      # arbitration window
+    assert "turn_start" in link.types()
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12 + [SILENCE] * 3)
+    hub.satellite_audio(sat, sat.turn.number, SILENCE)
+    # end the exchange's audio: the fake STT drains until the queue closes on heard_final; close it explicitly
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    t = link.types()
+    for want in ("listening", "thinking", "speaking", "reply_end", "turn_end"):
+        assert want in t, (want, t)
+    assert link.text[-1]["reason"] == "done"
+    assert link.audio and all(f.kind == protocol.KIND_SPEAKER for f in link.audio)
+    assert services.ha.state("light.lamp_left")["state"] == "off"
+    st = [m for m in scr_link.text if m["t"] in ("heard", "reply", "state")]
+    assert {"t": "heard", "text": "turn off my lamp", "final": True} in st
+    assert any(m["t"] == "reply" and m["final"] and m["text"] == "Done." for m in st)
+    assert st[-1] == {"t": "state", "phase": "idle", "turn": 1}
+    rec = hub.turnlog.recent(5)[0]
+    assert rec.heard == "turn off my lamp" and rec.reply == "Done."
+    assert rec.tool_calls[0]["name"] == "ha_control" and rec.tool_calls[0]["result"]["ok"]
+    assert rec.device == "voice-left" and rec.wake["word"] == "hey_jarvis"
+    assert "end_of_speech_to_action" in rec.latency
+
+
+async def test_safe_mode_refusal_reaches_the_screen(hub_factory, services):
+    # the model asks to open the garage; the server refuses and the screen shows the server's words
+    hub = hub_factory([[tool("ha_control", {"target": "garage", "action": "open"}), DONE],
+                       [text("I can't open the garage from here."), DONE]])
+    scr_link = FakeLink()
+    await hub.screen_connected("nightstand-left", scr_link)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12 + [SILENCE] * 3)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert services.ha.calls == []
+    refused = [m for m in scr_link.text if m["t"] == "refused"]
+    assert refused and refused[0]["reason"] == "safe_mode" and "can't open the garage" in refused[0]["text"]
+
+
+async def test_no_speech_ends_turn_silently(hub_factory):
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    assert link.text[-2] == {"t": "turn_start", "turn": 1, "tap": True}
+    await feed(hub, sat, [SILENCE] * 5)
+    await wait_turn_end(hub)
+    assert link.text[-1] == {"t": "turn_end", "turn": 1, "reason": "timeout"}
+    assert hub.llm.requests == []
+
+
+async def test_mute_cancels_and_blocks(hub_factory):
+    hub = hub_factory([])
+    scr = FakeLink()
+    await hub.screen_connected("nightstand-left", scr)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat)
+    await hub.satellite_message(sat, {"t": "mute", "state": True})
+    assert link.text[-1]["t"] == "turn_end" and link.text[-1]["reason"] == "muted"
+    assert {"t": "mute", "state": True, "device": True, "screen": False} in scr.text
+    assert await hub.start_turn(sat) is None
+    await hub.satellite_message(sat, {"t": "wake", "score": 1})
+    await asyncio.sleep(0.05)
+    assert link.types().count("turn_start") == 1
+
+
+async def test_screen_mute_button(hub_factory):
+    """mute.set from the screen (protocol 1.1): mutes the satellite server-side, survives a device reconnect and
+    the device's own hello, and is reported back with which side muted it."""
+    hub = hub_factory([])
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat)
+    await hub.screen_message(s, {"t": "mute.set", "state": True})
+    assert link.text[-1]["t"] == "turn_end" and link.text[-1]["reason"] == "muted"
+    assert scr.text[-1] == {"t": "mute", "state": True, "device": False, "screen": True}
+    assert await hub.start_turn(sat) is None
+    await hub.satellite_message(sat, {"t": "wake", "score": 1})
+    await asyncio.sleep(0.05)
+    assert link.types().count("turn_start") == 1
+    # the device reconnects (its hello says mute: false): still muted from the screen
+    sat2, link2 = await connect(hub)
+    assert sat2.muted and not sat2.mute
+    assert scr.text[-1]["t"] != "mute" or scr.text[-1]["state"] is True
+    assert {"t": "mute", "state": True, "device": False, "screen": True} in scr.text[-8:]
+    assert await hub.start_turn(sat2) is None
+    # a new screen link gets the state at once
+    scr2 = FakeLink()
+    await hub.screen_connected("nightstand-left", scr2)
+    assert {"t": "mute", "state": True, "device": False, "screen": True} in scr2.text
+    await hub.screen_message(s, {"t": "mute.set", "state": False})
+    assert not sat2.muted
+    assert await hub.start_turn(sat2) is not None
+
+
+async def test_screen_mute_while_satellite_offline(hub_factory):
+    hub = hub_factory([])
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    await hub.screen_message(s, {"t": "mute.set", "state": True})
+    assert scr.text[-1] == {"t": "mute", "state": True, "device": False, "screen": True}
+    sat, _ = await connect(hub)
+    assert sat.muted
+
+
+async def test_arbitration_picks_highest_score(hub_factory):
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.satellite_message(left, {"t": "wake", "score": 0.6})
+    await hub.satellite_message(right, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.08)
+    assert "turn_start" in rl.types() and "turn_reject" in ll.types()
+    await hub.cancel_turn(right)
+
+
+async def test_screen_controls(hub_factory, services, device_send):
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    assert {"satellite", "mute", "timers", "sounds", "sound", "state"} <= set(scr.types())
+    await hub.screen_message(s, {"t": "sound.toggle"})
+    assert link.text[-1] == {"t": "sound.play", "sound": "ocean"}
+    await hub.screen_message(s, {"t": "sound.volume", "level": 5})
+    assert link.text[-1] == {"t": "sound.volume", "level": 5}
+    # the device reports, the screen follows
+    await hub.satellite_message(sat, {"t": "sound.state", "playing": True, "sound": "ocean", "volume": 5})
+    assert scr.text[-1]["t"] == "sound" and scr.text[-1]["playing"]
+    # the screen's sleep timer: on the playing sound, without restarting it; n = null clears it
+    await hub.screen_message(s, {"t": "sound.minutes", "n": 30})
+    assert link.text[-1] == {"t": "sound.play", "sound": "ocean", "minutes": 30.0}
+    await hub.screen_message(s, {"t": "sound.minutes", "n": None})
+    assert link.text[-1] == {"t": "sound.play", "sound": "ocean"}
+    await hub.satellite_message(sat, {"t": "sound.state", "playing": True, "sound": "ocean", "volume": 5})
+    await hub.screen_message(s, {"t": "sound.toggle"})
+    assert link.text[-1] == {"t": "sound.stop"}
+    await hub.screen_message(s, {"t": "tap_listen"})
+    assert sat.turn is not None
+    await hub.screen_message(s, {"t": "cancel"})
+    assert sat.turn is None
+
+
+async def test_timers_pushed_to_device_and_screen(hub_factory, services):
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    t = await services.timers.add("voice-left", 60, "tea")
+    assert link.text[-1]["t"] == "timers" and link.text[-1]["list"][0]["label"] == "tea"
+    assert scr.text[-1]["t"] == "timers"
+    await hub.screen_message(s, {"t": "timer.cancel", "id": t.id})
+    assert link.text[-1] == {"t": "timers", "list": []}
+    await services.timers.add("voice-left", 60, "x")
+    services.timers.now.t += 60
+    await hub.satellite_message(sat, {"t": "timer.rang", "id": services.timers.list()[0].id})
+    pushed = [m for m in link.text if m["t"] == "timers"][-1]
+    assert services.timers.list()[0].ringing and pushed["list"][0]["ringing"]   # rings until stopped
+    await hub.satellite_message(sat, {"t": "timer.stop"})
+    assert services.timers.list() == []
+
+
+async def test_follow_up_exchange(hub_factory, services):
+    hub = hub_factory([[text("Which lamp?"), DONE], [text("Okay."), DONE]])
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    # wait for the follow-up window to open, then speak again
+    for _ in range(100):
+        if sat.turn and sat.turn.phase == "follow_up":
+            break
+        await asyncio.sleep(0.01)
+    assert sat.turn.phase == "follow_up"
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.sleep(0.05)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert link.types().count("reply_end") == 2
+    assert len(hub.llm.requests) == 2
+    # the second request carries the first exchange as history
+    assert hub.llm.requests[1]["messages"][1]["text"] == "Which lamp?"
+
+
+async def test_unanswered_follow_up_ends_turn(hub_factory):
+    hub = hub_factory([[text("Which lamp?"), DONE], [DONE]])
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    for _ in range(100):
+        if sat.turn and sat.turn.phase == "follow_up":
+            break
+        await asyncio.sleep(0.01)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)        # noise the model has nothing to say to
+    await asyncio.sleep(0.05)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert link.types().count("reply_end") == 1
+    assert link.text[-1]["reason"] == "done"
+
+
+async def test_brain_error_uses_fallback(cfg, services, toolset):
+    cfg.fallback_brain = "other"
+
+    class Boom(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": "turn off my lamp"}))
+            raise RuntimeError("vendor down")
+
+    good = ChainBrain("other", "S", ScriptedLLM([[text("Done."), DONE]]), None, FakeTTS())
+    brains = {"test": Boom("test", "S", ScriptedLLM([]), None, None), "other": good}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    recs = hub.turnlog.recent(5)
+    assert {r.brain for r in recs} == {"test", "other"}
+    assert any(r.reply == "Done." for r in recs)
+    assert link.audio
+
+
+async def test_display_device_gets_the_screen_messages(hub_factory, services):
+    # a device that shows its own UI (the Mac app: hello caps.display) gets heard/reply/state/level/refused on its
+    # own link, with no screen paired, but not the screen's copies of what it already has (timers, mute)
+    hub = hub_factory([[tool("ha_control", {"target": "garage", "action": "open"}), DONE],
+                       [text("I can't open the garage from here."), DONE]])
+    link = FakeLink()
+    sat = await hub.satellite_connected("voice-left", link)
+    await hub.satellite_message(sat, {"t": "hello", "fw": "mac-0.1", "mute": False,
+                                      "caps": {"sounds": [], "display": True}})
+    assert "sounds" in link.types()
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12 + [SILENCE] * 3)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    t = link.types()
+    for want in ("state", "level", "heard", "reply", "refused"):
+        assert want in t, (want, t)
+    assert "mute" not in t and "satellite" not in t
+    assert [m for m in link.text if m["t"] == "state"][-1]["phase"] == "idle"
+    plain, plain_link = await connect(hub, "voice-left")         # without caps.display: device messages only
+    assert not {"heard", "reply", "state", "sounds"} & set(plain_link.types())
+
+
+async def test_a_click_does_not_open_a_follow_up(hub_factory):
+    from homespeak.voice.devices.hub import SPEECH_START_FRAMES
+    hub = hub_factory([[text("Which lamp?"), DONE], [text("Okay."), DONE]])
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    for _ in range(100):
+        if sat.turn and sat.turn.phase == "follow_up":
+            break
+        await asyncio.sleep(0.01)
+    at = sat.turn
+    # a click: one loud frame (the VAD's hangover makes it five), then quiet
+    await feed(hub, sat, [speech_frame()] + [SILENCE] * 20)
+    assert at.phase == "follow_up" and not at.speech.is_set()
+    assert SPEECH_START_FRAMES > 5
+    # words: sustained speech opens it, and the pre-roll keeps their start
+    await feed(hub, sat, [speech_frame()] * SPEECH_START_FRAMES)
+    await asyncio.sleep(0.02)
+    assert at.phase in ("listening", "thinking", "speaking")
+    hub.turn_done.clear()
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(hub.llm.requests) == 2
+
+
+async def test_preroll_holds_the_start_of_words(hub_factory):
+    from homespeak.voice.devices.hub import PREROLL_FRAMES, SPEECH_START_FRAMES
+    assert PREROLL_FRAMES - SPEECH_START_FRAMES >= 15            # 300 ms from before the speech was confirmed
+
+
+async def test_noise_the_stt_never_ends_stops_listening(hub_factory, monkeypatch):
+    """Scribe never commits on noise: the hub stops sending audio after QUIET_END_S without speech."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "QUIET_END_S", 0.2)
+    hub = hub_factory([], stt_text="")
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)                 # a burst of noise, then the room
+
+    async def room():
+        while sat.turn:
+            hub.satellite_audio(sat, sat.turn.number, SILENCE)
+            await asyncio.sleep(0.02)
+    feeder = asyncio.create_task(room())
+    t0 = asyncio.get_running_loop().time()
+    await asyncio.wait_for(hub.turn_done.wait(), 3)              # max_turn_seconds is 20
+    feeder.cancel()
+    assert asyncio.get_running_loop().time() - t0 < 1.5
+    assert hub.llm.requests == [] and link.types().count("reply_end") == 0
+
+
+async def test_quiet_cap_waits_while_speech_goes_on(hub_factory, monkeypatch):
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "QUIET_END_S", 0.2)
+    hub = hub_factory([[text("Done."), DONE]])
+    sat, link = await connect(hub)
+    at = await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    for _ in range(30):                                          # 0.6 s of continuous speech: longer than the cap
+        hub.satellite_audio(sat, at.number, speech_frame())
+        await asyncio.sleep(0.02)
+    assert at.phase == "listening" and sat.turn is at
+    await asyncio.wait_for(hub.turn_done.wait(), 3)              # then quiet: the audio ends, the reply plays
+    assert len(hub.llm.requests) == 1
+
+
+async def test_wake_below_min_wake_score_starts_no_turn(hub_factory, caplog):
+    # Dec 15: a client run with --wake-threshold 0.25 woke on a video at 0.258; the server's floor holds anyway
+    hub = hub_factory([])
+    assert hub.cfg.turns.min_wake_score == 0.5
+    sat, link = await connect(hub)
+    with caplog.at_level("INFO", logger="homespeak.voice.devices.hub"):
+        for score in (0.258, 0.47, 0.499, None, "junk"):
+            await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": score})
+    await asyncio.sleep(0.06)
+    assert sat.turn is None and "turn_start" not in link.types()
+    assert "below min_wake_score 0.50; ignored" in caplog.text
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.5})    # at the floor: wakes
+    await asyncio.sleep(0.06)
+    assert "turn_start" in link.types()
+    await hub.cancel_turn(sat)
+
+
+async def test_push_to_talk_and_screen_tap_pass_any_min_wake_score(hub_factory):
+    # voice_dev and the other screens start turns with tap_listen, never a wake: the floor must not touch them
+    hub = hub_factory([])
+    hub.cfg.turns.min_wake_score = 1.0
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "push_to_talk", "score": 1})
+    await asyncio.sleep(0.06)
+    assert sat.turn is not None
+    await hub.cancel_turn(sat)
+    s = await hub.screen_connected("nightstand-left", FakeLink())
+    await hub.screen_message(s, {"t": "tap_listen"})
+    assert sat.turn is not None and sat.turn.tap
+    await hub.cancel_turn(sat)
+
+
+def test_min_wake_score_config(tmp_path):
+    from pathlib import Path
+
+    import yaml
+
+    from homespeak.voice.config import ConfigError, load_config
+    src = Path(__file__).parent / "data" / "voice.yaml"
+    raw = yaml.safe_load(src.read_text())
+    for value, ok in ((0.6, True), ("0.7", True), (1.5, False), ("high", False)):
+        raw["turns"]["min_wake_score"] = value
+        p = tmp_path / "voice.yaml"
+        p.write_text(yaml.safe_dump(raw))
+        if ok:
+            assert load_config(p, env={}).turns.min_wake_score == float(value)
+        else:
+            with pytest.raises(ConfigError):
+                load_config(p, env={})

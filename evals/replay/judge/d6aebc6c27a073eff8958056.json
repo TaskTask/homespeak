@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks which car to send it to, naming the Rivian and the R2, and does not claim anything was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks which car to send it to (it may name the Rivian and the R2). Doesn't say it was sent.",
+ "said": "send that to my car",
+ "reply": "Question: the Rivian or the R2?"
+}

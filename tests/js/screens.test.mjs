@@ -1,0 +1,171 @@
+// The Screen Designer's page type change (src/homespeak/core/ui/screens.js): what a page keeps when its type
+// changes, what it lists as dropped (the page asks before dropping anything), and that the result is a page the
+// server accepts (tests/test_screens.py checks the server side). Run: node --test tests/js/
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { PAGE_TYPE_FIELDS, changePageType } from "../../src/homespeak/core/ui/screens.js";
+
+function house() {
+  return {
+    default_page: "home",
+    pages: [
+      { id: "home", type: "grid", title: "Home", hidden: false, items: [
+        { entity: "light.lamp", name: "Lamp", icon: "mdi:lamp" },
+        { entity: "delete" },
+        { entity: "sensor.bedroom_temp", name: "Temp" },
+        { entity: "climate.bedroom", name: "Heat" },
+        { entity: "navigate.lab", name: "Lab", icon: "mdi:flask" },
+        { entity: "switch.mic", name: "Mute", action: "mute" },
+      ] },
+      { id: "lab", type: "data", title: "Lab", hidden: true, up_icon: "mdi:arrow-left", layout: "columns", sections: [
+        { type: "stats", title: "Power", entities: [{ entity: "sensor.power", name: "Power", unit: "W",
+          thresholds: { warn: 100 } }] },
+        { type: "status", title: "Doors", entities: [{ entity: "binary_sensor.front", name: "Front" }] },
+        { type: "trend", title: "Trend", entity: "sensor.power", name: "Power history" },
+        { type: "alerts", title: "Alerts", rules: [{ entity: "binary_sensor.leak", state: "on", title: "Leak" }],
+          footer: ["check the basement"] },
+      ] },
+      { id: "climate", type: "thermo", title: "Climate", hidden: false, entity: "climate.bedroom",
+        modes: ["off", "heat"] },
+      { id: "door", type: "doorbell", title: "Door", hidden: false, doorbell: "binary_sensor.doorbell",
+        camera: "camera.front", timeout: 25, popup: "always" },
+    ],
+  };
+}
+
+// Only the fields the new type allows (what the server's strict check wants).
+function assertShape(page) {
+  const allowed = new Set(["id", "type", "title", "hidden", "up_icon", ...PAGE_TYPE_FIELDS[page.type]]);
+  for (const key of Object.keys(page)) assert.ok(allowed.has(key), `${page.type} page has ${key}`);
+}
+
+test("grid to entities keeps every tile as it is and drops nothing", () => {
+  const doc = house();
+  const before = JSON.stringify(doc);
+  const { page, dropped, notes, defaultPage } = changePageType(doc.pages[0], "entities", doc);
+  assert.equal(JSON.stringify(doc), before, "the doc is not changed in place");
+  assert.equal(page.id, "home");
+  assert.equal(page.type, "entities");
+  assert.equal(page.title, "Home");
+  assert.deepEqual(page.items, doc.pages[0].items);
+  assert.deepEqual(dropped, []);
+  assert.deepEqual(notes, []);
+  assert.equal(defaultPage, "home");
+  assertShape(page);
+});
+
+test("grid to data sorts sensors into stats and the rest into status, and lists the links and tile extras", () => {
+  const doc = house();
+  const { page, dropped } = changePageType(doc.pages[0], "data", doc);
+  assertShape(page);
+  assert.equal(page.id, "home");
+  assert.equal(page.layout, "top-bottom");
+  assert.deepEqual(page.sections.map((s) => s.type), ["stats", "status"]);
+  assert.deepEqual(page.sections[0].entities.map((e) => e.entity), ["sensor.bedroom_temp"]);
+  assert.deepEqual(page.sections[1].entities.map((e) => e.entity), ["light.lamp", "climate.bedroom", "switch.mic"]);
+  assert.equal(page.sections[1].entities[0].name, "Lamp");
+  assert.ok(dropped.some((d) => d.startsWith("Links to other pages") && d.includes("navigate.lab")));
+  assert.ok(dropped.some((d) => d.includes("1 blank spacer tile")));
+  assert.ok(dropped.some((d) => d.startsWith("Tile icons")));
+  assert.ok(dropped.some((d) => d.includes("mute")));
+});
+
+test("grid to thermostat keeps the climate entity and names everything else it drops", () => {
+  const doc = house();
+  const { page, dropped, notes } = changePageType(doc.pages[0], "thermo", doc);
+  assertShape(page);
+  assert.equal(page.entity, "climate.bedroom");
+  assert.ok(Array.isArray(page.modes) && page.modes.length);
+  const lost = dropped.find((d) => d.startsWith("Entities a thermostat can't show"));
+  assert.ok(lost.includes("Lamp (light.lamp)") && lost.includes("sensor.bedroom_temp") && !lost.includes("climate."));
+  assert.deepEqual(notes, []);
+});
+
+test("a hidden data page keeps hidden and its back icon, and its entities become tiles", () => {
+  const doc = house();
+  const { page, dropped } = changePageType(doc.pages[1], "grid", doc);
+  assertShape(page);
+  assert.equal(page.hidden, true);
+  assert.equal(page.up_icon, "mdi:arrow-left");
+  assert.deepEqual(page.items.map((i) => i.entity), ["sensor.power", "binary_sensor.front"]);
+  assert.ok(dropped.some((d) => d.startsWith("Alert rules (1)")));
+  assert.ok(dropped.some((d) => d.includes("layout columns") && d.includes("thresholds")));
+});
+
+test("a thermostat to a grid keeps the climate entity as a tile and drops the modes", () => {
+  const doc = house();
+  const { page, dropped } = changePageType(doc.pages[2], "grid", doc);
+  assertShape(page);
+  assert.deepEqual(page.items, [{ entity: "climate.bedroom", name: "Climate" }]);
+  assert.deepEqual(dropped, ["HVAC modes: off, heat"]);
+});
+
+test("the default page turned into a doorbell hands the default on and loses hidden; links are noted", () => {
+  const doc = house();
+  doc.pages[1].items = undefined;
+  doc.pages.push({ id: "more", type: "grid", title: "More", hidden: false, items: [{ entity: "navigate.home" }] });
+  const { page, dropped, notes, defaultPage } = changePageType(doc.pages[0], "doorbell", doc);
+  assertShape(page);
+  assert.equal(page.id, "home");
+  assert.equal(page.camera, "camera.front_door");          // no camera on the page: a placeholder, and a note
+  assert.equal(page.doorbell, "binary_sensor.doorbell");
+  assert.equal(defaultPage, "lab");
+  assert.ok(dropped.some((d) => d.startsWith("Default page") && d.includes("lab")));
+  assert.ok(notes.some((n) => n.includes("Pick the camera")));
+  assert.ok(notes.some((n) => n.includes("1 page links here")));
+
+  const hidden = changePageType(doc.pages[1], "doorbell", doc);
+  assert.equal(hidden.page.hidden, false);
+  assert.equal(hidden.page.up_icon, undefined);
+  assert.ok(hidden.dropped.some((d) => d.startsWith("Hidden from carousel")));
+  assert.ok(hidden.dropped.some((d) => d.includes("mdi:arrow-left")));
+});
+
+test("a doorbell to a grid keeps its two entities and lists the popup settings", () => {
+  const doc = house();
+  const { page, dropped } = changePageType(doc.pages[3], "grid", doc);
+  assertShape(page);
+  assert.deepEqual(page.items.map((i) => i.entity), ["binary_sensor.doorbell", "camera.front"]);
+  assert.ok(dropped.some((d) => d.startsWith("Doorbell popup settings: always") && d.includes("25 s")));
+});
+
+test("a page with nothing the new type can show gets a placeholder and a note, never an empty page", () => {
+  const doc = house();
+  const menu = { id: "menu", type: "grid", title: "Menu", hidden: false, items: [{ entity: "navigate.lab", name: "Lab" }] };
+  const { page, dropped, notes } = changePageType(menu, "data", doc);
+  assertShape(page);
+  assert.equal(page.sections.length, 1);
+  assert.ok(notes.some((n) => n.includes("placeholder")));
+  assert.deepEqual(dropped, ["Links to other pages: Lab (navigate.lab)"]);
+  const thermo = changePageType(doc.pages[3], "thermo", doc);
+  assert.equal(thermo.page.entity, "climate.example");
+  assert.ok(thermo.notes.some((n) => n.includes("climate entity")));
+});
+
+test("every type converts to every other type in a shape that type allows", () => {
+  const types = Object.keys(PAGE_TYPE_FIELDS);
+  const doc = house();
+  for (const src of doc.pages) {
+    for (const t of types) {
+      const { page } = changePageType(src, t, doc);
+      assert.equal(page.id, src.id);
+      assert.equal(page.type, t);
+      assertShape(page);
+    }
+  }
+  assert.throws(() => changePageType(doc.pages[0], "media", doc), /unknown page type/);
+});
+
+test("a new page's id is made from its title; one Buttons type replaces Home and Tile Grid", async () => {
+  const { createBlankPage, TYPE_LABELS } = await import("../../src/homespeak/core/ui/screens.js");
+  assert.deepEqual(Object.values(TYPE_LABELS), ["Buttons", "List", "Thermostat", "Dashboard", "Doorbell camera"]);
+  const pages = [];
+  const first = createBlankPage({ type: "grid", defaultTitle: "Home" }, pages);
+  assert.equal(first.id, "home");
+  assert.equal(first.title, "Home");
+  pages.push(first);
+  const second = createBlankPage({ type: "grid", defaultTitle: "Home" }, pages);
+  assert.deepEqual([second.id, second.title], ["buttons", "Buttons"]);
+  pages.push({ id: "climate" });
+  assert.equal(createBlankPage({ type: "thermo", defaultTitle: "Climate" }, pages).id, "climate-2");
+});

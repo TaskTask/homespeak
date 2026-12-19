@@ -1,0 +1,12 @@
+.venv
+.git
+data
+build
+evals/runs
+evals/cache
+**/__pycache__
+*.egg-info
+.pytest_cache
+sounds/src
+sounds.local.yaml
+sounds/local

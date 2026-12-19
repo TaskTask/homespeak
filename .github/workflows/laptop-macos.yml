@@ -1,0 +1,46 @@
+name: Laptop client on macOS
+
+# The laptop client (voice-laptop) from a fresh install of just the laptop extra, on macOS: the wake word must work
+# (onnxruntime, the models downloaded and hash-checked), checked by the laptop tests with the real wake word required.
+# Its own workflow, not part of "Test and build image": macOS hosted runners are short of capacity, and a job there
+# can wait 15 minutes and be cancelled without starting, which must never hold back the server image. It runs when
+# the laptop client or its install changes, weekly, and by hand; Linux runs the same check on every push.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/homespeak/voice/laptop/**"
+      - "tests/test_laptop.py"
+      - "pyproject.toml"
+      - ".github/workflows/laptop-macos.yml"
+  pull_request:
+    paths:
+      - "src/homespeak/voice/laptop/**"
+      - "tests/test_laptop.py"
+      - "pyproject.toml"
+      - ".github/workflows/laptop-macos.yml"
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laptop-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  laptop-install:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      HOMESPEAK_WAKE_MODEL_DIR: ${{ github.workspace }}/.wake-models
+      HOMESPEAK_REQUIRE_WAKE_MODEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: python -m pip install -e ".[laptop]" pytest pytest-asyncio pytest-aiohttp
+      - run: voice-laptop --fetch-wake-model --wake-model hey_jarvis
+      - run: pytest -q tests/test_laptop.py

@@ -1,0 +1,12 @@
+home_assistant: { url: "${HA_URL:-http://ha.invalid:8123}", entities: entities.yaml }
+sounds: sounds.yaml
+prompt: ../../prompts/base.md
+brain: test
+brains:
+  test: { kind: chain, llm: { vendor: openrouter, model: test } }
+  other: { kind: chain, llm: { vendor: openrouter, model: other } }
+devices:
+  voice-left: { room: bedroom, screen: nightstand-left }
+  voice-right: { room: bedroom, screen: nightstand-right }
+turns: { follow_up_seconds: 0.3, max_turn_seconds: 3, no_speech_seconds: 0.5, arbitration_ms: 30 }
+timezone: America/Los_Angeles

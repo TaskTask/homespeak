@@ -1,0 +1,68 @@
+name: macOS app
+
+# The voice-mac menu bar app (clients/macos). Built and tested on a pinned macOS runner and Xcode; on main, the
+# ad-hoc-signed .app zip is attached to the GitHub release macos-v<clients/macos/VERSION>.
+on:
+  push:
+    branches: [main]
+    paths: ["clients/macos/**", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["clients/macos/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+
+# Read-only by default; only the release job, on main, may write (the GitHub release).
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: clients/macos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sw_vers && xcodebuild -version && swift --version
+      - name: Unit tests (protocol, audio framing, mixer, sounds, timers, satellite)
+        run: swift test
+      - name: Build the app (universal, ad-hoc signed)
+        run: BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
+      - id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightstandVoice-${{ steps.version.outputs.version }}
+          path: clients/macos/build/NightstandVoice-${{ steps.version.outputs.version }}.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NightstandVoice-${{ needs.build.outputs.version }}
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: macos-v${{ needs.build.outputs.version }}
+          ZIP: NightstandVoice-${{ needs.build.outputs.version }}.zip
+        run: |
+          notes="Nightstand Voice for macOS ${TAG#macos-v} (voice-mac), built from ${GITHUB_SHA::7} by run ${{ github.run_number }}.
+          Ad-hoc signed: the first open needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
+          Setup: clients/macos/README.md."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --notes "$notes"
+          else
+            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "Nightstand Voice for macOS ${TAG#macos-v}" --notes "$notes"
+          fi

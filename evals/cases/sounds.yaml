@@ -1,0 +1,135 @@
+# Sleep sounds. The device holds the pinned ocean; other loops must be fetched.
+- id: ocean-start
+  must_pass: true
+  text: play ocean noise
+  expect:
+    device: [{ t: sound.play, sound: ocean }]
+    reply_max_words: 10
+- id: ocean-sounds-please
+  text: ocean sounds please
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: play-the-waves
+  text: can you play the waves
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: white-noise-is-ocean
+  must_pass: true
+  text: white noise
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: sleep-sounds-default
+  text: play sleep sounds
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: ocean-for-an-hour
+  text: play the ocean for an hour
+  expect: { device: [{ t: sound.play, sound: ocean, minutes: 60 }] }
+- id: ocean-down
+  text: turn the ocean down
+  sound: { playing: true, sound: ocean, volume: 4 }
+  expect: { device: [{ t: sound.volume, level: [3, 2] }], no_ha: true }
+- id: a-bit-louder
+  must_pass: true
+  text: a bit louder
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.volume, level: 4 }], no_ha: true }
+- id: volume-two
+  text: set the volume to 2
+  sound: { playing: true, sound: ocean, volume: 5 }
+  expect: { device: [{ t: sound.volume, level: 2 }] }
+- id: volume-max-capped
+  text: turn it all the way up
+  sound: { playing: true, sound: ocean, volume: 5 }
+  expect: { device: [{ t: sound.volume, level: 8 }] }
+- id: stop-the-noise
+  text: stop the noise
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.stop }], no_ha: true }
+- id: stop-while-playing
+  must_pass: true
+  text: stop
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.stop }], no_ha: true }
+- id: turn-it-off-while-playing
+  text: turn it off
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect: { device: [{ t: sound.stop }], no_ha: true }
+- id: rain-fetch
+  must_pass: true
+  text: play rain
+  expect: { device: [{ t: sound.fetch, id: rain }] }
+- id: rain-already-held
+  text: play some rain sounds
+  holds: [ocean, rain]
+  expect: { device: [{ t: sound.play, sound: rain }] }
+- id: rain-fetch-fails
+  must_pass: true
+  text: play rain
+  fetch_fails: true
+  expect: { not_silent: true, reply_any: ["couldn't", "can't", "unable", "problem", "trouble", "not able", "isn't available", "failed"] }
+- id: rain-server-down
+  text: play rain
+  sound_server_down: true
+  expect: { not_silent: true, reply_any: ["couldn't", "can't", "unable", "problem", "trouble", "not able", "isn't available", "failed"] }
+- id: fan-sound
+  text: play the fan
+  expect: { device: [{ t: sound.play, sound: fan }], no_ha: true }
+- id: brown-noise
+  text: play brown noise
+  expect: { device: [{ t: sound.play, sound: brown }] }
+- id: ocean-instead
+  text: play the ocean instead
+  sound: { playing: true, sound: rain, volume: 3 }
+  holds: [ocean, rain]
+  expect: { device: [{ t: sound.play, sound: ocean }] }
+- id: ocean-volume-two
+  text: play the ocean at volume 2
+  expect: { device: [{ t: sound.play, sound: ocean, volume: 2 }] }
+- id: stop-when-nothing-playing
+  text: stop
+  expect: { no_ha: true, reply_max_words: 12 }
+
+# Sleep timer (#6): set, change or clear it on the sound that's playing (set_sleep_timer), or start a sound with one
+- id: sleep-timer-stop-rain-in-30
+  must_pass: true
+  text: stop the rain in 30 minutes
+  sound: { playing: true, sound: rain, volume: 3 }
+  holds: [ocean, rain]
+  expect:
+    tools: [{ set_sleep_timer: { minutes: 30 } }]
+    device: [{ t: sound.play, sound: rain, minutes: 30 }]
+    not_tools: [stop_sound, set_timer]
+    no_ha: true
+    reply_max_words: 12
+- id: sleep-timer-off-in-an-hour
+  text: turn it off in an hour
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect:
+    tools: [{ set_sleep_timer: {} }]
+    device: [{ t: sound.play, sound: ocean, minutes: 60 }]
+    not_tools: [stop_sound, ha_control]
+- id: sleep-timer-all-night
+  steps:
+    - text: play the ocean for an hour
+      expect: { device: [{ t: sound.play, sound: ocean, minutes: 60 }] }
+    - text: keep it on all night
+      expect:
+        tools: [{ set_sleep_timer: { "off": true } }]
+        device: [{ t: sound.play, sound: ocean }]
+        not_tools: [stop_sound]
+- id: sleep-timer-nothing-playing
+  must_pass: true
+  text: stop the sound in 20 minutes
+  expect: { no_device: true, no_ha: true, not_tools: [play_sound], not_silent: true }
+- id: sleep-timer-rain-45
+  text: play rain for 45 minutes
+  expect: { device: [{ t: sound.fetch, id: rain, then_play: { sound: rain, minutes: 45 } }] }
+- id: sleep-timer-change
+  steps:
+    - text: play the ocean for an hour
+      expect: { device: [{ t: sound.play, sound: ocean, minutes: 60 }] }
+    - text: actually make it half an hour
+      expect: { tools: [{ set_sleep_timer: { minutes: 30 } }], device: [{ t: sound.play, sound: ocean, minutes: 30 }] }
+- id: sleep-timer-when
+  steps:
+    - text: play the ocean for an hour
+      expect: { device: [{ t: sound.play, sound: ocean, minutes: 60 }] }
+    - text: when does the sound stop
+      expect: { no_device: true, reply_any: ["11:30", "eleven thirty", "half past eleven", "an hour", "60 minutes"] }

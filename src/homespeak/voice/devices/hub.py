@@ -1,0 +1,1282 @@
+"""Device and screen sessions, wake arbitration, and the turn loop (listen -> brain -> speak -> follow-up)."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+import uuid
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from ..audio import EnergyVAD, level_db
+from ..brains.base import Brain, Turn, TurnEvent
+from ..config import Config, DeviceConfig
+from .context import describe_now
+from .endings import closes_screen, ending
+from ..tools.recipe import normalize_recipe
+from ..protocol import (CLOSE_BAD_FRAME, CLOSE_HELLO_FIRST, FRAME_BYTES, KIND_SPEAKER, PROTO, Refused, check_proto,
+                        frames, msg, pack_audio)
+from ..brief import is_morning_alarm, morning_brief
+from ..reminders.chime import chime_pcm, reminder_text
+from ..services import Services
+from ..sounds.controller import SoundError
+from ..sounds.wake import WakeSound, is_night, next_change
+from ..speakers import commands as voice_id
+from ..speakers.identity import default_name, speaker_line
+from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
+from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase
+from ..tools.timer_tools import snooze
+from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
+from ..tools.phone import carry_over, remember_reply
+from ..turnlog.store import Recorder, TurnLog, TurnRecord
+
+log = logging.getLogger(__name__)
+
+HISTORY_KEEP_S = 90.0
+PREROLL_FRAMES = 25          # 500 ms of audio before speech is confirmed, for follow-ups: 300 ms before it began
+SPEECH_START_FRAMES = 10     # 200 ms of speech (VAD hangover included) before listening counts it: not a click
+QUIET_END_S = 3.0            # stop sending audio after this long without speech, if the STT hasn't ended the turn
+NO_WORDS_S = 4.0             # stop sending audio after this long without a word from an STT that streams partials
+ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
+ALERT_REOPEN_S = 0.5         # an alert turn the device cancelled while timers still ring opens again after this
+SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
+
+
+class Link:
+    """What a session needs from its socket. aiohttp's WebSocketResponse fits; tests pass a fake."""
+
+    async def send_str(self, data: str) -> None: ...
+    async def send_bytes(self, data: bytes) -> None: ...
+    async def close(self) -> None: ...
+
+
+@dataclass
+class Satellite:
+    name: str
+    cfg: DeviceConfig
+    link: Any
+    fw: str = ""
+    mute: bool = False           # the device's own mute (its switch), from hello / mute
+    screen_mute: bool = False    # muted from its screen (mute.set); kept by the hub across reconnects
+    turn_no: int = 0
+    turn: "ActiveTurn | None" = None
+    last_seen: float = field(default_factory=time.monotonic)
+    wake_words: list[str] = field(default_factory=list)
+    display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
+    helloed: bool = False        # hello came; nothing else is accepted before it
+    proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
+    secure: bool = False         # on wss:// (TLS), not plain ws://
+    sent_config: dict[str, Any] | None = None    # the config it was last sent (welcome or config)
+
+    @property
+    def muted(self) -> bool:
+        """Muted by its switch or from its screen: no wake, no turn, no mic audio."""
+        return self.mute or self.screen_mute
+
+    async def send(self, m: str) -> bool:
+        try:
+            await self.link.send_str(m)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+
+# Screen messages a display device (caps.display) doesn't need: it gets `timers` and knows its own link and mute.
+NOT_FOR_DISPLAY = {"timers", "satellite", "mute", "recipe"}
+
+
+@dataclass
+class Screen:
+    name: str
+    satellite: str | None
+    link: Any
+    secure: bool = False
+    reading: bool = False       # it holds a long reply (instructions) on screen: "close" / "done" close it
+
+    async def send(self, m: str) -> bool:
+        try:
+            await self.link.send_str(m)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+
+@dataclass
+class ActiveTurn:
+    number: int
+    sat: Satellite
+    tap: bool
+    wake: dict[str, Any]
+    phase: str = "listening"
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    ring: deque = field(default_factory=lambda: deque(maxlen=PREROLL_FRAMES))
+    cancelled: asyncio.Event = field(default_factory=asyncio.Event)
+    speech: asyncio.Event = field(default_factory=asyncio.Event)
+    vad: EnergyVAD = field(default_factory=EnergyVAD)
+    task: asyncio.Task | None = None
+    exchange_cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    speech_frames: int = 0
+    last_speech: float = 0.0     # monotonic time of the last frame the VAD called speech
+    last_level: float = 0.0
+    recorder: Recorder | None = None
+    spk_seq: int = 0
+    end_reason: str = "done"
+    alert: bool = False          # opened by a ringing timer, to hear "stop"
+    closing: bool = False        # this exchange ends the conversation ("stop listening", "never mind", "stop")
+
+
+@dataclass
+class DeviceConversation:
+    conv: Conversation = field(default_factory=Conversation)
+    history: list[dict[str, Any]] = field(default_factory=list)
+    last: float = 0.0
+
+
+BrainFactory = Callable[[str], Brain]
+
+
+class Hub:
+    def __init__(self, cfg: Config, services: Services, toolset: ToolSet, brain_factory: BrainFactory,
+                 turnlog: TurnLog, barge_in: bool = False):
+        self.cfg = cfg
+        self.services = services
+        self.toolset = toolset
+        self.brain_factory = brain_factory
+        self.turnlog = turnlog
+        self.barge_in = barge_in
+        self.satellites: dict[str, Satellite] = {}
+        self.screens: dict[str, Screen] = {}
+        self._screen_mute: dict[str, bool] = {}   # satellite -> muted from its screen (survives a reconnect)
+        self.convs: dict[str, DeviceConversation] = {}
+        self._wakes: dict[str, dict[str, Any]] = {}
+        self._arbiter: asyncio.Task | None = None
+        self.last_room: str | None = None
+        self.turn_done = asyncio.Event()     # tests: set whenever a turn ends
+        self._ring_events: dict[str, asyncio.Event] = {}
+        self._announced: dict[str, set[str]] = {}    # device -> ringing timer ids an alert turn has already named
+        self._brief_tasks: set[asyncio.Task] = set()
+        services.timers.on_change = self._timers_changed
+        services.timers.on_ring = self._timer_rang
+        services.sounds.send = self._send_to_device
+        services.sounds.on_state = self._sound_state_changed
+        services.reminders.on_due = self._reminders_due
+        services.timers.on_stopped = self._alarm_stopped
+        services.screen_for_device = self.display_screen_for
+
+    # ------------------------------------------------------------------ helpers
+    def display_screen_for(self, device: str) -> str:
+        """The screen paired with `device` (devices.yaml `screen:`, or the device itself if it has both
+        voice and display capabilities), or '' when the device has no screen (e.g. voice-mac or web)."""
+        dev = self.cfg.device(device)
+        return (dev.screen or "") if dev else ""
+
+    def screen_for(self, sat: str) -> Screen | None:
+        name = self.display_screen_for(sat)
+        return self.screens.get(name) if name else None
+
+    async def to_screen(self, sat: str, t: str, **fields: Any) -> None:
+        """To the device's paired screen, and to the device itself if it shows its own UI (caps.display)."""
+        scr = self.screen_for(sat)
+        if scr:
+            await scr.send(msg(t, **fields))
+        dev = self.satellites.get(sat)
+        if dev and dev.display and t not in NOT_FOR_DISPLAY:
+            await dev.send(msg(t, **fields))
+
+    async def _send_to_device(self, name: str, m: dict[str, Any]) -> bool:
+        sat = self.satellites.get(name)
+        if not sat:
+            return False
+        return await sat.send(msg(m["t"], **{k: v for k, v in m.items() if k != "t"}))
+
+    # ------------------------------------------------------------------ the device's config
+    def night_now(self) -> bool:
+        n = self.cfg.night
+        return is_night(self.services.now(), n.start_min, n.end_min, self.cfg.timezone)
+
+    def device_config(self, device: str) -> dict[str, Any]:
+        """`config` in welcome (and in `config` when it changes): turn timing, the wake floor, and the wake sound
+        for this time of day (its night volume between night.start and night.end)."""
+        dev = self.cfg.device(device)
+        ws = dev.wake_sound if dev else WakeSound()
+        return {"follow_up_s": self.cfg.turns.follow_up_seconds, "duck_db": 18,
+                "max_turn_s": self.cfg.turns.max_turn_seconds, "min_wake_score": self.cfg.turns.min_wake_score,
+                "wake_sound": ws.at(self.night_now())}
+
+    async def push_config(self) -> list[str]:
+        """Send `config` to each connected device whose config changed since it was last told (a save on the
+        Devices page, night starting or ending). Returns the devices told."""
+        told = []
+        for name, sat in list(self.satellites.items()):
+            if not sat.helloed:
+                continue
+            c = self.device_config(name)
+            if c != sat.sent_config:
+                sat.sent_config = c
+                if await sat.send(msg("config", config=c)):
+                    told.append(name)
+        if told:
+            log.info("config sent to %s (wake sound %s)", ", ".join(told),
+                     "night" if self.night_now() else "day")
+        return told
+
+    async def night_watch(self) -> None:
+        """Tell the devices when night starts and ends, so their wake sound changes volume on time."""
+        while True:
+            n = self.cfg.night
+            now = self.services.now()
+            wait = next_change(now, n.start_min, n.end_min, self.cfg.timezone) - now
+            await asyncio.sleep(min(max(wait, 0) + 1.0, 3600.0))
+            try:
+                await self.push_config()
+            except Exception as e:  # noqa: BLE001
+                log.warning("config push failed: %s", e)
+
+    def timers_payload(self, device: str) -> list[dict[str, Any]]:
+        return [t.public() for t in self.services.timers.list(device)]
+
+    def _ring_event(self, device: str) -> asyncio.Event:
+        return self._ring_events.setdefault(device, asyncio.Event())
+
+    async def _timers_changed(self, device: str) -> None:
+        self._ring_event(device).set()
+        sat = self.satellites.get(device)
+        lst = self.timers_payload(device)
+        if sat:
+            await sat.send(msg("timers", list=lst))
+        await self.to_screen(device, "timers", list=lst)
+
+    async def _timer_rang(self, t) -> None:
+        sat = self.satellites.get(t.device)
+        if sat:
+            await self._maybe_alert(sat)
+
+    async def _maybe_alert(self, sat: Satellite, delay: float = 0.0) -> None:
+        """Open an alert turn (mic on, no wake word needed) while a timer rings, so "stop" or "OK" is heard.
+        The device rings by itself from ends_at; this only adds the spoken name and the voice stop."""
+        if delay:
+            await asyncio.sleep(delay)
+        if self.satellites.get(sat.name) is not sat or sat.turn or sat.muted:
+            return
+        if self.services.timers.ringing(sat.name):
+            await self.start_turn(sat, wake={"alert": True}, alert=True)
+
+    async def _sound_state_changed(self, device: str, d) -> None:
+        await self.to_screen(device, "sound", playing=d.playing, sound=d.sound, volume=d.volume, ends_at=d.ends_at)
+
+    def sounds_msg(self, device: str) -> str:
+        d = self.services.sounds.dev(device)
+        return msg("sounds", catalog=self.services.catalog.screen_catalog(set(d.holds)),
+                   default=self.services.catalog.default, last=d.last)
+
+    # ------------------------------------------------------------------ satellite messages
+    async def satellite_connected(self, name: str, link: Any) -> Satellite | None:
+        cfg = self.cfg.device(name)
+        if cfg is None:
+            return None
+        old = self.satellites.get(name)
+        if old:
+            await self._end_turn(old, "cancelled", notify=False)
+            try:
+                await old.link.close()
+            except Exception:  # noqa: BLE001
+                pass
+        sat = Satellite(name=name, cfg=cfg, link=link, screen_mute=self._screen_mute.get(name, False))
+        self.satellites[name] = sat
+        return sat
+
+    async def satellite_disconnected(self, sat: Satellite) -> None:
+        if self.satellites.get(sat.name) is not sat:
+            return
+        await self._end_turn(sat, "cancelled", notify=False)
+        del self.satellites[sat.name]
+        self.services.sounds.device_offline(sat.name)
+        await self.to_screen(sat.name, "satellite", online=False)
+
+    async def satellite_message(self, sat: Satellite, m: dict[str, Any]) -> None:
+        sat.last_seen = time.monotonic()
+        t = m["t"]
+        if not sat.helloed and t not in ("hello", "ping", "pong"):
+            raise Refused(CLOSE_HELLO_FIRST, f"hello must come first (got {t[:40]!r})")
+        if t == "hello":
+            sat.proto = check_proto(m)          # raises Refused on another major
+            if sat.proto is None and not sat.helloed:
+                log.warning("%s: hello without proto (a client from before protocol versions); taken as 1.0",
+                            sat.name)
+            sat.helloed = True
+            sat.fw = str(m.get("fw", ""))
+            sat.mute = bool(m.get("mute"))
+            caps = m.get("caps") or {}
+            sat.wake_words = list(caps.get("wake_words") or [])
+            sat.display = bool(caps.get("display"))
+            self.services.sounds.device_hello(sat.name, caps, m.get("sound"))
+            timers = self.timers_payload(sat.name)
+            sat.sent_config = self.device_config(sat.name)
+            await sat.send(msg("welcome", proto=PROTO, server_time=self.services.now(), config=sat.sent_config,
+                               timers=timers))
+            await self.to_screen(sat.name, "satellite", online=True)
+            await self.to_screen(sat.name, "mute", **self.mute_fields(sat))
+            d = self.services.sounds.dev(sat.name)
+            await self.to_screen(sat.name, "sound", playing=d.playing, sound=d.sound, volume=d.volume,
+                                 ends_at=d.ends_at)
+            scr = self.screen_for(sat.name)
+            if scr:
+                await scr.send(self.sounds_msg(sat.name))
+            if sat.display:
+                await sat.send(self.sounds_msg(sat.name))
+            await self._maybe_alert(sat)
+            self.services.reminders.poke()
+        elif t == "wake":
+            if sat.muted or sat.turn:
+                return
+            try:
+                score = float(m.get("score") or 0)
+            except (TypeError, ValueError):
+                score = 0.0
+            floor = self.cfg.turns.min_wake_score
+            if score < floor:
+                # a near miss (a video, a meeting): the device fired on its own lower threshold; no turn, no chime
+                log.info("%s: wake %r at score %.3f is below min_wake_score %.2f; ignored",
+                         sat.name, str(m.get("word") or "")[:40], score, floor)
+                return
+            self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"),
+                                     "rx": time.monotonic()}
+            if self._arbiter is None or self._arbiter.done():
+                self._arbiter = asyncio.create_task(self._arbitrate())
+        elif t == "mute":
+            sat.mute = bool(m.get("state"))
+            await self._mute_changed(sat)
+        elif t == "turn_end":
+            if sat.turn and (m.get("turn") is None or (int(m["turn"]) & 0xFF) == (sat.turn.number & 0xFF)):
+                await self._end_turn(sat, m.get("reason") or "cancelled", notify=False)
+        elif t == "sound.state":
+            await self.services.sounds.device_state(sat.name, m)
+        elif t == "sound.fetched":
+            self.services.sounds.device_fetched(sat.name, m)
+        elif t == "timer.rang":
+            if m.get("id"):
+                await self.services.timers.rang(str(m["id"]))
+        elif t == "timer.stop":
+            ids = m.get("ids")
+            await self.services.timers.dismiss(sat.name, [str(i) for i in ids] if ids else None)
+        elif t == "timer.snooze":
+            # a snooze button: ringing alarms come back in 9 minutes; a ringing timer just stops
+            await snooze(self.services.timers, sat.name)
+        elif t == "ping":
+            await sat.send(msg("pong"))
+        elif t == "pong":
+            pass
+        else:
+            log.info("%s: unknown message %s", sat.name, t)
+
+    def satellite_audio(self, sat: Satellite, turn: int, pcm: bytes) -> None:
+        """A mic frame. Raises Refused before hello or for a frame that isn't 20 ms (640 bytes): the VAD, the
+        speech-start count and the quiet timer all count frames as 20 ms."""
+        if not sat.helloed:
+            raise Refused(CLOSE_HELLO_FIRST, "hello must come first (got audio)")
+        if len(pcm) != FRAME_BYTES:
+            raise Refused(CLOSE_BAD_FRAME, f"mic frames must be {FRAME_BYTES} bytes of PCM (got {len(pcm)})")
+        at = sat.turn
+        if at is None or (turn & 0xFF) != (at.number & 0xFF) or sat.muted:
+            return
+        if at.recorder:
+            at.recorder.add_mic(pcm)
+        speech = at.vad(pcm)
+        now = time.monotonic()
+        at.speech_frames = at.speech_frames + 1 if speech else 0
+        if speech:
+            at.last_speech = now
+        sustained = at.speech_frames >= SPEECH_START_FRAMES      # a click or a knock is shorter than this
+        if at.phase == "listening":
+            at.queue.put_nowait(pcm)
+            if sustained:
+                at.speech.set()
+            if now - at.last_level >= 0.1:
+                at.last_level = now
+                asyncio.create_task(self.to_screen(sat.name, "level", db=round(level_db(pcm), 1)))
+        else:
+            at.ring.append(pcm)
+            if at.phase in ("follow_up", "alert") and sustained:
+                at.speech.set()
+            elif at.phase == "speaking" and self.barge_in and sustained:
+                at.exchange_cancel.set()      # barge-in: someone spoke over the reply for 200 ms
+
+    # ------------------------------------------------------------------ arbitration and turns
+    async def _arbitrate(self) -> None:
+        await asyncio.sleep(self.cfg.turns.arbitration_ms / 1000)
+        wakes, self._wakes = self._wakes, {}
+        if not wakes:
+            return
+        ranked = sorted(wakes.items(), key=lambda kv: (-kv[1]["score"],
+                                                      0 if self.cfg.device(kv[0]).room == self.last_room else 1))
+        winner = ranked[0][0]
+        for name, _ in ranked[1:]:
+            sat = self.satellites.get(name)
+            if sat:
+                await sat.send(msg("turn_reject", reason="other_device"))
+        sat = self.satellites.get(winner)
+        if sat:
+            await self.start_turn(sat, tap=False, wake=wakes[winner])
+
+    async def start_turn(self, sat: Satellite, tap: bool = False, wake: dict[str, Any] | None = None,
+                         alert: bool = False) -> ActiveTurn | None:
+        if sat.muted or sat.turn:
+            return None
+        sat.turn_no = sat.turn_no % 255 + 1          # 1..255; 0 is for announcements
+        at = ActiveTurn(number=sat.turn_no, sat=sat, tap=tap, wake=wake or {}, alert=alert)
+        sat.turn = at
+        if alert:
+            at.phase = "alert"
+            await sat.send(msg("turn_start", turn=at.number, alert=True))
+            at.task = asyncio.create_task(self._run_alert(at))
+            return at
+        self.last_room = sat.cfg.room
+        await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
+        await sat.send(msg("listening"))
+        await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
+        at.task = asyncio.create_task(self._run(at))
+        return at
+
+    async def cancel_turn(self, sat: Satellite, reason: str = "cancelled") -> None:
+        await self._end_turn(sat, reason)
+
+    async def _end_turn(self, sat: Satellite, reason: str, notify: bool = True) -> None:
+        at = sat.turn
+        if at is None:
+            return
+        sat.turn = None
+        at.end_reason = reason
+        dc = self.convs.get(sat.name)
+        if dc is not None:
+            dc.conv.enroll = None        # an enrollment lives inside one conversation; the audio is dropped
+        at.cancelled.set()
+        at.exchange_cancel.set()
+        at.queue.put_nowait(None)
+        if at.task and at.task is not asyncio.current_task():
+            at.task.cancel()
+        if notify:
+            await sat.send(msg("stop_playback", turn=at.number))
+            await sat.send(msg("turn_end", turn=at.number, reason=reason))
+        await self.to_screen(sat.name, "state", phase="idle", turn=at.number)
+        self.turn_done.set()
+        ringing = self.services.timers.ringing(sat.name) if reason != "muted" else []
+        if ringing:
+            # Something still rings, so voice must still be able to stop it: after a normal turn (a timer rang
+            # during it), after an alert turn the device or screen cancelled, and after any alert turn if a timer
+            # it never named rings now (it rang just as the turn ended). An alert turn that ended itself after
+            # ALERT_MAX_EXCHANGES (noise) is not reopened for timers it already named; the wake word still works.
+            named = self._announced.get(sat.name, set())
+            if not at.alert or reason == "cancelled" or any(t.id not in named for t in ringing):
+                asyncio.create_task(self._maybe_alert(sat, ALERT_REOPEN_S if at.alert else 0.0))
+        self.services.reminders.poke()                      # a reminder that came due during the turn
+
+    def _context(self, sat: Satellite) -> str:
+        return describe_now(self.services, sat.name, sat.cfg.room)
+
+    def _conversation(self, name: str) -> DeviceConversation:
+        dc = self.convs.get(name)
+        if dc is None or time.monotonic() - dc.last > HISTORY_KEEP_S:
+            old = dc
+            dc = DeviceConversation()
+            carry_over(old.conv if old else None, dc.conv)      # what "send that to my phone" can still send
+            self.convs[name] = dc
+        return dc
+
+    async def _run(self, at: ActiveTurn) -> None:
+        sat = at.sat
+        exchange = 0
+        try:
+            while not at.cancelled.is_set():
+                follow_up_end = None
+                if exchange == 0:
+                    timeout = self.cfg.turns.no_speech_seconds
+                else:
+                    at.phase = "follow_up"
+                    at.speech.clear()
+                    at.speech_frames = 0        # the window opens on fresh speech, not on the reply's echo tail
+                    # after a reply the mic is open at most follow_up_max_seconds unless words are heard by then
+                    cap = self.cfg.turns.follow_up_max_seconds
+                    timeout = min(self.cfg.turns.follow_up_seconds, cap)
+                    if timeout <= 0:
+                        break
+                    follow_up_end = time.monotonic() + cap
+                    await sat.send(msg("reply_end", follow_up_s=timeout))
+                    await self.to_screen(sat.name, "state", phase="listening", turn=at.number, follow_up=True)
+                try:
+                    await asyncio.wait_for(at.speech.wait(), timeout)
+                except asyncio.TimeoutError:
+                    break
+                if exchange > 0:
+                    # move the pre-speech ring into the queue so the start of the words isn't lost
+                    at.queue = asyncio.Queue()
+                    for f in at.ring:
+                        at.queue.put_nowait(f)
+                    at.ring.clear()
+                    at.phase = "listening"
+                    await sat.send(msg("listening"))
+                answered = await self._exchange(at, exchange, follow_up_end=follow_up_end)
+                exchange += 1
+                if not answered or at.closing:
+                    break       # nothing said or done (noise, echo), or they ended it: no follow-up window
+            if not at.cancelled.is_set():
+                await self._end_turn(sat, "done" if exchange else "timeout")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.exception("turn failed")
+            if sat.turn is at:
+                await self._end_turn(sat, "error")
+
+    async def _run_alert(self, at: ActiveTurn) -> None:
+        """While timers ring: say which finished, then listen (no wake word) for "stop"/"OK" or anything else.
+        Ends when nothing rings any more, or after ALERT_MAX_EXCHANGES utterances."""
+        sat = at.sat
+        store = self.services.timers
+        ev = self._ring_event(sat.name)
+        announced = self._announced.setdefault(sat.name, set())    # kept if the turn is cancelled and reopens
+        exchanges = 0
+        waiting = False
+        try:
+            while not at.cancelled.is_set():
+                ev.clear()
+                ringing = store.ringing(sat.name)
+                announced.intersection_update(t.id for t in ringing)
+                if not ringing:
+                    break
+                new = [t for t in ringing if t.id not in announced]
+                if new:
+                    announced |= {t.id for t in new}
+                    waiting = False
+                    await self._announce(at, self._agent(sat.name).line("alert", announcement(new)))
+                    continue
+                if not waiting:
+                    waiting = True
+                    at.phase = "alert"
+                    at.ring.clear()
+                    at.speech.clear()
+                    await sat.send(msg("alert"))
+                    await self.to_screen(sat.name, "state", phase="listening", turn=at.number, alert=True)
+                left = min(t.ends_at + t.ring_max for t in ringing) - store.now()
+                speech = asyncio.ensure_future(at.speech.wait())
+                change = asyncio.ensure_future(ev.wait())
+                done, pending = await asyncio.wait({speech, change}, timeout=max(0.5, left),
+                                                   return_when=asyncio.FIRST_COMPLETED)
+                for p in pending:
+                    p.cancel()
+                if not done:
+                    await store.fire_due()          # rung for ring_max: drop it
+                    continue
+                if speech not in done:
+                    continue
+                at.queue = asyncio.Queue()
+                for f in at.ring:
+                    at.queue.put_nowait(f)
+                at.ring.clear()
+                at.phase = "listening"
+                waiting = False
+                await sat.send(msg("listening"))
+                await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
+                await self._exchange(at, exchanges)
+                exchanges += 1
+                if exchanges >= ALERT_MAX_EXCHANGES:
+                    break
+            if not at.cancelled.is_set():
+                await self._end_turn(sat, "done")
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # noqa: BLE001
+            log.exception("alert turn failed")
+            if sat.turn is at:
+                await self._end_turn(sat, "error")
+
+    def _agent(self, device: str):
+        """The device's voice agent (#27)."""
+        return self.cfg.agents.for_device(device)
+
+    def _brain_key(self, device: str, brain: str | None = None) -> str:
+        """The brain factory's name for this device's agent: "chain-haiku" for the default agent, else
+        "rocky/chain-haiku". With no brain given, the agent's own brain or the configured one."""
+        a = self._agent(device)
+        brain = brain or a.brain or self.cfg.brain
+        return brain if a.name == self.cfg.agents.default else f"{a.name}/{brain}"
+
+    def _tts(self, device: str | None = None):
+        """The text-to-speech of the device's agent on the configured brain (or the fallback), for announcements.
+        None if neither has one."""
+        a = self._agent(device or "")
+        for name in (a.brain or self.cfg.brain, self.cfg.fallback_brain):
+            if not name:
+                continue
+            try:
+                tts = getattr(self.brain_factory(self._brain_key(device or "", name)), "tts", None)
+            except Exception:  # noqa: BLE001
+                continue
+            if tts is not None:
+                return tts
+        return None
+
+    async def _announce(self, at: ActiveTurn, text: str) -> None:
+        """Say which timer finished, inside the alert turn. Logged as a turn record with wake.announce."""
+        sat = at.sat
+        log.info("%s: %s", sat.name, text)
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
+                         wake={"alert": True, "announce": True})
+        tts = self._tts(sat.name)
+        if tts is not None:
+            at.phase = "speaking"
+            await sat.send(msg("speaking"))
+            # the state first: a screen clears the words when a turn opens, so the text must come after it
+            await self.to_screen(sat.name, "state", phase="speaking", turn=at.number, alert=True)
+        await self.to_screen(sat.name, "reply", text=text, final=True)
+        if tts is not None:
+            clock = {"start": time.monotonic(), "samples": 0}
+            spk = bytearray()
+            try:
+                async for pcm in tts.synthesize(text):
+                    if at.cancelled.is_set():
+                        break
+                    spk += pcm
+                    await self._send_speaker(at, pcm, clock)
+            except Exception as e:  # noqa: BLE001
+                log.warning("announcement TTS failed: %s", e)
+                rec.error = f"tts: {e}"
+            left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
+            if left > 0 and not at.cancelled.is_set():
+                await asyncio.sleep(left)
+            self.turnlog.save(rec, b"", bytes(spk))
+        else:
+            self.turnlog.save(rec, b"", b"")
+
+    async def _alarm_stopped(self, device: str, stopped: list) -> None:
+        """A morning alarm was stopped (not snoozed): give the morning brief once the alert turn is over."""
+        if not self.services.features.morning_brief or not is_morning_alarm(stopped, self.services.timezone):
+            return
+        task = asyncio.create_task(self._speak_brief(device))
+        self._brief_tasks.add(task)
+        task.add_done_callback(self._brief_tasks.discard)
+
+    async def _speak_brief(self, device: str, wait_s: float = 20.0) -> None:
+        try:
+            text = await morning_brief(self.services, device)
+            deadline = time.monotonic() + wait_s
+            while time.monotonic() < deadline:
+                sat = self.satellites.get(device)
+                if sat is not None and sat.turn is None and not self.services.timers.ringing(device):
+                    break
+                await asyncio.sleep(0.2)
+            else:
+                log.info("%s: morning brief skipped (the device stayed busy)", device)
+                return
+            await self.speak_unprompted(sat, text, wake={"morning_brief": True})
+        except Exception:  # noqa: BLE001
+            log.exception("morning brief")
+
+    async def speak_unprompted(self, sat: Satellite, text: str, chime: bool = False,
+                               wake: dict[str, Any] | None = None) -> None:
+        """Say something outside any turn (turn 0): on the screen, then as speech (after the reminder chime if
+        asked). Logged as a turn record."""
+        log.info("%s: %s", sat.name, text)
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
+                         wake={**(wake or {}), "announce": True})
+        await self.to_screen(sat.name, "reply", text=text, final=True)
+        spk = bytearray(chime_pcm() if chime else b"")
+        tts = self._tts(sat.name)
+        if tts is not None:
+            try:
+                async for pcm in tts.synthesize(text):
+                    spk += pcm
+            except Exception as e:  # noqa: BLE001 - the chime and the screen still tell them
+                log.warning("announcement TTS failed: %s", e)
+                rec.error = f"tts: {e}"
+        await self._send_unprompted(sat, bytes(spk))
+        self.turnlog.save(rec, b"", bytes(spk))
+
+    async def _reminders_due(self, device: str, due: list) -> bool:
+        """Speak due reminders on their device: the chime, then "Reminder: ...". Not while the device is away, a
+        turn is open or a timer rings (the store tries again when that changes). True once spoken."""
+        sat = self.satellites.get(device)
+        if sat is None or sat.turn or self.services.timers.ringing(device):
+            return False
+        text = self._agent(device).line("reminder", reminder_text([r.text for r in due]))
+        await self.speak_unprompted(sat, text, chime=True, wake={"reminder": True})
+        return True
+
+    async def _send_unprompted(self, sat: Satellite, pcm: bytes) -> None:
+        """Audio outside any turn (turn 0, which the device always plays), paced like reply audio. Stops if a turn
+        opens meanwhile."""
+        start, samples, seq = time.monotonic(), 0, 0
+        for f in frames(pcm):
+            if sat.turn is not None or self.satellites.get(sat.name) is not sat:
+                return
+            ahead = start + samples / 16000 - time.monotonic()
+            if ahead > 0.4:
+                await asyncio.sleep(ahead - 0.3)
+            seq = (seq + 1) & 0xFFFF
+            try:
+                await sat.link.send_bytes(pack_audio(KIND_SPEAKER, 0, seq, f))
+            except Exception:  # noqa: BLE001
+                return
+            samples += len(f) // 2
+
+    async def _audio_iter(self, at: ActiveTurn, q: asyncio.Queue, endpointed: asyncio.Event | None = None,
+                          words: asyncio.Event | None = None, follow_up_end: float | None = None):
+        """The exchange's audio for the brain. Ends at max_turn_seconds, or after QUIET_END_S without speech while
+        the brain hasn't found the end of speech itself: noise its STT never commits doesn't keep the mic open.
+        Room noise the VAD keeps calling speech is caught by words: with `words` (set when the brain's STT streams
+        a partial transcript with text) the audio also ends after NO_WORDS_S without a word, and in a follow-up at
+        `follow_up_end` (follow_up_max_seconds after the reply) unless a word has been heard by then. Once someone
+        is talking only the quiet cap and max_turn_seconds apply, so nobody is cut off mid-sentence."""
+        start = time.monotonic()
+        limit = start + self.cfg.turns.max_turn_seconds
+        while True:
+            end = limit
+            if endpointed is None or not endpointed.is_set():
+                end = min(limit, max(at.last_speech, start) + QUIET_END_S)
+            if words is not None and not words.is_set():
+                end = min(end, start + NO_WORDS_S)
+            if follow_up_end is not None and (words is None or not words.is_set()) and \
+                    (endpointed is None or not endpointed.is_set()):
+                end = min(end, follow_up_end)
+            if time.monotonic() >= end:
+                return
+            try:
+                f = await asyncio.wait_for(q.get(), max(0.01, end - time.monotonic()))
+            except asyncio.TimeoutError:
+                continue        # the deadline may have moved (speech, or the brain's endpoint): check again
+            if f is None:
+                return
+            yield f
+
+    async def _exchange(self, at: ActiveTurn, index: int, brain_name: str | None = None,
+                        follow_up_end: float | None = None) -> bool:
+        """One thing said and its answer. False if it was neither answered nor acted on. Sets at.closing when what
+        was said ends the conversation (endings.py), so no follow-up window opens after it."""
+        sat = at.sat
+        brain_name = self._brain_key(sat.name, brain_name)
+        brain = self.brain_factory(brain_name)
+        dc = self._conversation(sat.name)
+        dc.conv.turn_index += 1
+        dev = DeviceContext(sat.name, sat.cfg.room, sat.cfg.screen)
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, brain=brain_name,
+                         models=getattr(brain, "models", {}),
+                         prompt_hash=self.cfg.prompt_hash_for(self._agent(sat.name).name),
+                         entities_hash=self.services.exposure.file.text_hash, toolset_version=self.toolset.version,
+                         fw=sat.fw, wake={**at.wake, "tap": at.tap, "exchange": index})
+        recorder = Recorder(rec)
+        at.recorder = recorder
+        at.exchange_cancel = asyncio.Event()
+        q = at.queue
+        reply_text: list[str] = []
+        speak_clock = {"start": 0.0, "samples": 0}
+        spoke = {"any": False}
+        calls: dict[Any, dict[str, Any]] = {}  # tool calls of this exchange by id (show_recipe's arguments)
+        endpointed = asyncio.Event()     # the brain heard the end of speech: its own endpointing takes over
+        words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
+        at.closing = False
+        heard_pcm = bytearray()          # what the STT heard (the pre-roll too): who is talking, enrollment
+        voice_act: dict[str, Any] = {}   # "learn my voice", an enrollment phrase, "who am I?" (speakers/commands.py)
+        sp = self.services.speakers
+
+        async def tee(it):
+            async for f in it:
+                if len(heard_pcm) < 16000 * 2 * 30:
+                    heard_pcm.extend(f)
+                yield f
+
+        async def emit(ev: TurnEvent) -> None:
+            recorder.event(ev)
+            k = ev.kind
+            if k == "end_of_speech":
+                endpointed.set()
+            elif k == "heard_partial":
+                if (ev.data.get("text") or "").strip():
+                    words.set()
+                await self.to_screen(sat.name, "heard", text=ev.data["text"], final=False)
+            elif k == "heard_final":
+                q.put_nowait(None)              # stop feeding the STT
+                at.phase = "thinking"
+                await sat.send(msg("thinking"))
+                if ev.data.get("text"):
+                    # Nothing heard (noise opened a follow-up window): no empty `heard`, which the screen
+                    # (nightstand-screen d6f051a) took as a follow-up's first words and dropped the answer for
+                    await self.to_screen(sat.name, "heard", text=ev.data["text"], final=True)
+                await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
+                text = ev.data.get("text") or ""
+                ringing = self.services.timers.ringing(sat.name) if text else []
+                snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
+                ends = ending(text) if text else None
+                enroll = dc.conv.enroll if sp is not None else None
+                if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
+                    dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
+                cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
+                if ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
+                    # "stop" / "OK" / "snooze" while something rings: handle it here, without asking the model, and
+                    # end the conversation. "snooze" with only a timer ringing stops it (a timer can't come back)
+                    cancel.set()
+                    at.closing = True
+                    if snoozing:
+                        name, result = "snooze_alarm", {"ok": True, "snoozed": [
+                            t.name for t in await snooze(self.services.timers, sat.name)]}
+                    else:
+                        name, result = "stop_timer_alert", {"ok": True, "stopped": [
+                            t.name for t in await self.services.timers.dismiss(sat.name)]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif enroll is not None or cmd is not None:
+                    # speaker enrollment and "who am I?": the server's, without asking the model
+                    cancel.set()
+                    voice_act.update(kind="enroll" if enroll is not None else cmd[0],
+                                     name="" if cmd is None else cmd[1], text=text, pcm=bytes(heard_pcm))
+                elif self._screen_reading(sat.name) and closes_screen(text):
+                    # "close", "done" while the screen holds a long reply (instructions): close it and end the
+                    # conversation, without asking the model. A bare "stop" or "stop listening" leaves it up.
+                    cancel.set()
+                    at.closing = True
+                    scr = self.screen_for(sat.name)
+                    if scr is not None:
+                        scr.reading = False
+                        await scr.send(msg("close"))
+                    name, result = "close_screen", {"ok": True}
+                    recorder.event(TurnEvent("tool_call", {"id": "end", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "end", "name": name, "ms": 0, "result": result}))
+                elif ends:
+                    # "stop listening", "never mind", "that's all", "stop"...: the conversation ends here, without
+                    # asking the model: no reply and no follow-up window. A bare "stop" also stops the sleep sound,
+                    # or else music playing on a speaker (music_control picks it: this room's first).
+                    cancel.set()
+                    at.closing = True
+                    args: dict[str, Any] = {}
+                    if ends == "stop" and self.services.sounds.dev(sat.name).playing:
+                        try:
+                            result = await self.services.sounds.stop(sat.name)
+                        except SoundError as e:
+                            result = {"error": str(e)}
+                        name = "stop_sound"
+                    elif ends == "stop" and self._music_playing():
+                        name, args = "music_control", {"action": "stop"}
+                        result = (await self.toolset.call(name, args, ToolContext(self.services, dev, dc.conv,
+                                                                                   rec.id))).result
+                    else:
+                        name, result = "end_conversation", {"ok": True}
+                    recorder.event(TurnEvent("tool_call", {"id": "end", "name": name, "args": args}))
+                    recorder.event(TurnEvent("tool_result", {"id": "end", "name": name, "ms": 0, "result": result}))
+                elif text:
+                    # who is talking, from what the STT heard; wait briefly so the turn prompt/context can address
+                    # them by name (overriding human_name / {human} for this turn) and say how they are known, or
+                    # that nobody is (a Speaker: line every turn). Never used for security checks.
+                    m, unchecked = None, self.unchecked()
+                    if sp is not None and sp.active:
+                        dev.speaker_task = asyncio.create_task(sp.identify(bytes(heard_pcm)))
+                        unchecked = "the voice check didn't finish in time"
+                        try:
+                            m = await asyncio.wait_for(asyncio.shield(dev.speaker_task), SPEAKER_PROMPT_WAIT_S)
+                        except Exception:  # noqa: BLE001
+                            m = None
+                    if m is not None and m.person:
+                        dev.speaker = m.person
+                    agent_name = self._agent(sat.name).name
+                    dev.speaker_line = self.speaker_line(agent_name, None, m, True, unchecked)
+                    self._apply_speaker(turn, agent_name, dev.speaker, dev.speaker_line)
+            elif k == "tool_call":
+                calls[ev.data.get("id")] = ev.data
+            elif k == "tool_result":
+                await self._screen_refusal(sat.name, ev)
+                await self._screen_recipe(sat.name, ev, calls)
+            elif k == "reply_text":
+                reply_text.append(ev.data["delta"])
+                await self.to_screen(sat.name, "reply", text="".join(reply_text).strip(), final=False)
+            elif k == "reply_audio":
+                if not spoke["any"]:
+                    spoke["any"] = True
+                    at.phase = "speaking"
+                    speak_clock["start"] = time.monotonic()
+                    await sat.send(msg("speaking"))
+                    await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
+                await self._send_speaker(at, ev.audio, speak_clock)
+            elif k == "reply_done":
+                done_text = (ev.data.get("text") or "".join(reply_text)).strip()
+                if done_text or not ev.data.get("empty"):
+                    # nothing heard, nothing said: the answer on the screen from before stays (no empty reply)
+                    await self.to_screen(sat.name, "reply", text=done_text, final=True)
+
+        cancel = asyncio.Event()
+
+        async def watch():
+            await at.exchange_cancel.wait()
+            cancel.set()
+
+        turn = Turn(id=rec.id, device=dev, tools=self.toolset,
+                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit,
+                    audio_in=tee(self._audio_iter(at, q, endpointed,
+                                                  words if getattr(brain, "partials", False) else None, follow_up_end)),
+                    history=list(dc.history), context=self._context(sat),
+                    cancelled=cancel)
+        watcher = asyncio.create_task(watch())
+        try:
+            added = await brain.run_turn(turn)
+            if voice_act:
+                await self._voice_id(at, dc, voice_act, recorder, speak_clock, spoke)
+            else:
+                remember_reply(dc.conv, added)
+                dc.history.extend(keep_for_history(added, dc.conv))
+            dc.last = time.monotonic()
+        except asyncio.CancelledError:
+            rec.error = "cancelled"
+            raise
+        except Exception as e:  # noqa: BLE001
+            log.warning("brain %s failed: %s", brain_name, e)
+            rec.error = f"{type(e).__name__}: {e}"
+            fb = self.cfg.fallback_brain and self._brain_key(sat.name, self.cfg.fallback_brain)
+            if fb and fb != brain_name and not spoke["any"] and rec.heard:
+                log.info("retrying turn with fallback brain %s", fb)
+                self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
+                await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line)
+                return True
+            await sat.send(msg("turn_error", reason="brain"))
+        finally:
+            watcher.cancel()
+            if at.exchange_cancel.is_set() and not at.cancelled.is_set():
+                await sat.send(msg("stop_playback", turn=at.number))
+            await self._log_speaker(dev, rec, wait=not at.cancelled.is_set())
+            rec = recorder.finish()
+            self.turnlog.save(rec, bytes(recorder.mic), bytes(recorder.spk))
+        # wait for the reply to finish playing on the device before the follow-up window opens
+        if spoke["any"]:
+            left = speak_clock["start"] + speak_clock["samples"] / 16000 - time.monotonic()
+            if left > 0:
+                await asyncio.sleep(left)
+        return spoke["any"] or bool(rec.tool_calls)
+
+    def _say(self, person: str) -> str:
+        sp = self.services.speakers
+        return voice_id.speaker_say(person, self.services.features, sp.store.people if sp else None)
+
+    def unchecked(self) -> str:
+        """Why a spoken turn's voice isn't checked (for speaker_line), or the reason a check found nobody."""
+        sp = self.services.speakers
+        if sp is None:
+            return "voice recognition isn't set up"
+        if not sp.settings().enabled:
+            return "voice recognition is off"
+        if not sp.active:
+            return "no voices are enrolled yet"
+        return "the voice check didn't finish in time"
+
+    def speaker_line(self, agent_name: str, signed_in: str | None, match: Any, spoken: bool,
+                     unchecked: str = "") -> str:
+        """The turn's "Speaker: ..." line (speakers/identity.py): who is talking and how the server knows, or that
+        nobody is and the agent's human_name is only the default."""
+        return speaker_line(self._say, signed_in, match, spoken, default_name(self.cfg.agent(agent_name)), unchecked)
+
+    def _apply_speaker(self, turn: Turn, agent_name: str, person: str | None, line: str = "") -> None:
+        """Tell the agent who is talking: a recognised person's spoken name goes into the turn's prompt (overriding
+        human_name / {human} for this turn), and `line` (speaker_line: who, and how the server knows, or that
+        nobody is) into its context. Never gates anything security-sensitive."""
+        say = self._say(person) if person else ""
+        if say:
+            agent = self.cfg.agent(agent_name)
+            if agent.persona_path is not None:
+                turn.system_prompt = self.cfg.prompt_for(agent.name, human_name=say)
+        line = line or (f"Speaker: {say}." if say else "")
+        if not line:
+            return
+        if turn.context.endswith("]"):
+            turn.context = f"{turn.context[:-1]} {line}]"
+        elif turn.context:
+            turn.context = f"{turn.context} [{line}]"
+        else:
+            turn.context = f"[{line}]"
+
+    async def _log_speaker(self, dev: DeviceContext, rec: TurnRecord, wait: bool = True) -> None:
+        """Who was talking, in the turn log: the name and the score (no audio is kept for it)."""
+        task = dev.speaker_task
+        if task is None:
+            return
+        if not task.done() and wait:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(asyncio.shield(task), 2.0)
+        if task.done() and not task.cancelled() and task.exception() is None and task.result() is not None:
+            rec.speaker = task.result().log()
+        elif not task.done():
+            task.cancel()
+
+    async def _voice_id(self, at: ActiveTurn, dc: DeviceConversation, act: dict[str, Any], recorder: Recorder,
+                        clock: dict[str, float], spoke: dict[str, bool]) -> None:
+        """"learn my voice", each enrollment phrase, "who am I?": what to say, said in the agent's voice, logged as a
+        tool call (learn_voice / who_am_i) with its result. Never the audio."""
+        sat = at.sat
+        rid = "voice-id"
+        name = "who_am_i" if act["kind"] == "who" else "learn_voice"
+        recorder.event(TurnEvent("tool_call", {"id": rid, "name": name,
+                                               "args": {"name": act["name"]} if act.get("name") else {}}))
+        say, result, closing = await self._voice_id_step(sat, dc, act)
+        at.closing = closing
+        recorder.event(TurnEvent("tool_result", {"id": rid, "name": name, "ms": 0, "result": result}))
+        recorder.event(TurnEvent("reply_done", {"text": say}))
+        log.info("%s: %s %s", sat.name, name, {k: v for k, v in result.items() if k != "score"})
+        tts = self._tts(sat.name)
+        if tts is not None:
+            spoke["any"] = True
+            at.phase = "speaking"
+            clock["start"] = time.monotonic()
+            await sat.send(msg("speaking"))
+            await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
+        await self.to_screen(sat.name, "reply", text=say, final=True)
+        if tts is not None:
+            try:
+                async for pcm in tts.synthesize(say):
+                    if at.cancelled.is_set():
+                        break
+                    recorder.event(TurnEvent("reply_audio", audio=pcm))
+                    await self._send_speaker(at, pcm, clock)
+            except Exception as e:  # noqa: BLE001
+                log.warning("voice id TTS failed: %s", e)
+
+    async def _voice_id_step(self, sat: Satellite, dc: DeviceConversation,
+                             act: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:
+        """(what to say, the result for the turn log, whether the conversation ends)."""
+        sp = self.services.speakers
+        known = voice_id.people(self.services.features, sp.store.people)
+        kind = act["kind"]
+        if kind == "who":
+            m = await sp.identify(act["pcm"]) if sp.active else None
+            return voice_id.who(m, known, sp.active), {"ok": True, **(m.log() if m else {})}, False
+        if kind == "learn":
+            if not sp.settings().voice_enrollment:
+                return voice_id.voice_enrollment_off(), {"ok": False, "off": True}, True
+            if not await asyncio.to_thread(lambda: sp.available):
+                return voice_id.not_available(), {"ok": False, "not_installed": True}, True
+            e = Enrollment()
+            if act["name"]:
+                key, say = voice_id.find_person(known, act["name"])
+                if key is None:
+                    return voice_id.unknown_name(act["name"], known), {"ok": False, "unknown": act["name"]}, True
+                e.person, e.say = key, say
+                dc.conv.enroll = e
+                return voice_id.first_phrase(say), {"ok": True, "person": key, "phrase": 1}, False
+            dc.conv.enroll = e
+            return voice_id.ask_name(), {"ok": True, "asking": "name"}, False
+        e = dc.conv.enroll
+        e.started = time.monotonic()
+        if not e.person:
+            said = voice_id.said_name(act["text"])
+            key, say = voice_id.find_person(known, said) if said else (None, "")
+            if key is None:
+                dc.conv.enroll = None
+                return (voice_id.unknown_name(said or act["text"] or "that", known),
+                        {"ok": False, "unknown": said or act["text"]}, True)
+            e.person, e.say = key, say
+            return voice_id.first_phrase(say), {"ok": True, "person": key, "phrase": 1}, False
+        seconds = speech_frames(act["pcm"])[1] if act["text"] else 0.0
+        if seconds < MIN_ENROLL_SECONDS:
+            e.misses += 1
+            if e.misses > voice_id.MAX_MISSES:
+                dc.conv.enroll = None
+                return voice_id.gave_up(), {"ok": False, "person": e.person, "gave_up": True}, True
+            return voice_id.again(e), {"ok": True, "person": e.person, "again": e.phrase + 1}, False
+        e.clips.append(act["pcm"])
+        e.phrase += 1
+        if len(e.clips) < NEEDED:
+            return voice_id.next_phrase(e), {"ok": True, "person": e.person, "phrase": e.phrase + 1}, False
+        dc.conv.enroll = None
+        r = await sp.enroll(e.person, e.clips, f"voice:{sat.name}", replace=False)
+        e.clips.clear()
+        return (voice_id.done(e, r, known), {"ok": r.ok, "person": e.person, "reason": r.reason,
+                                             "samples": r.samples, "seconds": round(r.seconds, 1)}, True)
+
+    def _screen_reading(self, sat: str) -> bool:
+        """The device's screen holds a long reply (it said `reading`)."""
+        scr = self.screen_for(sat)
+        return bool(scr and scr.reading)
+
+    def _music_playing(self) -> bool:
+        """Music is playing on a speaker voice can use (what a bare "stop" may mean)."""
+        for e in self.services.exposure.entities.values():
+            if e.domain == "media_player" and not (e.read_only or e.confirm or e.security):
+                if (self.services.ha.state(e.entity_id) or {}).get("state") == "playing":
+                    return True
+        return False
+
+    async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
+                          speaker: str | None = None, line: str = "") -> None:
+        """Re-run a turn whose brain failed, from the text already heard, on the fallback brain."""
+        at.queue = asyncio.Queue()
+        at.queue.put_nowait(None)
+        brain = self.brain_factory(brain_name)
+        sat = at.sat
+        dev = DeviceContext(sat.name, sat.cfg.room, sat.cfg.screen, speaker=speaker, speaker_line=line)
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, brain=brain_name, models=getattr(brain, "models", {}),
+                         prompt_hash=self.cfg.prompt_hash_for(self._agent(sat.name).name),
+                         entities_hash=self.services.exposure.file.text_hash,
+                         toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
+        recorder = Recorder(rec)
+        clock = {"start": time.monotonic(), "samples": 0}
+
+        async def emit(ev: TurnEvent) -> None:
+            recorder.event(ev)
+            if ev.kind == "reply_audio":
+                await self._send_speaker(at, ev.audio, clock)
+            elif ev.kind == "reply_done":
+                await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)
+            elif ev.kind == "tool_call":
+                calls[ev.data.get("id")] = ev.data
+            elif ev.kind == "tool_result":
+                await self._screen_refusal(sat.name, ev)
+                await self._screen_recipe(sat.name, ev, calls)
+
+        calls: dict[Any, dict[str, Any]] = {}
+        turn = Turn(id=rec.id, device=dev, tools=self.toolset, tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id),
+                    emit=emit, text=text, history=list(dc.history), context=self._context(sat))
+        if speaker or line:
+            self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)
+        try:
+            added = await brain.run_turn(turn)
+            remember_reply(dc.conv, added)
+            dc.history.extend(keep_for_history(added, dc.conv))
+        except Exception as e:  # noqa: BLE001
+            rec.error = f"fallback failed: {e}"
+            await sat.send(msg("turn_error", reason="brain"))
+        self.turnlog.save(recorder.finish(), b"", bytes(recorder.spk))
+
+    async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
+        """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""
+        res = ev.data.get("result") or {}
+        if res.get("refused"):
+            await self.to_screen(sat, "refused", reason=res["refused"], text=res.get("error", ""))
+
+    async def _screen_recipe(self, sat: str, ev: TurnEvent, calls: dict[Any, dict[str, Any]]) -> None:
+        """show_recipe went through: the recipe (cleaned up, tools/recipe.py) goes to the screen, which holds it."""
+        if ev.data.get("name") != "show_recipe" or not (ev.data.get("result") or {}).get("shown"):
+            return
+        call = calls.get(ev.data.get("id")) or {}
+        r = normalize_recipe(call.get("args"))
+        if r is not None:
+            await self.to_screen(sat, "recipe", **r)
+
+    async def _send_speaker(self, at: ActiveTurn, pcm: bytes, clock: dict[str, float]) -> None:
+        """Send reply audio in 20 ms frames, paced to stay at most ~400 ms ahead of real time."""
+        for f in frames(pcm):
+            if at.cancelled.is_set() or at.exchange_cancel.is_set():
+                return
+            ahead = clock["start"] + clock["samples"] / 16000 - time.monotonic()
+            if ahead > 0.4:
+                await asyncio.sleep(ahead - 0.3)
+            at.spk_seq = (at.spk_seq + 1) & 0xFFFF
+            try:
+                await at.sat.link.send_bytes(pack_audio(KIND_SPEAKER, at.number, at.spk_seq, f))
+            except Exception:  # noqa: BLE001
+                return
+            clock["samples"] += len(f) // 2
+
+    # ------------------------------------------------------------------ screens
+    def mute_fields(self, sat: Satellite) -> dict[str, bool]:
+        """The screen's `mute`: `state` is whether the satellite is muted at all; `device` its own switch,
+        `screen` the screen's mute button (what a toggle flips)."""
+        return {"state": sat.muted, "device": sat.mute, "screen": sat.screen_mute}
+
+    async def _mute_changed(self, sat: Satellite) -> None:
+        if sat.muted:
+            await self._end_turn(sat, "muted")
+        await self.to_screen(sat.name, "mute", **self.mute_fields(sat))
+        if not sat.muted:
+            await self._maybe_alert(sat)
+
+    async def apply_screen_mute(self, satellite: str, on: bool) -> None:
+        """Mute or unmute `satellite` from a screen (the voice protocol's mute.set, or a protocol 1.0 mute tile).
+
+        Kept across a device reconnect. When the satellite is offline the paired screens still hear the new bit.
+        """
+        self._screen_mute[satellite] = on
+        log.info("screen mute: %s %s", "muted" if on else "unmuted", satellite)
+        sat = self.satellites.get(satellite)
+        if sat is None:
+            for scr in self.screens.values():
+                if scr.satellite == satellite:
+                    await scr.send(msg("mute", state=on, device=False, screen=on))
+            return
+        sat.screen_mute = on
+        await self._mute_changed(sat)
+
+    async def screen_connected(self, name: str, link: Any) -> Screen:
+        scr = Screen(name=name, satellite=self.cfg.screens.get(name), link=link)
+        self.screens[name] = scr
+        sat_name = scr.satellite
+        await scr.send(msg("hello", proto=PROTO, server_time=self.services.now()))
+        if sat_name:
+            sat = self.satellites.get(sat_name)
+            await scr.send(msg("satellite", online=sat is not None))
+            await scr.send(msg("mute", **(self.mute_fields(sat) if sat else
+                                           {"state": self._screen_mute.get(sat_name, False), "device": False,
+                                            "screen": self._screen_mute.get(sat_name, False)})))
+            await scr.send(msg("timers", list=self.timers_payload(sat_name)))
+            await scr.send(self.sounds_msg(sat_name))
+            d = self.services.sounds.dev(sat_name)
+            await scr.send(msg("sound", playing=d.playing, sound=d.sound, volume=d.volume, ends_at=d.ends_at))
+            await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
+        return scr
+
+    def screen_disconnected(self, scr: Screen) -> None:
+        if self.screens.get(scr.name) is scr:
+            del self.screens[scr.name]
+
+    async def screen_message(self, scr: Screen, m: dict[str, Any]) -> None:
+        t = m["t"]
+        sat = self.satellites.get(scr.satellite or "")
+        if t == "ping":
+            await scr.send(msg("pong"))
+            return
+        if t == "hello":
+            # optional for a screen (screens from before versions never send it); a wrong major ends the link
+            v = check_proto(m)
+            log.info("screen %s: fw %s, protocol %s", scr.name, m.get("fw", "?"),
+                     "%d.%d" % v if v else "unversioned")
+            return
+        if t == "pong":
+            return
+        if t == "reading":
+            scr.reading = bool(m.get("on"))
+            return
+        if t == "mute.set" and scr.satellite:
+            # The screen's mute button (protocol 1.1): mutes its satellite from the server side, whatever the
+            # device's own switch says; kept while the device reconnects.
+            await self.apply_screen_mute(scr.satellite, bool(m.get("state")))
+            return
+        if sat is None:
+            await scr.send(msg("satellite", online=False))
+            return
+        snd = self.services.sounds
+        try:
+            if t == "tap_listen":
+                await self.start_turn(sat, tap=True)
+            elif t == "cancel":
+                await self.cancel_turn(sat, "cancelled")
+            elif t == "sound.toggle":
+                if snd.dev(sat.name).playing:
+                    await snd.stop(sat.name)
+                else:
+                    await snd.play(sat.name)
+            elif t == "sound.play":
+                await snd.play(sat.name, m.get("sound"))
+            elif t == "sound.stop":
+                await snd.stop(sat.name)
+            elif t == "sound.volume":
+                await snd.volume(sat.name, level=int(m.get("level", 3)))
+            elif t == "sound.minutes":
+                d = snd.dev(sat.name)
+                n = m.get("n")
+                if d.playing:
+                    await snd.sleep_timer(sat.name, float(n) if n else None)
+                else:
+                    await snd.play(sat.name, minutes=float(n) if n else None)
+            elif t == "timer.cancel":
+                await self.services.timers.cancel(str(m.get("id")))
+            elif t == "timer.stop":
+                await self.services.timers.dismiss(sat.name)
+        except Exception as e:  # noqa: BLE001
+            await scr.send(msg("error", message=str(e)))

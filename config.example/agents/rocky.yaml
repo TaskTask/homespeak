@@ -1,0 +1,6 @@
+# Rocky (after cgro00/desk-robot, see NOTICE), with a Fish Audio voice (needs FISH_AUDIO_API_KEY).
+description: Rocky, the engineer from Erid
+human_name: friend
+tts: { vendor: fish, voice: 6dd07916890445e59c5f019ad0fc7879, model: s2.1-pro-free, latency: balanced }
+lines:
+  reminder: "{text} I remember for you, {human}."

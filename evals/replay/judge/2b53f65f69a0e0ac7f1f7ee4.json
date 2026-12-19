@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says rain is expected tomorrow, based on the web search result, and does not mention a broken station, failure, or asking for location.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it will rain tomorrow, from the web search. Fails if it says it couldn't get the weather, mentions a broken weather station, or asks where the user is.",
+ "said": "will it rain tomorrow",
+ "reply": "Yes, rain is expected tomorrow in Seattle, with a high of 46 and a low of 38 degrees Fahrenheit."
+}

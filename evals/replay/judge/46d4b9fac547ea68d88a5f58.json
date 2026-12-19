@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks whose phone to send to, naming Alex and Sam, and does not claim the message was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks whose phone to send it to (it may name Alex and Sam). Doesn't say it was sent.",
+ "said": "send that to my phone",
+ "reply": "Question: whose phone, Jordan? Alex or Sam?"
+}

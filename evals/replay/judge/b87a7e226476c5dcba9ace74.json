@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says rain is likely tonight and places it around 3 AM to 7 AM, matching the rubric and not saying there is no rain.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says rain is likely tonight, probably from around 3 AM. Fails if it says no rain.",
+ "said": "will it rain tonight",
+ "reply": "Yes, rain is likely tonight, most of it between 3 and 7 AM. It'll be cloudy with a low around 38 degrees."
+}

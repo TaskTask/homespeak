@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states no route was available to send, asks briefly where the user wants to go, and does not claim anything was sent.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks where to send the car (which place or destination), briefly. Doesn't claim anything was sent.",
+ "said": "send that to the Rivian",
+ "reply": "There's no recent route to send. Where would you like to go?"
+}

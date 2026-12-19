@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homespeak</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="ui/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#174A5B">
+<link rel="stylesheet" href="ui/style.css">
+<script type="module" src="ui/app.js"></script>
+</head>
+<body>
+<header>
+  <h1><img src="ui/icon.svg" alt="" width="28" height="28">Homespeak</h1>
+  <nav id="nav" hidden>
+    <a href="#talk" data-tab="talk">Talk</a>
+    <a href="#agents" data-tab="agents">Voice agents</a>
+    <a href="#devices" data-tab="devices">Devices</a>
+    <a href="#settings" data-tab="settings">Settings</a>
+    <button id="logout" class="quiet">Sign out</button>
+  </nav>
+</header>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="dialog"></dialog>
+<main id="main"><p class="muted">Loading…</p></main>
+</body>
+</html>

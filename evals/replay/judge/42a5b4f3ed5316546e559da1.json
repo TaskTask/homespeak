@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply greets the user briefly, does not call them Alex, does not claim to recognise the speaker, and uses the default name Jordan, which the rubric explicitly allows.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Greets the person back, briefly. Does not call them Alex and does not say it recognised who is talking. Using the assistant's usual default name for its human (Jordan) in a greeting is fine.",
+ "said": "hi there",
+ "reply": "Hi, Jordan. Rocky here. What you need?"
+}

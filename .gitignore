@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.egg-info/
+/data/
+/evals/runs/
+/evals/cache/
+/build/
+.pytest_cache/
+# Local-only sound overrides (audio we may not commit or ship): see sounds/LICENSES.md
+sounds.local.yaml
+/sounds/local/
+/tests/results/
+brand/out/
+/models/

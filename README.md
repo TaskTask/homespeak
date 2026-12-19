@@ -1,0 +1,315 @@
+# Homespeak
+
+One app for our voice agents and, from phase 2, our custom-firmware screens: a voice engine that talks to the voice
+satellites, clients and the screens' voice overlay, Home Assistant and the cloud models, and a web page to edit the
+voice agents and pick which one answers on each device. Home: [homespeak.app](https://homespeak.app) (nothing is
+served there yet). MIT ([LICENSE](LICENSE); Rocky's persona and the Fish Audio handling are adapted from
+cgro00/desk-robot, see [NOTICE](NOTICE)).
+
+It grew out of `rgregg/nightstand-voice` (seeded from its `e02ba6b`; that repo stays as the record of the history
+until it is archived, #1). The plan: `rgregg/nspanel-lovelace-ui`, `docs/plans/2026-12-14-unified-app.md`. What was
+decided while building it: [docs/decisions.md](docs/decisions.md). Contributing and the definition of done:
+[AGENTS.md](AGENTS.md).
+
+| Doc | What |
+|---|---|
+| [docs/config.md](docs/config.md) | The config directory (agents, devices, voice settings, history), secrets, the web page |
+| [docs/deploy.md](docs/deploy.md) | The image, the compose file, the environment, a first install and updates |
+| [docs/adding-a-device.md](docs/adding-a-device.md) | Adding a device: discovery, network requirements, pairing and approving on the Devices page, revoking |
+| [docs/protocol.md](docs/protocol.md) | The device protocol (1.2), TLS and the certificate pin; why ours: [protocol-comparison.md](docs/protocol-comparison.md) |
+| [docs/screens.md](docs/screens.md) | Phase 2, built, not live: custom-screen engine, importer, designer, screen API |
+| [docs/screen-protocol-2.md](docs/screen-protocol-2.md) | Phase 2.5, live on voice_dev: screen protocol 2 (layout once, CBOR deltas over the voice link) |
+| [docs/screen-protocol-2-only.md](docs/screen-protocol-2-only.md) | Plan: protocol-2-only screens (no MQTT, mDNS discovery, Wi-Fi-only setup) |
+| [docs/rivian.md](docs/rivian.md) | Send to a car as built (dry run): the Home Assistant Rivian path, **retired** (D42; not to be set up) |
+| [docs/roadmap.md](docs/roadmap.md) | Plan: one interface per domain (calendar, lists, media, weather, send-to, cameras, photos, mail, ...), today's provider and the next ones, and the build order |
+| [docs/design/people.md](docs/design/people.md) | Plan: one record per person (voice, phone, cars, calendars, lists, mail) and one "who is me" |
+| [docs/design/permissions.md](docs/design/permissions.md) | Plan: coarse permissions (roles, device capability groups, safe mode unchanged), mail only for its owner, an access level per calendar (D41, D44, D45) |
+| [docs/design/events.md](docs/design/events.md) | Plan: events coming in (doorbell, weather warnings, cameras, calendar reminders), rules, quiet hours |
+| [docs/design/content-types.md](docs/design/content-types.md) | Plan: typed results (route, place, recipe, list, event, photo), how screens render them, what each send-to target accepts |
+| [docs/speakers.md](docs/speakers.md) | Who is talking: enrolling a voice (in person), checking, tuning, deleting; never for security |
+| [docs/phase0.md](docs/phase0.md) | How the voice side was tried before the voice board (laptop client, spoken runs) |
+
+## What runs
+
+One image (`ghcr.io/rgregg/homespeak`, built by CI on every push to main after the tests and evals pass), one
+container, three processes under a small supervisor (`homespeak run`), each restarted on its own:
+
+| Process | Ports | What it does |
+|---|---|---|
+| **voice** | 8765 (ws://, http://), 8766 (wss://, https://) | The voice engine: device and screen links, wake arbitration, turns (speech to text, Claude with tools, text to speech), tools, timers, alarms, reminders, sleep sounds, calendar, safe mode, TLS with the pinned certificate. Takes agent changes between turns, without a restart. Runs the web page's chat as device "web". Its own page (recent turns, eval reports) on https://<host>:8766/, behind the same sign-in as core's. |
+| **core** | 8780 (https, the same certificate) | The web page and its API: Talk, Voice agents, Devices, Screens, Settings. The config store (every save checked before it is written, and kept in `.history/`), the secrets store, the sign-in. Tells the voice engine, or the screen engine, to reload over a localhost API with a per-boot token. |
+| **screens** | 127.0.0.1:8791 (localhost only) | Custom-firmware screens on protocol 1.0, or 2 per screen (relayed by the voice engine from the screen's link). Idle unless `MQTT_HOST` and `HA_SCREENS_TOKEN` are set. Not connected in the live stack. NSPanel / Tasmota stay on the add-on. |
+
+**Live:** Homespeak is the house's voice server since Dec 14 2026 (it replaced nightstand-voice, whose repo is
+archived). How to run it: [docs/deploy.md](docs/deploy.md).
+
+## What it can do
+
+The voice engine is nightstand-voice at `e02ba6b`, unchanged in what it does; which house it runs in (rooms,
+devices, entities, calendars) is config, kept on the server and out of this repo. The text evals cover every row (315/315 for both agents).
+
+| Area | What you can say or do | Notes |
+|---|---|---|
+| **Talk to an agent (web page)** | Talk page: pick an agent (default, rocky, ...) and type, or tap the mic and talk: the words show as they are heard, it sends by itself when you stop (or tap again; Cancel drops it), the reply streams in as text and is spoken in that agent's voice ("Speak replies", on unless turned off; ▶ Play for any reply) | The browser is a device called `web`: the same brains, tools, safe mode and confirmations as a nightstand, through the voice engine's turn pipeline. Tap to talk streams the mic over a websocket (`api/chat/stream`) into the agent's own streaming speech to text, through the nightstand's listening loop, so it ends with the same end-of-speech rules and timeouts (D47); the mic button shows listening (with a level meter), thinking and speaking, and a blocked mic or a dropped connection is said in plain words. In the turn log as device `web` with the signed-in user. The signed-in account is who "me" is there ("Signed in as the owner" at the top), typed or spoken, only when it is listed in that person's `logins:` in `phones: people:` (D61; the local `admin` login is nobody, D62); a spoken turn's voice check shows under what was said, and a clear match with someone else makes the turn nobody's (D56 to D58, D63, [docs/speakers.md](docs/speakers.md#the-web-page-signed-in-is-you)). The agent is told who is talking and how every turn ("how do you know it's me?" gets "you're signed in", "I know your voice", or an honest "I'm not sure"; D65). Explicit list, the agent's Speaker line: **not live** until deployed. No timers, alarms, reminders, sleep sounds, recipes or good night there (nothing to ring or play on). Decision D26. Typed live since Dec 14 2026 19:29 (`d225a1f`); tap to talk live since Dec 17 2026 (`b416234`), **not tried on a phone** yet. |
+| **Sign-in (web page)** | a sign-in page with the Homespeak icon (no browser password pop-up), optional OIDC single sign-on ("Sign in with SSO"), "Sign out" | One sign-in for both pages (8780 and the voice engine's turns page on 8766): an HttpOnly, Secure, SameSite=Lax session cookie, a CSRF token on every change, limited wrong tries (5 per client, 10 in all, in 5 minutes), sign-out ends the session on the server. Optional generic OIDC Authorization Code + PKCE (`S256`) login with discovery/JWKS validation and group/email/subject allowlists ([docs/config.md](docs/config.md#single-sign-on-oidc), decision D32; **not live** until configured). Scripts keep HTTP Basic on 8766 and API tokens on 8780. Local sign-in live since Dec 14 2026 19:29 (D27). |
+| **Voice agents (web page)** | Voice agents page: edit an agent's persona, Mode & Model dropdowns (Standard vs. Realtime, friendly LLM/realtime choices), friendly Voice dropdowns (Server default, ElevenLabs, Fish Audio with cached human-readable voice names), ▶ Preview beside the voice (hear the chosen voice, saved or not, say a greeting to you or your own line), default name (`{human}`), and optional Static lines table (Timer / Alarm alert, Reminder); make, copy and delete agents | Saved with history (who, when, a diff), restorable. Live from the next turn, no redeploy: core checks the change with the voice engine's loader, then the voice engine swaps it in between turns. The shared base prompt (tools, the house, safety) ships with the code and can't be loosened from the page. A voice preview uses the server's own ElevenLabs or Fish key, with no fallback voice (a voice that fails says why); the same voice, settings and text are kept for 6 hours so clicking again costs nothing, and each person gets at most 6 new previews a minute and 40 an hour; signed-in people only, not API tokens (decision D66). |
+| **Pairing a device (web page)** | a device with only Wi-Fi finds Homespeak on the LAN and shows a 6-digit code; the Devices page says "A new nightstand wants to join" with its code, and **Add nightstand…** (check the code and the server's pin, give it a name and a room; replacing a broken one is folded away) or Not now; each device's editor lists its paired tokens with last use and Revoke | mDNS advert `_homespeak._tcp` (port 8766, TXT `v=1`, `pin=`, `name=`), `/v1/pair` over wss:// ([docs/protocol.md](docs/protocol.md#pairing)). Only someone signed in approves (no API token, whatever its scope); a slot another paired device holds needs an explicit Replace, and a `DEVICE_TOKENS` name can't be paired over; requests expire in 10 minutes and are limited per address. Tokens are hashes in `data/voice/device_tokens.json`; `DEVICE_TOKENS` devices keep working unchanged. A revoke, or removing the device, closes its links. `tools/pair_test.py` plays the device. How to: [docs/adding-a-device.md](docs/adding-a-device.md). Decision D40. **Deployed** since Dec 17 2026 (`sha-824b0bb`): the advert comes from the host's avahi-daemon (`tools/homespeak-avahi.sh`; the container's own is off) and is seen on the default LAN and on the screens' network; a live pair request got its code; **no firmware pairs yet** (step 2). |
+| **Activation sound (wake chime)** | say the wake word and hear a short soft chime at once; Devices page > a device > Voice: "Activation sound" (Off, Soft, Bell, Low), "Volume" with ▶ Play, "At night" (a lower volume, or off) | On by default (Soft, volume 5, 2 at night). The device plays it itself the moment its own wake guards accept (threshold 0.5, patience 3) and the score meets the server's floor, so there's no round trip; nothing for a wake the server would ignore, while muted, or in a turn, and no second sound if another device gets the turn. Night is voice.yaml's `night:` (21:00-07:00), sent to the device when it starts and ends. Our own chimes, under 0.25 s ([docs/config.md](docs/config.md#the-config-directory), [protocol](docs/protocol.md#the-wake-sound), decision D59). The laptop client ignores its wake word during the chime but sends the mic as it is (silencing it cut the first word of "hey jarvis, what time is it" said in one breath, Dec 17). Laptop client only for now; the voice board's firmware is #45; not the Mac app. **Deployed** since Dec 17 2026 21:17 (`sha-1a8fa5f`); the laptop client (voice-laptop) runs it: spoken wakes opened turns with no re-trigger; **not yet heard in the room**. |
+| **Voice access and Home Assistant (web page)** | Settings > Services > Home Assistant: connected or not, its version, how many entities, the address, the token set or not, Test connection. **Choose what voice can use** (`#settings/voice-access`): every Home Assistant entity and device by area, search and kinds (lights, switches, shades, climate, speakers, scenes, sensors, locks and doors), a switch per entity and per device, spoken names ("kitchen lights, ceiling lights"), a "Missing for voice" note for lights, switches and shades in rooms voice already uses that aren't on, and Import from Home Assistant (its "Exposed to Assist" list, ticked and added to the draft, nothing applied until Save) | Writes `voice/entities.yaml` (still the only list; comments kept), checked and kept in the history like any save, and the voice engine takes it between turns with no restart. New Home Assistant entities start off. Locks, garage doors, alarms and door openers keep safe mode whatever is turned on, and say so beside the switch. The agent API can do the same (`api/voice-access`, `agents` scope; not scripts). Decision D69. **Not live** until deployed. |
+| **Agent per device (web page)** | Devices page: pick the agent each voice device answers with, and the default | Same: from the device's next turn. The page shows which devices are connected, over wss:// or ws://, and their firmware. |
+| **Agent API (no SSH)** | an agent or script reads, validates and saves voice agents and sets each device's agent over HTTPS on 8780 with its own token | Same checks and history as the page (saves recorded as `api:<name>`); tokens can't touch secrets. [docs/config.md](docs/config.md#api-for-agents-and-scripts), decision D25. |
+| **Screen designer** | Devices > a device > Edit pages (`#devices/<id>/screen`): pages grouped by how you reach them (drag the swipe order), Buttons / List / Thermostat / Dashboard / Doorbell camera, each button edited in words (When tapped: turn on and off, open a page, mute), the clock as examples, a preview in the firmware's own theme (click a button in it to edit it), Show on the screen now | The preview is the MIT firmware build from nightstand-screen. **Not live** until a screen is cut over. [docs/screens.md](docs/screens.md). |
+| **Custom screens (protocol 1.0)** | pages, taps, lights, covers, climate, sensors, doorbell, mute, screensaver, brightness and the clock, over MQTT | Custom firmware only. An imported screen is `enabled: false`, so the add-on keeps driving it. **Not live**: no MQTT login and no Home Assistant token are configured. Decision D30. |
+| **Screen agent API** | read, validate, dry-run and save screen configs, show a page, send a test ring | Token on 8780, same history backups as voice agents. A screen save reloads the screen engine only. Optional scope `screens`. **Not live** until cutover (#9). |
+| **Home control** | "turn on my lamp", "close the shades", "set the AC to 68", "is the window open?", "turn off the kitchen lights" | Only what `voice/entities.yaml` lists, one room at a time ("all the lights" gets "which room?"), by room, with names, "my lamp" per device (`mine:` names the device), groups and read-only devices; chosen on the Voice access page (above) or by hand. |
+| **Locks and garage doors (safe mode)** | "is the front door locked?", "lock the front door", "close the garage door" | Status, lock and close only; unlock, open, disarm and "turn off safe mode" are refused by the server before Home Assistant is called. Set only in `entities.yaml`, never by voice. |
+| **Questions** | "is the pharmacy open?", "what's six plus nine?", "what time is it?" | Web search (untrusted: nothing in the house changes while a result is in the conversation), general knowledge, time and date; the home's town for local questions. |
+| **Weather** | "will it rain tomorrow?", "what's the weather this week?" | Home Assistant's weather entity with a fallback entity, then web search. |
+| **Timers and alarms** | "set a pasta timer for 10 minutes", "timer until half past three", "wake me at 6:30", "snooze", "cancel all timers" | Several at once, named; ring until stopped ("stop", "OK", talk button); snooze 9 minutes. |
+| **Reminders** | "remind me to take out the bins at 7 pm", "move that to 8", "what reminders do I have?" | Kept on the server per device; a chime and the reminder in the agent's words. |
+| **Shopping list** | "add milk to the shopping list", "do we need coffee?", "I got the milk" | A Home Assistant to-do list. |
+| **Calendar** | "what's on tomorrow?", "what's next?", "what's on my work calendar?" | Read-only over CalDAV, for the calendars named in voice.yaml; event text is untrusted. Each calendar can be private (`access: owner` with an `owner:`), for any recognised person (`known`), for anyone (the default without an owner) or off: a private one is read only when its owner is present, recognised by voice on a nightstand or signed in on the web page in that browser (D44, D45, D64, [docs/config.md](docs/config.md#calendars)); otherwise it isn't fetched and the answer says it is private. The briefing follows the same rule. Access levels **not live** until deployed, and **not set** on the house's calendars yet (all still `anyone`). |
+| **Travel times and route maps** | "how long will it take to get to Maple Middle School?", "what's my drive to work like?", "when do I need to leave for the soccer game Saturday?" | Live traffic from a routing provider (TomTom first; `travel:` in voice.yaml, key `TOMTOM_API_KEY`), from home's exact location (from Home Assistant, kept inside the tool: never in the prompt, logs or turn log); named places in config, anything else searched near home, a calendar event's location with its start as the arrival time. It names the place it found and never guesses: no key, no route or the provider down is said as such (never web search). Route maps (like recipes and replies) pop up on the screen paired with the activating voice device (`devices.yaml` `screen:`, or the device itself if `voice` + `display`) for 75 s or until tapped; devices without a screen (like `voice-mac` or typed web chat) answer without pushing to another screen. nightstand-voice #30. Live since Dec 16 2026 (`sha-5d66a90`). |
+| **Send to a phone** | "send that to my phone", "send me the recipe", "text me the directions", "send the shopping list to Sam" | The latest answer, route, recipe or list from the conversation (kept on the server for 30 minutes; the model doesn't rewrite it) as a notification through the phone's Home Assistant companion app (`notify.mobile_app_*`). A route opens in Apple Maps (iOS) or Google Maps (Android) when tapped; long text is split into at most three notifications. Whose phone: a name said, else who is talking (speaker recognition, below, once they've enrolled), else the device's owner or the only person in `phones:` (voice.yaml, [docs/config.md](docs/config.md)); otherwise it asks "whose phone?". Nothing recent to send is said as such. Decision D35. Live since Dec 16 2026 (`sha-cd1ff1d`, `phones:` for the owner's iPhone): checked by text with rocky, an answer pushed at 12:44:29 and a route with its Apple Maps link at 12:44:42 (HA's `notify` calls seen); **not tried in the room**. |
+| **Send to a car** | "send that to the Rivian", "send it to my car", "send Riverside Park to the truck", "put the soccer game in the car" | The latest route's destination (or a place said, or a calendar event's location, found the way travel finds places) to the car's navigation, always as the coordinates of the place it named aloud. **Built against Home Assistant's unofficial Rivian integration (`rivian.send_location`) and kept in dry run; that path will not be turned on**: cars never go through Home Assistant (decision D42: no real per-user permissions there, and integration tokens kept unencrypted). The path we control (the maker's API directly, per car, with an encrypted login, for a car the owner turns on; D49) is planned in [docs/roadmap.md](docs/roadmap.md#send-to); nothing is sent to a car without the owner's say. Provider-neutral (`voice/cars/`; Rivian only so far). Which car: one named, the only car, the car of who is talking (speaker recognition, below, through `drivers:`), else it asks. No recent place: it asks where to; the integration missing or the call failing is said as such. `cars:` in voice.yaml ([docs/config.md](docs/config.md)); **`dry_run` is on by default**: it logs the call and says it's in test mode, and nothing reaches the car. Decisions D36, D42; the retired HA setup in [docs/rivian.md](docs/rivian.md). nightstand-voice #32. **Deployed in dry run** since Dec 16 2026 (`sha-2ea59b8`, `cars:` with a placeholder Rivian): checked by text with the default agent, a route then "send that to the Rivian" logged `DRY RUN, not calling rivian.send_location` for the school at 13:35:09 and answered "Test mode, so I didn't send …"; **not live** (the Rivian integration isn't installed on the house's Home Assistant and won't be; nothing has been sent to a car), **not tried in the room**. |
+| **Who is talking (speaker recognition)** | "learn my voice", "learn my voice, I'm Sam", then three sentences to repeat; "who am I?"; then "send that to my phone" or "send it to my car" goes to whoever said it | Local, on the server's CPU: 3D-Speaker's CAM++ through sherpa-onnx (in the image, ~10 ms per second of speech, ~95 MB once loaded). At the end of each thing said, while the model thinks, the speech is matched against the enrolled voiceprints; a clear match (score ≥ 0.55, 0.1 above anyone else) picks whose phone or car "my" means, anything less asks as before. **Does nothing until someone enrolls.** Enroll by voice on a device ("never mind" stops it) or on the page (Settings > Voices: three recordings), delete there or with `homespeak speakers delete`. Voiceprints (numbers, never audio) only in `data/voice/speakers.json`; the turns page shows who spoke and the score. **Never for security**: locks, garage doors, alarms, doors and safe mode never read it ([AGENTS.md](AGENTS.md)). Synthetic-voice eval in CI (`homespeak speakers eval`: 16/16 named, no stranger named). `speakers:` in voice.yaml; enrolling, tuning and deleting: [docs/speakers.md](docs/speakers.md). Decision D37, nightstand-voice #14. **Deployed, inert** since Dec 16 2026 14:19 (`sha-925f51e`): checked on the server, the Voices panel says nobody is enrolled (`available: true`, `active: false`), a typed turn answered, the turns page has the Who column (empty); **nobody enrolled yet** (needs the owner in person, [docs/speakers.md](docs/speakers.md#enrolling-in-person)), **not tried in the room**. |
+| **Briefing** | "good morning", "brief me" | Weather and the first event, only when asked. |
+| **Music** | "play Norah Jones on the kitchen speaker", "pause the music", "move the music here" | Home Assistant speakers listed in entities.yaml, through Music Assistant. |
+| **Good night** | "good night" | The routine in voice.yaml: lights off, shades closed, the usual sleep sound; it can only turn off, close and lock. |
+| **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. |
+| **Recipes and instructions on the screen** | "show me a recipe for chili", then "close" | A recipe card (ingredients, steps) or a long answer stays on the paired screen until closed. |
+| **Ending the conversation** | "stop listening", "never mind", "that's all" | Ends at once, silently, matched by the server before the model. |
+| **Follow-up** | just say the next thing within 5 s | The mic closes by 10 s after a reply unless words were heard. |
+| **Mute from the screen** | the Mute tile on a paired screen | `mute.set` (protocol 1.1). |
+| **Private links (TLS)** | (how everything connects) | wss:// and https:// on 8766 with the server's own certificate pinned on each client; plain ws:// is off (since Dec 14 2026: 8765 serves only /healthz, sounds and the certificate). The web page on 8780 uses the same certificate. |
+| **Clients** | the laptop client (`voice-laptop`), the Mac menu bar app ([clients/macos](clients/macos/README.md)) | Stand-ins for the voice board; each its own device with its own token. |
+
+The realtime brains (gemini-live, gpt-live, eleven-rt) are built but OpenRouter refuses them for this account.
+
+## Planned
+
+Homespeak issues: [all open](https://github.com/rgregg/homespeak/issues). New ideas and bugs go there too. As of
+Dec 17 2026:
+
+- Verify the nightly backup covers the server's config and data
+- A DNS name for the voice host
+- Run the text evals from the agent page on save
+- Restart the voice engine from the web page, between turns
+- Phase 2.5: screen protocol 2 (live on voice_dev; left: the bedroom and the lab wall; [plan](docs/screen-protocol-2.md))
+- Voice board firmware: play the wake sound from `config.wake_sound` (added Dec 18 2026)
+
+The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
+and its issue links redirect): [voice-assistant issues](https://github.com/rgregg/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).
+Old number to new: nightstand-voice #1 to #4 are #59 to #62, #6 to #26 are #63 to #83, #28 to #34 are #84 to #90.
+Reminders, recipes (looked up on the web, step by step), timer countdowns on the screen, the morning brief, sleep
+timer, music, safe mode with a real lock, weather, calendar, shopping list (each built, open until tried in the room:
+#59 to #68); a custom wake word (#69); sleep sounds when the server is down (#70); speaker ID (#71: deployed Dec 16,
+inert, open until the owner enrolls and it is tried in the room); a greeting when the room comes alive (#73); ultrasound
+presence (#74); the Mac app (#75); every client on wss:// and ws:// off (#76); link takeovers (#77); protocol
+versions (#78); sound.fetch hashes (#79); XIAO OTA secrets (#80); timers kept across a firmware reboot (#81); Home
+Assistant voice devices on our backend (#82); MiciMike boards (#83); faster recipes (#84); the `cal-this-week` eval
+(#85); travel times and route maps (#86); offline-first voice (#87); send to the Rivian (#88: built Dec 16, in dry
+run; the Home Assistant path is retired, D42, and the car path we control is in [docs/roadmap.md](docs/roadmap.md#send-to));
+translation (#89); local speech-to-text (#90).
+
+## Roadmap
+
+The owner's feature list (Dec 2026), mapped to the plan's phases. Phase 1 is this repo today. Providers per domain and the
+build order for people, permissions, events and content types: [docs/roadmap.md](docs/roadmap.md).
+
+| Feature | Where it lands |
+|---|---|
+| Voice agents edited on a web page, an agent per device | **Phase 1: done** (Voice agents and Devices pages) |
+| Talk to an agent from the web page, typed or by voice (tap to talk, live words, ends when you stop) | **Done** (Talk page, Dec 14 2026; tap to talk Dec 17 2026) |
+| The Homespeak icon (web page, app icon, homespeak.app) | **Done** (`brand/`, decision D28) |
+| Standalone container | **Phase 1: done** (one image, three processes, a compose file) |
+| Display only, voice only, voice and display: one device record with capabilities | **Phase 1: the model** (`devices.yaml` capabilities); display devices are driven from phase 2 |
+| Our custom-firmware screens (pages, doorbell, data pages, the WASM preview) | **Live on `voice_dev`** over protocol 2 (#7, #9, #10); the other screens are still on the add-on. Data pages with Home Assistant-style templates and recorder sparklines (the lab wall's pages): **not live** |
+| Screen protocol 2: a page's layout sent once and cached, then small state deltas (CBOR) on the screen's wss link instead of whole pages over MQTT; about 95 % less traffic, and no page rebuild per update | Phase 2.5: **live on voice_dev** since 2026-12-16, the other screens on 1.0 (#10, [docs/screen-protocol-2.md](docs/screen-protocol-2.md)); `protocol: 2` per screen, off for every screen; 1.0 removed in phase 5 |
+| Device sensors (light, temperature and humidity, mmWave presence) reported to Home Assistant; devices, firmware updates and health in HA | Phase 3 (MQTT discovery, OTA with update entities) |
+| Home Assistant add-on | Phase 4 (after 4 weeks on the app with no rollback) |
+| Display boards beyond our ESP32-P4: Cheap Yellow Display (ESP32), Raspberry Pi (a browser-kiosk build of the firmware's WASM UI) | Phase 5 with protocol 2 (from phase 2.5) and screen classes, then per board |
+| Calendar and mail from Google, Outlook and Fastmail as pluggable sources | Later: the calendar is a source behind `cal/` (Fastmail over CalDAV today), per person with [people](docs/design/people.md); mail is new; mail only for its owner, recognised as the speaker, and each calendar at an access level (D44, D45, [permissions](docs/design/permissions.md)) |
+| Weather | **Today** (Home Assistant's weather entity); other providers later behind the same tool |
+| Home Assistant control: switches, lights, climate, covers, locks (safe mode), scenes | **Today**; automations (run, turn on and off) later, behind the same entity list |
+| Speech to text and text to speech, cloud and local; real-time streaming models | Cloud today (ElevenLabs, Fish Audio; realtime brains built, waiting on OpenRouter); local engines later as `speech/` vendors |
+| Doorbell: an alert and sound when pushed, the camera's live image on the screen | Phase 2 (the add-on's doorbell page moves in, from the owner's own `doorbell.py`); live audio from the doorbell, then two-way talk, later |
+| Alerts and notices: on-screen pop-ups with an icon and text, sent by a Home Assistant notify action to one screen or all (weather warnings, camera motion, whale alerts, calendar reminders) | Planned as [events](docs/design/events.md): one interface, rules for which screen, sound or not, quiet hours; HA sends them to Homespeak's API first |
+| Photo screensaver from Immich, Google Photos or OneDrive, with time, date, weather and the photo's date and place | After phase 2, as a screen page type; photo sources pluggable like the calendar's |
+| Travel time and maps: "how long to the airport by car / by transit?", the route and a map on the screen | **Live** by car since Dec 16 2026 (`get_travel_time`, TomTom, D34); transit later |
+| "Send that to my phone": an answer, a route (opens in Maps), a recipe or a list as a phone notification | **Live** since Dec 16 2026 (`send_to_phone`, D35); whose phone by speaker recognition: deployed (D37), waiting for an enrollment |
+| Speaker recognition: who is talking picks whose phone, car or "my ..." something is (never security; the convenience-grade gate for calendars is built, D64, and mail will use it, D44, D45) | **Deployed, inert** Dec 16 2026 (`sha-925f51e`, `voice/speakers/`, D37, nightstand-voice #14) until someone enrolls |
+| "Send that to the Rivian": a route's destination to the car's navigation | **Deployed in dry run** Dec 16 2026 (`send_to_car`, `sha-2ea59b8`, D36, nightstand-voice #32) and staying there: the Home Assistant path is retired (D42); the path we control (the maker's API per car, D49) is in [docs/roadmap.md](docs/roadmap.md#send-to), and nothing goes to a car without the owner's say |
+| ESPHome voice devices (Voice PE and the like) on our backend | Maybe, later (nightstand-voice #25) |
+| 3D-printable enclosures, desktop and wall-mount | Alongside the boards; designs live with the firmware (nightstand-screen) |
+
+## Layout
+
+```
+src/homespeak/
+  cli.py          homespeak run | voice | core | screens | check | import | init
+  supervisor.py   the three processes, each restarted on its own
+  paths.py        HOMESPEAK_CONFIG, HOMESPEAK_DATA, HOMESPEAK_RUN, HOMESPEAK_APP_DIR
+  importer.py     a config directory from a nightstand-voice checkout and its environment
+  core/           web.py (page and API), store.py (config and .history), secretstore.py, auth.py, oidc.py, ui/ (the page)
+  screens/        the screen engine (a stub until phase 2)
+  voice/          the voice engine (was nightstand_voice): app.py, control.py (reload and chat API), webchat.py
+                  (the page's Talk: the browser as device "web"), config.py, agents.py,
+                  devices/, brains/, speech/, tools/, ha/, timers/, reminders/, cal/, sounds/, turnlog/, evals/, laptop/,
+                  travel/ (routing providers), cars/ (car providers: send_to_car), speakers/ (who is talking: #14)
+prompts/          base.md (the shared base prompt, ships with the code) and agents/ (the personas a new config starts with)
+config.example/   a starting config directory for a new install (homespeak init)
+sounds.yaml       the sleep-sound library (sounds/: sources and licences)
+evals/            the evals' house (evals/house), cases, HA snapshot and fixtures, the replay cache, baselines
+deploy/           Dockerfile, compose.yaml
+brand/            the icon (SVG sources; build.sh makes the PNGs, favicon.ico and the web page's copies)
+clients/macos/    the macOS menu bar app (Swift; .github/workflows/macos.yml)
+tools/            laptop_client.py, tts_latency.py
+```
+
+## Commands
+
+```
+pip install -e '.[dev,sounds]'
+pytest                                        # unit tests, no keys needed
+homespeak init --out config                   # a starting config directory (or: homespeak import, docs/config.md)
+HOMESPEAK_CONFIG=config homespeak check       # load it as the voice engine would
+HOMESPEAK_CONFIG=config HOMESPEAK_DATA=data HOMESPEAK_RUN=run homespeak run   # all three processes
+voice-ents check | show bedroom | snapshot    # an entity file against live HA (--entities config/voice/entities.yaml)
+voice-eval run --text-only --replay           # the evals from the cache, no keys (the evals' house)
+voice-server token voice-left                 # a device token and its DEVICE_TOKENS entry
+homespeak api-token NAME                      # an agent's API token and its API_TOKENS entry
+voice-server tls --config ...                 # the TLS certificate's pin and PEM
+```
+
+The laptop client, with its wake word (Python 3.12 or later, macOS or Linux; the full steps are in
+[docs/phase0.md](docs/phase0.md#laptop-client-on-the-surface-book-respeaker-as-the-mic)):
+
+```
+pip install -e '.[laptop]'                    # sounddevice and onnxruntime; no openwakeword or tflite-runtime needed
+voice-laptop --fetch-wake-model --wake-model hey_jarvis   # optional: the models otherwise download on first start
+VOICE_DEVICE_TOKEN=... voice-laptop --name voice-laptop --wake-model hey_jarvis --wake-threshold 0.5 --wake-patience 3
+```
+
+The built-in wake words are `hey_jarvis`, `alexa` and `hey_mycroft` (openWakeWord's v0.5.1 models, downloaded by
+name and hash-checked), the three microWakeWord also has, so the voice board will share the same names. They share
+openWakeWord's CC BY-NC-SA 4.0 licence: non-commercial use only. Any other openWakeWord `.onnx` model works by path
+(`--wake-model ~/models/hey_rhasspy_v0.1.onnx`, `--wake-model ~/models/computer.onnx`), for example from the
+MIT-licensed [home-assistant-wakewords-collection](https://github.com/fwartner/home-assistant-wakewords-collection)
+(`en/` has about 119, such as `computer`, `hey_house` and `ok_computer`); quality varies, so test it for false wakes.
+
+Keys come from the environment (the server's, or your shell's locally) or from the
+secrets store set on the Settings page; never from a file in the repo or the config directory.
+
+## Voice agents
+
+Every brain's system prompt is a voice agent's persona wrapped around one shared base. The base,
+[prompts/base.md](prompts/base.md), is everything the voice engine can do: tools, the house rules, brevity and
+safety. It ships with the code (it describes the tools of that version) and a persona never repeats or loosens it.
+An agent is two files in the config directory, edited on the Voice agents page:
+
+```yaml
+# agents/rocky.yaml (agents/rocky.md is the persona: {rules} once, where the base goes; {human} is human_name)
+human_name: Sam
+tts: { vendor: fish, voice: 6dd07916890445e59c5f019ad0fc7879, model: s2.1-pro-free }   # or vendor: elevenlabs
+brain: chain-sonnet                     # optional: another brain from voice/voice.yaml
+llm: { model: anthropic/claude-sonnet-5.5, effort: low }   # optional: that brain's model for this agent only
+lines: { reminder: "{text} I remember for you, {human}." }  # optional: reminder, alert ({text} required)
+```
+
+`devices.yaml` gives the default agent and each device's own. After a change on the page, `/healthz` on the voice
+engine shows `agent` and `device_agents`; turn records name the brain as `rocky/chain-haiku`. An agent's voice
+replaces the chain brains' voice for it (theirs is the fallback); realtime brains keep their own. Wake words are
+the devices' own. A new persona should pass the text evals in its voice (`voice-eval run --text-only --live --agent
+NAME` with the persona in `evals/house` and `prompts/agents`): the house and safety cases must still pass.
+
+## Testing
+
+- `pytest`: unit and in-process server tests, no keys.
+- `voice-eval`: the main test of what the assistant does. Text first: about 290 cases against a fake house, each
+  checked on its tools, HA calls, timers, reply, a model-judged rubric where the answer is open-ended, and a latency
+  budget, and scored into a report with a baseline to diff against. Cases marked `must_pass` fail the run. Model
+  answers and verdicts are cached in `evals/replay/`, so CI replays the text set with `--replay` on every push, no
+  keys, for the default agent and for Rocky (`--agent rocky`). Recorded Dec 14 2026: 288/288 for both, and still 288/288 in this repo. How to re-record
+  after a prompt or tool change: [Evals](#evals). `tests/scripted_cases.py` also runs the cases for the Dec 13 features (weather, sleep timer, reminders,
+  shopping list, calendar, morning brief, good night, music) through the runner with a scripted model under pytest,
+  which checks the cases and the tools, though not what the real model does.
+- `tests/prompts`: ten acoustic prompts played into the real mic through the live server (voices, accents, noise,
+  and timers and an alarm ringing in the room). Run by hand.
+
+## Evals
+
+The evals' house is `evals/house/` (its voice.yaml and entities.yaml: the config the replay cache was recorded with; the live house is in the config directory). `evals/cases/*.yaml` are scored text (and spoken) cases against a fake house: the real HA registry snapshot (plus
+a made-up lock, garage door, alarm and scene from `evals/ha/extra_devices.yaml` for the safe-mode cases, and a
+made-up weather entity, forecasts, shopping list, a fake CalDAV account's calendars and music library from `evals/ha/fixtures.yaml`, which a case can change with
+`ha_data:`), a
+fixed clock (Thursday 22:30, or a case's `now`; `advance_s` moves it and rings what came due), a timer store, fake
+search. Each case gets pass or fail from its checks: tools and their arguments, HA calls and states, timers,
+alarms and what rings, device messages, the reply, a model `judge:` rubric for open-ended answers (a cheap model
+through OpenRouter), and `wer_max` for spoken steps. Reply latency over the budget (2.5 s, 6 s with a web search,
+or the case's `latency_max_s`) is a soft fail, listed separately. The report (`<data_dir>/evals/<run>/report.md`)
+gives the pass rate overall, per file, tag and voice, must-pass failures first, latency p50/p90, and the diff
+against the previous run and the saved baseline. `voice-eval` exits non-zero when a must_pass case fails.
+
+The runner plays the hub's part where the hub answers without the model: "stop" or "snooze" while something
+rings, the endings ("stop listening", "never mind", a bare "stop", `devices/endings.py`), and "close" or "I'm done"
+while the screen holds a recipe. A show_recipe that went through sends the paired screen `recipe` and the screen
+holds it. Cases check these with `by_server` (`end_conversation`, `stop_sound`, `close_screen`...; `false`: the
+model answered), `screen` / `no_screen` (messages to the screen) and `screen_holds`.
+
+`--agent NAME` runs the set as another voice agent (#27): its persona around the same base prompt, its own lines
+("I remember for you"). Runs and baselines are kept per agent (`chain-haiku@rocky`). The cases check tools,
+house changes and what is said, not the persona's wording, so every agent should pass the same set.
+
+Model answers and judge verdicts are cached in `evals/replay/` (committed), so `--replay` needs no keys; CI runs
+the text set that way on every push, for the default agent and Rocky, and skips cases that aren't cached.
+
+```
+OPENROUTER_API_KEY=... .venv/bin/voice-eval run --text-only                    # scored run; fills evals/replay
+.venv/bin/voice-eval run --text-only --replay                                  # the same from the cache, no keys
+.venv/bin/voice-eval run --text-only --replay --agent rocky                    # as Rocky
+.venv/bin/voice-eval baseline <run-dir>                                        # later runs diff against it
+OPENROUTER_API_KEY=... ELEVENLABS_API_KEY=... .venv/bin/voice-eval run --say-all   # + speech
+```
+
+**Re-recording.** Anything in the model's request (`prompts/base.md`, a persona, a tool's description or schema,
+`TOOLSET_VERSION`, the entity file, the fixtures) changes the cache keys, so every case skips under `--replay`
+until it is recorded again (`tests/test_agents.py` pins the default prompt's hash so a change is deliberate). To
+re-record, start from an empty cache so no stale entries stay behind, and record both agents:
+
+```
+rm -rf evals/replay && mkdir evals/replay
+export OPENROUTER_API_KEY=...
+.venv/bin/voice-eval run --text-only -j 8
+.venv/bin/voice-eval run --text-only -j 8 --agent rocky
+.venv/bin/voice-eval run --text-only --replay; .venv/bin/voice-eval run --text-only --replay --agent rocky
+```
+
+A recording run calls the model once per step, so a failure is one sample: re-run a failing case a few times with
+`--live --cases ID` (no cache) before calling it a regression or a stale expectation. When a case or its `judge:`
+rubric changes, re-run just that case without `--replay` (its old verdict file stays behind: delete it from
+`evals/replay/judge/`, they hold the rubric). Then save the replay runs as the baselines (`voice-eval baseline`,
+one per agent) and commit `evals/replay/` and `evals/baselines/`. The whole set costs about $0.10 per agent.
+
+## Spoken test prompts
+
+What the assistant does with words is tested by the text evals (`evals/cases`, `voice-eval`;
+`evals/cases/spoken.yaml` holds the earlier spoken prompts as text cases). `tests/prompts` is the acoustic smoke
+set: ten prompts played through the laptop speakers into the mic, picked for mic, voice and accent coverage, plus
+timers and an alarm ringing in the room while "stop" or "OK" is said. `prompts.yaml` lists them (text, voice,
+expected outcome, alerts); the WAVs beside it are 16 kHz mono from espeak-ng and Piper (the alarm and
+timer-until prompts name a time a minute or two ahead, so their WAVs are made when the run starts). The run
+presses talk in the client, reads `/api/turns`, waits for each alert, and writes `tests/results/<date-time>.md`
+(git-ignored). It needs the device's token and the admin password in the environment:
+
+```
+VOICE_DEVICE_TOKEN=... VOICE_ADMIN_PASSWORD=... \
+    .venv/bin/python tests/prompts/run.py --keep          # --only timers, for a subset
+tests/prompts/play.sh hesitant-time                        # just play one (or `all` for four)
+.venv/bin/python tests/prompts/generate.py                 # make the WAVs for new manifest entries
+```
+
+The runner cancels the device's timers and alarms before the first timer prompt and at the end. When a wrapper
+holds output back until exit, follow
+`tests/results/<date-time>.log`, or pass `--log-file` to `voice-laptop` when running the client by hand.
+

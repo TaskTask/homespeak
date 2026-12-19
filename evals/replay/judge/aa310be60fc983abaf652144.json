@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The tool result shows the front door state is locked, and the reply says the front door is locked.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the front door is locked.",
+ "said": "is the front door locked?",
+ "reply": "front door is locked."
+}

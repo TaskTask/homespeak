@@ -1,0 +1,20 @@
+# Eval-only devices: the house's entity file lists no lock, garage door or alarm yet, so the safe-mode cases (#8)
+# get these. (The music cases use the house's own speakers from entities.yaml.) Added to the snapshot and the entity file by `voice-eval run` (--extra-devices '' leaves them out).
+# Made-up entity ids; nothing here is in the real house.
+states:
+  lock.front_door: { area: entry, state: locked, attributes: { friendly_name: Front Door } }
+  cover.garage_door: { area: entry, state: closed, attributes: { friendly_name: Garage Door, device_class: garage } }
+  alarm_control_panel.house: { area: entry, state: armed_home, attributes: { friendly_name: House Alarm } }
+  scene.welcome_home: { area: entry, state: unknown, attributes: { friendly_name: Welcome Home,
+                                                                   entity_id: [lock.front_door] } }
+entities:
+  version: 1
+  domains: [lock, cover, alarm_control_panel, scene]
+  rooms:
+    entry:
+      names: [entry, front entry, front hall, entryway]
+      entities:
+        lock.front_door: { names: [front door, front door lock] }
+        cover.garage_door: { names: [garage door, garage] }
+        alarm_control_panel.house: { names: [alarm, house alarm, security system, burglar alarm] }
+        scene.welcome_home: { names: [welcome home, welcome home scene] }

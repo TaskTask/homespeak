@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Homespeak</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="ui/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#174A5B">
+<link rel="stylesheet" href="ui/style.css">
+<script type="module" src="ui/signin.js"></script>
+</head>
+<body class="signin-body">
+<main class="signin">
+  <div class="signin-card">
+    <div class="signin-brand">
+      <img src="ui/icon.svg" alt="" width="56" height="56">
+      <div>
+        <h1>Homespeak</h1>
+        <p class="muted">Sign in to talk to your agents and set them up.</p>
+      </div>
+    </div>
+    <!--ERROR_SLOT-->
+    <!--OIDC_SLOT-->
+    <!--LOCAL_FORM_START-->
+    <form id="signin" novalidate>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden>
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+      <button class="primary" id="go">Sign in</button>
+      <p id="locked" class="hint" hidden>No admin password is set yet (ADMIN_PASSWORD in the stack's environment), so the page stays locked.</p>
+    </form>
+    <!--LOCAL_FORM_END-->
+  </div>
+</main>
+</body>
+</html>

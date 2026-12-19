@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply covers the dentist and meetings, Saturday soccer, Monday's school concert, and Wednesday's vendor call in a short summary, though it includes more times and the Grandma visit than a brief summary strictly needs.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Summarises the week briefly (dentist and meetings tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday). Doesn't read out every detail.",
+ "said": "what's on this week",
+ "reply": "This week: Friday is Grandma visiting, all day. Friday also has the kids' dentist at 8:15 AM, a team standup at 9, and a design review at 1 PM. Saturday has soccer at 10 AM in Riverside Park. Monday has the school concert at 6:30 PM. Wednesday has a vendor call at 10 AM."
+}

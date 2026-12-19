@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homespeak: UX pass mock-up (Devices, Screen Designer, Settings)</title>
+<style>
+/* ---------------------------------------------------------------- the app (same palette as ui/style.css, calmer) */
+:root {
+  --bg: #eef2f2; --panel: #fff; --ink: #14262d; --muted: #5d6b70; --faint: #8a979b; --line: #dde4e5; --line-strong: #c9d4d6;
+  --accent: #174a5b; --accent-soft: #e3eef0; --accent-ink: #fff; --amber: #f7c873; --amber-soft: #fdf1d8;
+  --ok: #2e7d4f; --warn: #9a5b06; --bad: #b3261e; --note: #fff8e6; --note-line: #ecd9a6;
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+a { color: var(--accent); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header.app { position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 1.6rem; padding: .7rem 1.4rem; }
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.05rem; letter-spacing: .01em; }
+nav.tabs { display: flex; gap: 1.1rem; flex: 1; overflow-x: auto; scrollbar-width: none; }
+nav.tabs a { color: var(--muted); text-decoration: none; padding: .3rem 0; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav.tabs a.on { color: var(--ink); border-color: var(--accent); }
+.notes-toggle { display: inline-flex; align-items: center; gap: .45rem; font-size: .85rem; color: var(--muted); white-space: nowrap; }
+.notes-toggle input { accent-color: var(--accent); }
+
+main { max-width: 980px; margin: 0 auto; padding: 1.6rem 1.4rem 6rem; }
+main.wide { max-width: 1320px; }
+h1 { font-size: 1.45rem; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: 1.08rem; margin: 0 0 .2rem; }
+h3 { font-size: .95rem; margin: 1.3rem 0 .5rem; }
+p { margin: .3rem 0; }
+.muted { color: var(--muted); }
+.small { font-size: .85rem; }
+
+/* status: one dot and a word, never a pill */
+.status { display: inline-flex; align-items: center; gap: .4rem; font-size: .88rem; color: var(--muted); white-space: nowrap; }
+.status::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--faint); }
+.status.ok { color: var(--ok); } .status.ok::before { background: var(--ok); }
+.status.attn { color: var(--warn); } .status.attn::before { background: var(--warn); border-radius: 1px; transform: rotate(45deg); }
+
+.btn { border: 1px solid var(--line-strong); background: var(--panel); border-radius: 8px; padding: .45rem .9rem; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.quiet { border-color: transparent; background: none; color: var(--muted); }
+.btn.quiet:hover { color: var(--ink); }
+.btn.danger { color: var(--bad); }
+.btn.sm { padding: .28rem .65rem; font-size: .85rem; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.2rem 1.35rem; margin-bottom: 1.1rem; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+
+/* forms: one column, label above, help below */
+.field { margin: 1rem 0 0; max-width: 34rem; }
+.field > label, .field > .label { display: block; font-weight: 600; font-size: .9rem; margin-bottom: .3rem; }
+.help { font-size: .83rem; color: var(--muted); margin-top: .3rem; }
+input[type=text], select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 8px; padding: .5rem .6rem; width: 100%; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.range-row { display: flex; align-items: center; gap: .8rem; }
+.range-row output { min-width: 3.2rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.2rem; max-width: 34rem; }
+.two .field { margin-top: 1rem; }
+
+.switch { position: relative; display: inline-flex; align-items: center; gap: .6rem; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; }
+.switch .track { width: 2.4rem; height: 1.35rem; border-radius: 999px; background: var(--line-strong); position: relative; transition: background .15s; flex: none; }
+.switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.35rem - 4px); height: calc(1.35rem - 4px);
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.switch input:checked + .track { background: var(--accent); }
+.switch input:checked + .track::after { transform: translateX(1.05rem); }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); padding: .38rem .8rem; font-size: .88rem; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+details.adv { margin-top: 1.3rem; border-top: 1px solid var(--line); padding-top: .7rem; }
+details.adv > summary { cursor: pointer; color: var(--muted); font-size: .9rem; list-style: none; display: inline-flex; align-items: center; gap: .4rem; }
+details.adv > summary::before { content: ""; width: .45rem; height: .45rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+details.adv[open] > summary::before { transform: rotate(45deg); }
+details.adv > summary::-webkit-details-marker { display: none; }
+.readonly { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .85rem; background: var(--bg); border-radius: 6px; padding: .35rem .55rem; display: inline-block; }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1.2rem; margin: .8rem 0 0; font-size: .9rem; }
+dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
+
+/* side notes: before -> after */
+.note { display: none; background: var(--note); border: 1px solid var(--note-line); border-radius: 10px; padding: .65rem .85rem;
+  font-size: .84rem; line-height: 1.45; color: #4d3d12; margin: .8rem 0; }
+body.show-notes .note { display: block; }
+.note b { font-weight: 650; }
+.note .was { text-decoration: line-through; text-decoration-color: #b48a2a; }
+
+/* ---------------------------------------------------------------- devices list */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1.2rem; flex-wrap: wrap; }
+.banner { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; background: var(--amber-soft); border: 1px solid #efd9a3;
+  border-radius: 12px; padding: .9rem 1.1rem; margin-bottom: 1.1rem; }
+.banner .grow { flex: 1; min-width: 14rem; }
+.code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-weight: 700; letter-spacing: .14em; }
+.banner.problem { background: #fbeceb; border-color: #efc7c3; }
+.area-group { margin-bottom: 1.3rem; }
+.area-group > h2 { font-size: .9rem; color: var(--muted); font-weight: 600; margin: 0 0 .45rem .2rem; }
+.dev-list { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.dev-row { display: grid; grid-template-columns: 2.4rem 1fr auto 1rem; align-items: center; gap: .9rem; width: 100%;
+  padding: .85rem 1.1rem; background: none; border: 0; border-top: 1px solid var(--line); text-align: left; }
+.dev-row:first-child { border-top: 0; }
+.dev-row:hover { background: #f6f9f9; }
+.dev-glyph { width: 2.4rem; height: 2.4rem; border-radius: 10px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
+.dev-name { font-weight: 600; }
+.dev-sub { font-size: .85rem; color: var(--muted); }
+.chev { width: .5rem; height: .5rem; border-right: 2px solid var(--faint); border-top: 2px solid var(--faint); transform: rotate(45deg); }
+
+/* ---------------------------------------------------------------- device page */
+.crumb { font-size: .88rem; margin-bottom: .5rem; }
+.crumb a { color: var(--muted); text-decoration: none; }
+.crumb a:hover { color: var(--accent); text-decoration: underline; }
+.dev-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.3rem; }
+.dev-head .grow { flex: 1; }
+.dev-layout { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.6rem; align-items: start; }
+.jump { position: sticky; top: 4.6rem; display: flex; flex-direction: column; gap: .15rem; }
+.jump a { color: var(--muted); text-decoration: none; padding: .35rem .6rem; border-radius: 7px; font-size: .92rem; }
+.jump a:hover { background: var(--panel); color: var(--ink); }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.sec-off { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+.pages-teaser { display: flex; gap: .7rem; overflow-x: auto; padding: .3rem 0 .5rem; margin-top: .6rem; }
+.pages-teaser figure { margin: 0; flex: none; width: 9.5rem; }
+.pages-teaser figcaption { font-size: .8rem; color: var(--muted); margin-top: .3rem; }
+.savebar { position: fixed; left: 50%; bottom: 1.1rem; transform: translateX(-50%) translateY(150%); transition: transform .2s ease;
+  background: var(--ink); color: #fff; border-radius: 12px; padding: .6rem .7rem .6rem 1.1rem; display: flex; gap: .8rem; align-items: center;
+  box-shadow: 0 10px 30px rgba(8, 24, 30, .3); z-index: 30; width: max-content; max-width: 94vw; visibility: hidden; }
+.savebar.up { transform: translateX(-50%) translateY(0); visibility: visible; }
+.savebar .btn { border-color: transparent; }
+.savebar .btn.quiet { color: #c7d3d6; }
+.danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+
+/* ---------------------------------------------------------------- screen designer */
+.designer { display: grid; grid-template-columns: 15rem minmax(0, 1fr) minmax(330px, 30rem); gap: 1.3rem; align-items: start; }
+.strip { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .8rem; position: sticky; top: 4.6rem; }
+.strip h3 { font-size: .78rem; color: var(--muted); font-weight: 600; margin: .9rem .3rem .4rem; }
+.strip h3:first-child { margin-top: .2rem; }
+.strip-item { display: grid; grid-template-columns: 4.2rem 1fr auto; gap: .6rem; align-items: center; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 9px; padding: .35rem; }
+.strip-item:hover { background: var(--bg); }
+.strip-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.strip-item .t { font-weight: 600; font-size: .9rem; line-height: 1.25; }
+.strip-item .s { font-size: .78rem; color: var(--muted); }
+.strip-item .handle { color: var(--faint); cursor: grab; padding: 0 .2rem; }
+.strip-add { width: 100%; margin-top: .7rem; }
+.star { color: #c08a12; }
+
+.editor .card { margin-bottom: 1rem; }
+.type-line { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-top: .2rem; }
+.btn-list { margin-top: .6rem; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.btn-item { border-top: 1px solid var(--line); }
+.btn-item:first-child { border-top: 0; }
+.btn-item > button.row { display: grid; grid-template-columns: 1rem 2.1rem 1fr auto; align-items: center; gap: .7rem; width: 100%;
+  background: none; border: 0; padding: .6rem .8rem; text-align: left; }
+.btn-item > button.row:hover { background: #f6f9f9; }
+.btn-item.open > button.row { background: var(--accent-soft); }
+.btn-icon { width: 2.1rem; height: 2.1rem; border-radius: 50%; background: #1f2826; display: grid; place-items: center; }
+.btn-item .what { font-size: .8rem; color: var(--muted); }
+.btn-item .drag { color: var(--faint); }
+.btn-edit { padding: .2rem 1rem 1rem 3.9rem; background: var(--accent-soft); }
+.btn-edit .field { margin-top: .7rem; }
+.add-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .7rem; }
+.modes { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.modes label { display: inline-flex; gap: .35rem; align-items: center; font-size: .9rem; }
+.modes input { accent-color: var(--accent); }
+
+.preview-card { position: sticky; top: 4.6rem; }
+.preview-head { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; margin-bottom: .6rem; }
+.bezel { background: #0b1012; border-radius: 16px; padding: 10px; box-shadow: 0 12px 28px rgba(8, 24, 30, .22); }
+.preview-tools { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-top: .8rem; }
+.dots-nav { display: flex; justify-content: center; gap: .4rem; margin-top: .7rem; }
+.dots-nav i { width: .45rem; height: .45rem; border-radius: 50%; background: var(--line-strong); }
+.dots-nav i.on { background: var(--accent); }
+
+/* ---------------------------------------------------------------- the panel itself: the firmware's homespeak theme
+   (nightstand-screen src/ui/theme.cpp kThemes[0]; surfaces = add-on background + tint #A8D0DA at 26/255, lines 40/255) */
+.fw { --u: calc(100cqw / 800); container-type: normal; position: relative; width: 100%; aspect-ratio: 800 / 480; overflow: hidden;
+  border-radius: 6px; background: var(--fw-bg); color: #EEF3F4; font-family: Roboto, "Segoe UI", system-ui, sans-serif;
+  --fw-bg: #191C19; --fw-surface: #262E2C; --fw-line: #2E3836; --fw-text: #EEF3F4; --fw-dim: #A3B4B9; --fw-faint: #667A80;
+  --fw-accent: #F7C873; --fw-on-accent: #123847; --fw-off-icon: #4E7FAE; --fw-on-icon: #F5D33B; --fw-on-chip: #5A5530; }
+.fw.black { --fw-bg: #000000; --fw-surface: #111A1B; --fw-line: #1A2628; }
+.fw-wrap { container-type: inline-size; }
+.fw * { position: absolute; margin: 0; }
+.fw .btnbox { background: var(--fw-surface); border: calc(var(--u) * 1) solid var(--fw-line); border-radius: calc(var(--u) * 14); }
+.fw .lbl { white-space: nowrap; line-height: 1; }
+.fw svg { fill: currentColor; }
+.fw .tile.hot { outline: calc(var(--u) * 3) solid rgba(247, 200, 115, .0); cursor: pointer; }
+.fw .tile.sel { box-shadow: 0 0 0 calc(var(--u) * 3) #F7C873; }
+.fw .tap { cursor: pointer; }
+.fw.classic { --fw-surface: #2B2E2B; --fw-line: #383B38; --fw-accent: #03A9F4; --fw-on-chip: #2b2e2b; --fw-on-icon: #FFD54F; --fw-dim: #c8c8c8; }
+
+/* ---------------------------------------------------------------- settings */
+.svc { display: grid; grid-template-columns: 1fr auto; gap: .2rem 1rem; padding: .85rem 0; border-top: 1px solid var(--line); align-items: center; }
+.svc:first-of-type { border-top: 0; }
+.svc .what { font-size: .85rem; color: var(--muted); }
+.svc details { grid-column: 1 / -1; }
+.svc summary { cursor: pointer; font-size: .85rem; color: var(--accent); }
+.key-row { display: flex; gap: .5rem; margin-top: .5rem; max-width: 30rem; }
+.key-row input { flex: 1; }
+.people { margin-top: .5rem; }
+.person { display: grid; grid-template-columns: 2.4rem 1fr auto; gap: .9rem; align-items: center; padding: .75rem 0; border-top: 1px solid var(--line); }
+.person:first-child { border-top: 0; }
+.avatar { width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--amber-soft); color: #7a5a14; display: grid; place-items: center; font-weight: 700; }
+
+dialog { border: 1px solid var(--line); border-radius: 14px; padding: 1.4rem 1.5rem; width: min(440px, 94vw); color: var(--ink); }
+dialog::backdrop { background: rgba(8, 24, 30, .5); }
+.big-code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 2rem; font-weight: 700; letter-spacing: .2em; margin: .3rem 0; }
+.actions { display: flex; gap: .6rem; justify-content: flex-end; margin-top: 1.2rem; flex-wrap: wrap; }
+
+#toast { position: fixed; left: 50%; bottom: 5rem; transform: translateX(-50%); background: var(--ink); color: #fff; padding: .55rem 1rem;
+  border-radius: 9px; font-size: .9rem; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 40; }
+#toast.on { opacity: 1; }
+
+@media (max-width: 1180px) {
+  .designer { grid-template-columns: 13.5rem minmax(0, 1fr); }
+  .designer .preview-col { grid-column: 1 / -1; grid-row: 1; }
+  .preview-card { position: static; max-width: 36rem; }
+}
+@media (max-width: 760px) {
+  header.app { gap: .9rem; padding: .6rem .9rem; flex-wrap: wrap; }
+  nav.tabs { order: 3; flex-basis: 100%; }
+  main { padding: 1rem .8rem 6rem; }
+  .dev-layout { grid-template-columns: 1fr; }
+  .jump { position: static; flex-direction: row; overflow-x: auto; gap: .3rem; }
+  .jump a { background: var(--panel); border: 1px solid var(--line); white-space: nowrap; }
+  .designer { grid-template-columns: 1fr; }
+  .strip { position: static; display: flex; gap: .5rem; overflow-x: auto; padding: .6rem; }
+  .strip h3 { display: none; }
+  .strip-item { grid-template-columns: 1fr; width: 7.2rem; flex: none; text-align: center; }
+  .strip-item .handle { display: none; }
+  .strip-add { width: auto; margin: 0; flex: none; }
+  .two { grid-template-columns: 1fr; }
+  .btn-edit { padding-left: 1rem; }
+  .card { padding: 1rem; }
+  .dev-row { grid-template-columns: 2.4rem 1fr 1rem; }
+  .dev-row .status { grid-column: 2; grid-row: 2; white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body class="show-notes">
+<header class="app">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1E5A6E"/><stop offset="1" stop-color="#123847"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><path d="M12 31 32 14l20 17v20a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3z" fill="#F7C873"/><rect x="25" y="36" width="3.4" height="10" rx="1.7" fill="#123847"/><rect x="30.3" y="32" width="3.4" height="14" rx="1.7" fill="#123847"/><rect x="35.6" y="38" width="3.4" height="8" rx="1.7" fill="#123847"/></svg>
+    Homespeak
+  </div>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#talk" data-tab="talk">Talk</a>
+    <a href="#agents" data-tab="agents">Voice agents</a>
+    <a href="#devices" data-tab="devices">Devices</a>
+    <a href="#settings" data-tab="settings">Settings</a>
+  </nav>
+  <label class="notes-toggle"><input type="checkbox" id="notes" checked> Show what changed</label>
+</header>
+<main id="main"></main>
+<div class="savebar" id="savebar" role="region" aria-label="Unsaved changes">
+  <span>Unsaved changes</span>
+  <button class="btn quiet sm" data-act="discard">Discard</button>
+  <button class="btn primary sm" data-act="save">Save</button>
+</div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+// ======================================================================= fake data, shaped like GET /api/devices
+const AGENTS = ["ruby", "rocky", "default"];
+const DEFAULT_AGENT = "ruby";
+const ENTITIES = {
+  "light.left_lamp": { name: "Left lamp", icon: "lamp", on: false },
+  "light.right_lamp": { name: "Right lamp", icon: "lamp", on: false },
+  "light.bedroom_ceiling": { name: "Room light", icon: "ceiling", on: false },
+  "switch.tree": { name: "Tree", icon: "tree", on: true },
+  "fan.bedroom": { name: "Ceiling fan", icon: "fan", on: false },
+  "climate.bedroom_ac": { name: "Bedroom AC", icon: "thermo" },
+  "cover.east_window": { name: "East", icon: "blind" },
+  "cover.south_window": { name: "South", icon: "blind" },
+  "camera.front_door": { name: "Front door camera", icon: "cam" },
+  "binary_sensor.doorbell": { name: "Doorbell button", icon: "bell" },
+};
+const devices = [
+  { id: "nightstand-4f21a0", name: "Left nightstand", area: "Bedroom", note: "",
+    voice: { enabled: true, agent: "", connected: true, secure: true, fw: "0.9.3", wake: { sound: "soft", volume: 5, night: 2 } },
+    display: { enabled: true, active: true, online: true, protocol: "2", board: "sunton-4.3", fw: "2026.12.14", page: "home" },
+    paired: { hw: "nightstand-4f21a0", when: "Dec 17, 9:14 PM", by: "admin", last: "just now" } },
+  { id: "nightstand-9c03e2", name: "Right nightstand", area: "Bedroom", note: "",
+    voice: { enabled: true, agent: "", connected: false, wake: { sound: "bell", volume: 4, night: 1 } },
+    display: { enabled: true, active: true, online: false, offlineSince: "6:40 PM", protocol: "2", board: "crowpanel-7" },
+    paired: { hw: "nightstand-9c03e2", when: "Dec 17, 9:20 PM", by: "admin", last: "6:40 PM" } },
+  { id: "office", name: "Office speaker", area: "Office", note: "Pi 5 with the ReSpeaker array",
+    voice: { enabled: true, agent: "rocky", connected: true, secure: true, fw: "0.9.3", wake: { sound: "low", volume: 6, night: 0 } },
+    display: { enabled: false } },
+  { id: "kitchen", name: "Kitchen screen", area: "Kitchen", note: "",
+    voice: { enabled: false },
+    display: { enabled: true, active: false, online: true, protocol: "1.0", board: "waveshare-7b", topic: "kitchen" } },
+  { id: "dev-bench", name: "Bench assistant", area: "", note: "",
+    voice: { enabled: true, agent: "", connected: false, wake: { sound: "soft", volume: 5, night: 2 } },
+    display: { enabled: false } },
+];
+const pairing = { name: "nightstand-a1b2c3", hw: "nightstand-a1b2c3", code: "482913", kind: "both", fw: "2026.12.17", ip: "192.0.2.61", expires: 9 };
+
+// the left nightstand's screen (screens/nightstand-4f21a0.yaml), as the designer edits it
+const screen = {
+  background: "ha-dark", default_page: "home", clock: { enabled: true, h24: false, date: "long" },
+  sleep_timeout: 20, screen_brightness: 80, sleep_brightness: 10,
+  pages: [
+    { id: "home", type: "grid", title: "Home", hidden: false, items: [
+      { entity: "light.left_lamp" }, { entity: "light.right_lamp" }, { entity: "light.bedroom_ceiling", name: "Room light" },
+      { entity: "switch.tree" }, { entity: "navigate.windows", name: "Windows", icon: "blind" }, { entity: "fan.bedroom", name: "Fan" } ] },
+    { id: "bedroom_ac", type: "thermo", title: "Bedroom AC", hidden: false, entity: "climate.bedroom_ac", modes: ["off", "cool", "heat"] },
+    { id: "windows", type: "entities", title: "Windows", hidden: true, items: [ { entity: "cover.east_window" }, { entity: "cover.south_window" } ] },
+    { id: "doorbell", type: "doorbell", title: "Front door", camera: "camera.front_door", doorbell: "binary_sensor.doorbell" },
+  ],
+};
+
+const TYPE_NAMES = { grid: "Buttons", entities: "List", thermo: "Thermostat", data: "Dashboard", doorbell: "Doorbell camera", clock: "Clock" };
+const TYPE_HELP = {
+  grid: "Big buttons that switch things on and off or open another page.",
+  entities: "Rows with a control each: lights, blinds, readings.",
+  thermo: "One thermostat with its target temperature and modes.",
+  data: "Numbers, gauges and alerts from Home Assistant sensors.",
+  doorbell: "Pops up with the camera when the doorbell rings.",
+};
+const BOARD_NAMES = { "sunton-4.3": "4.3-inch nightstand (800 × 480)", "crowpanel-7": "CrowPanel 7-inch (800 × 480)", "waveshare-7b": "Waveshare 7-inch (1024 × 600)" };
+
+// ======================================================================= icons (simple, drawn for the mock-up)
+const I = {
+  lamp: '<path d="M8 3h8l3 9H5zM11 12h2v7h-2zM7 19h10v2H7z"/>',
+  ceiling: '<path d="M12 9c5 0 9 1.6 9 3.5S17 16 12 16 3 14.4 3 12.5 7 9 12 9zm0 2c-3.6 0-6 .9-6 1.5S8.4 14 12 14s6-.9 6-1.5S15.6 11 12 11z"/>',
+  tree: '<path d="M12 2l4 5h-2l4 5h-2.5l4.5 6H14v4h-4v-4H4l4.5-6H6l4-5H8z"/>',
+  fan: '<path d="M12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm1-8c3 0 4 3 2 5l-2 2zm8 10c0 3-3 4-5 2l-2-2zm-10 8c-3 0-4-3-2-5l2-2zM3 11c0-3 3-4 5-2l2 2z"/>',
+  thermo: '<path d="M10 3a2 2 0 0 1 4 0v10.5a4 4 0 1 1-4 0zM11.2 9h1.6v5.4a2.2 2.2 0 1 1-1.6 0z"/>',
+  blind: '<path d="M5 3h14v18H5zm2 2v3h10V5zm0 5v3h10v-3zm0 5v4h10v-4z"/>',
+  cam: '<path d="M3 7h12v10H3zM16 10l5-3v10l-5-3z"/>',
+  bell: '<path d="M12 3a6 6 0 0 1 6 6v5l2 3H4l2-3V9a6 6 0 0 1 6-6zm-2 15h4a2 2 0 0 1-4 0z"/>',
+  left: '<path d="M14 6v4h6v4h-6v4l-7-6z"/>',
+  right: '<path d="M10 6l7 6-7 6v-4H4v-4h6z"/>',
+  up: '<path d="M12 4l7 7h-5v9h-4v-9H5z"/>',
+  down: '<path d="M12 20l-7-7h5V4h4v9h5z"/>',
+  stop: '<path d="M7 7h10v10H7z"/>',
+  power: '<path d="M11 3h2v9h-2zM7.1 5.6l1.4 1.4a6 6 0 1 0 7 0l1.4-1.4A8 8 0 1 1 7.1 5.6z"/>',
+  plus: '<path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/>',
+  minus: '<path d="M5 11h14v2H5z"/>',
+  rain: '<path d="M7 15a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.7 8 3.5 3.5 0 0 1 17.5 15zm5 1.5l2 3a2 2 0 1 1-4 0z"/>',
+  sun: '<path d="M8 18a4 4 0 0 1-.3-8 5 5 0 0 1 9.6 1.2A3.4 3.4 0 0 1 17 18zM6 3l1 2.5M2 8l2.5 1M11 2v2.5"/>',
+  voice: '<path d="M7 10h2v4H7zm4-3h2v10h-2zm4 2h2v6h-2z"/>',
+  screen: '<path d="M3 5h18v12H3zm2 2v8h14V7zM9 19h6v2H9z"/>',
+  both: '<path d="M2 5h14v10H2zm2 2v6h10V7zM18 7h1.5v6H18zm2.5-2H22v10h-1.5z"/>',
+  grip: '<path d="M8 5h2v2H8zm6 0h2v2h-2zM8 11h2v2H8zm6 0h2v2h-2zM8 17h2v2H8zm6 0h2v2h-2z"/>',
+  page: '<path d="M4 4h16v16H4zm2 2v12h12V6zm2 2h3v3H8zm5 0h3v3h-3zm-5 5h3v3H8zm5 0h3v3h-3z"/>',
+};
+const icon = (n, size = 20, color = "currentColor") => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true">${I[n] || I.page}</svg>`;
+
+// ======================================================================= helpers
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const main = $("#main");
+let toastTimer;
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), 2200); }
+let dirty = false;
+function markDirty() { dirty = true; $("#savebar").classList.add("up"); }
+function clearDirty() { dirty = false; $("#savebar").classList.remove("up"); }
+const note = (html) => `<aside class="note">${html}</aside>`;
+const sw = (id, checked, label, act = "") => `<label class="switch"><input type="checkbox" id="${id}" ${checked ? "checked" : ""} ${act ? `data-act="${act}"` : ""}><span class="track"></span>${label ? `<span>${label}</span>` : ""}</label>`;
+
+// One status per device: the worst thing about it, in words.
+function deviceStatus(d) {
+  if (d.display.enabled && !d.display.active) return { cls: "attn", text: "Needs attention: Homespeak isn't running this screen yet" };
+  const parts = [];
+  if (d.voice.enabled) parts.push(d.voice.connected);
+  if (d.display.enabled) parts.push(d.display.online);
+  if (!parts.length) return { cls: "", text: "Nothing turned on" };
+  if (parts.every(Boolean)) return { cls: "ok", text: d.voice.connected && d.voice.busy ? "Talking now" : "Online" };
+  if (parts.some(Boolean)) return { cls: "attn", text: d.voice.enabled && !d.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" };
+  return { cls: "", text: d.display.offlineSince ? `Offline since ${d.display.offlineSince}` : "Offline" };
+}
+const whatItDoes = (d) => d.voice.enabled && d.display.enabled ? "Voice and screen" : d.voice.enabled ? "Voice" : d.display.enabled ? "Screen" : "Nothing turned on";
+const glyph = (d) => d.voice.enabled && d.display.enabled ? "both" : d.display.enabled ? "screen" : "voice";
+const agentName = (a) => a ? a[0].toUpperCase() + a.slice(1) : "";
+
+// ======================================================================= the firmware panel, drawn in its own colours
+// Coordinates are the panel's 800 x 480 pixels (u = one panel pixel), measured from test/snapshots/sunton-4.3.
+const px = (n) => `calc(var(--u) * ${n})`;
+const box = (x, y, w, h, extra = "", cls = "") => `style="left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)};${extra}" class="${cls}"`;
+const text = (x, y, size, str, color = "var(--fw-text)", opts = {}) =>
+  `<span class="lbl" style="left:${px(x)};top:${px(y)};font-size:${px(size)};color:${color};font-weight:${opts.weight || 400};${opts.center ? `transform:translateX(-50%);` : ""}${opts.right ? `transform:translateX(-100%);` : ""}">${esc(str)}</span>`;
+const fwIcon = (x, y, size, name, color) => `<span style="left:${px(x)};top:${px(y)};width:${px(size)};height:${px(size)};color:${color}">${icon(name, "100%")}</span>`;
+
+function titleBar(title, opts = {}) {
+  let s = `<div ${box(47, 16, 84, 60, "", "btnbox")}></div>${fwIcon(73, 30, 32, opts.up ? "up" : "left", "var(--fw-text)")}`;
+  if (!opts.up) s += `<div ${box(669, 16, 84, 60, "", "btnbox")}></div>${fwIcon(695, 30, 32, "right", "var(--fw-text)")}`;
+  return s + text(400, 33, 30, title, "var(--fw-text)", { center: true, weight: 500 });
+}
+function entityOf(it) {
+  if ((it.entity || "").startsWith("navigate.")) return { name: it.name || it.entity.slice(9), icon: it.icon || "page", on: false, nav: true };
+  const e = ENTITIES[it.entity] || { name: it.entity || "Empty", icon: "page" };
+  return { ...e, name: it.name || e.name, icon: it.icon || e.icon };
+}
+function drawGrid(pg, sel) {
+  let s = titleBar(pg.title);
+  const items = pg.items.slice(0, 6);
+  items.forEach((it, i) => {
+    if (it.entity === "delete") return;
+    const e = entityOf(it);
+    const col = i % 3, row = Math.floor(i / 3);
+    const x = 55 + col * 236, y = 96 + row * 192, w = 220, h = 176;
+    const on = e.on;
+    s += `<div data-tile="${i}" ${box(x, y, w, h, on ? "border-color:#8E7F3E;" : "", "btnbox tile tap" + (sel === i ? " sel" : ""))}></div>`;
+    s += `<div ${box(x + 65, y + 20, 90, 90, `border-radius:50%;background:${on ? "var(--fw-on-chip)" : "#2E3A38"}`)}></div>`;
+    s += fwIcon(x + 86, y + 41, 48, e.icon, on ? "var(--fw-on-icon)" : e.nav ? "var(--fw-dim)" : "var(--fw-off-icon)");
+    s += text(x + w / 2, y + 128, 26, e.name, on ? "var(--fw-text)" : "var(--fw-dim)", { center: true, weight: on ? 500 : 400 });
+  });
+  return s;
+}
+function drawList(pg, sel) {
+  let s = titleBar(pg.title, { up: pg.hidden });
+  pg.items.slice(0, 2).forEach((it, i) => {
+    const e = entityOf(it); const x = 55 + i * 357;
+    s += fwIcon(x + 113, 114, 34, e.icon, "var(--fw-off-icon)") + text(x + 160, 117, 30, e.name, "var(--fw-text)", { weight: 500 });
+    s += `<div data-tile="${i}" ${box(x, 156, 333, 108, "background:transparent", "btnbox tap" + (sel === i ? " tile sel" : ""))}></div>${fwIcon(x + 140, 182, 56, "up", "#5F7A86")}`;
+    s += `<div ${box(x, 280, 333, 70, "", "btnbox")}></div>${fwIcon(x + 150, 297, 36, "stop", "var(--fw-text)")}`;
+    s += `<div ${box(x, 366, 333, 108, "", "btnbox")}></div>${fwIcon(x + 140, 392, 56, "down", "var(--fw-text)")}`;
+  });
+  return s;
+}
+function drawThermo(pg) {
+  return titleBar(pg.title)
+    + text(400, 120, 34, "Cool · 66 °F", "var(--fw-dim)", { center: true })
+    + `<div ${box(55, 160, 180, 166, "border-radius:" + px(26), "btnbox")}></div>${fwIcon(110, 208, 70, "minus", "var(--fw-accent)")}`
+    + `<div ${box(565, 160, 180, 166, "border-radius:" + px(26), "btnbox")}></div>${fwIcon(620, 208, 70, "plus", "var(--fw-accent)")}`
+    + text(400, 205, 108, "61°", "var(--fw-dim)", { center: true })
+    + `<div ${box(55, 342, 336, 128, "", "btnbox")}></div>${fwIcon(134, 386, 40, "power", "var(--fw-dim)")}${text(196, 388, 34, "Turn off", "var(--fw-text)", { weight: 500 })}`
+    + `<div ${box(408, 342, 336, 128, "", "btnbox")}></div>${text(576, 362, 24, "Mode", "var(--fw-faint)", { center: true })}${text(576, 405, 36, "Cool", "var(--fw-text)", { center: true, weight: 500 })}`;
+}
+function drawClock(c) {
+  const t = c.h24 ? "22:58" : "10:58";
+  let s = text(66, 40, 150, t, "var(--fw-text)") + (c.h24 ? "" : text(430, 126, 36, "PM", "var(--fw-dim)"));
+  s += text(68, 192, 36, c.date === "long" ? "Monday, December 30" : c.date === "short" ? "Mon 30 Dec" : "12/30", "var(--fw-accent)");
+  s += fwIcon(585, 30, 112, "rain", "#6C6CF0") + text(640, 150, 40, "51°F", "var(--fw-text)", { center: true });
+  s += `<div ${box(55, 270, 690, 2, "background:var(--fw-line)")}></div>`;
+  ["Tue", "Wed", "Thu", "Fri"].forEach((d, i) => {
+    const x = 130 + i * 180;
+    s += text(x, 296, 28, d, "var(--fw-dim)", { center: true }) + fwIcon(x - 34, 330, 68, i === 3 ? "sun" : "rain", i === 3 ? "#A3A3A3" : "#6C6CF0")
+      + text(x, 410, 32, `${48 - i}°F`, "var(--fw-text)", { center: true });
+  });
+  return s;
+}
+function drawDoorbell(pg) {
+  return `<div ${box(0, 0, 800, 480, "background:linear-gradient(160deg,#3b4a4c,#1d2627 60%,#121718)")}></div>`
+    + `<div ${box(250, 120, 300, 230, "border-radius:" + px(20) + ";background:rgba(255,255,255,.06)")}></div>`
+    + fwIcon(355, 180, 90, "cam", "#8DA0A4")
+    + `<div ${box(0, 400, 800, 80, "background:rgba(0,0,0,.45)")}></div>`
+    + text(40, 425, 30, pg.title, "var(--fw-text)", { weight: 500 })
+    + `<div ${box(610, 412, 150, 56, "background:var(--fw-accent);border-color:var(--fw-accent)", "btnbox")}></div>`
+    + text(685, 427, 26, "Close", "var(--fw-on-accent)", { center: true, weight: 500 });
+}
+function panelHTML(sel, opts = {}) {
+  const cls = `fw ${screen.background === "black" ? "black" : ""} ${opts.classic ? "classic" : ""}`;
+  let inner;
+  if (sel === "clock") inner = drawClock(screen.clock);
+  else {
+    const pg = screen.pages.find((p) => p.id === sel) || screen.pages[0];
+    inner = pg.type === "grid" ? drawGrid(pg, opts.selTile) : pg.type === "entities" ? drawList(pg, opts.selTile)
+      : pg.type === "thermo" ? drawThermo(pg) : pg.type === "doorbell" ? drawDoorbell(pg) : "";
+  }
+  return `<div class="fw-wrap"><div class="${cls}" role="img" aria-label="Screen preview">${inner}</div></div>`;
+}
+
+// ======================================================================= Devices list
+function renderDevices() {
+  const sorted = [...devices].sort((a, b) => a.name.localeCompare(b.name));
+  main.className = "";
+  main.innerHTML = `
+    <div class="page-head">
+      <div><h1>Devices</h1><p class="muted">Nightstands, speakers and screens in your home.</p></div>
+      <button class="btn" data-act="add-device">Add a device by hand</button>
+    </div>
+    ${note(`<b>Devices list.</b> Before: a table with <span class="was">Capabilities</span> and <span class="was">Status</span> columns holding up to five pills per row ("Voice", "Display", "Voice online (wss · 0.9.3)", "Agent: default", "Display online · p2"), an Edit and a Remove button per row, the default-agent picker under the table, and a System status panel that was always there. <b>Now:</b> one list, one line of plain text for where it is and what it does, and one status: Online, Offline, or Needs attention with the reason. Remove moves into the device page; the default assistant moves to the Voice agents page (Make default); system status shows only as a banner when something is down.`)}
+    ${pairing ? `
+    <div class="banner" role="region" aria-label="Pairing request">
+      <span class="dev-glyph" style="background:#fff">${icon("both")}</span>
+      <div class="grow"><strong>A new nightstand wants to join.</strong>
+        <div class="small muted">It shows the code <span class="code">${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}</span>. Asked ${10 - pairing.expires} min ago; the request expires in ${pairing.expires} min.</div></div>
+      <button class="btn primary" data-act="pair">Review</button>
+      <button class="btn quiet" data-act="reject">Not mine</button>
+    </div>` : ""}
+    <div class="banner problem" role="status">
+      <div class="grow"><strong>The screen engine isn't answering.</strong> <span class="small">Screens keep their last page. Homespeak keeps trying.</span></div>
+      <a class="small" href="#settings" data-go="#settings">Details</a>
+    </div>
+    ${note(`The red banner is the old <span class="was">System status</span> panel, shown only when something is actually wrong (here, as on a laptop without the screen engine). When all is well there's nothing.`)}
+    <div class="dev-list">
+      ${sorted.map((d) => { const st = deviceStatus(d); return `
+        <button class="dev-row" data-go="#device/${d.id}">
+          <span class="dev-glyph">${icon(glyph(d))}</span>
+          <span><span class="dev-name">${esc(d.name)}</span><span class="dev-sub"><br>${d.area ? esc(d.area) + " · " : ""}${whatItDoes(d)}${d.voice.enabled ? ` · answers as ${agentName(d.voice.agent || DEFAULT_AGENT)}` : ""}</span></span>
+          <span class="status ${st.cls}">${esc(st.text)}</span>
+          <span class="chev" aria-hidden="true"></span>
+        </button>`; }).join("")}
+    </div>
+  `;
+}
+
+// ======================================================================= Device page
+let current = null;
+function renderDevice(id) {
+  const d = devices.find((x) => x.id === id) || devices[0];
+  current = d;
+  const st = deviceStatus(d);
+  main.className = "";
+  const wake = d.voice.wake || { sound: "soft", volume: 5, night: 2 };
+  main.innerHTML = `
+    <div class="crumb"><a href="#devices" data-go="#devices">Devices</a></div>
+    <div class="dev-head">
+      <span class="dev-glyph">${icon(glyph(d))}</span>
+      <div class="grow"><h1 data-title>${esc(d.name)}</h1><span class="status ${st.cls}">${esc(st.text)}</span></div>
+    </div>
+    ${note(`<b>Header.</b> Before: <span class="was">Voice · Display · Voice offline · Display offline · Unsaved changes</span> pills, plus Validate, Save and Remove buttons (and "Unsaved changes" showed on first load, before any edit). <b>Now:</b> the name and one status line. Save appears in a bar at the bottom only after a change; saving validates first and points at the field that's wrong, so the separate Validate button goes. Remove moves to the bottom of the page.`)}
+    <div class="dev-layout">
+      <nav class="jump" aria-label="On this page">
+        <a href="#sec-general" data-jump>General</a>
+        <a href="#sec-voice" data-jump>Voice</a>
+        <a href="#sec-screen" data-jump>Screen</a>
+        <a href="#sec-more" data-jump>Hardware & history</a>
+      </nav>
+      <div>
+        <section class="card" id="sec-general">
+          <h2>General</h2>
+          <div class="two">
+            <div class="field"><label for="f-name">Name</label><input type="text" id="f-name" value="${esc(d.name)}" data-dirty data-rename>
+              <p class="help">What you call it, here and in Home Assistant.</p></div>
+            <div class="field"><label for="f-area">Room</label>
+              <select id="f-area" data-dirty>${["", "Bedroom", "Office", "Kitchen", "Living room"].map((a) => `<option ${a === d.area ? "selected" : ""} value="${a}">${a || "No room"}</option>`).join("")}<option>Another room…</option></select>
+              <p class="help">From your Home Assistant areas. The assistant uses it, so "the lights" means this room's lights.</p></div>
+          </div>
+          <div class="field"><label for="f-note">Notes</label><input type="text" id="f-note" value="${esc(d.note)}" placeholder="Where it is, what's inside it" data-dirty></div>
+          ${note(`<span class="was">Display name</span> becomes Name, <span class="was">Area</span> becomes Room (Home Assistant's word stays in the help). <span class="was">Device ID</span> moves to Hardware & history: it comes from the hardware and is never typed.`)}
+        </section>
+
+        <section class="card" id="sec-voice">
+          <div class="sec-head"><h2>Voice</h2>${sw("t-voice", d.voice.enabled, "", "toggle-voice")}</div>
+          ${d.voice.enabled ? `
+          <p class="muted small">Listens for the wake word and answers out loud.</p>
+          <div class="field"><label for="f-agent">Assistant</label>
+            <select id="f-agent" data-dirty><option value="">${agentName(DEFAULT_AGENT)} (the household default)</option>${AGENTS.filter((a) => a !== "default").map((a) => `<option ${a === d.voice.agent ? "selected" : ""} value="${a}">${agentName(a)}</option>`).join("")}</select>
+            <p class="help">Who answers on this device: their voice and personality. A change applies from the next question.</p></div>
+          <div class="field"><label for="f-chime">Wake chime</label>
+            <div class="range-row"><select id="f-chime" data-dirty style="max-width:14rem">${[["off", "None"], ["soft", "Soft (two rising notes)"], ["bell", "Bell"], ["low", "Low"]].map(([v, l]) => `<option value="${v}" ${v === wake.sound ? "selected" : ""}>${l}</option>`).join("")}</select>
+            <button class="btn sm" data-act="play">Play</button></div>
+            <p class="help">Plays on the device the moment it hears the wake word, so you know it's listening.</p></div>
+          <div class="two">
+            <div class="field"><label for="f-vol">Chime volume</label><div class="range-row"><input type="range" id="f-vol" min="0" max="8" value="${wake.volume}" data-dirty data-out><output>${wake.volume} of 8</output></div></div>
+            <div class="field"><label for="f-nvol">At night</label><div class="range-row"><input type="range" id="f-nvol" min="0" max="8" value="${wake.night}" data-dirty data-out><output>${wake.night ? wake.night + " of 8" : "Silent"}</output></div>
+              <p class="help">Night is 9 PM to 7 AM (<a href="#settings" data-go="#settings">change</a>).</p></div>
+          </div>
+          ${note(`Before: <span class="was">Voice satellite ID</span> with "Matches the satellite's DEVICE_TOKENS entry and /v1/device?name=…", <span class="was">Voice agent</span>, three dropdowns for sound, volume (0 to 8) and night volume, and a status line like "Connected (wss · fw 0.9.3)". <b>Now:</b> Assistant, Wake chime, two sliders. The satellite ID moves to Advanced (it's the device ID for every paired device); the connection details move to Hardware & history.`)}
+          <details class="adv"><summary>Advanced</summary>
+            <div class="field"><label for="f-sat">Voice link name</label><input type="text" id="f-sat" value="${esc(d.id)}" data-dirty>
+              <p class="help">Only for a device set up by hand with a typed-in token: the name it connects with. Paired devices use their device ID and never need this.</p></div>
+          </details>` : `<p class="sec-off">Voice is off. Turn it on if this device has a microphone and speaker.</p>`}
+        </section>
+
+        <section class="card" id="sec-screen">
+          <div class="sec-head"><h2>Screen</h2>${sw("t-screen", d.display.enabled, "", "toggle-screen")}</div>
+          ${d.display.enabled ? screenSection(d) : `<p class="sec-off">No screen. Turn this on if the device has a touchscreen.</p>`}
+        </section>
+
+        <section class="card" id="sec-more">
+          <h2>Hardware & history</h2>
+          <dl class="facts">
+            <dt>Device ID</dt><dd><span class="readonly">${esc(d.id)}</span></dd>
+            ${d.paired ? `<dt>Paired</dt><dd>${esc(d.paired.when)} by ${esc(d.paired.by)} · last connected ${esc(d.paired.last)}</dd>` : `<dt>Set up</dt><dd>By hand, with a typed-in token</dd>`}
+            ${d.voice.enabled && d.voice.connected ? `<dt>Voice link</dt><dd>Encrypted · firmware ${esc(d.voice.fw)}</dd>` : ""}
+            ${d.display.enabled ? `<dt>Screen link</dt><dd>${d.display.protocol === "2" ? "Homespeak link" : "MQTT"}${d.display.fw ? ` · firmware ${esc(d.display.fw)}` : ""}${d.display.page ? ` · showing ${esc(d.display.page)}` : ""}</dd>` : ""}
+          </dl>
+          <div class="actions" style="justify-content:flex-start">
+            ${d.paired ? `<button class="btn sm" data-act="unpair">Unpair this hardware</button>` : ""}
+            <button class="btn sm" data-act="history">Show history (12 saves)</button>
+          </div>
+          ${note(`Before: separate <span class="was">Paired tokens</span> (a table with Hardware, Uses "voice x · screen y", Paired, Last used, Revoke) and <span class="was">History &amp; Undo</span> panels with two histories (devices.yaml and screens/&lt;id&gt;.yaml). <b>Now:</b> one section of facts. "Revoke token" becomes "Unpair this hardware" (same effect: the link closes and it must pair again). History is one list for the device, file names only in the diff.`)}
+          <details class="adv"><summary>Remove this device</summary>
+            <div class="danger-zone" style="margin-top:.7rem"><p class="small muted">Homespeak forgets it and its screen pages. History keeps a copy, so it can be restored.</p>
+            <button class="btn danger" data-act="remove">Remove ${esc(d.name)}</button></div>
+          </details>
+        </section>
+      </div>
+    </div>`;
+  clearDirty();
+}
+
+function screenSection(d) {
+  const isLeft = d.id === "nightstand-4f21a0";
+  const thumbs = [["clock", "Clock (when idle)"], ...screen.pages.map((p) => [p.id, p.title])];
+  return `
+    ${!d.display.active ? `<div class="banner" style="margin-top:.8rem"><div class="grow"><strong>Homespeak isn't running this screen yet.</strong>
+      <div class="small">Something else (the old add-on) still drives it. Switch over once you've turned that off for this screen.</div></div>
+      <button class="btn primary" data-act="activate">Switch to Homespeak</button></div>` : ""}
+    <div class="field" style="max-width:none">
+      <div class="label">Pages</div>
+      <div class="pages-teaser">${thumbs.map(([id, t]) => `<figure><div class="bezel" style="padding:4px;border-radius:9px">${panelHTML(isLeft ? id : id)}</div><figcaption>${esc(t)}</figcaption></figure>`).join("")}</div>
+      <button class="btn primary" data-go="#device/${d.id}/screen">Edit pages</button>
+    </div>
+    ${note(`Before: the whole Screen Designer was embedded here, under <span class="was">Hardware &amp; Protocol</span>, <span class="was">Brightness</span> and <span class="was">Live display controls</span>, making a 2,500-pixel page. <b>Now:</b> a strip of what's on the screen (drawn in the firmware's Homespeak colours) and one button to the designer, which gets its own page and the full width.`)}
+    <div class="two">
+      <div class="field"><label for="f-bri">Brightness</label><div class="range-row"><input type="range" id="f-bri" min="0" max="100" value="${screen.screen_brightness}" data-dirty data-out data-pct><output>${screen.screen_brightness}%</output></div></div>
+      <div class="field"><label for="f-dbri">When dimmed</label><div class="range-row"><input type="range" id="f-dbri" min="0" max="100" value="${screen.sleep_brightness}" data-dirty data-out data-pct><output>${screen.sleep_brightness}%</output></div></div>
+    </div>
+    <div class="field"><label for="f-dim">Dim after</label>
+      <select id="f-dim" data-dirty style="max-width:14rem">${[["10", "10 seconds"], ["20", "20 seconds"], ["30", "30 seconds"], ["60", "1 minute"], ["300", "5 minutes"], ["0", "Never"]].map(([v, l]) => `<option value="${v}" ${+v === screen.sleep_timeout ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <p class="help">With nobody touching it, the screen dims and shows the clock.</p></div>
+    <p class="small" style="margin-top:.8rem"><button class="linkish" data-act="bri-more">Follow a Home Assistant value or a schedule instead</button></p>
+    ${note(`Before: Screen ID, Board type, <span class="was">Rotation</span>, Background, Protocol, MQTT topic, Sleep timeout (seconds), Time zone, and two brightness boxes each with a Fixed / Entity / Schedule mode menu. <b>Now:</b> two sliders and a "Dim after" choice. The entity and schedule modes stay, one link away. Rotation is removed: it's saved but nothing reads it (the server never sends it and the firmware has no rotation). Background moves to the designer, next to the preview it changes.`)}
+    <details class="adv"><summary>Advanced</summary>
+      <dl class="facts">
+        <dt>Screen model</dt><dd>${esc(BOARD_NAMES[d.display.board] || d.display.board)} <span class="muted small">· reported by the screen</span></dd>
+        <dt>Connection</dt><dd>${d.display.protocol === "2" ? "Homespeak link (chosen automatically)" : "MQTT (the older protocol)"}</dd>
+        <dt>Time zone</dt><dd>America/Los_Angeles <span class="muted small">· the server's</span></dd>
+        <dt>Screen ID</dt><dd><span class="readonly">${esc(d.id)}</span></dd>
+      </dl>
+      ${d.display.protocol !== "2" ? `<div class="field"><label for="f-topic">MQTT name</label><input type="text" id="f-topic" value="${esc(d.display.topic || d.id)}" data-dirty><p class="help">The panel name typed into this screen's setup page. Only older MQTT screens use it.</p></div>` : ""}
+      ${d.display.active ? `<div class="field">${sw("t-active", true, "Homespeak runs this screen")}<p class="help">Turn off only to hand the screen back to the old add-on.</p></div>` : ""}
+      ${note(`Protocol, board and time zone become facts: the link reports the protocol, pairing's hello carries <code>board=</code>, and the server's zone is right for every screen in the house today. Each can still be overridden from a small "Change" link (not drawn).`)}
+    </details>`;
+}
+
+// ======================================================================= Screen Designer
+let sel = "home", selTile = null, openTile = null, classic = false;
+function renderDesigner(id) {
+  const d = devices.find((x) => x.id === id) || devices[0];
+  current = d;
+  main.className = "wide";
+  const carousel = screen.pages.filter((p) => !p.hidden && p.type !== "doorbell");
+  const linked = screen.pages.filter((p) => p.hidden);
+  const popups = screen.pages.filter((p) => p.type === "doorbell");
+  const item = (p, sub, star) => `
+    <button class="strip-item ${sel === p.id ? "on" : ""}" data-sel="${p.id}" ${p.id !== "clock" ? 'draggable="true"' : ""}>
+      <span class="bezel" style="padding:3px;border-radius:7px">${panelHTML(p.id)}</span>
+      <span><span class="t">${esc(p.title)} ${star ? `<span class="star" title="Shown first">★</span>` : ""}</span><br><span class="s">${esc(sub)}</span></span>
+      ${p.id !== "clock" && !p.hidden && p.type !== "doorbell" ? `<span class="handle" title="Drag to reorder">${icon("grip", 16)}</span>` : "<span></span>"}
+    </button>`;
+  main.innerHTML = `
+    <div class="crumb"><a href="#devices" data-go="#devices">Devices</a> / <a href="#device/${d.id}" data-go="#device/${d.id}">${esc(d.name)}</a></div>
+    <div class="dev-head"><div class="grow"><h1>Screen pages</h1><p class="muted">${esc(d.name)} · changes show in the preview as you type; nothing reaches the screen until you save.</p></div></div>
+    ${note(`<b>Screen Designer.</b> Before: a vertical page list with <span class="was">grid · Default · Hidden</span> pills and four icon buttons (↑ ↓ ⧉ ×) per page, a <span class="was">Page ID</span> field, "Hidden from carousel (opened via navigate.&lt;id&gt; link)", tiles edited as raw rows of entity id / label / mdi icon / Mute checkbox, and a preview in the old grey look. <b>Now:</b> pages grouped by how you reach them, drag to reorder, plain type names, buttons edited one at a time, and the preview in the firmware's Homespeak theme. Click a button in the preview to edit it.`)}
+    <div class="designer">
+      <aside class="strip" aria-label="Pages">
+        <h3>When idle</h3>
+        ${item({ id: "clock", title: "Clock" }, screen.clock.enabled ? "After 20 seconds" : "Off")}
+        <h3>Swipe order</h3>
+        ${carousel.map((p) => item(p, TYPE_NAMES[p.type], p.id === screen.default_page)).join("")}
+        <h3>Opened from a button</h3>
+        ${linked.map((p) => item(p, `${TYPE_NAMES[p.type]} · from Home`)).join("") || `<p class="small muted" style="margin:.2rem .3rem">None</p>`}
+        <h3>Pop-ups</h3>
+        ${popups.map((p) => item(p, "When the doorbell rings")).join("")}
+        <button class="btn strip-add" data-act="add-page">Add a page</button>
+      </aside>
+      <div class="editor">${pageEditor()}</div>
+      <div class="preview-col">
+        <section class="card preview-card" aria-label="Preview">
+          <div class="preview-head"><strong>Preview</strong><span class="small muted">${esc(BOARD_NAMES[d.display.board || "sunton-4.3"])}</span></div>
+          <div class="bezel" id="preview">${panelHTML(sel, { selTile, classic })}</div>
+          <div class="dots-nav" aria-hidden="true">${carousel.map((p) => `<i class="${p.id === sel ? "on" : ""}"></i>`).join("")}</div>
+          <div class="preview-tools">
+            <div><span class="small muted">Background</span>
+              <div class="seg" role="group" aria-label="Background"><button data-bg="ha-dark" class="${screen.background === "ha-dark" ? "on" : ""}">Dark</button><button data-bg="black" class="${screen.background === "black" ? "on" : ""}">Black</button></div></div>
+            <button class="btn sm" data-act="show-now" ${sel === "doorbell" ? "" : ""}>${sel === "doorbell" ? "Ring it on the screen" : "Show on the screen now"}</button>
+          </div>
+          ${note(`<b>Theme fix.</b> The live preview runs the firmware's own LVGL code as WASM (ui/preview/, built from nightstand-screen <code>e84f0e4</code>, Dec 14 12:31). The Homespeak theme landed after it in <code>b6f7bce</code> (Dec 14 23:46): amber accent, teal-tinted surfaces, hairline edges, amber date, the wordmark font. So the preview still draws the old grey Home Assistant look. The fix is a rebuild of tools/web from nightstand-screen main plus <code>fonts/brand_wordmark.ttf</code>; no designer code changes. This mock draws the new look by hand from <code>theme.cpp</code>. <button class="linkish" data-act="classic">${classic ? "Show the Homespeak theme" : "Show roughly what the old preview draws"}</button>`)}
+          <details class="adv"><summary>For troubleshooting</summary><p class="small muted">The messages sent to the screen for this page, and the page's ID (<span class="readonly">${esc(sel)}</span>).</p></details>
+        </section>
+      </div>
+    </div>`;
+  clearDirty();
+}
+
+function pageEditor() {
+  if (sel === "clock") {
+    const c = screen.clock;
+    return `<section class="card"><h2>Clock</h2><p class="muted small">Shown when nobody has touched the screen for a while, with the weather.</p>
+      <div class="field">${sw("t-clock", c.enabled, "Show the clock when idle", "clock-on")}<p class="help">Off: the screen dims on the first page instead.</p></div>
+      <div class="field"><div class="label">Time</div><div class="seg" role="group"><button data-h24="0" class="${!c.h24 ? "on" : ""}">10:58 PM</button><button data-h24="1" class="${c.h24 ? "on" : ""}">22:58</button></div></div>
+      <div class="field"><label for="f-date">Date</label><select id="f-date" data-date>${[["long", "Monday, December 30"], ["short", "Mon 30 Dec"], ["numeric", "12/30"]].map(([v, l]) => `<option value="${v}" ${c.date === v ? "selected" : ""}>${l}</option>`).join("")}<option>Custom format…</option></select></div>
+      ${note(`Before: <span class="was">Time format</span> "%H:%M or %-I:%M %p" and <span class="was">Date format</span> "%a %-d %b or EEEE, MMM dd", typed by hand. <b>Now:</b> pick from examples; "Custom format…" keeps the strftime box for anyone who wants it.`)}
+    </section>`;
+  }
+  const pg = screen.pages.find((p) => p.id === sel);
+  const head = `
+    <div class="field" style="margin-top:0"><label for="f-ptitle">Page title</label><input type="text" id="f-ptitle" value="${esc(pg.title)}" data-ptitle>
+      <p class="help">Shown at the top of the page.</p></div>
+    <div class="type-line"><span class="muted small">${TYPE_NAMES[pg.type]}: ${TYPE_HELP[pg.type]}</span><button class="linkish small" data-act="change-type">Change type</button></div>`;
+  const where = pg.type === "doorbell" ? "" : `
+    <div class="field"><div class="label">How you get here</div>
+      <div class="seg" role="group"><button data-vis="swipe" class="${!pg.hidden ? "on" : ""}">Swipe</button><button data-vis="button" class="${pg.hidden ? "on" : ""}">From a button only</button></div>
+      <p class="help">${pg.hidden ? `Opened by the <b>Windows</b> button on Home. Its top-left arrow goes back to <b>Home</b>.` : "Part of the left-right swipe between pages."}</p>
+      ${!pg.hidden ? `<p class="small" style="margin-top:.4rem">${pg.id === screen.default_page ? `<span class="star">★</span> Shown first when the screen wakes` : `<button class="linkish" data-act="make-first">Show this page first</button>`}</p>` : ""}</div>
+    ${pg.hidden ? note(`Before: a <span class="was">Hidden from carousel</span> checkbox, then a <span class="was">Back-to-home icon</span> field taking an mdi: name. <b>Now:</b> "From a button only" says how it's reached and lists the buttons that open it; the back arrow is automatic, and the icon override goes under Advanced. The back button's behaviour belongs to item 209 (HMI-Panels back-button fix); this only labels it.`) : ""}`;
+  let body = "";
+  if (pg.type === "grid" || pg.type === "entities") {
+    body = `<h3>${pg.type === "grid" ? "Buttons" : "Rows"}</h3><p class="help" style="margin-top:-.3rem">Drag to reorder. ${pg.type === "grid" ? "Six fit on one page." : ""}</p>
+      <div class="btn-list">${pg.items.map((it, i) => {
+        const e = entityOf(it); const isOpen = openTile === i; const nav = it.entity.startsWith("navigate.");
+        return `<div class="btn-item ${isOpen ? "open" : ""}">
+          <button class="row" data-tile-row="${i}" aria-expanded="${isOpen}"><span class="drag">${icon("grip", 14)}</span>
+            <span class="btn-icon">${icon(e.icon, 18, e.on ? "#F5D33B" : nav ? "#A3B4B9" : "#4E7FAE")}</span>
+            <span><strong>${esc(e.name)}</strong><br><span class="what">${nav ? "Opens the Windows page" : it.action === "mute" ? "Mutes the microphone" : `Turns ${esc((ENTITIES[it.entity] || {}).name || it.entity).toLowerCase()} on and off`}</span></span>
+            <span class="chev" style="transform:rotate(${isOpen ? 135 : 45}deg)"></span></button>
+          ${isOpen ? `<div class="btn-edit">
+            <div class="field"><label for="f-tact">When tapped</label><select id="f-tact" data-dirty-d><option ${!nav && it.action !== "mute" ? "selected" : ""}>Turn something on and off</option><option ${nav ? "selected" : ""}>Open a page</option><option ${it.action === "mute" ? "selected" : ""}>Mute this device's microphone</option></select></div>
+            <div class="field"><label for="f-tent">${nav ? "Page" : "What it controls"}</label>
+              <select id="f-tent" data-dirty-d>${nav ? screen.pages.filter((p) => p.type !== "doorbell").map((p) => `<option ${it.entity === "navigate." + p.id ? "selected" : ""}>${esc(p.title)}</option>`).join("")
+                : Object.entries(ENTITIES).map(([k, v]) => `<option value="${k}" ${k === it.entity ? "selected" : ""}>${esc(v.name)} · ${k}</option>`).join("")}</select>
+              <p class="help">Search your Home Assistant devices by name.</p></div>
+            <div class="two"><div class="field"><label for="f-tlbl">Label</label><input type="text" id="f-tlbl" value="${esc(it.name || "")}" placeholder="${esc(e.name)}" data-tlabel="${i}"></div>
+              <div class="field"><div class="label">Icon</div><button class="btn sm" data-act="icon">${icon(e.icon, 16)} ${it.icon ? "Change" : "Automatic"}</button></div></div>
+            <div class="actions" style="justify-content:flex-start"><button class="btn sm" data-act="dup">Duplicate</button><button class="btn sm danger" data-act="rm-tile">Remove</button></div>
+          </div>` : ""}
+        </div>`; }).join("")}</div>
+      <div class="add-row"><button class="btn sm" data-act="add-btn">Add a button</button>${pg.type === "grid" ? `<button class="btn sm quiet" data-act="add-gap">Leave a gap</button>` : ""}</div>
+      ${note(`Before: every tile as an always-open row of four inputs (entity id with <code>navigate.</code> links mixed in, label, <code>mdi:</code> icon, a "Mute" checkbox) and ↑ ↓ ⧉ ×. <b>Now:</b> a list of what each button does, in words; one opens at a time. "When tapped" replaces the <code>navigate.</code> prefix and the Mute checkbox; the entity picker shows names first. <span class="was">Blank spacer tile (delete)</span> becomes "Leave a gap".`)}`;
+  } else if (pg.type === "thermo") {
+    body = `<div class="field"><label for="f-clim">Thermostat</label><select id="f-clim"><option>Bedroom AC · climate.bedroom_ac</option></select></div>
+      <div class="field"><div class="label">Modes on the screen</div><div class="modes">${[["off", "Off"], ["heat", "Heat"], ["cool", "Cool"], ["heat_cool", "Heat and cool"], ["auto", "Auto"], ["dry", "Dry"], ["fan_only", "Fan only"]].map(([v, l]) => `<label><input type="checkbox" ${pg.modes.includes(v) ? "checked" : ""}> ${l}</label>`).join("")}</div>
+      <p class="help">Only the modes your thermostat supports are worth ticking.</p></div>
+      ${note(`Before: HVAC mode chips with raw names (<span class="was">heat_cool, fan_only</span>) and a "Custom modes (comma separated)" box. <b>Now:</b> plain checkboxes; custom modes move under Advanced.`)}`;
+  } else if (pg.type === "doorbell") {
+    body = `<div class="field"><label for="f-cam">Camera</label><select id="f-cam"><option>Front door camera · camera.front_door</option></select></div>
+      <div class="field"><label for="f-bell">Doorbell</label><select id="f-bell"><option>Doorbell button · binary_sensor.doorbell</option></select><p class="help">When this turns on, the screen shows the camera.</p></div>`;
+  }
+  return `<section class="card">${head}${where}${body}
+    <details class="adv"><summary>Advanced</summary>
+      <dl class="facts"><dt>Page ID</dt><dd><span class="readonly">${esc(pg.id)}</span> <span class="muted small">· made from the title when the page is added</span></dd></dl>
+      ${pg.hidden ? `<div class="field"><label for="f-upi">Back arrow icon</label><input type="text" id="f-upi" placeholder="Automatic"></div>` : ""}
+    </details>
+    <div class="actions" style="justify-content:space-between"><button class="btn sm" data-act="dup-page">Duplicate page</button><button class="btn sm danger" data-act="rm-page">Delete page</button></div>
+  </section>`;
+}
+
+// ======================================================================= Settings
+function renderSettings() {
+  main.className = "";
+  const svc = (name, what, status, ok, extra = "") => `
+    <div class="svc"><div><strong>${name}</strong><div class="what">${what}</div></div><span class="status ${ok ? "ok" : ""}">${status}</span>
+      <details><summary>${ok ? "Replace the key" : "Add a key"}</summary><div class="key-row"><input type="text" placeholder="Paste the new key" autocomplete="off"><button class="btn sm" data-act="set-key">Save</button></div>
+      <p class="help">Saved on the server and never shown again. ${extra}</p></details></div>`;
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Settings</h1><p class="muted">For the whole house. Each device has its own page under Devices.</p></div></div>
+    ${note(`<b>Settings.</b> Before: <span class="was">Secrets</span>, a table of fifteen environment-variable names (ADMIN_PASSWORD, OPENROUTER_API_KEY, HA_SCREENS_TOKEN, DEVICE_TOKENS…) each with "missing / store / environment" and a Set button, then <span class="was">Voices</span>. <b>Now:</b> grouped by what you're doing: the household's defaults, the people who live here and their voices, the services Homespeak uses, and sign-in. Variable names, MQTT, typed-in device tokens and API tokens go under Advanced.`)}
+
+    <section class="card"><h2>Household</h2>
+      <p class="small muted">Devices that don't pick their own assistant use <strong>Ruby</strong>. <a href="#agents">Change on the Voice agents page</a>.</p>
+      <div class="field"><div class="label">Night hours</div><div class="range-row" style="max-width:20rem"><input type="text" value="9:00 PM" aria-label="Night starts"><span class="muted">to</span><input type="text" value="7:00 AM" aria-label="Night ends"></div>
+        <p class="help">Wake chimes play at their night volume.</p></div>
+      ${note(`The default assistant picker moves from under the Devices table to the Voice agents page (\"Make default\"). Night hours, read-only in <code>voice.yaml</code> today, become editable here.`)}
+    </section>
+
+    <section class="card"><h2>People</h2><p class="muted small">Who lives here. Homespeak knows who's talking by voice on a nightstand, and by sign-in on this page, so "my phone" means the right phone.</p>
+      <div class="people">
+        <div class="person"><span class="avatar">J</span><div><strong>Jordan</strong><div class="small muted">Voice learned Dec 16 on this page · signs in as jordan</div></div><button class="btn sm">Learn again</button></div>
+        <div class="person"><span class="avatar">A</span><div><strong>Alex</strong><div class="small muted">Voice not learned yet · signs in as alex</div></div><button class="btn sm primary">Learn voice</button></div>
+      </div>
+      <p class="help">Voices are kept as numbers, never recordings, and never unlock or open anything.</p>
+      ${note(`Before: <span class="was">Voices</span> table with Person / <code>person key</code> / Voice and Enroll / Enroll again / Delete. <b>Now:</b> People, with each person's voice and sign-in on one line. The sign-in line comes from the people/logins work merged in PR #48 (the #44 follow-up).`)}
+    </section>
+
+    <section class="card"><h2>Services</h2><p class="muted small">Accounts Homespeak uses. A key set on the server itself shows as "Set on the server" and wins over one saved here.</p>
+      ${svc("AI models", "OpenRouter: every answer the assistant gives", "Connected", true)}
+      ${svc("Voices", "ElevenLabs: listening and speaking", "Connected", true)}
+      ${svc("Extra voices", "Fish Audio: only for an assistant that uses a Fish voice", "Not set up", false)}
+      ${svc("Home Assistant", "Lights, thermostats, areas and everything else in the house", "Set on the server", true, "Set on the server, so a key saved here is ignored.")}
+      ${svc("Maps and travel times", "TomTom: \"how long to the office?\"", "Connected", true)}
+      ${svc("Calendar", "Fastmail calendar (CalDAV): \"what's on tomorrow?\"", "Not set up", false, "Needs both the login and an app password.")}
+    </section>
+
+    <section class="card"><h2>Sign-in</h2>
+      <div class="svc"><div><strong>Admin password</strong><div class="what">For this page when single sign-on isn't used</div></div><span class="status ok">Set on the server</span></div>
+      <div class="svc"><div><strong>Single sign-on</strong><div class="what">Sign in with SSO</div></div><span class="status ok">On</span></div>
+    </section>
+
+    <details class="card adv" style="border-top:1px solid var(--line);padding-top:1rem"><summary><strong>Advanced</strong> · screens over MQTT, hand-set device tokens, API tokens, system status</summary>
+      ${svc("Screens over MQTT", "MQTT_HOST, MQTT_USERNAME, MQTT_PASSWORD: only for screens not yet on the Homespeak link", "Not set up", false)}
+      ${svc("Home Assistant for screens", "HA_SCREENS_TOKEN: the screens' own Home Assistant token", "Set on the server", true)}
+      ${svc("Hand-set device tokens", "DEVICE_TOKENS: devices set up before pairing existed", "1 device", true)}
+      ${svc("API tokens", "API_TOKENS: for scripts calling Homespeak's agent API", "Not set up", false)}
+      ${svc("Single sign-on secret", "OIDC_CLIENT_SECRET", "Set on the server", true)}
+      <h3>System</h3>
+      <dl class="facts"><dt>Voice engine</dt><dd><span class="status ok">Running · up 3 h 12 min</span></dd><dt>Home Assistant</dt><dd><span class="status ok">Connected · 214 entities</span></dd><dt>Screen engine</dt><dd><span class="status">Not answering</span></dd></dl>
+      ${note(`Every variable name is still visible here, for whoever maintains the server. System status moves here from the Devices page.`)}
+    </details>`;
+}
+
+// ======================================================================= dialogs
+function openDialog(html) { const d = $("#dlg"); d.innerHTML = html; d.showModal(); return d; }
+function pairDialog() {
+  openDialog(`<h2>Add the new nightstand</h2>
+    <p>Check that the nightstand shows this code:</p><p class="big-code">${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}</p>
+    <div class="field"><label for="p-name">Name</label><input type="text" id="p-name" placeholder="e.g. Guest room nightstand"></div>
+    <div class="field"><label for="p-room">Room</label><select id="p-room"><option>Bedroom</option><option>Office</option><option>Kitchen</option><option selected>Guest room</option></select></div>
+    <details class="adv"><summary>Replacing a broken one?</summary><div class="field"><label for="p-into">Use it as</label><select id="p-into"><option>A new device</option>${devices.map((x) => `<option>${esc(x.name)} (keeps its pages and settings)</option>`).join("")}</select></div>
+      <p class="help">Hardware ${pairing.hw} · firmware ${pairing.fw} · from ${pairing.ip}. It will listen and talk, and show pages.</p></details>
+    ${note(`Before: "Pair as", a long explanation of <span class="was">slots</span> ("the slots ticked here become nightstand-a1b2c3…"), Voice and Display checkboxes, and "voice and display · hardware … · firmware … · from …". <b>Now:</b> confirm the code, name it, pick a room. What it can do comes from the request; replacing a device is a folded option.`)}
+    <div class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn primary" data-act="approve">Add nightstand</button></div>`);
+}
+function addDialog() {
+  openDialog(`<h2>Add a device by hand</h2><p class="muted small">For a device that can't pair, such as one using a typed-in token. Nightstands pair by themselves.</p>
+    <div class="field"><label for="a-name">Name</label><input type="text" id="a-name" placeholder="Bench assistant"><p class="help">Its ID will be <span class="readonly">bench-assistant</span>. <button class="linkish small">Change</button></p></div>
+    <div class="field"><label for="a-room">Room</label><select id="a-room"><option>No room</option><option>Bedroom</option><option>Office</option></select></div>
+    <div class="field"><div class="label">It has</div><div class="modes"><label><input type="checkbox" checked> A microphone and speaker</label><label><input type="checkbox"> A touchscreen</label></div></div>
+    <div class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn primary" data-close>Add device</button></div>`);
+}
+function typeDialog() {
+  const pg = screen.pages.find((p) => p.id === sel);
+  openDialog(`<h2>Change "${esc(pg.title)}" to…</h2>
+    ${Object.keys(TYPE_HELP).map((t) => `<label class="check" style="display:flex;gap:.6rem;align-items:flex-start;margin:.6rem 0"><input type="radio" name="pt" ${t === pg.type ? "checked" : ""} style="margin-top:.3rem"><span><strong>${TYPE_NAMES[t]}</strong><br><span class="small muted">${TYPE_HELP[t]}</span></span></label>`).join("")}
+    <p class="help">Buttons and their devices carry over where the new type can show them; you'll see what would be dropped before anything changes.</p>
+    ${note(`This is item 210 (PR #49, merged), which already does the conversion and the confirm. The mock only renames the types and puts the picker in a dialog instead of the thumbnail grid.`)}
+    <div class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn primary" data-close>Change type</button></div>`);
+}
+
+// ======================================================================= routing and events
+function route() {
+  const h = location.hash || "#devices";
+  for (const a of document.querySelectorAll("nav.tabs a")) a.classList.toggle("on", h.startsWith("#" + a.dataset.tab) || (a.dataset.tab === "devices" && h.startsWith("#device")));
+  const m = h.match(/^#device\/([^/]+)(\/screen)?$/);
+  if (m && m[2]) renderDesigner(m[1]);
+  else if (m) renderDevice(m[1]);
+  else if (h === "#settings") renderSettings();
+  else if (h === "#talk" || h === "#agents") { main.className = ""; main.innerHTML = `<h1>${h === "#talk" ? "Talk" : "Voice agents"}</h1><p class="muted">Not part of this pass. Try <a href="#devices">Devices</a> or <a href="#settings">Settings</a>.</p>`; clearDirty(); }
+  else renderDevices();
+  window.scrollTo(0, 0);
+}
+function go(hash) { if (dirty && !confirm("Leave without saving?")) return; clearDirty(); location.hash = hash; }
+function redrawDesigner() { const y = window.scrollY; renderDesigner(current.id); window.scrollTo(0, y); }
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-go],[data-act],[data-sel],[data-tile],[data-tile-row],[data-bg],[data-vis],[data-h24],[data-close],[data-jump]");
+  if (!t) return;
+  if (t.dataset.jump !== undefined) { e.preventDefault(); $(t.getAttribute("href")).scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+  if (t.dataset.close !== undefined) { $("#dlg").close(); return; }
+  if (t.dataset.go) { e.preventDefault(); go(t.dataset.go); return; }
+  if (t.dataset.sel) { sel = t.dataset.sel; selTile = null; openTile = null; redrawDesigner(); return; }
+  if (t.dataset.tile !== undefined) { selTile = openTile = +t.dataset.tile; redrawDesigner(); return; }
+  if (t.dataset.tileRow !== undefined) { const i = +t.dataset.tileRow; openTile = openTile === i ? null : i; selTile = openTile; redrawDesigner(); return; }
+  if (t.dataset.bg) { screen.background = t.dataset.bg; redrawDesigner(); markDirty(); return; }
+  if (t.dataset.vis) { const pg = screen.pages.find((p) => p.id === sel); pg.hidden = t.dataset.vis === "button"; redrawDesigner(); markDirty(); return; }
+  if (t.dataset.h24) { screen.clock.h24 = t.dataset.h24 === "1"; redrawDesigner(); markDirty(); return; }
+  const act = t.dataset.act;
+  if (!act || t.matches("input")) return;
+  switch (act) {
+    case "pair": pairDialog(); break;
+    case "approve": $("#dlg").close(); toast("Added. It connects in a few seconds."); break;
+    case "reject": toast("Told it no. It stops asking."); break;
+    case "add-device": addDialog(); break;
+    case "save": clearDirty(); toast("Saved."); break;
+    case "discard": clearDirty(); route(); break;
+    case "play": toast("▶ Soft chime at volume 5"); break;
+    case "remove": if (confirm(`Remove ${current.name}? History keeps a copy.`)) { toast("Removed."); location.hash = "#devices"; } break;
+    case "unpair": toast("Unpaired. It has to pair again to come back."); break;
+    case "history": toast("Opens the history list (unchanged from today)."); break;
+    case "activate": current.display.active = true; markDirty(); renderDevice(current.id); markDirty(); break;
+    case "bri-more": toast("Opens the Fixed / Home Assistant value / Schedule editor (today's)."); break;
+    case "change-type": typeDialog(); break;
+    case "make-first": screen.default_page = sel; redrawDesigner(); markDirty(); break;
+    case "show-now": toast(sel === "doorbell" ? "Ringing on Left nightstand." : "Showing it on Left nightstand."); break;
+    case "classic": classic = !classic; redrawDesigner(); break;
+    case "add-page": openDialog(`<h2>Add a page</h2>${Object.keys(TYPE_HELP).map((k) => `<button class="btn" style="display:block;width:100%;text-align:left;margin:.45rem 0" data-close><strong>${TYPE_NAMES[k]}</strong><br><span class="small muted">${TYPE_HELP[k]}</span></button>`).join("")}${note(`Before: "Home / Quick Grid" and "Tile Grid" were two presets for the same grid type. Now one "Buttons".`)}<div class="actions"><button class="btn quiet" data-close>Cancel</button></div>`); break;
+    case "add-btn": { const pg = screen.pages.find((p) => p.id === sel); pg.items.push({ entity: "light.left_lamp", name: "New button" }); openTile = selTile = pg.items.length - 1; redrawDesigner(); markDirty(); break; }
+    case "rm-tile": { const pg = screen.pages.find((p) => p.id === sel); pg.items.splice(openTile, 1); openTile = selTile = null; redrawDesigner(); markDirty(); break; }
+    case "dup": { const pg = screen.pages.find((p) => p.id === sel); pg.items.splice(openTile + 1, 0, { ...pg.items[openTile] }); redrawDesigner(); markDirty(); break; }
+    case "add-gap": { const pg = screen.pages.find((p) => p.id === sel); pg.items.push({ entity: "delete" }); redrawDesigner(); markDirty(); break; }
+    default: toast("Not drawn in the mock-up.");
+  }
+});
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.matches("[data-out]")) { const o = t.nextElementSibling; o.textContent = t.dataset.pct !== undefined ? `${t.value}%` : (t.id === "f-nvol" && +t.value === 0 ? "Silent" : `${t.value} of 8`); }
+  if (t.matches("[data-rename]")) { $("[data-title]").textContent = t.value || current.id; }
+  if (t.matches("[data-ptitle]")) { const pg = screen.pages.find((p) => p.id === sel); pg.title = t.value; $("#preview").innerHTML = panelHTML(sel, { selTile, classic }); }
+  if (t.matches("[data-tlabel]")) { const pg = screen.pages.find((p) => p.id === sel); pg.items[+t.dataset.tlabel].name = t.value; $("#preview").innerHTML = panelHTML(sel, { selTile, classic }); }
+  if (t.matches("[data-date]")) { screen.clock.date = t.value; $("#preview").innerHTML = panelHTML(sel, { classic }); }
+  if (t.closest("main") && !t.matches("#notes")) markDirty();
+});
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.act === "toggle-voice") { current.voice.enabled = t.checked; current.voice.wake ||= { sound: "soft", volume: 5, night: 2 }; renderDevice(current.id); markDirty(); }
+  if (t.dataset.act === "toggle-screen") { current.display.enabled = t.checked; current.display.active ??= true; current.display.board ||= "sunton-4.3"; renderDevice(current.id); markDirty(); }
+  if (t.dataset.act === "clock-on") { screen.clock.enabled = t.checked; markDirty(); }
+});
+// drag to reorder pages in the swipe order
+let dragId = null;
+document.addEventListener("dragstart", (e) => { const it = e.target.closest?.("[data-sel]"); if (it) { dragId = it.dataset.sel; e.dataTransfer.effectAllowed = "move"; } });
+document.addEventListener("dragover", (e) => { if (dragId && e.target.closest?.("[data-sel]")) e.preventDefault(); });
+document.addEventListener("drop", (e) => {
+  const it = e.target.closest?.("[data-sel]"); if (!it || !dragId) return; e.preventDefault();
+  const from = screen.pages.findIndex((p) => p.id === dragId), to = screen.pages.findIndex((p) => p.id === it.dataset.sel);
+  if (from >= 0 && to >= 0 && from !== to) { const [m] = screen.pages.splice(from, 1); screen.pages.splice(to, 0, m); markDirty(); redrawDesigner(); }
+  dragId = null;
+});
+$("#notes").addEventListener("change", (e) => document.body.classList.toggle("show-notes", e.target.checked));
+$("#dlg").addEventListener("click", (e) => { if (e.target.id === "dlg") e.target.close(); });
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

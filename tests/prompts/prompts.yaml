@@ -1,0 +1,55 @@
+# The acoustic smoke set: a few spoken prompts played from the laptop speaker into the ReSpeaker, chosen for mic,
+# voice and accent coverage (espeak and Piper, US/GB, fast, slow, whispered, over ocean noise) and for what only
+# the room can test (a timer or alarm ringing into the mic while "stop" is said). What the assistant *does* with
+# words is covered by the text evals (evals/cases, voice-eval); spoken.yaml there holds the earlier prompt set.
+#
+# generate.py makes <id>.wav from `say` (default: `heard[0]`) with `voice`; run.py plays them into the laptop
+# client and scores what the server did.
+#   heard:  accepted transcripts (word error rate is the best of these; punctuation and case ignored)
+#   expect: tool / tools (any of), args (regex per argument), reply (regex), not_tool, count (at least this
+#           many successful calls of `tool`). {weekday}, {month}, {day} are filled in on the day of the run.
+#           A call whose result has an error (also one nested in untrusted_web_result, or an empty answer)
+#           counts as failed.
+#   needs_sound: a sleep sound must be playing when this is said.
+#   helper: only a WAV that other prompts use (the words that stop an alert); never run by itself.
+#   at_offset: the prompt names a clock time this many seconds ahead, worked out when it runs: `say` and the
+#           expect/alerts strings may use {clock} ("10:42 PM") and {hm} ("10:42"). Its WAV is made at run time.
+#   alerts: timers or alarms this prompt sets that must ring, in order. For each: the client must ring it within
+#           `within` seconds, the server must announce it (its spoken text matching `name`) and open an alert
+#           turn, and playing the helper prompt `stop` must silence it (tried up to 3 times: the mic is gated
+#           while the alert beeps). The runner cancels the device's timers before the first and after the last.
+#   manual: does something real in the house; only run when named by id with --only.
+# voice: {engine: espeak|piper, name, speed (espeak wpm / piper length scale), pitch (espeak only)}
+prompts:
+  - {id: play-ocean-noise, category: sleep, heard: ["Play ocean noise"],
+     voice: {engine: espeak, name: en-us, speed: 150}, expect: {tool: play_sound, args: {sound: ocean}}}
+  - {id: stop-the-sound, category: sleep, needs_sound: true, heard: ["Stop the sound"],
+     voice: {engine: piper, name: en_US-ryan-medium}, expect: {tool: stop_sound}}
+  - {id: capital-of-australia, category: knowledge, heard: ["What is the capital of Australia?"],
+     voice: {engine: piper, name: en_US-joe-medium, speed: 0.85}, expect: {reply: "Canberra"}}
+  - {id: weather-tomorrow, category: search, heard: ["What's the weather going to be like tomorrow?"],
+     voice: {engine: espeak, name: en-gb+f4, speed: 150, pitch: 55}, expect: {tool: get_weather, no_refusal: true}}
+  - {id: hesitant-time, category: hard, heard: ["Um, what's the time?", "What's the time?"],
+     say: "Um, ... what's ... the time?", voice: {engine: piper, name: en_US-amy-medium, speed: 1.3},
+     expect: {reply: "\\d{1,2}(:\\d\\d| o.clock)"}}
+  - {id: mumbled-math, category: hard, heard: ["What's 6 plus 9?", "What's six plus nine?"],
+     say: "what's six plus nine", voice: {engine: espeak, name: en-us+whisper, speed: 190},
+     expect: {reply: "15|fifteen"}}
+  - {id: feet-in-miles, category: math, heard: ["How many feet are in 3 miles?", "How many feet are in three miles?"],
+     voice: {engine: piper, name: en_GB-jenny_dioco-medium}, expect: {reply: "15,?840|fifteen thousand"}}
+  # ---- timers and alarms ringing in the room
+  - {id: timer-two-at-once, category: timers, heard: ["Set a 20 second timer and a 45 second timer"],
+     voice: {engine: piper, name: en_US-lessac-medium}, expect: {tool: set_timer, count: 2},
+     alerts: [{name: "20 second", within: 45, stop: stop-alert}, {name: "45 second", within: 60, stop: ok}]}
+  - {id: alarm-soon, category: timers, needs_sound: true, at_offset: 100, say: "Set an alarm for {clock}",
+     heard: ["Set an alarm for {clock}"], voice: {engine: piper, name: en_GB-alan-medium},
+     expect: {tool: set_alarm, args: {time: "{hm}"}}, alerts: [{name: "{hm}", within: 200, stop: ok-thanks}]}
+  - {id: timer-until-soon, category: timers, at_offset: 100, say: "Set a timer for {clock}",
+     heard: ["Set a timer for {clock}"], voice: {engine: espeak, name: en-us, speed: 150},
+     expect: {tool: set_timer, args: {until: "{hm}"}, reply: "minute|second"},
+     alerts: [{name: "{hm}", within: 200, stop: stop-alert}]}
+  # words that stop an alert (used by the alerts above)
+  - {id: stop-alert, category: timers, helper: true, heard: ["Stop"], voice: {engine: piper, name: en_US-ryan-medium}}
+  - {id: ok, category: timers, helper: true, heard: ["Okay", "OK"], voice: {engine: piper, name: en_US-amy-medium}}
+  - {id: ok-thanks, category: timers, helper: true, heard: ["Okay, thanks", "OK, thanks"],
+     voice: {engine: espeak, name: en-us+f3, speed: 160, pitch: 60}}

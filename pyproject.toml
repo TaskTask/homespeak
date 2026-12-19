@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homespeak"
+version = "0.1.0"
+description = "Homespeak: our voice agents and screens in one app"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+  "aiohttp>=3.10",
+  "pyyaml>=6",
+  "numpy>=2",
+  "anthropic>=0.40",
+  "cryptography>=42",       # the TLS certificate (tls.py) and OIDC JWKS verification
+  "PyJWT>=2.9",             # OIDC ID token verification (MIT)
+  "aiomqtt>=2.3",           # screen engine MQTT; connects only when MQTT_HOST is set
+  "pillow>=10",             # scale doorbell camera snapshots to baseline JPEG <= 60 KB
+  "zeroconf>=0.140",        # the _homespeak._tcp mDNS advert (voice/mdns.py); LGPL-2.1+, used unmodified
+  "jinja2>=3.1",            # data-page templates, sandboxed (screens/templates.py); BSD-3-Clause
+  "ruamel.yaml>=0.18",      # entities.yaml edited from the Voice access page with its comments kept (MIT)
+]
+
+[project.urls]
+Homepage = "https://homespeak.app"
+Repository = "https://github.com/rgregg/homespeak"
+
+[project.optional-dependencies]
+sounds = ["scipy>=1.13", "soundfile>=0.12"]
+laptop = ["sounddevice>=0.5", "scipy>=1.11", "onnxruntime>=1.16"]   # onnxruntime: the wake word (laptop/wakeword.py)
+speakers = ["sherpa-onnx>=1.12,<3"]   # speaker recognition (voice/speakers/, #14; Apache-2.0); the image installs it
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-aiohttp>=1.0", "scipy>=1.13", "soundfile>=0.12"]
+
+[project.scripts]
+homespeak = "homespeak.cli:main"
+voice-server = "homespeak.voice.app:main"
+voice-ents = "homespeak.voice.ha.cli:main"
+voice-eval = "homespeak.voice.evals.cli:main"
+voice-sounds = "homespeak.voice.sounds.cli:main"
+voice-laptop = "homespeak.voice.laptop.client:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"homespeak.core" = ["ui/*", "ui/wake/*", "ui/preview/*", "ui/preview/fonts/*"]
+"homespeak.screens" = ["mdi_codepoints.txt", "mdi_subset_crowpanel.txt"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

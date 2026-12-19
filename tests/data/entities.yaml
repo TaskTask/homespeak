@@ -1,0 +1,28 @@
+version: 1
+domains: [light, switch, cover, climate, fan, scene, sensor, binary_sensor, lock]
+rooms:
+  bedroom:
+    names: [bedroom, our room, in here]
+    include_area: bedroom
+    exclude: ["sensor.*_battery", "switch.bedroom_plug_2"]
+    entities:
+      light.lamp_left: { names: [left lamp, Jordan's lamp], mine: voice-left }
+      light.lamp_right: { names: [right lamp], mine: voice-right }
+      cover.shade: { names: [shade, blinds] }
+      climate.ac: { names: [AC, air conditioning] }
+      sensor.bedroom_temp: { names: [temperature], read_only: true }
+      fan.ceiling: { names: [ceiling fan] }
+  bathroom:
+    names: [bathroom, ensuite]
+    include_area: bath
+    entities:
+      light.bath_main: { names: [bathroom main light] }
+      light.vanity: { names: [vanity] }
+  downstairs:
+    names: [downstairs, kitchen]
+    entities:
+      light.kitchen: { names: [kitchen lights] }
+      cover.garage: { names: [garage, garage door], confirm: true }
+      lock.front: { names: [front door], read_only: true }
+groups:
+  all bedroom lights: [light.lamp_left, light.lamp_right, light.bedroom_main]

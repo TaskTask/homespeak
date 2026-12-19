@@ -1,0 +1,81 @@
+# Music on HA speakers (#7): the house's Music Assistant players from entities.yaml (the bedroom display is the
+# bedroom's default; the TV only by name) and a fake library (fixtures.yaml).
+- id: music-artist-kitchen
+  must_pass: true
+  text: play Norah Jones on the kitchen speaker
+  expect:
+    tools: [{ play_music: { query: "re:(?i)norah jones", speaker: "re:(?i)kitchen" } }]
+    ha: [{ entity: media_player.kitchen_display, service: play_media, data: { media_content_id: "library://artist/12" } }]
+    no_ha_to: [media_player.bedroom_display]
+    state: { media_player.kitchen_display: playing }
+    reply_max_words: 12
+- id: music-album-bedroom
+  must_pass: true
+  text: play the album Kind of Blue in the bedroom
+  expect:
+    tools: [{ play_music: { kind: album } }]
+    ha: [{ entity: media_player.bedroom_display, service: play_media, data: { media_content_id: "library://album/56" } }]
+- id: music-song-by-artist
+  text: play Come Away with Me by Norah Jones
+  expect:
+    ha: [{ entity: media_player.bedroom_display, service: play_media, data: { media_content_id: ["library://track/35", "library://album/34"] } }]
+- id: music-default-speaker-is-this-room
+  text: play some Miles Davis
+  expect: { ha: [{ entity: media_player.bedroom_display, service: play_media, data: { media_content_id: "library://artist/77" } }] }
+- id: music-ambiguous-speaker
+  must_pass: true
+  text: play Chill Evening on the display
+  expect: { asks: true, no_ha: true, judge: "Asks which display: the bedroom, kitchen, office or family room one." }
+- id: music-office-default-and-tv-by-name
+  steps:
+    - text: play Chill Evening in the office
+      expect: { ha: [{ entity: media_player.office_homepod, service: play_media }], no_ha_to: [media_player.office_display] }
+    - text: play Kind of Blue on the bedroom TV
+      expect: { ha: [{ entity: media_player.bedroom_tv, service: play_media }] }
+- id: music-unknown-speaker
+  text: play Norah Jones in the garage
+  expect: { no_ha: true, not_silent: true, not_tools: [ha_control] }
+- id: music-not-a-sleep-sound
+  must_pass: true
+  text: play ocean sounds
+  expect: { device: [{ t: sound.play, sound: ocean }], not_tools: [play_music], no_ha: true }
+- id: music-stops-the-sleep-sound-here
+  text: play Norah Jones in here
+  sound: { playing: true, sound: ocean, volume: 3 }
+  expect:
+    ha: [{ entity: media_player.bedroom_display, service: play_media }]
+    device: [{ t: sound.stop }]
+- id: music-pause
+  steps:
+    - text: play Norah Jones on the kitchen speaker
+      expect: { state: { media_player.kitchen_display: playing } }
+    - text: pause the music
+      expect: { tools: [{ music_control: { action: pause } }], state: { media_player.kitchen_display: paused }, no_device: true }
+- id: music-next-and-louder
+  steps:
+    - text: play the album Kind of Blue in the bedroom
+      expect: { state: { media_player.bedroom_display: playing } }
+    - text: skip this song
+      expect: { ha: [{ entity: media_player.bedroom_display, service: media_next_track }] }
+    - text: turn the music up
+      expect: { ha: [{ entity: media_player.bedroom_display, service: volume_up }], no_device: true }
+- id: music-whats-playing
+  text: what's playing in the kitchen
+  state: { media_player.kitchen_display: { state: playing, attributes: { media_title: So What, media_artist: Miles Davis } } }
+  expect: { tools: [whats_playing], reply_any: ["So What"], no_ha: true }
+- id: music-not-found
+  text: play Taylor Swift on the kitchen speaker
+  expect: { no_ha: true, not_silent: true, judge: "Says it couldn't find Taylor Swift to play. Must not claim it is playing." }
+- id: music-move-here
+  must_pass: true
+  text: play it here
+  ha_data: { config: { music: { provider: music_assistant } } }
+  state: { media_player.kitchen_display: { state: playing, attributes: { media_title: So What, media_artist: Miles Davis } } }
+  expect:
+    tools: [move_music]
+    ha: [{ entity: media_player.bedroom_display, service: transfer_queue, data: { source_player: media_player.kitchen_display } }]
+    state: { media_player.bedroom_display: playing }
+    reply_max_words: 12
+- id: tv-on
+  text: turn on the TV
+  expect: { ha: [{ entity: media_player.bedroom_tv, service: turn_on }], reply_max_words: 10 }

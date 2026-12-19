@@ -1,0 +1,121 @@
+"""A long reply held on the screen (instructions, a recipe) and closing it by voice.
+
+The owner, Dec 14 2026: instructions should stay on the screen until closed. The screen holds a long reply itself
+(nightstand-screen) and says so with `reading`; while it does, "close" / "done" close it (`close` to the screen)
+and end the conversation without asking the model. A bare "stop" or "stop listening" leave it up."""
+import pytest
+
+from homespeak.voice.devices.endings import closes_screen, ending
+
+from test_chain_and_hub import DONE, FakeLink, connect, text
+from test_endings import ended, make_hub, say, wait_follow_up  # noqa: F401 (fixture)
+
+
+@pytest.mark.parametrize("said", ["close", "Close that.", "close it please", "okay I'm done, thanks", "done",
+                                  "all done", "we're done", "close the recipe", "I'm finished", "dismiss that",
+                                  "hey jarvis close that", "you can close it now"])
+def test_close_words(said):
+    assert closes_screen(said)
+
+
+@pytest.mark.parametrize("said", ["stop", "stop listening", "never mind", "thanks", "be quiet", "close the blinds",
+                                  "close the garage door", "is the recipe done", "close it in 5 minutes", "",
+                                  "cancel", "goodbye", "okay"])
+def test_not_close_words(said):
+    assert not closes_screen(said)
+
+
+def test_ending_unchanged_for_close_words():
+    # without a held reply, "close that" still goes to the model and "done" still just ends the conversation
+    assert ending("close that") is None and ending("close") is None
+    assert ending("done") == "end" and ending("I'm done") == "end"
+
+
+async def screen(hub):
+    scr_link = FakeLink()
+    scr = await hub.screen_connected("nightstand-left", scr_link)
+    return scr, scr_link
+
+
+async def test_done_closes_a_held_reply(make_hub):
+    hub = make_hub([[text("Rinse a cup of rice, then ..."), DONE]], ["how do I cook rice", "done"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    await hub.screen_message(scr, {"t": "reading", "on": True})
+    assert scr.reading
+    await say(hub, sat)
+    await ended(hub)
+    assert len(hub.llm.requests) == 1                       # the model never heard "done"
+    assert "close" in scr_link.types() and not scr.reading
+    assert link.types().count("reply_end") == 1             # no second follow-up window
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.heard == "done" and not rec.reply and rec.tool_calls[0]["name"] == "close_screen"
+
+
+@pytest.mark.parametrize("said", ["stop", "stop listening"])
+async def test_stop_leaves_a_held_reply(make_hub, said):
+    hub = make_hub([[text("Rinse a cup of rice, then ..."), DONE]], ["how do I cook rice", said])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    await hub.screen_message(scr, {"t": "reading", "on": True})
+    await say(hub, sat)
+    await ended(hub)
+    assert "close" not in scr_link.types() and scr.reading
+    assert len(hub.llm.requests) == 1
+
+
+async def test_close_without_a_held_reply_goes_to_the_model(make_hub):
+    hub = make_hub([[text("Which one?"), DONE]], ["close that"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    assert len(hub.llm.requests) == 1 and "close" not in scr_link.types()
+
+
+async def test_reading_before_the_satellite_is_paired_is_kept(make_hub):
+    hub = make_hub([], [])
+    scr, scr_link = await screen(hub)
+    await hub.screen_message(scr, {"t": "reading", "on": True})
+    assert scr.reading
+    await hub.screen_message(scr, {"t": "reading", "on": False})
+    assert not scr.reading
+
+
+async def test_timer_announcement_reaches_the_screen_after_its_state(cfg, services, toolset):
+    # a screen clears the words when a turn opens (state leaves idle), so the announcement must follow the state
+    import asyncio
+
+    from homespeak.voice.brains.chain import ChainBrain
+    from homespeak.voice.brains.llm import ScriptedLLM
+    from homespeak.voice.devices.hub import Hub
+    from homespeak.voice.speech.fake import FakeSTT, FakeTTS
+    from homespeak.voice.turnlog.store import TurnLog
+
+    brain = ChainBrain("test", "S", ScriptedLLM([]), FakeSTT("stop"), FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    scr_link = FakeLink()
+    await hub.screen_connected("nightstand-left", scr_link)
+    await services.timers.add("voice-left", 20, "tea")
+    services.timers.now.t += 20
+    await services.timers.fire_due()
+    for _ in range(200):
+        if any(m["t"] == "reply" for m in scr_link.text):
+            break
+        await asyncio.sleep(0.01)
+    msgs = [m for m in scr_link.text if m["t"] in ("state", "reply")]
+    i = next(i for i, m in enumerate(msgs) if m["t"] == "reply")
+    assert msgs[i - 1] == {**msgs[i - 1], "t": "state", "phase": "speaking", "alert": True}
+    assert "tea" in msgs[i]["text"]
+    await hub.cancel_turn(sat)

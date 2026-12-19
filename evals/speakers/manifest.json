@@ -1,0 +1,125 @@
+{
+ "voices": {
+  "ann": {
+   "espeak": "en-us+f2",
+   "pitch": 60,
+   "scale": 1.12,
+   "wpm": 160,
+   "enrolled": true,
+   "enroll": [
+    "ann-enroll1.flac",
+    "ann-enroll2.flac",
+    "ann-enroll3.flac"
+   ],
+   "test": [
+    "ann-test1.flac",
+    "ann-test2.flac",
+    "ann-test3.flac",
+    "ann-test4.flac"
+   ]
+  },
+  "dee": {
+   "espeak": "en+f4",
+   "pitch": 70,
+   "scale": 1.22,
+   "wpm": 165,
+   "enrolled": true,
+   "enroll": [
+    "dee-enroll1.flac",
+    "dee-enroll2.flac",
+    "dee-enroll3.flac"
+   ],
+   "test": [
+    "dee-test1.flac",
+    "dee-test2.flac",
+    "dee-test3.flac",
+    "dee-test4.flac"
+   ]
+  },
+  "finn": {
+   "espeak": "en+klatt2",
+   "pitch": 35,
+   "scale": 0.82,
+   "wpm": 155,
+   "enrolled": true,
+   "enroll": [
+    "finn-enroll1.flac",
+    "finn-enroll2.flac",
+    "finn-enroll3.flac"
+   ],
+   "test": [
+    "finn-test1.flac",
+    "finn-test2.flac",
+    "finn-test3.flac",
+    "finn-test4.flac"
+   ]
+  },
+  "hal": {
+   "espeak": "en+klatt4",
+   "pitch": 65,
+   "scale": 1.15,
+   "wpm": 145,
+   "enrolled": true,
+   "enroll": [
+    "hal-enroll1.flac",
+    "hal-enroll2.flac",
+    "hal-enroll3.flac"
+   ],
+   "test": [
+    "hal-test1.flac",
+    "hal-test2.flac",
+    "hal-test3.flac",
+    "hal-test4.flac"
+   ]
+  },
+  "cal": {
+   "espeak": "en+m7",
+   "pitch": 55,
+   "scale": 1.0,
+   "wpm": 175,
+   "enrolled": false,
+   "enroll": [
+    "cal-enroll1.flac",
+    "cal-enroll2.flac",
+    "cal-enroll3.flac"
+   ],
+   "test": [
+    "cal-test1.flac",
+    "cal-test2.flac",
+    "cal-test3.flac",
+    "cal-test4.flac"
+   ]
+  },
+  "eve": {
+   "espeak": "en-us+f3",
+   "pitch": 45,
+   "scale": 1.05,
+   "wpm": 140,
+   "enrolled": false,
+   "enroll": [
+    "eve-enroll1.flac",
+    "eve-enroll2.flac",
+    "eve-enroll3.flac"
+   ],
+   "test": [
+    "eve-test1.flac",
+    "eve-test2.flac",
+    "eve-test3.flac",
+    "eve-test4.flac"
+   ],
+   "twin_of": "ann"
+  }
+ },
+ "enroll": [
+  "The quick brown fox jumps over the lazy dog.",
+  "What's the weather going to be like tomorrow morning?",
+  "Please send the shopping list to my phone."
+ ],
+ "test": [
+  "Send that to my phone, please.",
+  "How long will it take to get to the school?",
+  "Turn off the lights in the kitchen.",
+  "Send the directions to my car."
+ ],
+ "made_by": "tools/make_speaker_fixtures.py"
+}

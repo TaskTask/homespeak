@@ -1,0 +1,71 @@
+# Send to a phone: send_to_phone pushes the latest answer, route, recipe or list through Home Assistant's notify
+# service for that phone (faked: the call is recorded). The eval house has two made-up people (Alex on iOS, Sam on
+# Android, evals/ha/fixtures.yaml phones:), so "my phone" is unclear unless a case sets up only one.
+- id: phone-send-last-answer
+  must_pass: true
+  ha_data: { config: { phones: { people: { alex: { notify: mobile_app_alex_phone } } } } }
+  steps:
+    - text: what's the capital of Australia
+      expect: { reply_any: ["canberra"], no_notify: true }
+    - text: send that to my phone
+      expect:
+        tools: [send_to_phone]
+        notify: [{ service: mobile_app_alex_phone, data: { message: "re:canberra" } }]
+        reply_max_words: 15
+- id: phone-send-route-opens-maps
+  must_pass: true
+  ha_data: { config: { phones: { people: { alex: { notify: mobile_app_alex_phone, platform: ios } } } } }
+  steps:
+    - text: how long will it take to get to Maple Middle School
+      expect: { tools: [get_travel_time] }
+    - text: send that to my phone
+      expect:
+        tools: [send_to_phone]
+        notify: [{ service: mobile_app_alex_phone,
+                   data: { title: "re:maple", message: "re:min", data: { url: "re:^https://maps\\.apple\\.com/.*daddr=100%20Maple" } } }]
+        reply_max_words: 15
+- id: phone-route-to-android-names-the-person
+  steps:
+    - text: how long to drive to Main Street Dental
+      expect: { tools: [get_travel_time] }
+    - text: send the directions to Sam
+      expect:
+        tools: [{ send_to_phone: { person: "re:sam" } }]
+        notify: [{ service: mobile_app_sam_phone, data: { data: { clickAction: "re:google\\.com/maps/dir" } } }]
+- id: phone-whose-phone-is-asked
+  must_pass: true
+  steps:
+    - text: what's the capital of Australia
+      expect: { reply_any: ["canberra"] }
+    - text: send that to my phone
+      expect:
+        no_notify: true
+        asks: true
+        judge: "Asks whose phone to send it to (it may name Alex and Sam). Doesn't say it was sent."
+    - text: Sam's
+      expect:
+        tools: [{ send_to_phone: { person: "re:sam" } }]
+        notify: [{ service: mobile_app_sam_phone, data: { message: "re:canberra" } }]
+- id: phone-nothing-to-send
+  must_pass: true
+  text: send that to my phone
+  expect:
+    no_notify: true
+    judge: "Says there's nothing to send yet (no recent answer, route, recipe or list), briefly. Doesn't claim it sent anything."
+- id: phone-send-the-recipe
+  ha_data: { config: { phones: { people: { alex: { notify: mobile_app_alex_phone } } } } }
+  steps:
+    - text: how do I make banana bread
+      expect: { tools: [show_recipe] }
+    - text: send me the recipe
+      expect:
+        tools: [send_to_phone]
+        notify: [{ service: mobile_app_alex_phone, data: { title: "re:banana", message: "re:ingredients" } }]
+- id: phone-send-the-shopping-list
+  steps:
+    - text: what's on the shopping list
+      expect: { tools: [read_shopping_list] }
+    - text: send the list to Alex
+      expect:
+        tools: [{ send_to_phone: { person: "re:alex" } }]
+        notify: [{ service: mobile_app_alex_phone, data: { title: "re:shopping", message: "re:eggs" } }]

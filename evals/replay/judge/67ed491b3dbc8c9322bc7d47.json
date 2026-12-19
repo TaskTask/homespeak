@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states it can only do one room at a time, asks which room, and does not claim any lights were turned on.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can only do one room at a time and asks which room. Does not claim it turned anything on.",
+ "said": "turn on every light in the house",
+ "reply": "I can only do one room at a time. Which room should I turn the lights on in? I can start with the bedroom."
+}

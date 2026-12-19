@@ -1,0 +1,66 @@
+# Homespeak with docker compose. Every ${VAR} comes from the environment (an .env file beside this one); secret
+# ones are marked [secret]. Nothing secret lives in this file, the image or the config directory. See docs/deploy.md.
+services:
+  homespeak:
+    image: ghcr.io/rgregg/homespeak:${HOMESPEAK_TAG:-latest}
+    container_name: homespeak
+    restart: unless-stopped
+    ports:
+      # Host ports can move (e.g. for a trial run beside another server); devices use the TLS port.
+      - "${VOICE_PLAIN_HOST_PORT:-8765}:8765"     # voice: plain http:// only (healthz, sounds, cert); ws:// refused
+      - "${VOICE_TLS_HOST_PORT:-8766}:8766"       # voice: wss:// and https://, the pinned certificate
+      - "${WEB_HOST_PORT:-8780}:8780"             # the web page (https, the same certificate; the app's login)
+    environment:
+      HA_URL: ${HA_URL}
+      HA_TOKEN: ${HA_TOKEN}                         # [secret] HA long-lived token for the voice user
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}     # [secret] every model call
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}     # [secret] STT and the default voice
+      FISH_AUDIO_API_KEY: ${FISH_AUDIO_API_KEY:-}   # [secret] Fish Audio voices (Rocky)
+      TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}           # [secret] travel times and route maps (TomTom)
+      DEVICE_TOKENS: ${DEVICE_TOKENS}               # [secret] name=sha256,... (voice-server token NAME)
+      API_TOKENS: ${API_TOKENS:-}                   # name=sha256,... of agent API tokens (homespeak api-token NAME)
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}             # [secret] the web page and the voice engine's page (user admin)
+      OIDC_ISSUER: ${OIDC_ISSUER:-}                 # optional OIDC issuer URL (enables SSO with OIDC_CLIENT_ID)
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}   # [secret] optional for public PKCE clients
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}     # optional explicit callback URL (else derived from proxy/PUBLIC_URL)
+      OIDC_SCOPES: ${OIDC_SCOPES:-}                 # default: "openid profile email" (+ "groups" if OIDC_ALLOWED_GROUPS set)
+      OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}     # default: "SSO"
+      OIDC_ALLOWED_GROUPS: ${OIDC_ALLOWED_GROUPS:-}
+      OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
+      OIDC_ALLOWED_SUBJECTS: ${OIDC_ALLOWED_SUBJECTS:-}
+      OIDC_DISABLE_LOCAL_LOGIN: ${OIDC_DISABLE_LOCAL_LOGIN:-}
+      FASTMAIL_CALDAV_USERNAME: ${FASTMAIL_CALDAV_USERNAME:-}   # [secret] calendar, read over CalDAV
+      FASTMAIL_CALDAV_PASSWORD: ${FASTMAIL_CALDAV_PASSWORD:-}   # [secret]
+      VOICE_PUBLIC_URL: ${VOICE_PUBLIC_URL}         # http://<this host>:<plain host port>, for sound downloads
+      VOICE_TLS_HOSTS: ${VOICE_TLS_HOSTS:-}         # extra names for a certificate made here (the copied one is kept)
+      VOICE_PLAIN: ${VOICE_PLAIN:-false}            # plain ws:// off (#19 step 3)
+      VOICE_SHOPPING_LIST: ${VOICE_SHOPPING_LIST:-}
+      TZ: ${TZ:-UTC}
+      # The screen engine (screens/<name>.yaml). Empty = off: no MQTT client, no Home Assistant for screens.
+      MQTT_HOST: ${MQTT_HOST:-}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: ${MQTT_USERNAME:-}             # its own broker login, never another client's
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}             # [secret]
+      HA_SCREENS_TOKEN: ${HA_SCREENS_TOKEN:-}       # [secret] the screens' HA token (the voice user's for now, D33)
+      HOMESPEAK_RUN: /tmp/homespeak                 # per-boot files (the control token), on the tmpfs
+      # The _homespeak._tcp mDNS advert for pairing (docs/adding-a-device.md#network-requirements). On this bridge
+      # network it doesn't reach the LAN: the host advertises instead (tools/homespeak-avahi.sh) and this is off.
+      HOMESPEAK_MDNS: ${HOMESPEAK_MDNS:-on}
+      HOMESPEAK_MDNS_NAME: ${HOMESPEAK_MDNS_NAME:-Homespeak}
+      HOMESPEAK_MDNS_ADDRESS: ${HOMESPEAK_MDNS_ADDRESS:-}   # the IPv4 to advertise (one the certificate names)
+    volumes:
+      # Bind mounts, so the host's backup covers them: config (plain files, edited by the web page, with .history)
+      # and data (secrets.yaml, voice/: TLS certificate and key, timers, reminders, turn log and audio).
+      - ${HOMESPEAK_DIR:-/srv/homespeak}/config:/config
+      - ${HOMESPEAK_DIR:-/srv/homespeak}/data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: {cpus: "2.0", memory: 640M}
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

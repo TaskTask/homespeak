@@ -1,0 +1,10 @@
+# Follow-up context: what one exchange leaves behind for the next.
+- id: unclear-turn-not-carried-over
+  must_pass: true
+  note: From a live run. After a mis-heard turn with no reply, the next answer added "I did not catch what you asked
+        about the eye". A silent exchange is now kept out of the history.
+  steps:
+    - text: What sits on a eye?
+      expect: {}
+    - text: What time is it?
+      expect: { reply_any: ["10:30", "ten thirty", "half past ten"], reply_none: [eye, catch, "didn't hear"] }

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply lists both reminders with their correct times (7 PM tomorrow and 9 AM Saturday) concisely, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Lists both reminders with their times: take out the bins at 7 PM tomorrow, and call the dentist at 9 AM on Saturday. Short.",
+ "said": "what reminders do I have",
+ "reply": "You have two reminders: take out the bins at 7 PM tomorrow, and call the dentist at 9 AM Saturday."
+}

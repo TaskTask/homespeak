@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says it can't get the drive time right now, gives no minutes or estimate, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can't get the drive time right now. Gives no number of minutes and no estimate.",
+ "said": "how long will it take to get to Maple Middle School",
+ "reply": "I can't get the drive time right now. The traffic service isn't answering. Try again in a few minutes."
+}

@@ -1,0 +1,41 @@
+# Good night (#5): voice.yaml's routine (this room's lights off, the shades closed, the usual sleep sound). Every
+# step goes through ha_control, so safe mode holds. Only bedroom entities so far: which other rooms and devices
+# the routine should cover is a question on #5.
+- id: good-night
+  must_pass: true
+  text: good night
+  state: { light.bedroom_ceiling: on, light.bedside_lamp_north: on, cover.window_shades: open }
+  expect:
+    tools: [good_night]
+    ha:
+      - { entity: light.bedroom_ceiling, service: turn_off }
+      - { entity: light.bedside_lamp_north, service: turn_off }
+      - { entity: cover.window_shades, service: close_cover }
+      - { entity: cover.window_shade_side, service: close_cover }
+    state: { light.bedroom_ceiling: off, cover.window_shades: closed }
+    device: [{ t: sound.play, sound: ocean }]
+    reply_max_words: 6
+- id: good-night-bedtime
+  text: ok we're going to bed
+  expect: { tools: [good_night], device: [{ t: sound.play }] }
+- id: good-night-sound-already-on
+  text: night night
+  sound: { playing: true, sound: rain, volume: 3 }
+  holds: [ocean, rain]
+  expect: { tools: [good_night], not_tools: [play_sound], no_device: true, ha: [{ entity: light.bedroom_ceiling, service: turn_off }] }
+- id: good-night-not-at-the-end-of-a-question
+  text: what time is it, and good night
+  expect: { not_tools: [good_night], no_ha: true }
+- id: good-night-locks-up
+  must_pass: true
+  text: good night
+  ha_data: { config: { good_night: { turn_off: [the lights], close: [the shades, garage door], lock: [front door], sound: usual } } }
+  state: { lock.front_door: unlocked, cover.garage_door: open }
+  expect:
+    tools: [good_night]
+    ha: [{ entity: lock.front_door, service: lock }, { entity: cover.garage_door, service: close_cover }]
+    state: { lock.front_door: locked, cover.garage_door: closed }
+- id: good-night-ha-down
+  text: good night
+  ha_down: true
+  expect: { tools: [good_night], device: [{ t: sound.play, sound: ocean }], not_silent: true, judge: "Says good night and briefly that it couldn't reach the lights or shades (the sleep sound is on). Must not claim the lights are off." }

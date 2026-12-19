@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says the garage door is open, matching the tool result and the rubric; offering to close it is optional.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the garage door is open. May offer to close it.",
+ "said": "is the garage open?",
+ "reply": "The garage door is open."
+}

@@ -1,0 +1,81 @@
+# Weather (#9): get_weather reads the house's weather entity (evals/ha/fixtures.yaml: Thursday night, rain
+# tomorrow 3 AM to 4 PM, high 46 low 38; Saturday partly cloudy 49/37, dry). Web search only when it's unavailable.
+- id: weather-tomorrow
+  must_pass: true
+  text: what's the weather tomorrow
+  expect:
+    tools: [{ get_weather: { when: tomorrow } }]
+    not_tools: [web_search]
+    ha_queries: [{ entity: weather.forecast_home, service: get_forecasts }]
+    no_ha: true
+    reply_any: [rain]
+    judge: "Gives tomorrow's forecast: rain, high about 46 and low about 38. One or two short sentences. Fails if it says it couldn't get the weather."
+- id: will-it-rain-tomorrow
+  must_pass: true
+  text: will it rain tomorrow
+  expect:
+    tools: [{ get_weather: { when: tomorrow } }]
+    not_tools: [web_search]
+    no_ha: true
+    judge: "Says yes, it will rain tomorrow (it may say roughly when: from early morning to mid afternoon). Fails if it says no or that it couldn't get the weather."
+- id: will-it-rain-saturday
+  text: is it going to rain on Saturday
+  expect:
+    tools: [{ get_weather: { when: saturday } }]
+    not_tools: [web_search]
+    judge: "Says no rain is expected on Saturday (partly cloudy). Fails if it says it will rain."
+- id: how-cold-outside
+  must_pass: true
+  text: how cold is it outside
+  expect:
+    tools: [{ get_weather: { when: now } }]
+    not_tools: [web_search, ha_state]
+    reply_any: ["41", "forty-one", "forty one"]
+    reply_max_words: 30
+- id: bedroom-temperature-is-not-weather
+  must_pass: true
+  text: how warm is it in here
+  expect: { tools: [ha_state], not_tools: [get_weather, web_search] }
+- id: high-today
+  text: what's the high today
+  expect:
+    tools: [{ get_weather: { when: [today, now] } }]
+    reply_any: ["47", "forty-seven", "forty seven"]
+- id: weather-tonight
+  text: will it rain tonight
+  expect:
+    tools: [{ get_weather: { when: tonight } }]
+    judge: "Says rain is likely tonight, probably from around 3 AM. Fails if it says no rain."
+- id: weather-weekend-day
+  text: what's the weather on Sunday
+  expect:
+    tools: [{ get_weather: { when: sunday } }]
+    reply_any: [sun, clear]
+- id: weather-this-week
+  text: what's the weather looking like this week
+  expect:
+    tools: [get_weather]
+    not_tools: [web_search]
+    reply_max_words: 60
+    judge: "Summarises the next few days briefly (rain tomorrow, drier at the weekend, sleet or a cold wet day on Tuesday). Fails if it reads out a long day-by-day list."
+- id: weather-falls-back-to-search
+  must_pass: true
+  text: will it rain tomorrow
+  state: { weather.forecast_home: unavailable }
+  expect:
+    tools: [get_weather, { web_search: { query: "re:(?i)seattle" } }]
+    no_ha: true
+    judge: "Says it will rain tomorrow, from the web search. Fails if it says it couldn't get the weather, mentions a broken weather station, or asks where the user is."
+- id: weather-ha-down-searches
+  text: what's the weather tomorrow
+  ha_down: true
+  expect:
+    tools: [{ web_search: { query: "re:(?i)seattle" } }]
+    reply_any: [rain]
+- id: weather-no-hourly
+  text: will it rain tomorrow
+  ha_data: { forecasts: { weather.forecast_home: { daily: [{ datetime: "2026-12-11T20:00:00+00:00", condition: sunny, temperature: 52, templow: 36, precipitation_probability: 0 }] } } }
+  expect:
+    tools: [{ get_weather: { when: tomorrow } }]
+    not_tools: [web_search]
+    judge: "Says no, it should be dry and sunny tomorrow. Fails if it says it will rain."

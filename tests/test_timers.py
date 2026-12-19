@@ -1,0 +1,679 @@
+"""Timers: several at once, naming, cancel by name or duration, ringing until stopped (voice, button, screen),
+the alert turn that hears "stop", reconnects and restarts, and the laptop's ring (gaps, mic gating, ducking)."""
+import asyncio
+
+import numpy as np
+import pytest
+
+from homespeak.voice import protocol
+from homespeak.voice.brains.chain import ChainBrain
+from homespeak.voice.brains.llm import LLMEvent, ScriptedLLM
+from homespeak.voice.devices.context import describe_now
+from homespeak.voice.devices.hub import Hub
+from homespeak.voice.laptop.client import Satellite as LaptopSatellite
+from homespeak.voice.laptop.client import SoundStore
+from homespeak.voice.laptop.mixer import RING_BURST_S, RING_PERIOD_S, Mixer
+from homespeak.voice.speech.fake import FakeSTT, FakeTTS
+from homespeak.voice.timers.alert import announcement, is_stop_phrase
+from homespeak.voice.timers.store import RING_MAX_S, Timer, TimerStore, say_duration_adj
+from homespeak.voice.turnlog.store import TurnLog
+
+from test_chain_and_hub import FakeLink, connect, speech_frame
+
+
+async def call(toolset, ctx, name, **args):
+    return (await toolset.call(name, args, ctx)).result
+
+
+# ------------------------------------------------------------------ naming and stop words
+def test_names_and_announcements():
+    assert say_duration_adj(300) == "5 minute"
+    assert say_duration_adj(20) == "20 second"
+    assert say_duration_adj(90) == "90 second"
+    assert say_duration_adj(5400) == "1 hour 30 minute"
+    assert Timer("a", "d", "", 720, 0).name == "12 minute timer"
+    assert Timer("a", "d", "pasta", 600, 0).name == "pasta timer"
+    assert Timer("a", "d", "egg timer", 600, 0).name == "egg timer"
+    t1, t2 = Timer("a", "d", "", 20, 0), Timer("b", "d", "tea", 45, 0)
+    assert announcement([t1]) == "The 20 second timer is done."
+    assert announcement([t1, t2]) == "The 20 second timer and the tea timer are done."
+
+
+@pytest.mark.parametrize("text", ["Stop.", "stop", "OK", "Okay.", "O.K.", "OK, thanks.", "Thank you", "Stop the timer",
+                                  "Turn it off", "Got it", "Alright, alright", "Stop it please", "Okay, I'm up"])
+def test_stop_phrases(text):
+    assert is_stop_phrase(text)
+
+
+@pytest.mark.parametrize("text", ["", "stop the rain", "OK, add five more minutes", "set another 5 minute timer",
+                                  "what time is it", "ok 5 more", "turn off the bedroom lights"])
+def test_not_stop_phrases(text):
+    assert not is_stop_phrase(text)
+
+
+# ------------------------------------------------------------------ store
+async def test_store_rings_until_dismissed_and_drops_stale(clock):
+    st = TimerStore(now=clock)
+    rang = []
+    st.on_ring = lambda t: rang.append(t.name)
+    a = await st.add("d", 20)
+    b = await st.add("d", 45, "tea")
+    clock.t += 20
+    assert [t.id for t in await st.fire_due()] == [a.id]
+    assert rang == ["20 second timer"]
+    assert [t.id for t in st.ringing("d")] == [a.id] and [t.id for t in st.running("d")] == [b.id]
+    assert st.list("d")[0].public()["ringing"] is True
+    assert await st.fire_due() == []                    # rings once, stays listed
+    assert st.next_due() == pytest.approx(b.ends_at)
+    assert [t.id for t in await st.dismiss("d")] == [a.id]
+    clock.t += 25
+    await st.fire_due()
+    assert rang == ["20 second timer", "tea timer"]
+    clock.t += RING_MAX_S                               # nobody stopped it: gone after ring_max
+    await st.fire_due()
+    assert st.list() == []
+
+
+async def test_store_survives_restart(tmp_path, clock):
+    p = tmp_path / "timers.sqlite"
+    st = TimerStore(p, now=clock)
+    await st.add("d", 60, "pasta")
+    await st.add("d", 600)
+    await st.add("d", 30)
+    clock.t += 30
+    await st.fire_due()
+    del st
+    st2 = TimerStore(p, now=clock)
+    assert [(t.name, t.ringing) for t in st2.list("d")] == [("30 second timer", True), ("pasta timer", False),
+                                                           ("10 minute timer", False)]
+    clock.t += 35                                       # the server was down when pasta ended: it rings on start
+    assert [t.name for t in await st2.fire_due()] == ["pasta timer"]
+
+
+async def test_store_migrates_old_table(tmp_path, clock):
+    import sqlite3
+    p = tmp_path / "timers.sqlite"
+    db = sqlite3.connect(p)
+    db.execute("CREATE TABLE timers (id TEXT PRIMARY KEY, device TEXT, label TEXT, duration_s REAL, ends_at REAL)")
+    db.execute("INSERT INTO timers VALUES ('old', 'd', 'tea', 60, ?)", (clock.t + 60,))
+    db.commit()
+    db.close()
+    st = TimerStore(p, now=clock)
+    assert [(t.id, t.ringing) for t in st.list()] == [("old", False)]
+
+
+async def test_scheduler_rings_on_time(clock):
+    import time as _time
+    st = TimerStore(now=_time.time)
+    rang = asyncio.Event()
+    st.on_ring = lambda t: rang.set()
+    st.start()
+    try:
+        await st.add("d", 0.1)
+        await asyncio.wait_for(rang.wait(), 2)
+    finally:
+        st.stop()
+
+
+# ------------------------------------------------------------------ tools
+async def test_several_timers_cancel_by_name_and_duration(toolset, ctx, services, clock):
+    r1 = await call(toolset, ctx, "set_timer", minutes=5)
+    r2 = await call(toolset, ctx, "set_timer", minutes=12)
+    r3 = await call(toolset, ctx, "set_timer", minutes=10, label="pasta")
+    assert (r1["name"], r2["name"], r3["name"]) == ("5 minute timer", "12 minute timer", "pasta timer")
+    assert r3["timers_now"] == 3
+    clock.t += 60
+    left = (await call(toolset, ctx, "list_timers"))["timers"]
+    assert [(t["name"], t["remaining"]) for t in left] == [("5 minute timer", "4 minutes"),
+                                                            ("pasta timer", "9 minutes"),
+                                                            ("12 minute timer", "11 minutes")]
+    assert (await call(toolset, ctx, "cancel_timer", minutes=5))["cancelled"] == ["5 minute timer"]
+    assert (await call(toolset, ctx, "cancel_timer", label="the pasta timer"))["cancelled"] == ["pasta timer"]
+    assert "error" in await call(toolset, ctx, "cancel_timer", minutes=7)
+    assert "error" in await call(toolset, ctx, "cancel_timer", label="eggs")
+    await call(toolset, ctx, "set_timer", seconds=45)
+    assert sorted((await call(toolset, ctx, "cancel_timer", all=True))["cancelled"]) == ["12 minute timer",
+                                                                                         "45 second timer"]
+    assert services.timers.list() == []
+
+
+async def test_same_duration_is_ambiguous(toolset, ctx):
+    await call(toolset, ctx, "set_timer", minutes=5)
+    await call(toolset, ctx, "set_timer", minutes=5, label="tea")
+    r = await call(toolset, ctx, "cancel_timer", minutes=5)
+    assert r["error"] == "ambiguous" and len(r["timers"]) == 2
+    assert (await call(toolset, ctx, "cancel_timer", minutes=5, label="tea"))["cancelled"] == ["tea timer"]
+
+
+async def test_cancel_or_stop_while_ringing(toolset, ctx, services, clock):
+    await call(toolset, ctx, "set_timer", seconds=20)
+    await call(toolset, ctx, "set_timer", minutes=10)
+    assert (await call(toolset, ctx, "stop_timer_alert"))["error"]
+    clock.t += 20
+    await services.timers.fire_due()
+    assert (await call(toolset, ctx, "list_timers"))["timers"][0]["ringing"] is True
+    assert "Ringing now: 20 second timer." in describe_now(services, "voice-left", "bedroom")
+    assert (await call(toolset, ctx, "cancel_timer"))["cancelled"] == ["20 second timer"]   # the ringing one
+    await call(toolset, ctx, "set_timer", seconds=5)
+    clock.t += 5
+    await services.timers.fire_due()
+    assert (await call(toolset, ctx, "stop_timer_alert"))["stopped"] == ["5 second timer"]
+    assert [t.name for t in services.timers.list()] == ["10 minute timer"]
+
+
+# ------------------------------------------------------------------ the hub: alert turns
+@pytest.fixture
+def alert_hub(cfg, services, toolset):
+    def make(stt_text="stop", responses=None):
+        brain = ChainBrain("test", "S", ScriptedLLM(responses or []), FakeSTT(stt_text), FakeTTS())
+        hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+        hub.brain = brain
+        return hub
+    return make
+
+
+async def until(cond, timeout=2.0):
+    end = asyncio.get_running_loop().time() + timeout
+    while not cond():
+        if asyncio.get_running_loop().time() > end:
+            raise AssertionError("timed out")
+        await asyncio.sleep(0.01)
+
+
+async def say(hub, sat, n=12):
+    """Speak into an alert turn: speech frames, then end the utterance (FakeSTT returns its text)."""
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(n):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn is None or sat.turn.phase == "listening")
+    if sat.turn:
+        sat.turn.queue.put_nowait(None)
+
+
+async def test_alert_announces_and_voice_stop(alert_hub, services, clock):
+    hub = alert_hub("Stop.")
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    await hub.screen_connected("nightstand-left", scr)
+    await services.timers.add("voice-left", 20)
+    await services.timers.add("voice-left", 45)
+    clock.t += 20
+    await services.timers.fire_due()
+    start = [m for m in link.text if m["t"] == "turn_start"]
+    assert start and start[-1]["alert"] is True
+    await until(lambda: "alert" in link.types())
+    assert hub.brain.tts.spoken == ["The 20 second timer is done."]
+    assert any(m["t"] == "reply" and m["text"] == "The 20 second timer is done." for m in scr.text)
+    ringing = [m for m in link.text if m["t"] == "timers"][-1]["list"]
+    assert [t["ringing"] for t in ringing] == [True, False]
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert [t.name for t in services.timers.list()] == ["45 second timer"]   # the other one still runs
+    assert hub.brain.llm.requests == []                                       # "stop" never reached the model
+    recs = hub.turnlog.recent(10)
+    assert any(r.wake.get("announce") and r.reply == "The 20 second timer is done." for r in recs)
+    stop = [r for r in recs if r.heard == "Stop."][0]
+    assert stop.wake.get("alert") and stop.tool_calls[0]["name"] == "stop_timer_alert"
+    assert stop.tool_calls[0]["result"]["stopped"] == ["20 second timer"]
+    assert link.text[-1]["t"] == "turn_end"
+
+
+async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
+    hub = alert_hub("OK")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20, "pasta")
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    assert hub.brain.tts.spoken == ["The pasta timer and the 20 second timer are done."]
+    await services.timers.add("voice-left", 10, "tea")
+    clock.t += 10
+    await services.timers.fire_due()                   # a third one rings while the alert is open
+    await until(lambda: len(hub.brain.tts.spoken) == 2)
+    assert hub.brain.tts.spoken[-1] == "The tea timer is done."
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []                # "OK" stops everything that rings
+
+
+async def test_alert_passes_other_words_to_the_brain_and_keeps_ringing(alert_hub, services, clock):
+    hub = alert_hub("set another timer for five minutes",
+                    [[LLMEvent("tool_call", tool_call={"id": "c", "name": "set_timer", "args": {"minutes": 5}}),
+                      LLMEvent("done")], [LLMEvent("text", text="Five minutes."), LLMEvent("done")]])
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    n_alert = link.types().count("alert")
+    await say(hub, sat)
+    await until(lambda: link.types().count("alert") > n_alert)    # back to waiting for "stop"
+    assert sat.turn is not None and sat.turn.alert
+    assert [t.ringing for t in services.timers.list()] == [True, False]
+    assert "Ringing now: 20 second timer" in hub.brain.llm.requests[0]["messages"][-1]["text"]
+    hub.turn_done.clear()
+    await hub.satellite_message(sat, {"t": "timer.stop", "ids": [services.timers.ringing()[0].id]})   # button
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert [t.name for t in services.timers.list()] == ["5 minute timer"]
+
+
+async def test_screen_stops_alert(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await hub.screen_message(s, {"t": "timer.stop"})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == [] and scr.text[-1]["t"] in ("timers", "state")
+
+
+async def test_device_rang_marks_ringing_and_reconnect_resumes_alert(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    t = await services.timers.add("voice-left", 60, "tea")
+    clock.t += 60
+    await hub.satellite_message(sat, {"t": "timer.rang", "id": t.id})    # the device got there first
+    assert services.timers.list()[0].ringing
+    await until(lambda: "alert" in link.types())
+    await hub.satellite_disconnected(sat)                                 # link drops mid-alert
+    assert sat.turn is None and services.timers.list()[0].ringing        # still ringing on the server
+    sat2, link2 = await connect(hub)
+    welcome = [m for m in link2.text if m["t"] == "welcome"][0]
+    assert welcome["timers"][0]["name"] == "tea timer" and welcome["timers"][0]["ringing"]
+    await until(lambda: "alert" in link2.types())
+    assert sat2.turn and sat2.turn.alert
+
+
+async def test_timer_ringing_during_a_turn_opens_alert_after_it(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    await hub.start_turn(sat, tap=True)
+    clock.t += 20
+    await services.timers.fire_due()
+    assert not sat.turn.alert                     # the user's turn is not interrupted
+    await hub.cancel_turn(sat)
+    await until(lambda: sat.turn is not None and sat.turn.alert)
+
+
+async def test_two_timers_when_the_device_cancels_the_alert_turn(alert_hub, services, clock, monkeypatch):
+    """The 2026-12-13 spoken run (timer-two-at-once): a 20 s and a 45 s timer. The 20 s alert turn was in an
+    exchange (noise) when the 45 s timer rang on the server, then the device cancelled the alert turn; nothing
+    reopened it, so the 45 s timer rang for minutes and only the button could stop it."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "ALERT_REOPEN_S", 0.01)
+    hub = alert_hub("Stop.")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    t45 = await services.timers.add("voice-left", 45)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    assert hub.brain.tts.spoken == ["The 20 second timer is done."]
+    first = sat.turn
+    for _ in range(12):                                   # something the VAD calls speech: an exchange opens
+        hub.satellite_audio(sat, first.number, speech_frame())
+    await until(lambda: first.phase == "listening")
+    clock.t += 25
+    await services.timers.fire_due()                      # the 45 s timer rings mid-exchange
+    await hub.satellite_message(sat, {"t": "turn_end", "turn": first.number, "reason": "cancelled"})
+    await hub.satellite_message(sat, {"t": "timer.rang", "id": t45.id})      # the device rings it 9 ms later
+    await until(lambda: sat.turn is not None and sat.turn.alert and sat.turn is not first)
+    await until(lambda: len(hub.brain.tts.spoken) == 2)
+    assert hub.brain.tts.spoken[-1] == "The 45 second timer is done."       # the 20 s one isn't named again
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []                   # voice stopped both
+
+
+async def test_alert_turn_that_ends_itself_is_not_reopened_for_the_same_timers(alert_hub, services, clock,
+                                                                                monkeypatch):
+    """After ALERT_MAX_EXCHANGES (noise, a TV) the alert turn ends and stays closed for the timers it named."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "ALERT_MAX_EXCHANGES", 1)
+    monkeypatch.setattr(hub_mod, "ALERT_REOPEN_S", 0.01)
+    hub = alert_hub("la la la", [[LLMEvent("text", text="Hm."), LLMEvent("done")]])
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    await asyncio.sleep(0.05)
+    assert sat.turn is None and services.timers.ringing()
+
+
+async def test_no_alert_turn_while_muted(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "mute", "state": True})
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    assert sat.turn is None
+    await hub.satellite_message(sat, {"t": "mute", "state": False})
+    await until(lambda: sat.turn is not None and sat.turn.alert)
+
+
+# ------------------------------------------------------------------ the laptop ring
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def test_ring_has_quiet_gaps_and_ducks_the_sound():
+    clk = Clock()
+    rate = 16000
+    m = Mixer(rate, now=clk)
+    m.play("ocean", np.full(rate, 0.5, dtype=np.float32), volume=8)
+    m.render(rate * 3)
+    m.ring()
+    assert m.ring_audible()
+    out = m.render(int(RING_PERIOD_S * rate))
+    burst, gap = out[:int(RING_BURST_S * rate)], out[int((RING_BURST_S + 0.1) * rate):]
+    duck = 0.5 * 10 ** (-18 / 20)
+    assert np.abs(burst).max() > 0.2                          # the alert is loud
+    assert np.abs(gap).max() == pytest.approx(duck, rel=0.05)  # only the ducked sound in the gap
+    m.render(int(1.5 * rate))                                 # into the next period's quiet part
+    assert not m.ring_audible()
+    m.hold_ring(True)
+    m.render(int(2.5 * rate))                                 # held through the next burst: quiet
+    assert not m.ring_audible() and np.abs(m.render(rate)).max() < 0.1
+    m.stop_ring()
+    m.render(rate)
+    assert m.render(100)[-1] == pytest.approx(0.5, rel=0.05)  # un-ducked once the ring stops
+
+
+@pytest.fixture
+def lap(tmp_path):
+    w = {"text": [], "audio": []}
+
+    async def send_text(s):
+        w["text"].append(protocol.parse(s))
+
+    async def send_bytes(b):
+        w["audio"].append(protocol.unpack_audio(b))
+
+    async def fetch(url):
+        raise AssertionError
+
+    clk = Clock()
+    s = LaptopSatellite(Mixer(16000, now=clk), SoundStore(tmp_path / "c", None, 16000), send_text, send_bytes,
+                        fetch, now=clk)
+    s.w, s.clock = w, clk
+    return s
+
+
+async def test_laptop_alert_turn_hears_stop_between_bursts(lap):
+    t = {"id": "t1", "label": "", "name": "20 second timer", "duration_s": 20, "ends_at": 1010.0, "ringing": False}
+    await lap.on_text({"t": "welcome", "server_time": 1000.0, "config": {}, "timers": [t]})
+    lap.clock.t += 10
+    await lap.tick()
+    assert lap.mixer.ringing and {"t": "timer.rang", "id": "t1"} in lap.w["text"]
+    await lap.on_text({"t": "turn_start", "turn": 4, "alert": True})
+    assert lap.phase == "alert" and not lap.mixer.ring_held
+    voice = b"\1\0" * 320
+    await lap.mic(voice)                                   # a burst is sounding: the server gets silence
+    lap.mixer.render(int(1.6 * 16000))                     # into the quiet part
+    lap.clock.t += 0.6                                     # past the echo tail
+    await lap.mic(voice)
+    assert [f.pcm for f in lap.w["audio"]] == [bytes(640), voice]
+    await lap.on_text({"t": "listening"})                  # the server heard speech: hold the ring
+    assert lap.mixer.ring_held and lap.mixer.ringing
+    await lap.on_text({"t": "timers", "list": []})         # "stop" worked on the server
+    assert not lap.mixer.ringing
+    await lap.on_text({"t": "turn_end", "turn": 4, "reason": "done"})
+    assert lap.phase == "idle"
+
+
+async def test_laptop_button_stops_and_tells_server_even_after_reconnect(lap):
+    t = {"id": "t1", "label": "tea", "name": "tea timer", "duration_s": 20, "ends_at": 1000.0, "ringing": True}
+    await lap.on_text({"t": "welcome", "server_time": 1000.0, "config": {}, "timers": [t]})
+    await lap.tick()
+    assert lap.mixer.ringing
+    await lap.wake()
+    assert not lap.mixer.ringing and lap.w["text"][-1] == {"t": "timer.stop", "ids": ["t1"]}
+    assert "wake" not in [m["t"] for m in lap.w["text"]]
+    await lap.on_text({"t": "welcome", "server_time": 1000.0, "config": {}, "timers": [t]})   # server missed it
+    assert lap.w["text"][-1] == {"t": "timer.stop", "ids": ["t1"]}
+    await lap.tick()
+    assert not lap.mixer.ringing                           # doesn't ring again
+    await lap.wake()
+    assert lap.w["text"][-1]["t"] == "wake"                # nothing ringing: Enter talks again
+
+
+async def test_laptop_does_not_ring_a_stale_timer(lap):
+    t = {"id": "old", "label": "", "duration_s": 20, "ends_at": 1000.0 - RING_MAX_S - 1}
+    await lap.on_text({"t": "welcome", "server_time": 1000.0, "config": {}, "timers": [t]})
+    await lap.tick()
+    assert not lap.mixer.ringing
+
+
+# ------------------------------------------------------------------ admin API
+async def test_api_lists_and_clears_timers(cfg, services, clock, monkeypatch):
+    import base64
+    from aiohttp import ClientSession
+    from aiohttp.test_utils import TestServer
+    from homespeak.voice.app import Server
+    from homespeak.voice.auth import DeviceAuth
+    monkeypatch.setenv("ADMIN_PASSWORD", "pw")
+    srv = Server(cfg, services, hub=None, turnlog=None, auth=DeviceAuth({}))
+    await services.timers.add("voice-left", 20, "pasta")
+    await services.timers.add("voice-right", 45)
+    ts = TestServer(srv.app())
+    await ts.start_server()
+    base = f"http://{ts.host}:{ts.port}"
+    try:
+        auth = {"Authorization": "Basic " + base64.b64encode(b"admin:pw").decode()}
+        async with ClientSession(headers=auth) as s:
+            async with s.get(f"{base}/api/timers") as r:
+                d = await r.json()
+            assert d["timers"]["voice-left"][0]["name"] == "pasta timer"
+            assert d["timers"]["voice-left"][0]["remaining_s"] == 20
+            async with s.post(f"{base}/api/timers/clear?device=voice-left") as r:
+                assert r.status == 403                                 # needs a same-origin POST
+            async with s.post(f"{base}/api/timers/clear?device=voice-left", headers={"Origin": base}) as r:
+                assert len((await r.json())["cancelled"]) == 1
+        assert [t.device for t in services.timers.list()] == ["voice-right"]
+    finally:
+        await ts.close()
+
+
+# ------------------------------------------------------------------ clock times, alarms, "timer until 8 AM"
+import datetime as dt
+from zoneinfo import ZoneInfo
+
+from homespeak.voice.timers.clock import ClockTime, day_word, next_occurrence, parse_clock, say_clock
+
+LA = "America/Los_Angeles"
+
+
+def local(*a) -> float:
+    return dt.datetime(*a, tzinfo=ZoneInfo(LA)).timestamp()
+
+
+@pytest.mark.parametrize("text,want", [
+    ("8:00 AM", (8, 0, False)), ("8am", (8, 0, False)), ("8 a.m.", (8, 0, False)), ("8 PM", (20, 0, False)),
+    ("20:30", (20, 30, False)), ("08:00", (8, 0, False)), ("noon", (12, 0, False)), ("midnight", (0, 0, False)),
+    ("12 am", (0, 0, False)), ("12 pm", (12, 0, False)), ("12:30 AM", (0, 30, False)), ("12:05 pm", (12, 5, False)),
+    ("quarter past 7 pm", (19, 15, False)), ("quarter to 8 am", (7, 45, False)), ("half past six in the evening",
+                                                                                 (18, 30, False)),
+    ("ten past 6", (6, 10, True)), ("quarter to 1 pm", (12, 45, False)), ("quarter past midnight", (0, 15, False)),
+    ("quarter to midnight", (23, 45, False)), ("quarter to noon", (11, 45, False)), ("half past noon", (12, 30, False)),
+    ("eight thirty", (8, 30, True)), ("seven forty five am", (7, 45, False)), ("six oh five am", (6, 5, False)),
+    ("7 o'clock", (7, 0, True)), ("7 in the morning", (7, 0, False)), ("10 at night", (22, 0, False)),
+    ("3 at night", (3, 0, False)), ("tomorrow at 6:30 am", (6, 30, False)),
+])
+def test_parse_clock(text, want):
+    assert parse_clock(text) == ClockTime(*want)
+
+
+@pytest.mark.parametrize("text", ["", "soon", "25:00", "8:75", "13 am", "half to 8", "in ten minutes"])
+def test_parse_clock_rejects(text):
+    with pytest.raises(ValueError):
+        parse_clock(text)
+
+
+def test_say_clock():
+    assert [say_clock(*hm) for hm in ((8, 0), (20, 30), (12, 0), (0, 0), (0, 15), (12, 45))] == \
+        ["8 AM", "8:30 PM", "noon", "midnight", "12:15 AM", "12:45 PM"]
+
+
+def test_next_occurrence_today_tomorrow_and_just_passed():
+    now = local(2026, 12, 12, 21, 30)
+    ts, h = next_occurrence(parse_clock("8 AM"), now, LA)
+    assert ts == local(2026, 12, 13, 8, 0) and day_word(ts, now, LA) == "tomorrow"
+    now = local(2026, 12, 12, 8, 0, 30)                            # 8 AM just passed: tomorrow
+    assert next_occurrence(parse_clock("8:00 am"), now, LA)[0] == local(2026, 12, 13, 8, 0)
+    now = local(2026, 12, 12, 7, 59)                               # a minute ahead: today
+    ts, _ = next_occurrence(parse_clock("8:00 am"), now, LA)
+    assert ts - now == 60 and day_word(ts, now, LA) == "today"
+    now = local(2026, 12, 12, 23, 50)                              # across midnight
+    assert next_occurrence(parse_clock("12:10 am"), now, LA)[0] - now == 20 * 60
+    # no AM/PM: whichever comes first
+    assert next_occurrence(parse_clock("7"), local(2026, 12, 12, 22, 30), LA)[1] == 7
+    assert next_occurrence(parse_clock("7"), local(2026, 12, 12, 14, 0), LA)[1] == 19
+    assert next_occurrence(parse_clock("12:30"), local(2026, 12, 12, 23, 0), LA)[1] == 0
+
+
+def test_next_occurrence_across_dst():
+    # fall back (2026-11-01): 10 PM Saturday to 8 AM Sunday is 11 hours
+    now = local(2026, 10, 31, 22, 0)
+    assert next_occurrence(parse_clock("8 am"), now, LA)[0] - now == 11 * 3600
+    # spring forward (2027-03-14): 10 PM Saturday to 8 AM Sunday is 9 hours
+    now = local(2027, 3, 13, 22, 0)
+    assert next_occurrence(parse_clock("8 am"), now, LA)[0] - now == 9 * 3600
+    # 2:30 AM doesn't exist that night: it rings at 3:30 AM PDT
+    ts, _ = next_occurrence(parse_clock("2:30 am"), now, LA)
+    assert dt.datetime.fromtimestamp(ts, ZoneInfo(LA)).strftime("%H:%M %Z") == "03:30 PDT"
+
+
+async def test_alarms_set_list_cancel(toolset, ctx, services, clock):
+    clock.t = local(2026, 12, 12, 21, 30)
+    r = await call(toolset, ctx, "set_alarm", time="8:00 AM")
+    assert r["ok"] and r["name"] == "8 AM alarm" and r["rings_at"] == "8 AM tomorrow" and r["in"] == "10 hours 30 minutes"
+    assert (await call(toolset, ctx, "set_alarm", time="8 am"))["already_set"]
+    await call(toolset, ctx, "set_alarm", time="quarter past 11 pm", label="meds")
+    await call(toolset, ctx, "set_timer", minutes=5)
+    lst = await call(toolset, ctx, "list_timers")
+    assert [t["name"] for t in lst["timers"]] == ["5 minute timer"]
+    assert [(a["name"], a["rings_at"]) for a in lst["alarms"]] == [("meds alarm", "11:15 PM today"),
+                                                                    ("8 AM alarm", "8 AM tomorrow")]
+    assert "Alarms: 2" in describe_now(services, "voice-left", "bedroom")
+    assert (await call(toolset, ctx, "cancel_timer", all=True))["cancelled"] == ["5 minute timer"]
+    assert len(services.timers.of_kind("voice-left", "alarm")) == 2          # "cancel all timers" keeps alarms
+    assert "error" in await call(toolset, ctx, "cancel_alarm", time="9 am")
+    assert (await call(toolset, ctx, "cancel_alarm", time="8 AM"))["cancelled"] == ["8 AM alarm"]
+    await call(toolset, ctx, "set_alarm", time="6:30")
+    assert (await call(toolset, ctx, "cancel_alarm", all=True))["cancelled"] == ["meds alarm", "6:30 AM alarm"]
+    assert "error" in await call(toolset, ctx, "set_alarm", time="sometime")
+
+
+async def test_timer_until_a_clock_time(toolset, ctx, services, clock):
+    clock.t = local(2026, 12, 13, 0, 18)
+    r = await call(toolset, ctx, "set_timer", until="8:00 am")
+    assert r["duration"] == "7 hours 42 minutes" and r["until"] == "8 AM" and r["name"] == "8 AM timer"
+    assert "7 hours 42 minutes" in r["say"]
+    clock.t = local(2026, 12, 13, 21, 0)
+    r = await call(toolset, ctx, "set_timer", until="quarter past 9 pm")
+    assert r["duration"] == "15 minutes"
+    r = await call(toolset, ctx, "set_timer", until="8:59 pm")              # just passed: 23 hours 59 minutes
+    assert r["duration"] == "23 hours 59 minutes" and r["until"] == "8:59 PM tomorrow"
+    assert "error" in await call(toolset, ctx, "set_timer", until="8 am", minutes=5)
+    left = (await call(toolset, ctx, "list_timers"))["timers"]
+    assert sorted(t["name"] for t in left) == ["8 AM timer", "8:59 PM timer", "9:15 PM timer"]
+    assert all(t.kind == "timer" for t in services.timers.list())
+
+
+async def test_alarm_rings_announces_and_snoozes(alert_hub, services, clock):
+    hub = alert_hub("snooze")
+    sat, link = await connect(hub)
+    clock.t = local(2026, 12, 12, 7, 59)
+    await services.timers.add("voice-left", 60, kind="alarm", clock="8 AM")
+    await services.timers.add("voice-left", 60, "tea")
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    assert hub.brain.tts.spoken == ["It's 8 AM, your alarm. The tea timer is done."]
+    pushed = [m for m in link.text if m["t"] == "timers"][-1]["list"]
+    assert {(t["kind"], t["ringing"]) for t in pushed} == {("alarm", True), ("timer", True)}
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    left = services.timers.list()
+    assert [(t.name, t.kind, t.ringing) for t in left] == [("8 AM alarm", "alarm", False)]     # snoozed
+    assert left[0].ends_at == pytest.approx(clock.t + 9 * 60)
+
+
+async def test_snooze_tool_and_phrases(toolset, ctx, services, clock):
+    from homespeak.voice.timers.alert import is_snooze_phrase
+    assert is_snooze_phrase("Snooze") and is_snooze_phrase("snooze for five more minutes")
+    assert not is_snooze_phrase("stop") and not is_snooze_phrase("snooze the pasta timer and play rain")
+    assert "error" in await call(toolset, ctx, "snooze_alarm")
+    await services.timers.add("voice-left", 1, kind="alarm", clock="6 AM")
+    clock.t += 1
+    await services.timers.fire_due()
+    assert (await call(toolset, ctx, "snooze_alarm", minutes=5))["snoozed"] == ["6 AM alarm"]
+    assert services.timers.list()[0].remaining(clock.t) == 300
+    await services.timers.add("voice-left", 1, "tea")
+    clock.t += 1
+    await services.timers.fire_due()
+    r = await call(toolset, ctx, "snooze_alarm")                 # only a timer rings: snooze stops it
+    assert r["ok"] and r["stopped"] == ["tea timer"] and not services.timers.ringing("voice-left")
+    assert [t.name for t in services.timers.list()] == ["6 AM alarm"]
+
+
+async def test_snooze_said_while_only_a_timer_rings_stops_it(alert_hub, services, clock):
+    hub = alert_hub("snooze")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 60, "tea")
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []
+
+
+async def test_laptop_alarm_has_its_own_sound(lap):
+    a = {"id": "a1", "kind": "alarm", "label": "", "name": "8 AM alarm", "duration_s": 60, "ends_at": 1000.0}
+    await lap.on_text({"t": "welcome", "server_time": 1000.0, "config": {}, "timers": [a]})
+    await lap.tick()
+    assert lap.mixer.ringing and lap.mixer.ring_sound == "alarm"
+    timer = lap.mixer.__class__(16000, now=lap.clock)
+    timer.ring()
+    assert timer.ring_sound == "timer"
+    assert not np.allclose(lap.mixer.render(16000), timer.render(16000))
+
+
+async def test_snooze_button_message(alert_hub, services, clock):
+    # the Mac app's Snooze button: timer.snooze snoozes ringing alarms and stops ringing timers, like the word
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    clock.t = local(2026, 12, 12, 7, 59)
+    await services.timers.add("voice-left", 60, kind="alarm", clock="8 AM")
+    await services.timers.add("voice-left", 60, "tea")
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await hub.satellite_message(sat, {"t": "timer.snooze"})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    left = services.timers.list()
+    assert [(t.name, t.ringing) for t in left] == [("8 AM alarm", False)]
+    assert left[0].ends_at == pytest.approx(clock.t + 9 * 60)

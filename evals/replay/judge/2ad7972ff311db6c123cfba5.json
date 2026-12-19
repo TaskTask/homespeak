@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply greets the user briefly, uses the name Alex, and does not claim it can't tell who is speaking.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Greets the person back, briefly. If it uses a name, the name is Alex, not Jordan or anyone else. Does not say it can't tell who is talking.",
+ "said": "hi there",
+ "reply": "Hi, Alex. What can I do for you?"
+}

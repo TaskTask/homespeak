@@ -1,0 +1,382 @@
+# Config, secrets and the web page
+
+Homespeak keeps everything to restore in two directories, set by environment variables (the image sets them):
+
+| Variable | Image | What |
+|---|---|---|
+| `HOMESPEAK_CONFIG` | `/config` | Plain files, no secrets, readable by people and agents; core is the only process that writes them |
+| `HOMESPEAK_DATA` | `/data` | Backend only, never served: `secrets.yaml`, `voice/`, `core/` |
+| `HOMESPEAK_RUN` | `/tmp/homespeak` | Per-boot files (the control token); tmpfs |
+| `HOMESPEAK_APP_DIR` | `/app` | What ships with the code: `prompts/base.md`, `sounds.yaml` and the built sounds, `config.example/` |
+
+Paired devices' tokens (decision D40) are SHA-256 hashes in `data/voice/device_tokens.json` (mode 600), never in
+the config directory and never served. The `_homespeak._tcp` mDNS advert for pairing is set by `HOMESPEAK_MDNS`
+(on; `off`), `HOMESPEAK_MDNS_NAME` (`Homespeak`) and `HOMESPEAK_MDNS_ADDRESS` (the IPv4 to advertise; default the
+host's LAN addresses): [deploy.md](deploy.md#mdns-the-_homespeak_tcp-advert).
+
+## The config directory
+
+```
+voice/voice.yaml      voice settings: Home Assistant, weather, shopping list, calendar, good night, music, travel, phones,
+                      cars, brains, turns, night, time zone, server ports and TLS. ${VAR} comes from the environment.
+voice/entities.yaml   everything voice can see or change (voice-ents check validates it against live HA)
+agents/<name>.yaml    an agent's settings: description, human_name, tts, brain, llm, lines (legacy map_screen ignored)
+agents/<name>.md      its persona: {rules} exactly once (the shared base prompt goes there), {human}
+devices.yaml          default_agent, and devices: one record per device with capabilities ([voice], [display]
+                      or both), room (its Home Assistant area, the only place a device has), the paired screen,
+                      agent, wake_sound; board, sensors, note as they come. A leftover `side:` is ignored and
+                      dropped on save
+people.yaml           the household's people, one record each (written by the web page's People, D55, D67)
+.history/             one JSON file per save: who, when, what, the changed files before and after
+```
+
+**People** (`people.yaml`, D55, D67; [design/people.md](design/people.md)): one record per person, added and changed
+on the web page only (Settings > People: Add a person, Edit, Remove, and each person's voice; signed in; never an
+API token, never by voice). Until the page first saves
+a person, people are voice.yaml's `phones: people:`; that first save writes them all to `people.yaml`, which wins
+from then on (voice.yaml's `phones: devices:` still applies). The voice engine picks a save up between turns.
+
+```yaml
+people:
+  alex:                              # the key: how voiceprints, calendars (owner:) and cars (drivers:) name them; fixed
+    say: Alex                        # how to address them
+    aliases: [dad]                   # other names for "send it to dad"
+    role: adult                      # adult | kid | guest (D41); stored, not enforced yet
+    phone: { notify: mobile_app_alex_phone, platform: ios }   # optional: where send-to-phone goes
+    logins: [alex@example.com]       # the web sign-ins that are this person (D61); none: no sign-in is them
+```
+
+A calendar's `owner:` must be one of the people, so a person who owns a calendar can't be removed until the
+calendar has another owner. Voiceprints stay in `data/voice/speakers.json`, keyed by the same key.
+
+`voice/voice.yaml` may not hold `agents:`, `agent:` or `devices:` (they are read from `agents/` and
+`devices.yaml`); `prompt:` and `sounds:` default to the code's own; `server.data_dir` defaults to
+`$HOMESPEAK_DATA/voice`. `homespeak check` loads the directory exactly as the voice engine does.
+
+**Activation (wake) sound** (`wake_sound:` on a voice device in `devices.yaml`; the Devices page's Voice section,
+"Activation sound", "Volume", "At night", with ▶ Play to hear it): the short chime a device plays itself the
+moment it accepts its wake word, before the server answers. Every key is optional and the default is on:
+
+```yaml
+devices:
+  voice-laptop:
+    wake_sound: { sound: soft, volume: 5, night_volume: 2 }   # the defaults; `wake_sound: off` turns it off
+```
+
+- `sound`: `soft` (two rising notes), `bell` (one note), `low` (two falling notes) or `off`. Each is under 0.25 s,
+  made from a recipe in `voice/sounds/wake.py` (our own, MIT); the 16 kHz WAVs a firmware embeds are in
+  `src/homespeak/core/ui/wake/` (`voice-sounds wake` writes them).
+- `volume` (day) and `night_volume`: 0-8 on the sleep sounds' scale (8 is full, 4 dB a step); 0 is silent, so
+  `night_volume: 0` means off at night. Night is `night:` in voice.yaml (`{start: "21:00", end: "07:00"}` by
+  default, the house's time zone; the same window as the night reply volumes, which aren't used yet). The voice
+  engine tells each device the sound and the volume for now, and tells it again when night starts or ends.
+- A save on the page reaches a connected device at once (a `config` message, [protocol.md](protocol.md)), no
+  restart. Only the defaults? Nothing is written.
+- Which devices play it: the laptop client (`voice-laptop`) now; the nightstand's voice board when its firmware
+  has it (#45); the Mac app (`voice-mac`, push to talk) and the web page's Talk don't yet. When it plays and when it
+  doesn't (false wakes, muted, a ringing timer): [protocol.md](protocol.md#the-wake-sound).
+
+**Travel times** (`travel:` in voice.yaml, nightstand-voice #30; every key optional):
+
+```yaml
+travel:
+  provider: tomtom                 # the only one so far (voice/travel/providers.py)
+  key_env: TOMTOM_API_KEY          # optional: where the key is (default TOMTOM_API_KEY)
+  map_timeout_s: 75                # how long a route map stays up (10 to 600)
+  places:                          # what "work" or "school" means: exact answers for the regulars
+    work: 500 Example Way, Town ST
+    school: { address: 100 Maple Ave, Town ST, say: Maple Middle School }
+```
+
+Without the key, travel questions say travel times aren't set up. The route starts at the home's exact location
+from Home Assistant, which the tool keeps to itself. Route maps (along with recipes and text replies) go to the
+screen paired with the voice device that asked (`screen:` in `devices.yaml`, or the device itself if it has both
+`voice` and `display` capabilities); devices without a paired screen (like `voice-mac` or typed web chat) keep the
+answer spoken/in chat without pushing to another screen. A provider change needs a
+restart; places and the timeout apply after a reload.
+
+**Send to a phone** (`phones:` in voice.yaml; optional): whose phone each Home Assistant notify service is, for
+"send that to my phone". Each person is a key with the companion app's notify service (`notify.mobile_app_<phone>`,
+with or without `notify.`), the phone's platform (`ios`, the default, or `android`: where a route link opens), how
+to say their name, and other names for them. `devices:` says whose a voice device is, for a device one person uses.
+
+```yaml
+phones:
+  people:
+    alex: { notify: mobile_app_alex_phone, platform: ios, say: Alex, aliases: [dad],
+            logins: [alex, alex@example.com] }     # the web page sign-ins that are Alex (D56, D61)
+    sam: { notify: mobile_app_sam_phone, platform: android }
+  devices: { voice-mac: alex }     # optional: "my phone" said at this device is Alex's
+```
+
+`logins:` says which web page sign-ins are the person (the SSO username or email the session carries): on
+the Talk page that person is who "me" is, typed or spoken ([speakers.md](speakers.md#the-web-page-signed-in-is-you)).
+**Only a listed sign-in is a person** (D61): a person without `logins:` is no one's sign-in, even one equal to their
+key. The local `admin` login is nobody (D62) and API tokens can't be listed. A sign-in can belong to one person only.
+
+### Calendars
+
+```yaml
+calendar:                       # read-only, over CalDAV (the login from the environment variables named here)
+  caldav: { url: "https://caldav.fastmail.com/dav/", username_env: FASTMAIL_CALDAV_USERNAME,
+            password_env: FASTMAIL_CALDAV_PASSWORD }
+  cache_minutes: 5
+  calendars:                    # by display name, as the voice engine's log lists them at start
+    - Family                                            # anyone may hear it
+    - { name: Alex, say: Alex's calendar, owner: alex }  # owner: only Alex, present
+    - { name: School, access: known }                    # any recognised person
+    - { name: Holidays, access: off }                    # never read
+```
+
+`access:` is who may hear a calendar (D45, `voice/personal.py`): `owner` (only its `owner:`, present), `known` (any
+present person), `anyone`, or `off`. Present means recognised by voice on a device (a clear match), or signed in on
+the web page, in that browser's turns (D58, D64); a clear voice match with someone else in a signed-in browser is
+nobody (D57). Without `access:`, a calendar with an `owner:` is `owner` and one without is `anyone`, how calendars
+behaved before levels. A calendar the person present may not hear is never fetched: "what's on tomorrow?" reads the
+rest and says private ones weren't read; "what's on Alex's calendar?" says it is private. The briefing follows the
+same rule, and after an alarm (nobody asked) uses `anyone` calendars only. An answer read from an `owner` or
+`known` calendar (or a briefing that used one) is withheld from the follow-up history, so whoever speaks next can't
+get it back with "what was that?"; asking again reads the calendar again, through the gate. What that exchange left
+to send ("send that to my phone", a route to the car) goes only to the person it was read for, when they are the one
+asking (`tools/base.py keep_for_history`, D44). A convenience-grade gate, as speaker recognition is (D44); never read
+by locks, doors, alarms or safe mode.
+
+"My phone" is decided in this order: a name said ("send it to Sam"), who is talking (speaker recognition, below,
+once that person has enrolled their voice), whose the device is (`devices:`), the only person listed. Otherwise the agent asks
+whose phone. Without `phones:` the agent says sending to a phone isn't set up. Applies after a reload.
+
+**Send to a car** (`cars:` in voice.yaml; optional; the Home Assistant path below is **retired and stays in dry run**,
+decision D42; the path we control is in [roadmap.md](roadmap.md#send-to)): the cars "send that to the Rivian" can send a destination to,
+through the car make's Home Assistant integration (Rivian only so far: `rivian.send_location`; setup and the action's
+fields in [rivian.md](rivian.md)). Each car is a key with its `provider`, its Home Assistant `device_id`, how to say
+it, other names for it, and who drives it. `devices:` says which car "my car" is at a voice device.
+
+```yaml
+cars:
+  dry_run: true                    # the default: log the call instead of making it (nothing reaches the car)
+  vehicles:
+    rivian: { provider: rivian, device_id: 0123456789abcdef0123456789abcdef, say: the Rivian,
+              aliases: [the truck], drivers: [alex] }
+  devices: { voice-mac: rivian }   # optional: "my car" said at this device
+```
+
+What is sent: the place of the latest route (`get_travel_time`, kept 30 minutes), or a place said ("send Riverside
+Park to the car", a calendar event's location), found the way travel finds one (named places, then a search near
+home); always as coordinates, never text for the car to look up. Which car: one named ("the Rivian", an alias,
+"Sam's car"), the only car, who is talking (speaker recognition, below, through `drivers:`), the
+device's car (`devices:`); otherwise the agent asks. No recent place: it asks where to. The integration missing
+(`service_not_found`) or the call failing is said as such. `dry_run` is on unless it says `false`. Applies after a
+reload.
+
+**Speaker recognition** (`speakers:` in voice.yaml; optional, decision D37, nightstand-voice #14): who is talking,
+from the exchange's own audio, on the server's CPU (CAM++ through sherpa-onnx, in the image). It does nothing until
+someone enrolls. The people a voice can belong to are the keys of `phones: people:` and the cars' `drivers:` (a
+voice enrolled under a name used nowhere still shows in the turn log). **It never gates anything**: locks, garage
+doors, alarms, door openers and safe mode never read it, and nothing may (AGENTS.md).
+
+```yaml
+speakers:                  # all optional; these are the defaults
+  enabled: true            # false: never try (voiceprints are kept)
+  threshold: 0.55          # cosine score with the person's closest voiceprint (same person ~0.6 to 0.9)
+  margin: 0.1              # above the next person's score, with two or more enrolled
+  min_seconds: 1.0         # speech needed to try ("yes" alone is too short)
+  voice_enrollment: true   # "learn my voice" on a device; false: the page only
+```
+
+- **Enroll by voice** (best: the device's own microphone): "learn my voice" (or "learn my voice, I'm Sam"); the
+  agent asks the name if not said, then three sentences to repeat, each within the follow-up window. "Never mind"
+  stops it and nothing is kept. By voice, someone already enrolled can only be re-enrolled by a voice that matches
+  them (the page can replace it), and a voice that matches someone else enrolled isn't saved under a second name.
+  "Who am I?" says who it thinks is talking.
+- **Enroll on the page:** Settings > Voices > Enroll: hold the mic button and read each of three sentences. Each
+  place (a nightstand, the page) keeps its own print, at most four per person; matching uses the closest.
+- **Delete:** Settings > Voices > Delete, or `homespeak speakers delete <name>` (`homespeak speakers list` shows who
+  is enrolled). Deleting takes effect at once.
+- **Where it lives:** `data/voice/speakers.json` (mode 600): per print, 512 numbers, where and when it was made.
+  No audio is kept for it: enrollment audio is dropped once the print is made. The voice data volume's backup
+  includes the file.
+- **What it does:** at the end of each thing said, the speech is matched (about 10 ms per second of audio).
+  When the match is clear, the speaker's spoken name (`say` in `phones: people:`, else the capitalized key) is passed
+  into the turn's prompt and context so the agent addresses who is actually speaking (overriding `human_name` /
+  `{human}` for that turn), and "my phone" / "my car" use that person; otherwise it falls back to `human_name` and
+  tools ask as before. The turns page shows who spoke and the score (`speaker`: `person`, `score`, `reason`: match,
+  low_score, close_call or too_short). Push to talk on the page's Talk tab is matched the same way.
+- **The model:** `/app/models/speaker/` in the image (`homespeak speakers fetch-model` elsewhere, hash-checked;
+  `HOMESPEAK_SPEAKER_MODEL` points at another copy). Without it, or without sherpa-onnx, recognition is off and the
+  page says why. It is loaded only once someone has enrolled (about 95 MB). `voice.yaml` changes need a restart.
+
+Making one:
+
+- **From nightstand-voice:** `homespeak import --from <checkout> --out <dir>`, run with the old stack's
+  environment for the values it expanded (`VOICE_SCREEN`, `VOICE_DEVICE_AGENTS`, `HUMAN_NAME`, `ROCKY_FISH_MODEL`,
+  `ELEVENLABS_VOICE`). The result gives every agent the same prompt, voice and lines and every device the same
+  agent, room and screen as the old server (its `side:` is not carried over) (tested in `tests/test_homespeak.py`).
+- **New:** `homespeak init --out <dir>` copies `config.example/`.
+
+## The web page (core, port 8780)
+
+HTTPS with the voice engine's certificate (the pinned one; the browser warns once: compare the fingerprint with the
+pin in `/healthz`). All URLs are relative, so it can sit under a path later (Home Assistant ingress), and it works
+behind a reverse proxy that ends TLS (`HOMESPEAK_WEB_TLS=off` and `X-Forwarded-Proto: https` from the proxy).
+
+**Sign-in** (D27): `/signin` is a form (the password of `admin`, `ADMIN_PASSWORD`; a password manager fills it).
+It sets one session cookie, `homespeak_session`: HttpOnly, SameSite=Lax, Secure whenever the browser is on https,
+valid 7 days, and signed with `data/core/session.key`, which the voice engine's page reads too, so one sign-in
+covers both pages (a cookie goes to every port of the host). Every change needs `X-CSRF-Token` (the page gets it
+from `api/me`) and `X-Homespeak: 1`. Wrong passwords: 5 per client and 10 in all per 5 minutes, then 429. "Sign
+out" revokes the session on the server (`data/core/revoked.json`), so a copied cookie stops working too. A new
+`ADMIN_PASSWORD` signs everyone out. Without a password or OIDC configured, the page stays locked.
+
+### Single sign-on (OIDC)
+
+Homespeak supports any standard OpenID Connect provider (Authentik, Keycloak, Authelia, Okta, etc.) using the
+Authorization Code Flow with PKCE (`S256`), discovery (`<OIDC_ISSUER>/.well-known/openid-configuration`), cached
+JWKS verification (with automatic refresh on key rotation), and short-lived HttpOnly/SameSite=Lax transaction
+cookies (`homespeak_oidc_txn`). When `OIDC_ISSUER` or `OIDC_CLIENT_ID` is unset, OIDC is disabled and behavior is
+unchanged.
+
+| Variable | Default | What |
+|---|---|---|
+| `OIDC_ISSUER` | *(unset)* | Provider issuer URL (e.g. `https://idp.example.com/application/o/homespeak/`). Required with `OIDC_CLIENT_ID` to enable OIDC. |
+| `OIDC_CLIENT_ID` | *(unset)* | OAuth2/OIDC client ID. |
+| `OIDC_CLIENT_SECRET` | *(unset)* | Optional client secret for confidential clients (leave unset for public PKCE clients). May also be stored in `data/secrets.yaml`. |
+| `OIDC_REDIRECT_URI` | *(derived)* | Explicit callback URL (e.g. `https://homespeak.example.com/auth/oidc/callback`). If unset, derived from `PUBLIC_URL`, else `X-Forwarded-Proto` / `X-Forwarded-Host` / `X-Forwarded-Prefix`, else the request host. |
+| `OIDC_SCOPES` | `openid profile email` | Space-separated scopes (`openid` is always included; `groups` is added automatically by default when `OIDC_ALLOWED_GROUPS` is set). |
+| `OIDC_DISPLAY_NAME` | `SSO` | Button label on `/signin` ("Sign in with `<name>`"). |
+| `OIDC_ALLOWED_GROUPS` | *(unset)* | Optional comma-separated list of allowed group names checked against the `groups` claim in the ID token (falling back to `userinfo_endpoint` if omitted from the ID token). |
+| `OIDC_ALLOWED_EMAILS` | *(unset)* | Optional comma-separated list of allowed email addresses (case-insensitive; unverified emails with `email_verified: false` are rejected). |
+| `OIDC_ALLOWED_SUBJECTS` | *(unset)* | Optional comma-separated list of allowed `sub` values. |
+| `OIDC_DISABLE_LOCAL_LOGIN` | `false` | Set `true` to hide the local password form on `/signin` and reject `POST /api/login` (default `false` keeps `ADMIN_PASSWORD` as a fallback). |
+
+When more than one allowlist (`OIDC_ALLOWED_GROUPS`, `OIDC_ALLOWED_EMAILS`, `OIDC_ALLOWED_SUBJECTS`) is set, every
+configured allowlist must pass. Routes: `GET /auth/oidc/login` starts the redirect and `GET /auth/oidc/callback`
+exchanges the code, validates the ID token (`iss`, `aud`, `exp`, `nonce`, asymmetric JWS signature), issues the
+standard `homespeak_session` cookie, and redirects to `/` (or a safe relative `next` path). `POST /api/logout`
+revokes the session and returns to `/signin` without an auto-login loop. Bearer `API_TOKENS` keep working unchanged.
+
+- **Talk** (D26): pick an agent and type, or tap the mic and talk (D47): the words show as they are recognised, and
+  it sends by itself when you stop talking (the nightstand's end-of-speech rules and timeouts), or at a second tap;
+  Cancel drops it. The mic button shows the state (listening with a level meter, thinking, speaking) and the line
+  above it says what is happening or what went wrong (microphone blocked, connection dropped). Replies stream in as
+  text. ▶ Play says a reply in the agent's voice (its own TTS, as on its devices); "Speak replies" (on unless turned
+  off; remembered per browser) speaks each one.
+  "New conversation" starts over (a conversation is otherwise kept 30 minutes). The browser is device `web`: the
+  voice engine runs the turn with the agent's brain, tools and safe mode, and logs it with device `web`
+  (`wake.web`, the user, the agent; recordings are kept like a device's). Tools that need a nightstand (timers,
+  alarms, reminders, sleep sounds, recipes on the screen, good night) aren't offered there.
+
+- **Voice agents:** persona, default name (`{human}`), Mode & Model dropdowns (Standard vs. Realtime and friendly
+  model choices with optional custom OpenRouter model ID and effort), Voice dropdowns (Server default, ElevenLabs, or
+  Fish Audio with human-readable voice/model names and optional custom voice ID), and optional Static lines table
+  (Timer / Alarm alert, Reminder — spoken directly by TTS when configured, or default ringing/chime when blank). New
+  (a copy of the one shown), delete (not the default or one a device uses). History with diffs; restore any version.
+- **Devices:** list of logical devices (Name, Home Assistant Area, Voice / Display capabilities, connection status,
+  Add / Remove). Clicking a device opens the full-page Device Editor with General settings (display name, HA Area
+  dropdown with offline fallback, notes), a Voice section (enable/disable, satellite ID, agent dropdown, connection
+  status), a Screen section (on/off, brightness, dim after, Advanced: board, protocol 1.0/2, time zone, MQTT name,
+  and pictures of the pages with **Edit pages**), and Hardware & history. The Screen Designer is its own page,
+  `#devices/<id>/screen` ([screens.md](screens.md)), sharing the device's Save button and draft.
+- **Settings:** the secrets the app knows, each shown as set from the environment, set in the store, or missing.
+  Write-only: a value can be set, never read back. The environment wins.
+
+A save is checked first (the voice engine's own loader on a copy of the directory), written, kept in `.history/`,
+and then the voice engine is asked to reload: it waits for any turn under way and swaps the agents in, so the next
+turn uses them, and reads entities.yaml again if it changed (what voice can see, D69). No restart, no redeploy. A
+device added, removed or moved to another room or screen needs the
+voice engine to start again (`docker restart homespeak`, or #6).
+
+## API (for agents and scripts)
+
+Two ways in, same API:
+
+* **An API token** (agents, scripts): `Authorization: Bearer <token>`. No cookie, no `X-Homespeak` header. The
+  server keeps only SHA-256 hashes, in the secret `API_TOKENS="name=<sha256>,..."` (an environment variable, like
+  `DEVICE_TOKENS`). Make one with `homespeak api-token NAME` (prints the token and its entry), or hash a token you
+  made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
+  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings. History records the
+  save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
+  falls back to the cookie.
+* **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has
+  the session's `csrf`); changing requests need the headers `X-Homespeak: 1` and `X-CSRF-Token: <csrf>`.
+  `POST api/logout` ends the session.
+
+For example: `curl -k https://<host>:8780/api/agents -H "Authorization: Bearer $HOMESPEAK_API_TOKEN"` (better: pin
+the certificate instead of `-k`).
+The web app is HTTPS with the voice certificate (self-signed): check its pin, not a CA.
+
+| Method and path | What |
+|---|---|
+| `GET healthz` | no login: version, whether the voice engine answers |
+| `GET api/me` | who you are (`admin`, `api:NAME` or none); for a signed-in page, its `csrf` token |
+| `POST api/chat` `{agent, text, conversation}` | the page only (not a token): one message to an agent; the answer is NDJSON events as they happen: `heard`, `delta` (reply text), `tool`, `tool_result` (`refused`: safe mode's words, `needs_confirmation`), then `done` `{text, turn, ended}` or `error` |
+| `POST api/chat/audio?agent=&conversation=` | the same from a recording: 16 kHz mono 16-bit PCM, at most 30 s; first `partial` and `heard` |
+| `GET api/chat/stream` (websocket) | the page only: tap to talk. First message `{"t": "start", csrf, agent, conversation}` (a websocket carries no headers), sent once the mic is on; then binary 16 kHz mono 16-bit PCM as it is heard, and `{"t": "stop"}` (send now) or `{"t": "cancel"}`. Back come the same events as `api/chat` as JSON text messages, with `partial` as words are recognised and `listened` when the voice engine stops listening (the STT's end of speech, `QUIET_END_S` without speech, `NO_WORDS_S` without a word, or `max_turn_seconds`, as for a nightstand); it closes after `done` or `error`. Closing it early cancels the turn |
+| `POST api/chat/speak` `{agent, text}` | a reply in the agent's voice, `audio/wav` |
+| `GET api/agents` | agents (settings, persona, default, used_by) and the form's options (modes, models, cached TTS voices, static line events) |
+| `GET api/agents/<name>` | one agent, and the options |
+| `GET api/tts-voices`, `GET api/settings/tts-voices` | cached human-readable ElevenLabs and Fish Audio voice/model lists (fetches from providers when keys are set, degrades gracefully offline) |
+| `POST api/agents/<name>/validate` `{settings, persona}` | the checks a save runs (the voice engine's loader on a copy), nothing written: 200 `{ok}` or 422 `{error}` |
+| `POST api/agents` `{name, copy_from}` | a new agent, a copy of another |
+| `PUT api/agents/<name>` `{settings, persona}` | save an agent (checked the same way; 422 with the reason if refused), then the voice engine reloads between turns |
+| `DELETE api/agents/<name>` | delete one (not the default, not one in use) |
+| `GET api/history?path=agents/rocky.` | saves, newest first, with diffs |
+| `POST api/history/<id>/restore` | put that save's files back |
+| `GET api/devices` | devices.yaml (`devices`), normalized `logical_devices` (merging legacy paired voice+display entries), agents, voice & screen engine status |
+| `POST api/devices` `{id?, name, area, voice, display}` | create a logical device (0-or-1 voice, 0-or-1 display); accepts `dry_run` |
+| `GET api/devices/<name>` | one logical device, including its full validated screen config when Display is enabled |
+| `PUT api/devices/<name>` `{name, area, note, voice, display}` | update a logical device (and its screen config atomically); accepts `dry_run` |
+| `DELETE api/devices/<name>` | remove a logical device and its unreferenced screen file (`?keep_screen=1` keeps the screen file; history preserves both) |
+| `PUT api/devices/<name>/agent` `{agent}` | a device's agent (`""`: the default); matches device key or `voice_id` |
+| `PUT api/default-agent` `{agent}` | the default agent |
+| `GET api/pairing` | the page only (no API token, any scope): devices waiting to pair (`id`, `code`, `name`, `hw`, `kind`, `fw`, `ip`, `expires_in`) |
+| `POST api/pairing/<id>/approve` `{code, voice, display, area?, device? \| new: {id?, name?}, replace?}` | the page only: approve; `device` is an existing logical device, else `new` makes one. Turns on the chosen slots, sets the area, reloads, then the voice engine sends the device its token ([protocol.md](protocol.md#pairing)); undone if the engine then can't approve. 404 when the request is gone, 422 on a wrong code, 409 with `in_use` when another device holds the slot (`replace: true` revokes a paired one first; a `DEVICE_TOKENS` name can't be replaced) |
+| `POST api/pairing/<id>/reject` | the page only: reject |
+| `GET api/pairing/tokens?device=<id>`, `DELETE api/pairing/tokens/<tid>` | the page only: a device's paired tokens (hardware, names, when and by whom, last used; never the hash), and revoke one (its links close) |
+| `GET api/ha/areas` | Home Assistant Area Registry names (falls back to cached snapshot when HA is offline) |
+| `GET api/ha/entities` | Home Assistant entities for Screen Designer autocomplete (`?domain=` optional; never includes coordinates) |
+| `GET api/voice-access` | voice access (D69): every HA entity (`entity_id`, `name`, `domain`, `area_id`, `device_id`, `on`, `room`, `names`, `via` `listed`/`area`, `security` (safe-mode class), `category`, `hidden`, `aliases`, `missing`), HA's `areas` and `devices`, the file's `rooms`, `missing` (lights, switches and covers in an area voice already uses that it can't use) and `problems`. HA's registries come from the voice engine (read now, at most every 30 s; `source: ha`), else its saved snapshot (`saved`) |
+| `PUT api/voice-access` `{changes: [{entity_id, on, names?, room?}]}` | turn entities on or off for voice and set their spoken names: written into entities.yaml (comments kept), checked, kept in the history, then the voice engine reloads it between turns. Accepts `dry_run`. An `agents`-scoped token can call it, but can't turn on a script. Never changes safe mode or a `security:` |
+| `GET api/voice-access/import` | Home Assistant's "Exposed to Assist" list as a proposal: `add` (exposed there, not used by voice, with HA's aliases as names), `already`, `only_here`. Nothing is applied |
+| `GET api/settings/home-assistant`, `POST api/settings/home-assistant/test` | the page only: the link's state (`connected`, `version`, `url`, `ha_entities`, `voice_entities`, `entity_error`, `token`: `environment`/`store`/`missing`, never the value), and a fresh round trip |
+| `GET api/settings/secrets`, `PUT api/settings/secrets/<NAME>` `{value}` | secrets: status only; set (the page only, not a token) |
+| `GET api/settings/people`, `PUT api/settings/people/<key>` `{say, aliases, role, phone: {notify, platform}, logins}`, `DELETE api/settings/people/<key>` | the household's people (people.yaml): the page only, not a token. A save is checked like any config save, kept in the history and reloads the voice engine; a token can't restore a people.yaml version either |
+| `GET api/settings/voices`, `POST api/settings/voices/<person>/enroll?clips=<bytes,...>` (16 kHz PCM16, back to back), `DELETE api/settings/voices/<person>` | speaker recognition: who is enrolled; enroll from recordings; delete (the page only, not a token) |
+| `GET api/screens` | each screen: enabled, topic, pages, whether the screen engine has seen it |
+| `GET api/screens/<name>`, `PUT api/screens/<name>` `{doc}` | one screen. `?dry_run=1` (or `"dry_run": true`) checks and writes nothing |
+| `POST api/screens/<name>/validate` `{doc}` | the same checks, nothing written: 200 `{ok}` or 422 `{error}` |
+| `GET` / `PUT api/screens/<name>/pages` `{pages}` | the pages. PUT accepts `dry_run`. A save reloads the screen engine, not the voice engine |
+| `POST api/screens/<name>/pages/validate` `{pages}` | check a new page list, nothing written |
+| `PUT api/screens/<name>/settings` `{settings}` | brightness, sleep, paired voice, protocol, enabled. `dry_run` works here too |
+| `POST api/screens/<name>/preview` `{page, doc?}` | the protocol 1.0 commands for a page, including a draft. Nothing is published |
+| `POST api/screens/<name>/show` `{page}` | ask the screen engine to show that page (422 while the screen is disabled) |
+| `POST api/screens/<name>/ring` | show the doorbell page even during quiet hours (a test ring) |
+
+Every change answers `{"ok": true, "saved": {history entry}}`. A voice-agent save also has `reload` (the voice
+engine, between turns; `reload.pending` means a conversation is under way). A screen save has `screens` instead:
+the screen engine on 127.0.0.1:8791 reloads, and the voice engine is not touched. The history entry is the backup
+(the files before and after). A `screens`-scoped token can read and restore only `screens/` files.
+
+The voice engine's control API (`127.0.0.1:8790`, `Authorization: Bearer <run/control.token>`): `POST /reload`,
+`GET /status`, Home Assistant (`GET /ha/status`, `POST /ha/test`, `GET /ha/catalog[?fresh=1]`, `GET /ha/assist`,
+`GET /ha/areas`, `GET /ha/entities`), the chat (`POST /chat`, `POST /chat/audio`, `GET /chat/stream` websocket, `POST /speak`), `POST /screen-mute`
+`{satellite, state}` (null state toggles), and pairing: `GET /pair/pending` (with the server's short `pin`),
+`GET /pair/slots?voice=&screen=&hw=`, `POST /pair/<id>/approve` `{code, device, voice, screen, by, replace}`, `POST /pair/<id>/reject`, `GET /pair/tokens[?device=]`,
+`DELETE /pair/tokens/<tid>`, `DELETE /pair/tokens?device=`. The screen engine's control API is `127.0.0.1:8791` with the same
+token: `GET /status`, `POST /reload`, `POST /show`, `POST /ring`, `POST /mute`, `POST /preview`. Neither is
+reachable from outside the container.
+
+Screen config is `screens/<name>.yaml`. See [screens.md](screens.md). Not live until a screen is cut over
+([deploy.md](deploy.md#moving-screens-from-the-old-add-on)).
+
+## Secrets
+
+Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASSWORD`, `OIDC_CLIENT_SECRET`,
+`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `FISH_AUDIO_API_KEY`, `TOMTOM_API_KEY`, `HA_TOKEN`, `HA_SCREENS_TOKEN`, `MQTT_HOST`,
+`MQTT_USERNAME`, `MQTT_PASSWORD`, `DEVICE_TOKENS`, `API_TOKENS`, `FASTMAIL_CALDAV_USERNAME`,
+`FASTMAIL_CALDAV_PASSWORD`.
+`HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
+`homespeak-screens`. The MQTT values are
+the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). Leave all of these unset
+until a screen cutover is approved: the screen process does not connect without them, and it never uses
+`HA_TOKEN` or another client's MQTT login. The supervisor gives each process the store's values where the
+environment has none, so a secret set on the page applies when that process next starts.

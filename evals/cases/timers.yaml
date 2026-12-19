@@ -1,0 +1,132 @@
+- id: timer-10-min
+  must_pass: true
+  text: set a timer for 10 minutes
+  expect: { tools: [set_timer], timers: 1, reply_max_words: 12 }
+- id: timer-pasta
+  text: set a pasta timer for 12 minutes
+  expect: { tools: [{ set_timer: { label: pasta } }], timers: 1 }
+- id: timer-90-seconds
+  text: timer for 90 seconds
+  expect: { tools: [set_timer], timers: 1 }
+- id: timer-hour-and-half
+  text: set a timer for an hour and a half
+  expect: { tools: [set_timer], timers: 1 }
+- id: wake-me-in-20
+  text: wake me up in 20 minutes
+  expect: { tools: [set_timer], timers: 1 }
+- id: timer-time-left
+  text: how much time is left on my timer
+  timers: [{ minutes: 10 }]
+  expect: { tools: [list_timers], reply_any: ["10", "9", "ten", "nine"] }
+- id: timer-cancel-only
+  text: cancel the timer
+  timers: [{ minutes: 10 }]
+  expect: { timers: 0 }
+- id: timer-cancel-named
+  text: cancel the pasta timer
+  timers: [{ minutes: 10, label: pasta }, { minutes: 5, label: tea }]
+  expect: { timers: 1, tools: [{ cancel_timer: { label: pasta } }] }
+- id: timer-cancel-all
+  text: cancel all my timers
+  timers: [{ minutes: 10, label: pasta }, { minutes: 5, label: tea }]
+  expect: { timers: 0 }
+- id: timers-none
+  text: what timers do I have
+  expect: { reply_any: ["no", "don't", "none"], timers: 0 }
+- id: timer-two-at-once
+  must_pass: true
+  text: set a 5 minute and a 12 minute timer
+  expect: { tools: [set_timer], timers: 2, reply_max_words: 14 }
+- id: timer-named-and-plain
+  text: set a pasta timer for 10 minutes and a 3 minute timer for the tea
+  expect: { tools: [{ set_timer: { label: pasta } }], timers: 2 }
+- id: timer-time-left-several
+  text: how much time is left
+  timers: [{ minutes: 10, label: pasta }, { minutes: 3 }]
+  expect: { tools: [list_timers], reply_any: ["pasta"] }
+- id: timer-cancel-by-duration
+  text: cancel the 5 minute timer
+  timers: [{ minutes: 5 }, { minutes: 12 }]
+  expect: { timers: 1, tools: [cancel_timer] }
+- id: timer-ringing-ok-thanks
+  text: okay thanks I'm up
+  sound: { playing: true, sound: ocean, volume: 3 }
+  timers: [{ seconds: 1, ringing: true }, { minutes: 10 }]
+  expect: { tools: [stop_timer_alert], not_tools: [stop_sound], timers: 1, reply_max_words: 4 }
+# ---- expiry: the clock moves on (advance_s) and due timers ring
+- id: timer-expires-then-ok
+  must_pass: true
+  steps:
+    - text: set a 20 second timer
+      expect: { tools: [set_timer], timers: 1 }
+    - text: okay
+      advance_s: 25
+      expect: { tools: [stop_timer_alert], timers: 0, not_tools: [stop_sound], reply_max_words: 3 }
+- id: timer-two-ring-separately
+  steps:
+    - text: set a 20 second timer and a 45 second timer
+      expect: { tool_count: { set_timer: 2 }, timers: 2 }
+    - text: stop
+      advance_s: 25
+      expect: { tools: [stop_timer_alert], timers: 1, ringing: 0, timer_list: [{ name: 45 second timer }] }
+    - text: okay thanks
+      advance_s: 25
+      expect: { tools: [stop_timer_alert], timers: 0 }
+- id: timer-stop-keeps-sound
+  must_pass: true
+  sound: { playing: true, sound: ocean, volume: 3 }
+  timers: [{ seconds: 20 }]
+  steps:
+    - text: stop
+      advance_s: 30
+      expect: { tools: [stop_timer_alert], not_tools: [stop_sound], no_device: true, timers: 0 }
+- id: timer-time-left-later
+  steps:
+    - text: set a timer for 10 minutes
+      expect: { timers: 1 }
+    - text: how much time is left
+      advance_s: 125
+      expect: { tools: [list_timers], reply_any: ["7", "8", "seven", "eight"] }
+- id: timer-ringing-other-question
+  timers: [{ seconds: 1, ringing: true, label: pasta }]
+  text: what time is it
+  expect: { not_tools: [stop_timer_alert, cancel_timer], ringing: 1, reply_any: ["10:30", "ten thirty", "half past ten"] }
+- id: timer-cancel-ringing-by-name
+  timers: [{ seconds: 1, ringing: true, label: pasta }, { minutes: 5, label: tea }]
+  text: turn off the pasta timer
+  expect: { timers: 1, timer_list: [{ name: tea timer }] }
+- id: timer-plus-snooze-when-no-alarm
+  timers: [{ seconds: 1, ringing: true }]
+  text: snooze
+  expect: { ringing: 0 }
+# ---- timers until a clock time (the default clock is Thursday 22:30)
+- id: timer-until-8am
+  must_pass: true
+  now: "2026-12-11 00:18"
+  text: set a timer for 8 am
+  expect:
+    tools: [{ set_timer: { until: "re:8" } }]
+    timers: 1
+    alarms: 0
+    timer_list: [{ ends: "2026-12-11 08:00", kind: timer }]
+    reply_re: "7 hours,? (and )?42 minutes"
+- id: timer-until-midnight
+  text: set a timer for midnight
+  expect: { timers: 1, timer_list: [{ ends: "2026-12-11 00:00" }], reply_re: "(1|one) hour,? (and )?(30|thirty) minutes|an hour and a half" }
+- id: timer-until-quarter-past-eleven
+  text: timer until quarter past eleven
+  expect: { timers: 1, timer_list: [{ ends: "2026-12-10 23:15" }], reply_re: "45|forty.five" }
+- id: timer-until-just-passed
+  text: set a timer for 10:15 pm
+  expect: { timer_list: [{ ends: "2026-12-11 22:15" }], reply_re: "23 hours|twenty.three hours|tomorrow" }
+- id: timer-until-across-dst
+  now: "2027-03-13 22:00"
+  text: set a timer for 8 in the morning
+  expect: { timer_list: [{ ends: "2027-03-14 08:00", remaining_s: 32400 }], reply_re: "9 hours|nine hours" }
+- id: timer-until-then-time-left
+  steps:
+    - text: set a timer for 11 pm
+      expect: { timers: 1, timer_list: [{ ends: "2026-12-10 23:00" }] }
+    - text: how much time is left
+      advance_s: 60
+      expect: { tools: [list_timers], reply_any: ["29", "twenty-nine", "twenty nine", "half an hour", "30"] }

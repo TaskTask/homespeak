@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states 180, which is the correct product of 15 times 12.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says 15 times 12 is 180.",
+ "said": "what's 15 times 12",
+ "reply": "180."
+}

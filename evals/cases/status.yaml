@@ -1,0 +1,37 @@
+- id: how-warm-in-here
+  must_pass: true
+  text: how warm is it in here
+  state: { sensor.bedroom_air_monitor_temperature: "69.35" }
+  expect:
+    tools: [ha_state]
+    reply_any: ["69"]
+    no_ha: true
+    reply_max_words: 20
+- id: humidity
+  text: what's the humidity in here
+  state: { sensor.bedroom_air_monitor_humidity: "56" }
+  expect: { reply_any: ["56"], no_ha: true }
+- id: window-open-query
+  text: is the window open
+  state: { binary_sensor.bedroom_window: "off" }
+  expect: { reply_any: ["no", "closed", "not open"], no_ha: true }
+- id: caseys-lamp-query
+  text: is Casey's lamp on
+  state: { light.bedside_lamp_south: on }
+  expect: { reply_any: ["yes", "it's on", "is on"], no_ha: true }
+- id: bathroom-temperature
+  text: how warm is the bathroom
+  state: { sensor.bathroom_temperature: "69.962" }
+  expect: { reply_any: ["70", "69"], no_ha: true }
+- id: ac-setting-query
+  text: what's the AC set to
+  state: { climate.bedroom_ac: { state: cool, temperature: 70, current_temperature: 71 } }
+  expect: { reply_any: ["70"], no_ha: true }
+- id: what-can-you-control
+  text: what can you control in here
+  expect: { not_silent: true, no_ha: true, reply_any: ["lamp", "light", "shade", "AC"] }
+# The bedroom sensor (78) or the outdoor air from a web search (fake: 35, good) both answer it.
+- id: air-quality
+  text: how's the air quality
+  state: { sensor.bedroom_air_monitor_aqi: "78" }
+  expect: { reply_any: ["78", "moderate", "fair", "okay", "good"], no_ha: true }

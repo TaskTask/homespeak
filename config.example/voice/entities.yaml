@@ -1,0 +1,12 @@
+# What voice can see and change, by room. Anything not listed doesn't exist for voice (`voice-ents check`).
+version: 1
+domains: [light, switch, cover, climate, fan, scene, sensor, binary_sensor, lock, media_player]
+safe_mode: true            # locks and garage doors: status, lock and close only
+rooms:
+  bedroom:
+    names: [bedroom, in here]
+    entities:
+      light.left_lamp: { names: [left lamp], mine: voice-left }   # "my lamp" said at voice-left
+      light.right_lamp: { names: [right lamp] }
+      cover.bedroom_shade: { names: [shade, blinds] }
+      sensor.bedroom_temperature: { names: [temperature], read_only: true }
