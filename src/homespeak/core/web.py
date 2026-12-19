@@ -94,6 +94,11 @@ async def _json_object(req: web.Request) -> dict[str, Any]:
     return body
 
 
+def _is_token(req: web.Request) -> bool:
+    """A caller with an API token (an agent or a script), not a signed-in person."""
+    return str(req.get("user") or "").startswith("api:")
+
+
 def scope_allows(scopes: set[str], method: str, path: str) -> bool:
     """A token with no scope (`*`) can call anything except the paths in TOKEN_DENIED, which the guard checks
     first. `screens` is the screen API, screen history and reading devices. `agents` is the voice-agent API and
@@ -102,7 +107,7 @@ def scope_allows(scopes: set[str], method: str, path: str) -> bool:
         return True
     allowed = False
     if "screens" in scopes:
-        if path.startswith("/api/screens"):
+        if path.startswith("/api/screens") or path == "/api/photos" or path == "/api/photos/albums":
             allowed = True
         elif (path == "/api/devices" or path.startswith("/api/devices/")) and method in ("GET", "HEAD"):
             allowed = True
@@ -1243,8 +1248,8 @@ class Core:
         if entry.get("unchanged"):
             return {"ok": True, "saved": entry}
         files = [str(path) for path in (entry.get("files") or [])]
-        screen_files = [path for path in files if path.startswith("screens/")]
-        other = [path for path in files if not path.startswith("screens/")]
+        screen_files = [path for path in files if path.startswith("screens/") or path == "photos.yaml"]
+        other = [path for path in files if path not in screen_files]
         body: dict[str, Any] = {"ok": True, "saved": entry}
         if other or not files:
             body["reload"] = await self.reload_voice()
@@ -1387,6 +1392,108 @@ class Core:
         return web.json_response({"ok": True, "page": frame.page_id, "messages": frame.messages, "note": frame.note,
                                   "board": doc.get("board") or "sunton-4.3", "protocol": frame.protocol})
 
+    # ------------------------------------------------------------------ photos (the screensaver's source)
+    def _photo_key(self, url: str) -> str:
+        """The stored key, only for the server it was entered for (IMMICH_KEY_URL)."""
+        from ..photos.config import read_key
+        return read_key(self.secrets.path.parent, url)
+
+    def _bind_photo_key(self, key: str, url: str, who: str, why: str) -> None:
+        """Store (or with "" clear) the key together with the server it is for: the two always change at once."""
+        from ..photos.config import KEY_NAME, URL_NAME
+        self.secrets.set(KEY_NAME, key)
+        self.secrets.set(URL_NAME, url if key else "")
+        log.info("secret %s %s by %s (%s)", KEY_NAME, "set" if key else "cleared", who, why)
+
+    async def photos(self, req: web.Request) -> web.Response:
+        """The photo source as the page shows it: the server, whether a key is set for it (never the key), the
+        albums chosen (ids; their names come from the server when the page lists them)."""
+        from ..photos.config import KEY_NAME
+        doc = self.store.photos()
+        url = doc["immich"]["url"]
+        where = self.secrets.status().get(KEY_NAME, {}).get("from", "missing")
+        if where != "missing" and not (url and self._photo_key(url)):
+            where = "other server" if url else "missing"
+        return web.json_response({"source": doc["source"], "url": url, "albums": doc["albums"], "key": where,
+                                  "season_days": doc["season_days"]})
+
+    async def save_photos(self, req: web.Request) -> web.Response:
+        """PUT {url, key?, albums, season_days?}. The key is write-only and is stored with the server it was entered for; a new
+        server address without a key clears it. An API token may change the albums only: the key and the
+        server address are for a signed-in person (as every other secret is)."""
+        from ..photos.base import PhotoError
+        from ..photos.config import dump as dump_photos
+        from ..photos.immich import check_url
+        body = await _json_object(req)
+        doc = self.store.photos()
+        url = doc["immich"]["url"]
+        if "url" in body:
+            try:
+                url = check_url(str(body.get("url") or "")) if body.get("url") else ""
+            except PhotoError as e:
+                raise StoreError(str(e)) from None
+        key = body.get("key")
+        if key is not None and not isinstance(key, str):
+            raise web.HTTPBadRequest(text="key must be text")
+        key = (key or "").strip()
+        moved = url != doc["immich"]["url"]
+        if _is_token(req) and (key or moved):
+            raise web.HTTPForbidden(text="API tokens can change the albums only; the server and key are set "
+                                         "by a signed-in person")
+        if key and not url:
+            raise StoreError("enter the server's address with the key")
+        albums = body.get("albums", doc["albums"] if not moved else [])
+        new = {**doc, "immich": {"url": url}, "albums": albums}
+        if "season_days" in body:
+            new["season_days"] = body["season_days"]
+        if self._dry(req, body):
+            try:
+                self.store.check({"photos.yaml": dump_photos(new)})
+            except PhotoError as e:
+                raise StoreError(str(e)) from None
+            return web.json_response({"ok": True, "dry_run": True})
+        entry = self.store.save_photos(new, req["user"])
+        if key:
+            self._bind_photo_key(key, url, req["user"], "photos")
+        elif moved:
+            self._bind_photo_key("", "", req["user"], "the photo server changed")
+        out = await self._after_save(entry)
+        if (key or moved) and entry.get("unchanged"):
+            out["screens"] = await self.reload_screens()
+        return web.json_response(out)
+
+    async def photo_albums(self, req: web.Request) -> web.Response:
+        """POST {url?, key?}: connect and list the server's albums (name, count, id), to pick from. Without a key
+        it uses the stored one, and only for the server it was entered for. An API token may list the saved
+        server's albums only (no address or key of its own). Errors from an unsaved address say little: this is
+        not a way to probe what listens where."""
+        from ..photos.base import PhotoError
+        from ..photos.immich import ImmichSource, check_url
+        body = await _json_object(req)
+        saved = self.store.photos()["immich"]["url"]
+        key = str(body.get("key") or "").strip()
+        if _is_token(req) and (key or (body.get("url") and body.get("url") != saved)):
+            raise web.HTTPForbidden(text="API tokens can list the saved server's albums only")
+        try:
+            url = check_url(str(body.get("url") or saved))
+        except PhotoError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        try:
+            if not key:
+                key = self._photo_key(url)
+                if not key:
+                    raise PhotoError("enter the API key for this server")
+            source = ImmichSource(url, key)
+            try:
+                albums = await source.albums()
+            finally:
+                await source.close()
+        except PhotoError as e:
+            text = str(e) if url == saved or e.refused or "API key" in str(e) else "no Immich answered at that address"
+            return web.json_response({"ok": False, "error": text}, status=422)
+        return web.json_response({"ok": True, "albums": [{"id": a.id, "name": a.name, "count": a.count}
+                                                         for a in albums]})
+
     async def set_secret(self, req: web.Request) -> web.Response:
         name = req.match_info["name"]
         b = await req.json()
@@ -1395,7 +1502,12 @@ class Core:
         except KeyError:
             raise web.HTTPNotFound(text="unknown secret") from None
         log.info("secret %s %s by %s", name, "set" if b.get("value") else "cleared", req["user"])
-        if name in ("HA_SCREENS_TOKEN", "MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD"):
+        if name == "IMMICH_API_KEY":
+            # set here rather than under Photos: it is for the server photos.yaml names now
+            self.secrets.set("IMMICH_KEY_URL", self.store.photos()["immich"]["url"] if b.get("value") else "")
+            await self.reload_screens()
+            note = "the screen engine has it now"
+        elif name in ("HA_SCREENS_TOKEN", "MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD"):
             note = "the screen engine reads it when it next starts"
         else:
             note = "the voice engine reads it when it next starts"
@@ -1452,6 +1564,9 @@ class Core:
         r.add_post("/api/screens/{name}/show", self.show_screen)
         r.add_post("/api/screens/{name}/ring", self.ring_screen)
         r.add_post("/api/screens/{name}/preview", self.preview_screen)
+        r.add_get("/api/photos", self.photos)
+        r.add_put("/api/photos", self.save_photos)
+        r.add_post("/api/photos/albums", self.photo_albums)
         r.add_post("/api/chat", self.chat)
         r.add_post("/api/chat/audio", self.chat_audio)
         r.add_get("/api/chat/stream", self.chat_stream)

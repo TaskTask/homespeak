@@ -41,6 +41,52 @@ A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute
 `mdi:microphone-off` or `mdi:microphone`, is a mute action. On the device it calls the voice engine's
 `POST /screen-mute` for `paired_voice` (the same bit as protocol 1.1 `mute.set`).
 
+## The photo screensaver
+
+`screensaver: kind: photos` turns a screen's idle clock into family photos (decisions D71 to D77). The source and its albums are one
+choice for the house, under Settings > Photos (`photos.yaml` in the config directory; the key is `IMMICH_API_KEY`
+in the secrets store with the server it is for, `IMMICH_KEY_URL`, written only by a signed-in person, D75). Per screen:
+
+```yaml
+screensaver:
+  enabled: true
+  kind: photos            # clock is the default
+  photos:
+    after: 120            # seconds idle before the photos (the clock until then)
+    every: 60             # a new photo every minute (15 s at least)
+    hours: {start: "07:00", end: "22:00"}   # the screen's time zone; may cross midnight; the clock outside them
+    overlay: [time, date, weather, photo_date, place]
+    transition: dip       # dip (the backlight dims and comes back), fade (cross-fade), cut
+    weather: ""           # a weather.* entity; empty: the first one Home Assistant has
+```
+
+How it runs: the screen sleeps to the clock as before (`sleep_timeout`); `after` seconds from the last touch the
+engine picks a photo, makes its frame and shows the photo page (protocol 2 type 8, `cardPhoto`), then one frame a
+minute. Frames are made on the server for the board: filled and cropped around the centre (a portrait whole, on a
+blurred, darkened copy of itself, or beside a second portrait, each cropped to half the screen, D76), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
+quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 20 KB on the 800x480 boards,
+30 KB on the 7B. The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
+panel), and the photo's date and place follow the ack, so the text changes with the picture. Photos are drawn from
+Immich at random without repeats (50 at a time, "any of" the chosen albums, one query per album weighted by its
+size), up to 3 in 4 of each batch from around today's date in earlier years (`season_days` in `photos.yaml`, by
+the date taken, D77); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
+
+- A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
+- A voice reply covers the photo; the screen holds the next swap until it is gone. The doorbell and a pop-up
+  picture cover it as they cover the clock; the photos come back after a pop-up picture.
+- Outside `hours`, or with no album chosen, no key, a source that is down, or firmware without the photo page
+  (its hello caps lack `photo`), it is the clock. `GET api/screens` (the engine's status) says why in `photos.note`.
+- A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
+  keeps one 20 KB frame a minute going (about 0.3 KB/s), and the screen decodes it behind the black.
+- The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo
+  id and board, at most 200 MB and 7 days, oldest first, emptied when the album choice changes.
+  `homespeak photos clear-cache` empties it by hand; `homespeak photos status` counts it.
+- Logs say counts, bytes and timings, never a place, a name, an album or the server's address.
+- Privacy: photos are the household's. They never go in a repo, a log line (logs say how many and how big, never
+  a name, place, date or album), or a URL outside the LAN. Only previews are read, with a read-only key; frames are
+  cached in the data volume (`photos-cache/`, mode 0700, 200 MB and 7 days at most, `homespeak photos clear-cache`)
+  and the cache is cleared when the album choice changes.
+
 ## What the engine does, and what it does not
 
 MQTT starts only when `MQTT_HOST` is set, as `home-mqtt-homespeak` (`MQTT_USERNAME`, `MQTT_PASSWORD`,

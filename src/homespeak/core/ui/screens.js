@@ -911,7 +911,7 @@ export function mountScreenDesigner({
           type: "checkbox",
           checked: enabled,
           onchange: (e) => {
-            doc.screensaver = { enabled: e.target.checked };
+            doc.screensaver = { ...(doc.screensaver || {}), enabled: e.target.checked };
             notifyDirty();
             draw();
           },
@@ -919,6 +919,7 @@ export function mountScreenDesigner({
         "Show the clock when idle",
       ),
       h("p", { class: "hint" }, "Off: the screen dims on its first page instead."),
+      enabled ? renderPhotoChoice() : null,
       h("div", { class: "field-label" }, "Time"),
       h(
         "div",
@@ -936,6 +937,64 @@ export function mountScreenDesigner({
       dateInput,
       h("p", { class: "hint" }, "A custom format takes strftime (%a %-d %b) or patterns like EEEE, MMM dd."),
     );
+  }
+
+  // When idle: the clock, or family photos from the source chosen under Settings, Photos (screensaver.kind).
+  const PHOTO_DEFAULTS = () => ({ after: 120, every: 60, hours: { start: "07:00", end: "22:00" },
+    overlay: ["time", "date", "weather", "photo_date", "place"], transition: "dip", weather: "" });
+  const OVERLAY = [["time", "Time"], ["date", "Date"], ["weather", "Weather"], ["photo_date", "When the photo was taken"],
+    ["place", "Where it was taken"]];
+  function renderPhotoChoice() {
+    const saver = doc.screensaver || (doc.screensaver = { enabled: true });
+    const kind = saver.kind === "photos" ? "photos" : "clock";
+    const setKind = (k) => {
+      saver.kind = k;
+      if (k === "photos" && !saver.photos) saver.photos = PHOTO_DEFAULTS();
+      notifyDirty();
+      draw();
+    };
+    const box = h("div", {},
+      h("div", { class: "field-label" }, "Show"),
+      h("div", { class: "seg", role: "group", "aria-label": "When idle show" },
+        ...[["clock", "Clock"], ["photos", "Photos"]].map(([k, l]) => h("button", {
+          type: "button", class: k === kind ? "on" : "", "aria-pressed": k === kind ? "true" : "false",
+          onclick: () => setKind(k) }, l))));
+    if (kind !== "photos") return box;
+    const ph = saver.photos || (saver.photos = PHOTO_DEFAULTS());
+    const set = (k, v) => { ph[k] = v; notifyDirty(); };
+    const EVERY = [[30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]];
+    box.append(
+      h("p", { class: "hint" }, "Photos from the albums chosen under Settings, Photos, while the screen is idle in the photo hours; the clock at other times. A tap goes back to the screen's pages, and a voice reply shows over them. Needs screen firmware with the photo page; older firmware shows the clock."),
+      h("label", { for: "photos-after" }, "Start after (minutes idle)"),
+      h("input", { id: "photos-after", type: "number", min: 0, max: 600, class: "field-narrow", value: String(Math.round((ph.after ?? 120) / 60)),
+        oninput: (e) => set("after", Math.max(0, Math.round(Number(e.target.value || 0) * 60))) }),
+      h("label", { for: "photos-every" }, "Change every"),
+      h("select", { id: "photos-every", class: "field-narrow", onchange: (e) => set("every", Number(e.target.value)) },
+        ...EVERY.map(([v, l]) => h("option", { value: String(v), selected: v === (ph.every ?? 60) }, l)),
+        EVERY.some(([v]) => v === ph.every) ? null : h("option", { value: String(ph.every), selected: true }, `${ph.every} seconds`)),
+      h("div", { class: "field-label" }, "Show photos between"),
+      h("div", { class: "key-row" },
+        h("input", { type: "time", "aria-label": "Photos from", value: ph.hours?.start || "07:00",
+          onchange: (e) => set("hours", { ...(ph.hours || {}), start: e.target.value }) }),
+        h("span", {}, "and"),
+        h("input", { type: "time", "aria-label": "Photos until", value: ph.hours?.end || "22:00",
+          onchange: (e) => set("hours", { ...(ph.hours || {}), end: e.target.value }) })),
+      h("div", { class: "field-label" }, "On the photo"),
+      ...OVERLAY.map(([k, l]) => h("label", { class: "check" },
+        h("input", { type: "checkbox", checked: (ph.overlay || []).includes(k), onchange: (e) => {
+          const now = new Set(ph.overlay || []);
+          if (e.target.checked) now.add(k); else now.delete(k);
+          set("overlay", OVERLAY.map(([o]) => o).filter((o) => now.has(o)));
+        } }), l)),
+      h("label", { for: "photos-weather" }, "Weather from"),
+      h("input", { id: "photos-weather", value: ph.weather || "", spellcheck: "false", placeholder: "weather.home (empty: the first weather entity)",
+        oninput: (e) => set("weather", e.target.value.trim()) }),
+      h("label", { for: "photos-transition" }, "Between photos"),
+      h("select", { id: "photos-transition", class: "field-narrow", onchange: (e) => set("transition", e.target.value) },
+        ...[["dip", "Dim and back up"], ["fade", "Cross-fade (if smooth on this screen)"], ["cut", "Straight swap"]]
+          .map(([v, l]) => h("option", { value: v, selected: v === (ph.transition || "dip") }, l))),
+    );
+    return box;
   }
 
   const MUTE_ENTITY = "input_button.mic_mute";
@@ -2328,7 +2387,7 @@ export function mountScreenDesigner({
       "div",
       { class: "page-strip", role: "navigation", "aria-label": "Pages" },
       h("div", { class: "page-strip-list" },
-        ...group("When idle", [stripItem({ id: "screensaver", title: "Clock", sub: saverOn ? dimWords() : "Off", kind: "screensaver" })]),
+        ...group("When idle", [stripItem({ id: "screensaver", title: doc.screensaver?.kind === "photos" ? "Photos" : "Clock", sub: saverOn ? dimWords() : "Off", kind: "screensaver" })]),
         ...group("Swipe order", swipe.map((pg) => stripItem({
           id: pg.id,
           title: pg.title || pg.id,

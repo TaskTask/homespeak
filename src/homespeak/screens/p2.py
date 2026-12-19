@@ -87,7 +87,7 @@ def fnv1a(b):
 
 LAYOUT, SHOW, STATE, DELTA, SCREEN, POPUP, FRAME, RELEASE = 1, 2, 3, 4, 5, 6, 7, 8
 HELLO, NEED, ACK, RESYNC, TAP, OPEN, SLEEP, FRAME_ACK = 32, 33, 34, 35, 36, 37, 38, 39
-GRID, GRID2, ENTITIES, THERMO, DATA, SCREENSAVER, DOORBELL = 1, 2, 3, 4, 5, 6, 7
+GRID, GRID2, ENTITIES, THERMO, DATA, SCREENSAVER, DOORBELL, PHOTO = 1, 2, 3, 4, 5, 6, 7, 8
 F_VALUE, F_SUB, F_LEVEL, F_ICON, F_COLOR, F_STATE, F_DETAIL, F_PERMILLE, F_SUMMARY, F_POINTS, F_LO, F_HI, \
     F_ACTIVE, F_ROWS = range(14)
 K_DIM, K_TIMEOUT, K_DATE, K_CLOCK12H = 1, 2, 3, 4
@@ -365,6 +365,25 @@ def screensaver_page(weather, status):
     return key, SCREENSAVER, "", [], [wslots, sslots], state, defaults, ents
 
 
+# The photo page (type 8): body [transition, show, weather slot, photo date slot, place slot]. `show` is bits for the
+# overlay the screen draws itself: 1 the time, 2 the date (its own clock, as on the screensaver). The weather slot
+# takes F_VALUE (temperature), F_ICON and F_COLOR; the other two F_VALUE text. Frames are the `frame` message.
+PHOTO_TRANSITIONS = {"cut": 0, "dip": 1, "fade": 2}
+SHOW_TIME, SHOW_DATE = 1, 2
+
+
+def photo_page(transition, show, weather_icon, weather_color, weather_value, taken, place):
+    slots, state, defaults, ents = Slots(), {}, {}, {}
+    w, d, p = slots(), slots(), slots()
+    ents[w] = ("", "weather")
+    state[(w, F_VALUE)], state[(w, F_ICON)], state[(w, F_COLOR)] = weather_value, weather_icon, weather_color
+    state[(d, F_VALUE)], state[(p, F_VALUE)] = taken, place
+    defaults.update({(w, F_VALUE): "", (w, F_ICON): 0, (w, F_COLOR): 0xFFFF, (d, F_VALUE): "", (p, F_VALUE): ""})
+    t = PHOTO_TRANSITIONS.get(transition, 1)
+    key = ("photo", t, show)
+    return key, PHOTO, "", [], [t, show, w, d, p], state, defaults, ents
+
+
 # ---------------------------------------------------------------- the translator
 
 
@@ -423,6 +442,11 @@ class Screen:
         out.append(msg_changes(DELTA, pid, self.seq, changes))
         self.sent.update(state)
         return out
+
+    def show_page(self, page):
+        """A page built here rather than translated from 1.0 (the photo page): show it, or send what changed."""
+        self.card = None
+        return self._show(page)
 
     def _setting(self, key, value):
         if self.settings.get(key) == value:
