@@ -259,9 +259,25 @@ def _nav_pair(doc: dict[str, Any], page: dict[str, Any]) -> list[str]:
             + wire.nav_button(f"navigate.{next_id}", wire.glyph("chevron-right")))
 
 
-def _list_messages(doc: dict[str, Any], page: dict[str, Any], ha: StateFn) -> tuple[list[str], set[str]]:
+# The split home (`home_layout: split`): the firmware draws a cardGrid with no prev/next buttons, up to this many
+# sensors (text items) as chips and the rest as tiles, as the home page (nightstand-screen src/ui/card_list.cpp).
+SPLIT_HOME_CHIPS, SPLIT_HOME_TILES = 4, 6
+
+
+def _split_home_fits(nav: list[str], kinds: list[str]) -> bool:
+    """A grid page the firmware draws as the split home: no prev/next buttons, and few enough chips and tiles."""
+    if nav != wire.blank_nav() + wire.blank_nav():
+        return False
+    chips = sum(1 for k in kinds if k == "text")
+    tiles = sum(1 for k in kinds if k not in ("text", "delete"))
+    return 0 < chips + tiles and chips <= SPLIT_HOME_CHIPS and tiles <= SPLIT_HOME_TILES
+
+
+def _list_messages(doc: dict[str, Any], page: dict[str, Any], ha: StateFn,
+                   split_home: bool = False) -> tuple[list[str], set[str]]:
     entities: set[str] = set()
-    fields = [page["title"], *_nav_pair(doc, page)]
+    nav = _nav_pair(doc, page)
+    fields = [page["title"], *nav]
     listing = page["type"] == "entities"
     for it in page["items"]:
         entity = it["entity"]
@@ -300,7 +316,13 @@ def _list_messages(doc: dict[str, Any], page: dict[str, Any], ha: StateFn) -> tu
             # cardGrid draws the icon field, never the value, so a sensor's reading goes there as text.
             icon = value
         fields += wire.item_fields(kind, entity, icon, color, name, value)
-    wire_name = "cardGrid2" if page["type"] == "grid" and len(page["items"]) > 6 else wire.WIRE_PAGE[page["type"]]
+    wire_name = wire.WIRE_PAGE[page["type"]]
+    if page["type"] == "grid" and len(page["items"]) > 6:
+        # More than 6 items is a cardGrid2, except a split home of up to 4 chips and 6 tiles: the firmware takes
+        # only a cardGrid as its home page.
+        kinds = fields[13::6]
+        if not (split_home and _split_home_fits(nav, kinds)):
+            wire_name = "cardGrid2"
     return [wire.page_type(wire_name), wire.entity_upd(fields)], entities
 
 
@@ -784,13 +806,14 @@ def _resolve_brightness(spec: Any, ha: StateFn, now: datetime) -> int:
 
 def render(doc: dict[str, Any], page_id: str, ha: StateFn, now: datetime | None = None,
            *, unit_system: str | None = None, domain: DomainFn | None = None,
-           series: SeriesFn | None = None) -> Frame:
+           series: SeriesFn | None = None, split_home: bool | None = None) -> Frame:
     """The commands for one page. `page_id` `screensaver` is the clock page.
 
     `now` defaults to UTC. `local_now` then moves it into the screen's time zone. A naive local clock
     tagged as UTC would shift the preview by the machine's offset. A data page's templates may also read a whole
     domain (`domain`: its entity ids) and its sparklines the recorder (`series`: values for an entity, a window in
-    seconds and a number of points).
+    seconds and a number of points). `split_home`: the screen draws the split home (`home_layout: split` on firmware
+    that takes it); by default, what the screen's file says.
     """
     moment = now or datetime.now(timezone.utc)
     note = ""
@@ -803,7 +826,9 @@ def render(doc: dict[str, Any], page_id: str, ha: StateFn, now: datetime | None 
     if page is None:
         raise KeyError(page_id)
     if page["type"] in ("grid", "entities"):
-        messages, entities = _list_messages(doc, page, ha)
+        if split_home is None:
+            split_home = doc.get("home_layout") == "split"
+        messages, entities = _list_messages(doc, page, ha, split_home)
         wire_page = messages[0].split("~", 1)[1]
     elif page["type"] == "thermo":
         messages, entities = _thermo_messages(doc, page, ha, unit_system)

@@ -25,8 +25,8 @@ from homespeak.voice.screen_relay import ScreenRelay, is_hello
 DATA = Path(__file__).parent / "data" / "p2"
 
 
-def hello(hashes=()):
-    return p2.cbor([p2.HELLO, [2, 0], "0.9.0", "sunton-4.3", 800, 480, 0, list(hashes)])
+def hello(hashes=(), caps=0):
+    return p2.cbor([p2.HELLO, [2, 0], "0.9.0", "sunton-4.3", 800, 480, caps, list(hashes)])
 
 
 class Link:
@@ -49,11 +49,11 @@ class Link:
         return [m[0] for m in self.msgs()]
 
 
-async def linked(tmp_path, protocol="2", ha=None, enabled=True):
-    eng, bus = engine(tmp_path, sample(protocol=protocol, enabled=enabled), ha=ha)
+async def linked(tmp_path, protocol="2", ha=None, enabled=True, doc=None, caps=0):
+    eng, bus = engine(tmp_path, doc or sample(protocol=protocol, enabled=enabled), ha=ha)
     link = Link()
     eng.p2_attach("voice_dev", link.send)
-    await eng.p2_message("voice_dev", hello())
+    await eng.p2_message("voice_dev", hello(caps=caps))
     return eng, bus, link
 
 
@@ -549,3 +549,66 @@ async def test_sleep_without_a_screensaver_goes_home_over_protocol_2(tmp_path):
     link.out.clear()
     await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
     assert eng.live["voice_dev"]["page"] == "home" and link.out == []
+
+
+# ---------------------------------------------------------------- density and home layout (screen keys 5 and 6)
+LAYOUT_CAPS = "cardData+touch+doorbell+lux+voice+photo+layout"
+
+
+def layout_settings(link):
+    return [m[1:] for m in link.msgs() if m[0] == p2.SCREEN and m[1] in (p2.K_DENSITY, p2.K_HOME_LAYOUT)]
+
+
+def test_layout_keys_are_sent_once_and_again_after_hello():
+    scr = p2.Screen()
+    assert [p2.decode(m)[0] for m in scr.layout("comfortable", "classic")] == [
+        [p2.SCREEN, p2.K_DENSITY, 0], [p2.SCREEN, p2.K_HOME_LAYOUT, 0]]
+    assert scr.layout("comfortable", "classic") == []
+    assert [p2.decode(m)[0] for m in scr.layout("compact", "classic")] == [[p2.SCREEN, p2.K_DENSITY, 1]]
+    assert [p2.decode(m)[0] for m in scr.layout("compact", "split")] == [[p2.SCREEN, p2.K_HOME_LAYOUT, 1]]
+    scr.hello([])
+    assert len(scr.layout("compact", "split")) == 2
+
+
+async def test_a_layout_screen_gets_density_and_home_layout_before_its_page(tmp_path):
+    ha = HA({"light.lamp": {"state": "on", "attributes": {}}})
+    doc = {**sample(protocol="2"), "density": "compact", "home_layout": "split"}
+    eng, _bus, link = await linked(tmp_path, ha=ha, doc=doc, caps=LAYOUT_CAPS)
+    assert layout_settings(link) == [[p2.K_DENSITY, 1], [p2.K_HOME_LAYOUT, 1]]
+    kinds = link.kinds()
+    last_setting = max(i for i, m in enumerate(link.msgs()) if m[0] == p2.SCREEN and m[1] == p2.K_HOME_LAYOUT)
+    assert last_setting < kinds.index(p2.SHOW)      # before the page, so the page is built at them
+
+    # a state change sends only its delta: unchanged settings are not sent again
+    link.out.clear()
+    ha.states["light.lamp"] = {"state": "off", "attributes": {}}
+    await eng.refresh_current("light.lamp")
+    assert link.kinds() == [p2.DELTA]
+
+    # a reconnect (hello) sends them again
+    link.out.clear()
+    await eng.p2_message("voice_dev", hello(caps=LAYOUT_CAPS))
+    assert layout_settings(link) == [[p2.K_DENSITY, 1], [p2.K_HOME_LAYOUT, 1]]
+
+    # a save that changes them: the reload sends the new values
+    write_screen(tmp_path, {**doc, "density": "comfortable", "home_layout": "classic"})
+    link.out.clear()
+    await eng.reload()
+    assert layout_settings(link) == [[p2.K_DENSITY, 0], [p2.K_HOME_LAYOUT, 0]]
+
+
+async def test_firmware_without_the_layout_cap_gets_no_layout_keys(tmp_path):
+    doc = {**sample(protocol="2"), "density": "compact", "home_layout": "split"}
+    _eng, _bus, link = await linked(tmp_path, doc=doc, caps="cardData+touch+doorbell+lux+voice+photo")
+    assert layout_settings(link) == [] and p2.SHOW in link.kinds()
+
+
+async def test_a_split_home_of_more_than_6_items_goes_as_a_grid_to_layout_firmware(tmp_path):
+    items = [{"entity": f"light.l{i}"} for i in range(5)] + [{"entity": f"sensor.s{i}"} for i in range(3)]
+    doc = {**sample(protocol="2"), "home_layout": "split",
+           "pages": [{"id": "home", "type": "grid", "title": "Home", "items": items}]}
+    _eng, _bus, link = await linked(tmp_path, doc=doc, caps=LAYOUT_CAPS)
+    layout = [m for m in link.msgs() if m[0] == p2.LAYOUT][-1]
+    assert layout[3] == p2.GRID and len(layout[6]) == 8
+    _eng, _bus, old = await linked(tmp_path / "old", doc=doc, caps="cardData+touch+photo")
+    assert [m for m in old.msgs() if m[0] == p2.LAYOUT][-1][3] == p2.GRID2
