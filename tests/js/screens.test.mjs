@@ -194,3 +194,23 @@ test("otherEntityUses finds a row's entity in alert rules and other sections on 
   assert.equal(uses[1].list, doc.pages[1].sections[0].rules, "a use carries the list it is in");
   assert.ok(!uses.some((u) => u.item === doc.pages[2].items[0]), "grid tiles are not data rows");
 });
+
+test("a collapsed section's header summary, its unsaved check and the section an error names", async () => {
+  const { sectionSummary, sectionChanged, sectionInError } = await import("../../src/homespeak/core/ui/screens.js");
+  assert.equal(sectionSummary({ type: "status", entities: [{}, {}, {}] }), "3 rows");
+  assert.equal(sectionSummary({ type: "stats", entities: [{}] }), "1 row");
+  assert.equal(sectionSummary({ type: "alerts", rules: [{}, {}] }), "2 rules");
+  assert.equal(sectionSummary({ type: "trend", entity: "sensor.ping", name: "Ping" }), "Ping");
+
+  const saved = { pages: [{ id: "lab", type: "data", sections: [{ type: "status", title: "S", entities: [{ entity: "a", name: "A" }] }] }] };
+  const same = { entities: [{ name: "A", entity: "a" }], title: "S", type: "status" };   // other key order
+  assert.equal(sectionChanged(saved, "lab", 0, same), false);
+  assert.equal(sectionChanged(saved, "lab", 0, { ...same, title: "T" }), true);
+  assert.equal(sectionChanged(saved, "lab", 1, same), true, "a section the saved page hasn't got is unsaved");
+  assert.equal(sectionChanged(saved, "new", 0, same), true);
+  assert.equal(sectionChanged(null, "lab", 0, { title: "x" }), false, "nothing saved: nothing to compare");
+
+  assert.deepEqual(sectionInError("pages[2] (lab).sections[1].entities[0].entity must be an entity id"), { page: 2, section: 1 });
+  assert.deepEqual(sectionInError("pages[0].sections[3].rules[1].when: template does not compile"), { page: 0, section: 3 });
+  assert.equal(sectionInError("board must be one of ..."), null);
+});

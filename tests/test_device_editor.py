@@ -1191,6 +1191,74 @@ const rowNames = (doc) => doc.pages[0].sections[0].entities.map((e) => e.name).j
   ctrl.destroy();
 }}
 
+// --- 3c. Data sections collapse to their header (name, a short summary), all at once too, and stay so in the
+// browser per screen; a collapsed section still shows that it has unsaved changes or the preview's error.
+{{
+  const store = new Map();
+  globalThis.localStorage = {{ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }};
+  const page = () => ({{ id: "srv", type: "data", title: "Servers", hidden: false, layout: "top-bottom", sections: [
+    {{ type: "stats", title: "Power", entities: [{{ entity: "sensor.power", name: "Power" }}] }},
+    {{ type: "status", title: "Services", entities: [{{ entity: "binary_sensor.a", name: "A" }}, {{ entity: "binary_sensor.b", name: "B" }}] }},
+  ] }});
+  const saved = {{ ...JSON.parse(JSON.stringify(sampleDoc)), default_page: "srv", pages: [page()] }};
+  let failWith = "";
+  const mount = (doc, box) => mountScreenDesigner({{
+    h, api: async () => {{ if (failWith) throw new Error(failWith); return {{ ok: true, page: "srv", messages: [] }}; }},
+    toast: () => {{}}, ask: async () => true, container: box, screenId: "lab", doc, saved, haEntities: [],
+  }});
+  const doc = JSON.parse(JSON.stringify(saved));
+  const box = new FakeEl("div");
+  body.append(box);
+  let ctrl = mount(doc, box);
+  const card = (name) => box.querySelectorAll(".section-card").find((c) => c.querySelector(".section-name").textContent === name);
+  const mark = (name, which) => card(name).querySelector(`[data-mark-${{which}}]`);
+  if (mark("Services", "unsaved").hidden !== true) throw new Error("an unchanged section is marked unsaved");
+  card("Services").querySelector(".section-toggle").dispatch("click");
+  if (!card("Services").className.includes("collapsed")) throw new Error("Services did not collapse");
+  if (card("Services").querySelectorAll("input").length) throw new Error("a collapsed section still shows its rows");
+  if (card("Services").querySelector(".section-sum").textContent !== "2 rows") throw new Error("no row count on the header");
+  if (card("Power").className.includes("collapsed")) throw new Error("the other section collapsed too");
+  if (store.get("homespeak.screen-collapsed.lab") !== JSON.stringify({{ srv: [1] }})) throw new Error("not kept: " + store.get("homespeak.screen-collapsed.lab"));
+
+  // a change to the collapsed section shows on its header
+  doc.pages[0].sections[1].entities.pop();
+  card("Power").querySelector("input").dispatch("input");   // any edit runs the marks
+  if (mark("Services", "unsaved").hidden !== false) throw new Error("collapsed section with a change is not marked unsaved");
+  if (mark("Power", "unsaved").hidden !== true) throw new Error("unchanged Power marked unsaved");
+
+  // the preview's error names the collapsed section: its header says so, and a good preview clears it
+  failWith = "pages[0] (srv).sections[1].entities[0].entity must be an entity id";
+  card("Power").querySelector("input").dispatch("input");
+  await new Promise((r) => setTimeout(r, 350));
+  if (mark("Services", "error").hidden !== false) throw new Error("collapsed section with an error is not marked");
+  if (mark("Power", "error").hidden !== true) throw new Error("the error mark is on the wrong section");
+  failWith = "";
+  card("Power").querySelector("input").dispatch("input");
+  await new Promise((r) => setTimeout(r, 350));
+  if (mark("Services", "error").hidden !== true) throw new Error("the error mark outlived the error");
+
+  // collapse all, expand all
+  const allBtn = () => box.querySelector(".sections-host-head").querySelector("button");
+  const nCollapsed = () => box.querySelectorAll(".section-card").filter((c) => c.className.includes("collapsed")).length;
+  if (allBtn().textContent !== "Collapse all") throw new Error("all button: " + allBtn().textContent);
+  allBtn().dispatch("click");
+  if (nCollapsed() !== 2) throw new Error("collapse all");
+  if (allBtn().textContent !== "Expand all") throw new Error("all button after collapse: " + allBtn().textContent);
+  allBtn().dispatch("click");
+  if (nCollapsed() !== 0) throw new Error("expand all");
+
+  // kept per screen: a new designer on the same screen opens with Services collapsed
+  card("Services").querySelector(".section-toggle").dispatch("click");
+  ctrl.destroy();
+  const box2 = new FakeEl("div");
+  body.append(box2);
+  ctrl = mount(JSON.parse(JSON.stringify(saved)), box2);
+  const again = box2.querySelectorAll(".section-card").find((c) => c.querySelector(".section-name").textContent === "Services");
+  if (!again.className.includes("collapsed")) throw new Error("collapsed state not kept for the screen");
+  ctrl.destroy();
+  delete globalThis.localStorage;
+}}
+
 // --- 4. Should-fix #5: mountDevicesList ignores stale resolution after root is detached ---
 const resolvers = [];
 const slowApi = () => new Promise((r) => {{ resolvers.push(r); }});

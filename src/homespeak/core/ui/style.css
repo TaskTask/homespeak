@@ -360,11 +360,16 @@ dialog.dialog-wide { width: min(540px, 94vw); }
 .section-card { border: 1px solid var(--line); border-radius: 8px; padding: .75rem .85rem; margin-bottom: .7rem; background: var(--bg); }
 .section-card-head { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
 .section-card-actions { margin-left: auto; display: flex; gap: .15rem; }
+.section-card.collapsed { padding: .45rem .85rem; }
+.section-card.collapsed .section-card-head { margin-bottom: 0; }
+.section-name { cursor: pointer; }
+.section-sum { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.sections-host-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .data-item-card { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; background: var(--panel); margin: .45rem 0; }
 .data-item-card .row { margin-bottom: .35rem; }
 .data-item-head { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .35rem; min-width: 0; }
-.data-item-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.data-item-head code { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-item-head strong { flex: 0 1 auto; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-item-head code { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .undo-bar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .45rem;
             padding: .4rem .6rem; border-radius: 6px; background: var(--amber-soft); color: var(--ink); }
 .thresholds-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .35rem; }
