@@ -236,6 +236,125 @@ class Store:
             new_text = "".join(lines[:at]) + line.rstrip("\n") + keep + "\n" + "".join(lines[end_at:])
         return self.commit({str(VOICE_FILE): new_text}, who, f"night {times['start']} to {times['end']}")
 
+    # ------------------------------------------------------------------ voice.yaml entries set under Integrations
+    @staticmethod
+    def _set_top(text: str, key: str, value: Any) -> str:
+        """`text` (voice.yaml) with the top-level entry `key` replaced by `value` (written as YAML), or removed when
+        `value` is None. The rest of the file, comments included, stays as written; a new entry goes at the end."""
+        lines = text.splitlines(keepends=True)
+        at = next((i for i, ln in enumerate(lines) if re.match(rf"{re.escape(key)}\s*:", ln)), -1)
+        block = "" if value is None else yaml.safe_dump({key: value}, sort_keys=False, allow_unicode=True,
+                                                        default_flow_style=False, width=1000)
+        if at < 0:
+            return text if value is None else text + ("" if text.endswith("\n") or not text else "\n") + block
+        end_at = at + 1
+        while end_at < len(lines) and (lines[end_at][:1] in (" ", "\t") or (not lines[end_at].strip() and any(
+                ln[:1] in (" ", "\t") for ln in lines[end_at:end_at + 2] if ln.strip()))):
+            end_at += 1
+        return "".join(lines[:at]) + block + "".join(lines[end_at:])
+
+    def _voice_yaml(self) -> tuple[str, dict[str, Any]]:
+        text = self._read(VOICE_FILE) or ""
+        doc = yaml.safe_load(text) or {}
+        return text, doc if isinstance(doc, dict) else {}
+
+    def calendar_settings(self) -> dict[str, Any]:
+        """`calendar:` in voice.yaml as the Integrations pages show it: the CalDAV account (no login: that is a
+        secret), whether Home Assistant's calendars are read, and every listed calendar as {name, say, owner,
+        access}."""
+        _, doc = self._voice_yaml()
+        cal = doc.get("calendar") if isinstance(doc.get("calendar"), dict) else {}
+        out = []
+        for c in cal.get("calendars") or []:
+            if isinstance(c, str):
+                out.append({"name": c, "say": c, "owner": "", "access": "anyone"})
+            elif isinstance(c, dict) and c.get("name"):
+                owner = str(c.get("owner") or "")
+                out.append({"name": str(c["name"]), "say": str(c.get("say") or c["name"]), "owner": owner,
+                            "access": str(c.get("access") or ("owner" if owner else "anyone"))})
+        return {"caldav": dict(cal.get("caldav") or {}), "home_assistant": bool(cal.get("home_assistant", False)),
+                "cache_minutes": cal.get("cache_minutes", 5), "calendars": out}
+
+    def save_calendar(self, who: str, *, caldav: Any = ..., home_assistant: bool | None = None,
+                      calendars: list[Any] | None = None, ha_names: bool | None = None,
+                      cache_minutes: Any = None, what: str = "calendars") -> dict[str, Any]:
+        """Change `calendar:` in voice.yaml. `caldav` is the account ({url, username_env, password_env}, or None to
+        drop it); `home_assistant` turns Home Assistant's calendars on or off. `calendars` replaces the listed
+        calendars of one provider: Home Assistant's (`ha_names=True`, named calendar.*) or the CalDAV account's
+        (`ha_names=False`); the other provider's stay as they are."""
+        text, doc = self._voice_yaml()
+        cal = dict(doc.get("calendar")) if isinstance(doc.get("calendar"), dict) else {}
+        if caldav is not ...:
+            if caldav:
+                cal["caldav"] = caldav
+            else:
+                cal.pop("caldav", None)
+        if home_assistant is not None:
+            if home_assistant:
+                cal["home_assistant"] = True
+            else:
+                cal.pop("home_assistant", None)
+        if cache_minutes is not None:
+            try:
+                m = float(cache_minutes)
+            except (TypeError, ValueError):
+                raise StoreError("cache_minutes must be a number") from None
+            if not 0 <= m <= 120:
+                raise StoreError("cache_minutes must be 0 to 120")
+            cal["cache_minutes"] = int(m) if m == int(m) else m
+        if calendars is not None:
+            keep = [c for c in cal.get("calendars") or []
+                    if (str(c if isinstance(c, str) else (c or {}).get("name") or "").startswith("calendar.")) != ha_names]
+            new = []
+            for c in calendars:
+                if not isinstance(c, dict) or not str(c.get("name") or "").strip():
+                    raise StoreError("each calendar needs a name")
+                name = str(c["name"]).strip()
+                if name.startswith("calendar.") != bool(ha_names):
+                    raise StoreError(f"{name}: not one of this provider's calendars")
+                entry: dict[str, Any] = {"name": name}
+                say = str(c.get("say") or "").strip()
+                if say and say != name:
+                    entry["say"] = say
+                owner = str(c.get("owner") or "").strip().lower()
+                if owner:
+                    entry["owner"] = owner
+                access = str(c.get("access") or "").strip().lower()
+                if access and access != ("owner" if owner else "anyone"):
+                    entry["access"] = access
+                new.append(entry)
+            cal["calendars"] = keep + new
+            if not cal["calendars"]:
+                cal.pop("calendars")
+        # a cache time with no calendar source left is nothing to keep
+        new_text = self._set_top(text, "calendar", cal if set(cal) - {"cache_minutes"} else None)
+        return self.commit({str(VOICE_FILE): new_text}, who, what)
+
+    def ha_features(self) -> dict[str, str]:
+        """What Home Assistant is used for besides the house itself: the weather and the shopping list entities."""
+        _, doc = self._voice_yaml()
+        w = doc.get("weather") if isinstance(doc.get("weather"), dict) else {}
+        sl = doc.get("shopping_list") if isinstance(doc.get("shopping_list"), dict) else {}
+        return {"weather": str(w.get("entity") or ""), "weather_fallback": str(w.get("fallback") or ""),
+                "shopping_list": str(sl.get("entity") or "")}
+
+    def save_ha_features(self, b: dict[str, Any], who: str) -> dict[str, Any]:
+        """PUT {weather?, shopping_list?}: entity ids (empty: none). Only the entity changes; other keys stay."""
+        text, doc = self._voice_yaml()
+        for field, key, domain in (("weather", "weather", "weather."), ("shopping_list", "shopping_list", "todo.")):
+            if field not in b:
+                continue
+            eid = str(b.get(field) or "").strip()
+            if eid and not (eid.startswith(domain) and len(eid) > len(domain)):
+                raise StoreError(f"{field} must be a {domain}* entity")
+            old = dict(doc.get(key)) if isinstance(doc.get(key), dict) else {}
+            if eid:
+                old["entity"] = eid
+            else:
+                old.pop("entity", None)
+            text = self._set_top(text, key, old or None)
+        return self.commit({str(VOICE_FILE): text}, who, "weather and shopping list")
+
     def voice_options(self) -> dict[str, Any]:
         """What the agent form offers: pipeline modes, friendly model presets, TTS vendors, and static line events."""
         v = yaml.safe_load(self._read(VOICE_FILE) or "") or {}

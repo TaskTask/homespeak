@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 from pathlib import Path
 from typing import Any, Callable
 
@@ -60,6 +61,9 @@ def read_token(path: Path | None = None) -> str:
         return ""
 
 
+RESTART_WAIT_S = 300.0
+
+
 def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Application:
     """`server` is the voice Server; `load()` reads the config again (raises ConfigError on a bad one)."""
 
@@ -80,6 +84,24 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
     async def status(req: web.Request) -> web.Response:
         return web.json_response(server.status())
+
+    restart_tasks: set[asyncio.Task[None]] = set()
+
+    async def restart(req: web.Request) -> web.Response:
+        """A key or a calendar changed under Integrations: the environment and the services are read at start, so
+        the voice engine stops (between turns: it waits for any under way, up to a few minutes) and the supervisor
+        starts it again, with the new keys. Devices relink on their own."""
+        async def later() -> None:
+            for _ in range(int(RESTART_WAIT_S / 0.25)):
+                if not server.busy():
+                    break
+                await asyncio.sleep(0.25)
+            log.info("restarting for new settings (asked from the web page)")
+            os.kill(os.getpid(), signal.SIGTERM)
+        task = asyncio.get_running_loop().create_task(later())
+        restart_tasks.add(task)
+        task.add_done_callback(restart_tasks.discard)
+        return web.json_response({"ok": True, "busy": server.busy()})
 
     async def _chat(req: web.Request, **kw: Any) -> web.StreamResponse:
         """One chat message; its events as NDJSON lines, sent as they happen."""
@@ -472,6 +494,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
     app = web.Application(middlewares=[guard], client_max_size=2 << 20)
     app.router.add_post("/reload", reload)
+    app.router.add_post("/restart", restart)
     app.router.add_get("/status", status)
     app.router.add_post("/chat", chat_text)
     app.router.add_post("/chat/audio", chat_audio)

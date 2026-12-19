@@ -340,6 +340,7 @@ class Features:
     calendar_access: dict[str, dict[str, Any]] = field(default_factory=dict)
     caldav: dict[str, str] = field(default_factory=dict)       # {url, username_env, password_env}
     calendar_cache_s: float = 300             # how long fetched events are reused
+    ha_calendars: bool = False                # `calendar: home_assistant: true`: calendar.* entities, over HA's link
     shopping_list: str = ""                   # todo.* entity for the shopping list
     morning_brief: bool = False               # speak weather and the first event when the morning alarm stops
     good_night: dict[str, Any] = field(default_factory=dict)   # {turn_off, close, lock: [names], sound}
@@ -370,6 +371,7 @@ class Features:
         mb = data.get("morning_brief") or {}
         return cls(weather_entity=str(w.get("entity") or ""), weather_fallback=str(w.get("fallback") or ""),
                    calendars=cals, calendar_access=access, caldav=dav, calendar_cache_s=float(cal.get("cache_minutes", 5)) * 60,
+                   ha_calendars=bool(cal.get("home_assistant", False)),
                    shopping_list=str((data.get("shopping_list") or {}).get("entity") or ""),
                    morning_brief=bool(mb.get("enabled", False)),
                    good_night=parse_good_night(data.get("good_night")),
@@ -388,6 +390,7 @@ class Features:
                         calendar_access=f.calendar_access if "calendar" in data else self.calendar_access,
                         caldav=f.caldav if "calendar" in data and f.caldav else self.caldav,
                         calendar_cache_s=f.calendar_cache_s if "calendar" in data else self.calendar_cache_s,
+                        ha_calendars=f.ha_calendars if "calendar" in data else self.ha_calendars,
                         shopping_list=f.shopping_list if "shopping_list" in data else self.shopping_list,
                         morning_brief=f.morning_brief if "morning_brief" in data else self.morning_brief,
                         good_night=f.good_night if "good_night" in data else self.good_night,
