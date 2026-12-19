@@ -1005,6 +1005,9 @@ class Core:
                 payload["name"] = name
             if isinstance(area, str) and area.strip():
                 payload["area"] = area.strip()
+            if row["from_screen_only"]:     # a screens/*.yaml no device lists: write the device even with nothing
+                payload.setdefault("name", name or str(pending.get("name") or "") or hw)  # to change, or the
+                # voice engine never knows the screen (it builds its screens from devices.yaml only)
             if payload:
                 self.store.save_device(existing, payload, user, dry_run=True)
         else:
