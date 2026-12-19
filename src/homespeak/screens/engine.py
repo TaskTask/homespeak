@@ -64,7 +64,7 @@ P2_FRAME_ACK_TIMEOUT_S = 5.0  # protocol 2: the next frame only after its frameA
 # half the packets, and the screen's pings and voice wait half as long behind it.
 P2_MAX_FRAME_BYTES = 20 * 1024
 PICTURE_GRACE_S = 10  # a picture whose screen never said it closed (a lost tap or timeout) is taken down after this
-# The photo screensaver (docs/plans/2026-12-18-photo-screensaver.md): a page the engine builds itself, not one in the
+# The photo screensaver (docs/screens.md, "The photo screensaver"): a page the engine builds itself, not one in the
 # screen's file. Only on protocol 2 firmware that says `photo` in its hello caps; any other screen keeps the clock.
 PHOTO_PAGE = "__photos"
 PHOTO_ACK_TIMEOUT_S = 30.0  # the screen acks a photo once it is on the panel (after its transition, or a voice turn)

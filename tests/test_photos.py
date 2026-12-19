@@ -126,7 +126,7 @@ def test_config_validates_and_the_key_comes_from_the_store_first(tmp_path, monke
                                                            "IMMICH_KEY_URL": "https://other.example.lan"}))
     assert pconfig.read_key(tmp_path, url) == ""                  # the store's key is for its own server
     assert pconfig.read_key(tmp_path, "https://other.example.lan") == "from-store"
-    assert check_url("http://10.0.0.5:2283/api") == "http://10.0.0.5:2283"
+    assert check_url("http://photos.example.lan:2283/api") == "http://photos.example.lan:2283"
 
 
 # ---------------------------------------------------------------- Immich (a mock server)

@@ -382,14 +382,14 @@ season_days: 21   # photos taken within this many days of today's date in earlie
 ```
 
 `season_days` (0 to 120, default 21): up to 3 in 4 of each batch come from photos taken within that many days of
-today's date in any earlier year (Immich's taken date, from EXIF), the rest from the whole of the albums (D75).
+today's date in any earlier year (Immich's taken date, from EXIF), the rest from the whole of the albums (D77).
 
 API: `GET api/photos` (the server, the album ids, `season_days`, and where the key is: `store`, `environment`,
 `other server` (a key for another address, not used) or `missing`, never the key), `PUT api/photos`
 `{url, key?, albums, season_days?}`, `POST api/photos/albums` `{url?, key?}` (connects and lists the server's albums
 with their names and counts, to pick from; without a key it uses the stored one, and only for the server it was
 entered for). A screens-scoped API token may read, change `albums` and `season_days`, and list the saved server's
-albums; the server and the key are for a signed-in person (D73).
+albums; the server and the key are for a signed-in person (D75).
 
 ## Secrets
 
@@ -401,7 +401,7 @@ Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASS
 made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Photos
 (`PUT api/photos`, signed in), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the
 screen engine reads it at once (the store first, then the environment, where both must be set). A new server address
-without a key clears both (D73).
+without a key clears both (D75).
 `HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
 `homespeak-screens`. The MQTT values are
 the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). Leave all of these unset
