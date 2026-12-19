@@ -39,7 +39,8 @@ jobs:
           restore-keys: esphome-2026.10.2-
       # A throwaway OTA password for the build only; a real device's comes from your own secrets.yaml.
       - name: secrets.yaml for the build
-        run: echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
+        run: |
+          echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
       - name: Validate the config
         run: esphome config satellite1.yaml > /dev/null
       - name: Build
