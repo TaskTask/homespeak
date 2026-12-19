@@ -5,6 +5,8 @@ encoded frames (`FrameCache`). One instance per process; the engine asks it for 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import random
 import time
@@ -101,6 +103,25 @@ class Photos:
 
     def selection(self) -> Selection:
         return pconfig.selection(self.doc)
+
+    def selection_note(self) -> str:
+        """A hash of the source and the photos chosen (albums, people, favourites): the SD card sets keep their
+        photos across restarts while it stays the same, and empty when it changes. No ids or names in it."""
+        sel = self.selection()
+        text = json.dumps([self.doc.get("source"), (self.doc.get("immich") or {}).get("url"), sorted(sel.albums),
+                           sorted(sel.people), sel.favorites_only], sort_keys=True, default=str)
+        return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+    async def describe(self, photo_ids: tuple[str, ...]) -> tuple[Photo, ...]:
+        """The photos behind these ids again (dates and places for the overlay), after a restart. A source that
+        can't (no `describe`), or fails, gives photos with no date or place: shown without a caption."""
+        fn = getattr(self.source, "describe", None)
+        if fn is not None:
+            try:
+                return tuple(await fn(list(photo_ids)))
+            except PhotoError as e:
+                log.info("photos: no captions for a cached photo: %s", e)
+        return tuple(Photo(i, None, "") for i in photo_ids)
 
     def status(self) -> dict[str, Any]:
         return {"ready": self.ready(), "albums": len(self.doc["albums"]), "queued": len(self._queue),
