@@ -69,6 +69,7 @@ PICTURE_GRACE_S = 10  # a picture whose screen never said it closed (a lost tap 
 PHOTO_PAGE = "__photos"
 PHOTO_ACK_TIMEOUT_S = 30.0  # the screen acks a photo once it is on the panel (after its transition, or a voice turn)
 PHOTO_RETRY_S = 60.0        # nothing to show (outside the hours, no photo, the source down): look again after this
+PHOTO_CHECK_S = 30.0        # between photos, how often the hours (and the rest of _photo_ok) are checked again
 
 _P2_POPUP = {"light": (p2.P_LIGHT, "popupLight"), "shutter": (p2.P_SHUTTER, "popupShutter")}
 
@@ -761,7 +762,14 @@ class ScreenEngine:
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
                 await self._photo_send(name, doc, shot)
-                await asyncio.sleep(self._every(doc))
+                # Wait for the next photo, but not past the end of the hours (or anything else that ends them):
+                # the loop's top then puts the clock back.
+                due = time.monotonic() + self._every(doc)
+                while (left := due - time.monotonic()) > 0 and self._photo_tasks.get(name) is me:
+                    await asyncio.sleep(min(left, PHOTO_CHECK_S))
+                    doc = self.docs.get(name)
+                    if not doc or not self._photo_ok(name, doc):
+                        break
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - the photos are not worth the screen; logged without a photo's details
@@ -775,8 +783,10 @@ class ScreenEngine:
             await self.show(name, PHOTO_PAGE)
             await self._photo_frame(name, shot.jpeg)
             return
-        # The frame first, then its date and place once the screen says it is up (frameAck).
-        await self._photo_frame(name, shot.jpeg)
+        # The frame first, then its date and place once the screen says it is up (frameAck). Without the ack the
+        # panel may still show the last photo, so its caption stays.
+        if not await self._photo_frame(name, shot.jpeg):
+            return
         if (self.live.get(name) or {}).get("page") != PHOTO_PAGE:
             return
         self._photo_shown[name] = (shot.photos, shot.jpeg)

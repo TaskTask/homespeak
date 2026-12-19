@@ -626,3 +626,47 @@ async def test_season_off_and_a_failing_season_query_fall_back(tmp_path):
     ph2, _ = _photos(tmp_path / "two", source=src)
     src.seasonal = broken
     assert await ph2.next("sunton-4.3", today) is not None and ph2.stats["season"] == 0
+
+
+async def test_the_end_of_the_hours_puts_the_clock_back_before_the_next_photo(tmp_path, monkeypatch):
+    import homespeak.screens.engine as engine_mod
+    monkeypatch.setattr(engine_mod, "PHOTO_CHECK_S", 0.02)
+    eng, link, _src = await photo_screen(tmp_path, after=0, every=600)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    await eng.show("voice_dev", "screensaver")
+    for _ in range(200):
+        if eng.live["voice_dev"]["page"] == PHOTO_PAGE:
+            break
+        await asyncio.sleep(0.01)
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    night = datetime(2026, 12, 14, 23, 30, tzinfo=timezone.utc)
+    eng.now = lambda: night                                     # 10 minutes to the next photo, but the hours end
+    for _ in range(200):
+        if eng.live["voice_dev"]["page"] == "screensaver":
+            break
+        await asyncio.sleep(0.01)
+    assert eng.live["voice_dev"]["page"] == "screensaver"
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
+async def test_a_photo_the_screen_never_acks_keeps_the_last_caption(tmp_path, monkeypatch):
+    import homespeak.screens.engine as engine_mod
+    monkeypatch.setattr(engine_mod, "PHOTO_ACK_TIMEOUT_S", 0.05)
+    eng, link, _src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    await eng.show("voice_dev", "screensaver")
+    for _ in range(200):
+        if eng.live["voice_dev"]["page"] == PHOTO_PAGE and eng._photo_shown.get("voice_dev"):
+            break
+        await asyncio.sleep(0.01)
+    stop.set()
+    await acker                                                  # the screen stops acking
+    before = eng._photo_shown["voice_dev"]
+    shot = await eng.photos.next("sunton-4.3")
+    await eng._photo_send("voice_dev", eng.docs["voice_dev"], shot)
+    assert eng._photo_shown["voice_dev"] is before
+    await stop_engine(eng)
