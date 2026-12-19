@@ -196,6 +196,20 @@ async def test_weather_and_shopping_list_move_to_the_home_assistant_page(api):
     r = await api.put("/api/settings/integrations/home_assistant/features", json={"weather": "light.lamp"},
                       headers=api.h)
     assert r.status == 422
+    r = await api.put("/api/settings/integrations/home_assistant/features", json={"weather": "weather.${ADMIN_PASSWORD}"},
+                      headers=api.h)
+    assert r.status == 422
+
+
+def test_only_voice_variables_are_shown_expanded(monkeypatch):
+    from homespeak.core.store import _entity_now
+    monkeypatch.setenv("VOICE_SHOPPING_LIST", "todo.groceries")
+    monkeypatch.setenv("VOICE_SECRET", "not an entity")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-made-up")
+    assert _entity_now("${VOICE_SHOPPING_LIST:-todo.to_do}") == "todo.groceries"
+    assert _entity_now("${VOICE_SECRET}") == "${VOICE_SECRET}"
+    assert _entity_now("${OPENROUTER_API_KEY}") == "${OPENROUTER_API_KEY}"
+    assert _entity_now("todo.${OPENROUTER_API_KEY}") == "todo.${OPENROUTER_API_KEY}"
 
 
 async def test_calendars_from_fastmail_and_home_assistant_live_side_by_side(api):

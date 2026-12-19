@@ -73,6 +73,21 @@ def default_screen_doc(screen_id: str, paired_voice: str = "", board: str = "sun
     }
 
 
+
+ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+_VOICE_VAR = re.compile(r"^\$\{VOICE_[A-Z0-9_]+(:-[a-z0-9_.]*)?\}$")
+
+
+def _entity_now(raw: Any) -> str:
+    """An entity id from voice.yaml as it is now. Only a whole ${VOICE_...} (with its default) is expanded, and
+    only to an entity id: never any other variable, so the page can't be made to show a key."""
+    from ..voice.config import expand_env
+    text = str(raw or "").strip()
+    if _VOICE_VAR.match(text):
+        now = str(expand_env(text))
+        return now if ENTITY_ID.match(now) else text
+    return text
+
 class StoreError(ValueError):
     pass
 
@@ -335,9 +350,8 @@ class Store:
         _, doc = self._voice_yaml()
         w = doc.get("weather") if isinstance(doc.get("weather"), dict) else {}
         sl = doc.get("shopping_list") if isinstance(doc.get("shopping_list"), dict) else {}
-        from ..voice.config import expand_env      # "${VOICE_SHOPPING_LIST:-todo.to_do}": the entity it is now
-        return {"weather": str(expand_env(w.get("entity") or "")), "weather_fallback": str(expand_env(w.get("fallback") or "")),
-                "shopping_list": str(expand_env(sl.get("entity") or ""))}
+        return {"weather": _entity_now(w.get("entity")), "weather_fallback": _entity_now(w.get("fallback")),
+                "shopping_list": _entity_now(sl.get("entity"))}
 
     def save_ha_features(self, b: dict[str, Any], who: str) -> dict[str, Any]:
         """PUT {weather?, shopping_list?}: entity ids (empty: none). Only the entity changes; other keys stay."""
@@ -346,7 +360,7 @@ class Store:
             if field not in b:
                 continue
             eid = str(b.get(field) or "").strip()
-            if eid and not (eid.startswith(domain) and len(eid) > len(domain)):
+            if eid and not (eid.startswith(domain) and ENTITY_ID.match(eid)):
                 raise StoreError(f"{field} must be a {domain}* entity")
             old = dict(doc.get(key)) if isinstance(doc.get(key), dict) else {}
             if eid:
