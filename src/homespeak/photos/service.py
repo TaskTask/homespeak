@@ -24,6 +24,7 @@ BATCH = 50
 REFILL_AT = 10
 SKIP_LIMIT = 8   # photos in a row that could not be made into a frame before giving up for this round
 SEASON_SHARE = 0.75   # of each batch, from the same time of year in earlier years when there are enough
+EMPTY_HOLD_S = 600.0  # after finding no photo to show, how long the screens stay on their pages before trying again
 PAIR_LOOKAHEAD = 30   # how far down the queue to look for a second photo to go beside a first
 
 
@@ -53,6 +54,7 @@ class Photos:
         self._shown: set[str] = set()
         self._season: tuple[Any, list[Photo]] = (None, [])   # ((day, albums, days), photos) for one day
         self._lock = asyncio.Lock()
+        self._empty_until = 0.0   # monotonic time until which there are taken to be no photos (see usable)
         self._gen = 0   # bumped on every new configuration: work started under an older one is dropped
         self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0, "pairs": 0, "season": 0}
 
@@ -72,6 +74,7 @@ class Photos:
         self.doc, self._key = doc, key
         self._queue, self._shown, self._season = [], set(), (None, [])
         self._gen += 1
+        self._empty_until = 0.0
         old, self.source = self.source, None
         if old is not None:
             asyncio.ensure_future(old.close()) if _loop_running() else None
@@ -90,6 +93,11 @@ class Photos:
 
     def ready(self) -> bool:
         return self.source is not None and bool(self.doc["albums"])
+
+    def usable(self) -> bool:
+        """Set up, and not just found without a photo to show (no photos in the albums, or the source down):
+        that holds for EMPTY_HOLD_S, then the next idle tries again."""
+        return self.ready() and time.monotonic() >= self._empty_until
 
     def selection(self) -> Selection:
         return pconfig.selection(self.doc)
@@ -156,7 +164,10 @@ class Photos:
         async with self._lock:
             gen = self._gen
             shot = await self._next(board, today, gen)
-        return shot if gen == self._gen else None   # the albums changed while it was made
+        if gen != self._gen:   # the albums changed while it was made
+            return None
+        self._empty_until = 0.0 if shot is not None else time.monotonic() + EMPTY_HOLD_S
+        return shot
 
     async def _next(self, board: str, today: date, gen: int) -> Shot | None:
         skipped = 0
