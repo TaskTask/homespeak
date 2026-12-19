@@ -119,6 +119,53 @@ def _brightness(value: Any, what: str) -> Any:
     raise ScreenError(f"{what} must be a percentage, an entity id, or a daily schedule")
 
 
+SAVER_KINDS = ("clock", "photos")
+PHOTO_OVERLAY = ("time", "date", "weather", "photo_date", "place")
+PHOTO_TRANSITIONS = ("dip", "cut", "fade")
+
+
+def _photos(raw: Any) -> dict[str, Any]:
+    """`screensaver.photos`: when the photos start and change, the hours they show in, and what is on them."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ScreenError("screensaver.photos must be a mapping")
+    hours = raw.get("hours") or {}
+    if not isinstance(hours, dict):
+        raise ScreenError("screensaver.photos.hours needs start and end")
+    overlay = raw.get("overlay")
+    if overlay is None:
+        overlay = list(PHOTO_OVERLAY)
+    if not isinstance(overlay, list) or any(o not in PHOTO_OVERLAY for o in overlay):
+        raise ScreenError(f"screensaver.photos.overlay must list some of {', '.join(PHOTO_OVERLAY)}")
+    transition = str(raw.get("transition") or "dip")
+    if transition not in PHOTO_TRANSITIONS:
+        raise ScreenError("screensaver.photos.transition must be dip, cut or fade")
+    weather = str(raw.get("weather") or "")
+    if weather and not (ENTITY.match(weather) and weather.startswith("weather.")):
+        raise ScreenError("screensaver.photos.weather must be a weather.* entity")
+    return {
+        "after": _int(120 if raw.get("after") is None else raw.get("after"), "screensaver.photos.after", 0, 86400),
+        "every": _int(60 if raw.get("every") is None else raw.get("every"), "screensaver.photos.every", 15, 86400),
+        "hours": {"start": _clock(hours.get("start", "07:00"), "screensaver.photos.hours.start"),
+                  "end": _clock(hours.get("end", "22:00"), "screensaver.photos.hours.end")},
+        "overlay": [o for o in PHOTO_OVERLAY if o in overlay],
+        "transition": transition,
+        "weather": weather,
+    }
+
+
+def _saver(saver: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"enabled": bool(saver.get("enabled", True))}
+    kind = str(saver.get("kind") or "clock")
+    if kind not in SAVER_KINDS:
+        raise ScreenError("screensaver.kind must be clock or photos")
+    if kind == "photos" or saver.get("photos") is not None:
+        out["kind"] = kind
+        out["photos"] = _photos(saver.get("photos"))
+    return out
+
+
 def _item(raw: Any, where: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ScreenError(f"{where} must be a mapping")
@@ -310,7 +357,7 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
         "host": str(doc.get("host") or ""),
         "paired_voice": paired,
         "protocol": protocol,
-        "screensaver": {"enabled": bool(saver.get("enabled", True))},
+        "screensaver": _saver(saver),
         "pages": pages,
     }
 

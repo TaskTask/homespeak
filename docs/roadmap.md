@@ -39,7 +39,7 @@ A plan (2026-12-17); nothing here is built unless it says so. What exists today 
 | Weather | `weather/` `WeatherProvider` (new) | HA weather entity, then web search | Open-Meteo, NWS (US alerts) | Any time; NWS with Events |
 | Search | `tools/web_search.py` `Searcher` | Built in: a model with OpenRouter's web plugin | Brave, Kagi, SearXNG | Any time |
 | Cameras and doorbell | `cameras/` `CameraSource` (new) | None (the screen engine reads HA's camera proxy for the doorbell page) | Frigate, UniFi Protect | With the doorbell work (Events) |
-| Photos | `photos/` `PhotoSource` (new) | None | Immich, Google Photos (OneDrive later) | With the screensaver |
+| Photos | `photos/` `PhotoSource` | Immich (Dec 18 2026) | Google Photos (Picker API), OneDrive | With the screensaver |
 | Mail | `mail/` `MailSource` (new) | None | Fastmail (JMAP), Gmail, Outlook | Later; per person and gated from day one |
 | Speech | `speech/` `STT`, `TTS` | ElevenLabs, Fish Audio | Local engines | Already provider-shaped |
 | The model | `brains/` | OpenRouter (D43) | Any model OpenRouter offers | Already provider-shaped |
@@ -124,7 +124,8 @@ work.
 
 New `photos/` interface (albums, a photo with its date and place) for the screensaver page type. Immich first
 (self-hosted, an API key), Google Photos after (its API limits what an app can read: albums it created or the
-user picks). Built with the screensaver.
+user picks). Built Dec 18 2026 with Immich: the server side and nightstand-screen's photo page;
+[screens.md](screens.md#the-photo-screensaver).
 
 ### Mail
 

@@ -30,6 +30,8 @@ KNOWN = {
     "API_TOKENS": "name=sha256[:screens+agents],... of each agent API token (homespeak api-token NAME)",
     "FASTMAIL_CALDAV_USERNAME": "calendar login (CalDAV)",
     "FASTMAIL_CALDAV_PASSWORD": "calendar app password (CalDAV)",
+    "IMMICH_API_KEY": "Immich API key for the photo screensaver (read-only: album.read, person.read, asset.read, "
+                      "asset.view); set it with the server under Settings, Photos",
 }
 
 

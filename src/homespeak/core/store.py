@@ -398,6 +398,7 @@ class Store:
         """Load the voice config from a copy of the directory with `changes` (relative path -> text, None to
         delete) applied; also validates any modified screens/*.yaml files. Raises StoreError with the loader's
         message if the voice or screen engine would refuse it."""
+        from ..photos.base import PhotoError
         from ..screens.model import ScreenError, load_text
         with tempfile.TemporaryDirectory(prefix="homespeak-check-") as tmp:
             t = Path(tmp) / "config"
@@ -409,7 +410,10 @@ class Store:
                 for rel, text in changes.items():
                     if text is not None and rel.startswith("screens/") and rel.endswith(".yaml"):
                         load_text(Path(rel).stem, text)
-            except (ConfigError, ScreenError, OSError, yaml.YAMLError) as e:
+                    if text is not None and rel == "photos.yaml":
+                        from ..photos.config import validate as validate_photos
+                        validate_photos(yaml.safe_load(text))
+            except (ConfigError, ScreenError, PhotoError, OSError, yaml.YAMLError) as e:
                 raise StoreError(str(e).replace(str(t) + "/", "")) from None
 
     def commit(self, changes: dict[str, str | None], who: str, what: str) -> dict[str, Any]:
@@ -1092,6 +1096,24 @@ class Store:
             self.validate_screen(name, doc)
             return {"id": None, "what": f"dry run settings of {name}", "unchanged": True, "dry_run": True}
         return self.save_screen(name, doc, who, f"saved settings of {name}")
+
+    # ------------------------------------------------------------------ photos (photos.yaml; the key is a secret)
+    def photos(self) -> dict[str, Any]:
+        from ..photos import config as pconfig
+        from ..photos.base import PhotoError
+        try:
+            return pconfig.load(self.root)
+        except PhotoError as e:
+            raise StoreError(str(e)) from None
+
+    def save_photos(self, doc: dict[str, Any], who: str) -> dict[str, Any]:
+        from ..photos import config as pconfig
+        from ..photos.base import PhotoError
+        try:
+            text = pconfig.dump(doc)
+        except PhotoError as e:
+            raise StoreError(str(e)) from None
+        return self.commit({pconfig.FILE: text}, who, "saved the photo settings")
 
     def undo(self, hid: str, who: str, what: str) -> dict[str, Any]:
         """Put back the files as they were before that save (a new save itself). For rolling back a save whose

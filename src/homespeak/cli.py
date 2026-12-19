@@ -94,6 +94,8 @@ def main(argv: list[str] | None = None) -> None:
     spk.add_argument("--dir", help="fetch-model: where to put it (default: the app's models/speaker); "
                                    "eval: the fixtures (default: evals/speakers)")
     sub.add_parser("mdns-avahi")
+    pho = sub.add_parser("photos", help="the photo screensaver's frame cache")
+    pho.add_argument("action", choices=["clear-cache", "status"])
     args = ap.parse_args(argv)
     from .paths import APP_DIR, config_dir
 
@@ -110,6 +112,17 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "speakers":
         _speakers(args)
+        return
+
+    if args.cmd == "photos":
+        from .paths import data_dir
+        from .photos.cache import FrameCache
+        cache = FrameCache(data_dir() / "photos-cache")
+        if args.action == "clear-cache":
+            print(f"removed {cache.clear()} frames")
+        else:
+            st = cache.stats()
+            print(f"{st['frames']} frames, {st['bytes'] // 1024} KB")
         return
 
     if args.cmd == "api-token":

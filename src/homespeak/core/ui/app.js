@@ -5,6 +5,7 @@ import { mountDeviceEditor, mountDevicesList } from "./devices.js";
 import { buttonLabel, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";
 import { PREVIEW_MAX_TEXT, previewError, previewLabel, previewProblem, previewTts, sampleText } from "./voicepreview.js";
 import { renderPeople } from "./people.js";
+import { renderPhotos } from "./photos.js";
 import { installCombos } from "./combo.js";
 import { haServiceDetails, mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
@@ -822,11 +823,12 @@ async function showSettings() {
   ]);
   const reload = () => showSettings().catch((x) => toast(x.message, true));
   const rows = (list) => list.map((svc) => serviceRow(svc, secrets, reload)).filter(Boolean);
-  const listed = new Set([...SERVICES, ...SIGNIN, ...ADVANCED].flatMap((s) => s.keys));
+  const listed = new Set([...SERVICES, ...SIGNIN, ...ADVANCED].flatMap((s) => s.keys).concat(["IMMICH_API_KEY"]));
   const others = Object.keys(secrets).filter((k) => !listed.has(k))
     .map((k) => ({ name: k, what: secrets[k].what, keys: [k] }));
 
   const people = h("section", { class: "panel" }, h("h2", {}, "People"), h("p", { class: "hint" }, "Loading…"));
+  const photos = h("section", { class: "panel", id: "photos-panel" }, h("h2", {}, "Photos"), h("p", { class: "hint" }, "Loading…"));
   const system = h("div", {}, h("p", { class: "hint" }, "Loading…"));
   let systemLoaded = false;
   main.replaceChildren(
@@ -837,6 +839,7 @@ async function showSettings() {
     h("section", { class: "panel" }, h("h2", {}, "Services"),
       h("p", { class: "hint" }, "Accounts Homespeak uses. A key set on the server itself wins over one saved here."),
       ...rows(SERVICES)),
+    photos,
     h("section", { class: "panel" }, h("h2", {}, "Sign-in"), ...rows(SIGNIN)),
     h("details", { class: "panel advanced-panel", ontoggle: (e) => {
       if (!e.target.open || systemLoaded) return;
@@ -848,6 +851,9 @@ async function showSettings() {
     h("h3", {}, "System"), system),
   );
   haServiceDetails(main.querySelector('[data-svc="ha"]'), { h, api, toast });
+  renderPhotos(photos, { h, api, toast }).catch((x) => {
+    photos.replaceChildren(h("h2", {}, "Photos"), h("p", {}, h("span", { class: "dot bad" }), x.message));
+  });
   renderPeople(people, { h, api, toast, ask, micButton, reloadNote, csrf: () => state.csrf }).catch((x) => {
     people.replaceChildren(h("h2", {}, "People"), h("p", {}, h("span", { class: "dot bad" }), x.message));
   });

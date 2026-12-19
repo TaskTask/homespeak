@@ -21,8 +21,8 @@ from . import p2
 from . import protocol as wire
 from . import templates as tpl
 from .model import ScreenError, load_dir, local_now
-from .render import (PICTURE_PAGE, driver_for, in_quiet_hours, light_detail, page_by_id, picture_frame, render,
-                     shutter_detail, startup_page, wake_page)
+from .render import (PICTURE_PAGE, Frame, driver_for, in_quiet_hours, light_detail, page_by_id, picture_frame,
+                     render, shutter_detail, startup_page, wake_page)
 
 log = logging.getLogger("homespeak.screens")
 
@@ -64,6 +64,11 @@ P2_FRAME_ACK_TIMEOUT_S = 5.0  # protocol 2: the next frame only after its frameA
 # half the packets, and the screen's pings and voice wait half as long behind it.
 P2_MAX_FRAME_BYTES = 20 * 1024
 PICTURE_GRACE_S = 10  # a picture whose screen never said it closed (a lost tap or timeout) is taken down after this
+# The photo screensaver (docs/plans/2026-12-18-photo-screensaver.md): a page the engine builds itself, not one in the
+# screen's file. Only on protocol 2 firmware that says `photo` in its hello caps; any other screen keeps the clock.
+PHOTO_PAGE = "__photos"
+PHOTO_ACK_TIMEOUT_S = 30.0  # the screen acks a photo once it is on the panel (after its transition, or a voice turn)
+PHOTO_RETRY_S = 60.0        # nothing to show (outside the hours, no photo, the source down): look again after this
 
 _P2_POPUP = {"light": (p2.P_LIGHT, "popupLight"), "shutter": (p2.P_SHUTTER, "popupShutter")}
 
@@ -128,12 +133,20 @@ class ScreenEngine:
         self._series_wanted: set[tuple[str, int, int]] = set()
         self._series_task: asyncio.Task[Any] | None = None
         self.clock: Callable[[], float] = time.monotonic
+        self.photos: Any = None             # photos.service.Photos, made in load() unless a test set one
+        self._photo_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._photo_shown: dict[str, tuple[Any, bytes]] = {}  # screen -> (Photo, frame) on it now, in memory only
 
     def now(self) -> datetime:
         return self._now()
 
     def load(self) -> None:
         self.docs = load_dir(self.root)
+        if self.photos is None:
+            from ..paths import data_dir
+            from ..photos.service import Photos
+            self.photos = Photos(self.root, data_dir())
+        self.photos.load()
         for name in list(self.live):
             if name not in self.docs:
                 self.live.pop(name, None)
@@ -145,12 +158,13 @@ class ScreenEngine:
 
     def stop(self) -> list[asyncio.Task[Any]]:
         """Cancel any active background camera stream tasks and return them so shutdown can await them."""
-        tasks = [*self._camera_tasks.values(), *self._picture_tasks.values()]
+        tasks = [*self._camera_tasks.values(), *self._picture_tasks.values(), *self._photo_tasks.values()]
         if self._series_task is not None:
             tasks.append(self._series_task)
             self._series_task = None
         self._camera_tasks.clear()
         self._picture_tasks.clear()
+        self._photo_tasks.clear()
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -175,7 +189,7 @@ class ScreenEngine:
                         # what the screen itself said it is (its hello), for the device page's Screen model
                         "reported_board": (live.get("announcement") or {}).get("board") or "",
                         "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
-                        "note": self._p2_note(name, doc), **self._p2_status(name)})
+                        "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc)})
         return {"ok": True, "screens": out, "ha": bool(self.ha and getattr(self.ha, "connected", False)),
                 "mqtt": mqtt_configured(), "credentials": CREDENTIALS}
 
@@ -195,9 +209,11 @@ class ScreenEngine:
             if not (doc["enabled"] and live and live.get("online")):
                 continue
             page = str(live.get("page") or "")
+            if page == PHOTO_PAGE and not self._photo_ok(name, doc):
+                page = "screensaver"
             if page == "screensaver" and not doc["screensaver"]["enabled"]:
                 page = ""
-            if page and page != "screensaver" and page_by_id(doc, page) is None:
+            if page and page not in ("screensaver", PHOTO_PAGE) and page_by_id(doc, page) is None:
                 page = ""
             if not page:
                 page = startup_page(doc)
@@ -261,6 +277,8 @@ class ScreenEngine:
         doc = self._enabled(name)
         if not page_id:
             raise ScreenError(f"{name} has no page to show")
+        if page_id == PHOTO_PAGE and not self._photo_ok(name, doc):
+            page_id = "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc)
         frame = self._render(name, doc, page_id)
         live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
         previous = live.get("page") or ""
@@ -274,6 +292,7 @@ class ScreenEngine:
         self._sync_camera(name, page_id)
         if page_id != PICTURE_PAGE:
             self._cancel_picture(name)
+        self._sync_photos(name, page_id, previous, force)
         return FrameResult(frame)
 
     def _render(self, name: str, doc: dict[str, Any], page_id: str) -> Any:
@@ -282,6 +301,12 @@ class ScreenEngine:
             pic = (self.live.get(name) or {}).get("picture") or {}
             return picture_frame(doc, self.state_of, str(pic.get("caption") or ""), int(pic.get("timeout") or 60),
                                  self.now())
+        if page_id == PHOTO_PAGE:
+            # The clock's settings (time format, date, brightness, timeout) as for the screensaver; the page itself
+            # is built in _photo_publish. The weather entity is in `entities`, so a change to it updates the page.
+            base = render(doc, "screensaver", self.state_of, self.now(), unit_system=self.unit_system())
+            weather = self._photo_weather_entity(doc)
+            return Frame(PHOTO_PAGE, "photo", base.messages, {weather} if weather else set(), base.protocol)
         frame = render(doc, page_id, self.state_of, self.now(), unit_system=self.unit_system(),
                        domain=self.domain_entities, series=self.series)
         if self._series_wanted:
@@ -391,7 +416,7 @@ class ScreenEngine:
         live = self.live.setdefault(name, {})
         prev = str(live.pop("picture_from", "") or "")
         live.pop("picture", None)
-        back = prev if prev == "screensaver" or (prev and page_by_id(doc, prev)) else wake_page(doc)
+        back = prev if prev in ("screensaver", PHOTO_PAGE) or (prev and page_by_id(doc, prev)) else wake_page(doc)
         if back:
             await self.show(name, back)
 
@@ -472,6 +497,12 @@ class ScreenEngine:
                 found.add(text)
 
         for doc in self.docs.values():
+            photos = self._photo_settings(doc)
+            if photos is not None:
+                if photos["weather"]:
+                    add(photos["weather"])
+                else:
+                    domains.add("weather")
             for key in ("sleep_brightness", "screen_brightness"):
                 if isinstance(doc.get(key), str):
                     add(doc[key])
@@ -513,6 +544,9 @@ class ScreenEngine:
     async def _publish_frame(self, doc: dict[str, Any], frame: Any, force: bool = False) -> None:
         name = self._by_topic(doc["topic"])
         link = self._p2(name) if name else None
+        if link is not None and getattr(frame, "page_id", "") == PHOTO_PAGE and name:
+            await self._photo_publish(name, doc, link, frame, force)
+            return
         if link is not None:
             await self._p2_frame(link, frame.messages, force)
             return
@@ -559,7 +593,7 @@ class ScreenEngine:
             if live.get("page") == PICTURE_PAGE:
                 await self._picture_back(name)
                 return
-            if live.get("page") == "screensaver":
+            if live.get("page") in ("screensaver", PHOTO_PAGE):
                 back = wake_page(doc)
             elif _is_doorbell(doc, live.get("page")):
                 prev = str(live.get("doorbell_from") or "")
@@ -613,6 +647,196 @@ class ScreenEngine:
             except KeyError:
                 continue
             await self._publish_frame(doc, frame)
+
+    # ---------------------------------------------------------------- the photo screensaver
+
+    @staticmethod
+    def _photo_settings(doc: dict[str, Any]) -> dict[str, Any] | None:
+        saver = doc.get("screensaver") or {}
+        if not saver.get("enabled") or saver.get("kind") != "photos":
+            return None
+        return saver.get("photos") or None
+
+    def _photo_capable(self, name: str) -> bool:
+        """Protocol 2 firmware whose hello names the `photo` page; older firmware keeps the clock."""
+        link = self._p2(name)
+        if link is None or len(link.hello) < 7:
+            return False
+        return "photo" in str(link.hello[6]).split("+")
+
+    def _photo_hours(self, doc: dict[str, Any], settings: dict[str, Any]) -> bool:
+        local = local_now(doc, self.now())
+        return in_hours(local.hour * 60 + local.minute, settings["hours"]["start"], settings["hours"]["end"])
+
+    def _photo_ok(self, name: str, doc: dict[str, Any]) -> bool:
+        settings = self._photo_settings(doc)
+        return bool(settings is not None and self.photos is not None and self.photos.ready()
+                    and self._photo_capable(name) and self._photo_hours(doc, settings))
+
+    def _photo_weather_entity(self, doc: dict[str, Any]) -> str:
+        settings = self._photo_settings(doc) or {}
+        if settings.get("weather"):
+            return str(settings["weather"])
+        found = sorted(self.domain_entities("weather"))
+        return found[0] if found else ""
+
+    def _photo_status(self, name: str, doc: dict[str, Any]) -> dict[str, Any]:
+        settings = self._photo_settings(doc)
+        if settings is None:
+            return {}
+        note = ""
+        if self.photos is None or not self.photos.ready():
+            note = (self.photos.error if self.photos is not None else "") or "photos are not set up (Settings, Photos)"
+        elif not self._photo_capable(name):
+            note = "the screen's firmware has no photo page: it shows the clock"
+        elif not self._photo_hours(doc, settings):
+            note = "outside the photo hours: the clock"
+        page = (self.live.get(name) or {}).get("page")
+        return {"photos": {"showing": page == PHOTO_PAGE, "note": note}}
+
+    def _sync_photos(self, name: str, page_id: str, previous: str, force: bool) -> None:
+        """Start, keep or stop the screen's photo loop for the page it is now on."""
+        task = self._photo_tasks.get(name)
+        running = task is not None and not task.done()
+        doc = self.docs.get(name) or {}
+        if page_id == PHOTO_PAGE:
+            if not running:
+                self._start_photos(name, 0 if name not in self._photo_shown else self._every(doc))
+            return
+        if page_id == "screensaver":
+            settings = self._photo_settings(doc)
+            if settings is None:
+                self._stop_photos(name)
+                return
+            if running and previous == "screensaver" and task is not asyncio.current_task():
+                return
+            wait = PHOTO_RETRY_S if previous == PHOTO_PAGE else max(0, settings["after"] - int(doc["sleep_timeout"]))
+            self._start_photos(name, wait)
+            return
+        self._stop_photos(name)
+
+    @staticmethod
+    def _every(doc: dict[str, Any]) -> float:
+        return float(((doc.get("screensaver") or {}).get("photos") or {}).get("every") or 60)
+
+    def _start_photos(self, name: str, wait: float) -> None:
+        old = self._photo_tasks.get(name)
+        if old is not None and not old.done() and old is not asyncio.current_task():
+            old.cancel()
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._photo_tasks[name] = asyncio.create_task(self._photo_loop(name, wait), name=f"photos-{name}")
+
+    def _stop_photos(self, name: str) -> None:
+        task = self._photo_tasks.pop(name, None)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+        self._photo_shown.pop(name, None)
+
+    async def _photo_loop(self, name: str, wait: float) -> None:
+        """While the screen idles on the clock or the photos: the next photo every `every` seconds, inside the
+        photo hours. Leaving the hours (or the photos turned off) goes back to the clock, which starts this again."""
+        me = asyncio.current_task()
+        try:
+            if wait > 0:
+                await asyncio.sleep(wait)
+            while self._photo_tasks.get(name) is me:
+                doc = self.docs.get(name)
+                live = self.live.get(name) or {}
+                page = live.get("page")
+                if not doc or not doc["enabled"] or not live.get("online") or page not in ("screensaver", PHOTO_PAGE):
+                    return
+                if not self._photo_ok(name, doc):
+                    if page == PHOTO_PAGE:
+                        await self.show(name, "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc))
+                        return
+                    await asyncio.sleep(PHOTO_RETRY_S)
+                    continue
+                shot = await self.photos.next(str(doc.get("board") or ""))
+                if (self.live.get(name) or {}).get("page") not in ("screensaver", PHOTO_PAGE):
+                    return
+                if shot is None:
+                    await asyncio.sleep(PHOTO_RETRY_S)
+                    continue
+                await self._photo_send(name, doc, shot)
+                await asyncio.sleep(self._every(doc))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the photos are not worth the screen; logged without a photo's details
+            log.exception("%s: the photo screensaver stopped", name)
+
+    async def _photo_send(self, name: str, doc: dict[str, Any], shot: Any) -> None:
+        live = self.live.setdefault(name, {})
+        if live.get("page") != PHOTO_PAGE:
+            # The page first (its date and place), then the frame: the screen fades the photo in.
+            self._photo_shown[name] = (shot.photo, shot.jpeg)
+            await self.show(name, PHOTO_PAGE)
+            await self._photo_frame(name, shot.jpeg)
+            return
+        # The frame first, then its date and place once the screen says it is up (frameAck).
+        await self._photo_frame(name, shot.jpeg)
+        if (self.live.get(name) or {}).get("page") != PHOTO_PAGE:
+            return
+        self._photo_shown[name] = (shot.photo, shot.jpeg)
+        await self._publish_frame(doc, self._render(name, doc, PHOTO_PAGE))
+
+    async def _photo_frame(self, name: str, jpeg: bytes, wait: bool = True) -> bool:
+        link = self._p2(name)
+        if link is None:
+            return False
+        live = self.live.setdefault(name, {})
+        self._picture_seq = self._picture_seq % 60000 + 1
+        seq = self._picture_seq
+        ack = asyncio.Event()
+        live["frame_seq"], live["frame_wait"] = seq, ack
+        t0 = time.monotonic()
+        ok = await link.send(p2.msg_frame(seq, jpeg, P2_FRAME_CHUNK))
+        if not wait or ok is False:
+            return ok is not False
+        try:
+            await asyncio.wait_for(ack.wait(), PHOTO_ACK_TIMEOUT_S)
+            log.info("%s: photo %d bytes, on the panel in %.1f s", name, len(jpeg), time.monotonic() - t0)
+        except asyncio.TimeoutError:
+            log.info("%s: no frameAck for a photo in %.0f s", name, PHOTO_ACK_TIMEOUT_S)
+            return False
+        finally:
+            if live.get("frame_wait") is ack:
+                live.pop("frame_wait", None)
+                live.pop("frame_seq", None)
+        return True
+
+    def _photo_page(self, name: str, doc: dict[str, Any]) -> tuple[Any, ...]:
+        from ..photos.frames import taken_label
+        settings = self._photo_settings(doc) or {"overlay": [], "transition": "dip"}
+        overlay = settings["overlay"]
+        show = (p2.SHOW_TIME if "time" in overlay else 0) | (p2.SHOW_DATE if "date" in overlay else 0)
+        icon, value = 0, ""
+        if "weather" in overlay:
+            icon, value = weather_now(self.state_of(self._photo_weather_entity(doc)))
+        photo = (self._photo_shown.get(name) or (None, b""))[0]
+        taken = taken_label(photo.taken, local_now(doc, self.now())) if photo is not None and "photo_date" in overlay else ""
+        place = photo.place if photo is not None and "place" in overlay else ""
+        return p2.photo_page(settings["transition"], show, icon, 0xFFFF, value, taken, place)
+
+    async def _photo_publish(self, name: str, doc: dict[str, Any], link: P2Link, frame: Any, force: bool) -> None:
+        """The photo page: the clock's settings from the screensaver frame, then the page and what changed on it.
+        Forced (a reconnect), the photo on it is sent again too."""
+        if force:
+            link.screen.shown = None
+            link.screen.settings = {}
+        if link.window_full(time.monotonic()):
+            link.dirty = True
+            return
+        out: list[bytes] = []
+        for m in frame.messages:
+            if m.split("~", 1)[0] in ("time", "date", "dimmode", "timeout"):
+                out += link.screen.feed(m)
+        out += link.screen.show_page(self._photo_page(name, doc))
+        await link.send(out)
+        if force and name in self._photo_shown:
+            await self._photo_frame(name, self._photo_shown[name][1], wait=False)
 
     # ---------------------------------------------------------------- protocol 2
 
@@ -715,7 +939,7 @@ class ScreenEngine:
         `defaultCard`. Already home, on the screensaver or on the doorbell (its own timeout), nothing is sent."""
         doc = self.docs[name]
         current = str(self.live.get(name, {}).get("page") or "")
-        if current in ("screensaver", PICTURE_PAGE) or _is_doorbell(doc, current):
+        if current in ("screensaver", PICTURE_PAGE, PHOTO_PAGE) or _is_doorbell(doc, current):
             return
         target = "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc)
         if target and target != current:
@@ -751,7 +975,7 @@ class ScreenEngine:
                                 "caps": [], "model": ""}
         log.info("%s on protocol 2 (%s, %s, %d layouts held)", name, msg[2], msg[3], len(link.screen.cached))
         page = str(live.get("page") or "")
-        if page != "screensaver" and not page_by_id(doc, page):
+        if page not in ("screensaver", PHOTO_PAGE) and not page_by_id(doc, page):
             page = startup_page(doc) or (doc["pages"][0]["id"] if doc["pages"] else "")
         if page:
             await self.show(name, page, force=True)
@@ -860,6 +1084,38 @@ class ScreenEngine:
             log.warning("doorbell camera frame is %d bytes; the panel drops anything over 60KB", len(raw))
             return None
         return fitted
+
+
+def in_hours(minute: int, start: str, end: str) -> bool:
+    """Is the minute of the day inside start..end (HH:MM, end not included)? Across midnight when end < start;
+    the whole day when they are equal."""
+    a = int(start[:2]) * 60 + int(start[3:5])
+    b = int(end[:2]) * 60 + int(end[3:5])
+    if a == b:
+        return True
+    return a <= minute < b if a < b else (minute >= a or minute < b)
+
+
+_WEATHER_ICONS = {"clear-night": "weather-night", "cloudy": "weather-cloudy", "exceptional": "alert-circle-outline",
+                  "fog": "weather-fog", "hail": "weather-hail", "lightning": "weather-lightning",
+                  "lightning-rainy": "weather-lightning-rainy", "partlycloudy": "weather-partly-cloudy",
+                  "pouring": "weather-pouring", "rainy": "weather-rainy", "snowy": "weather-snowy",
+                  "snowy-rainy": "weather-snowy-rainy", "sunny": "weather-sunny", "windy": "weather-windy",
+                  "windy-variant": "weather-windy-variant"}
+
+
+def weather_now(state: dict[str, Any] | None) -> tuple[int, str]:
+    """A weather entity's condition as an MDI index and its temperature as "54°F" (0 and "" when unknown)."""
+    if not state or state.get("state") in (None, "unknown", "unavailable"):
+        return 0, ""
+    attrs = state.get("attributes") or {}
+    icon = p2.icon_only(wire.glyph(_WEATHER_ICONS.get(str(state.get("state")), "")))
+    temp = attrs.get("temperature")
+    try:
+        value = f"{round(float(temp))}{attrs.get('temperature_unit') or '°'}"
+    except (TypeError, ValueError):
+        value = ""
+    return icon, value
 
 
 class FrameResult:
