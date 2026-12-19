@@ -1,0 +1,339 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# Homespeak on the Satellite1 (esphome/satellite1.yaml): the homespeak component, where its audio goes, and the
+# automations strip_ha_voice.yaml emptied (wake word, Action button, LED ring, ducking), now driven by Homespeak.
+
+globals:
+  # The "Timer Tick" LED effect reads seconds_left and total_seconds of this; homespeak fills it.
+  - id: !extend first_active_timer
+    type: homespeak::LedTimer
+
+# Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), already mixed by the component at
+# 16 kHz mono, goes into the board's mixer as one more input beside FutureProofHomes' announcement and media inputs.
+speaker:
+  - platform: resampler
+    id: homespeak_resampling_speaker
+    output_speaker: homespeak_mixing_input
+    sample_rate: 48000
+    bits_per_sample: 16
+  - platform: mixer
+    id: !extend mixing_speaker
+    source_speakers:
+      - id: homespeak_mixing_input
+        timeout: never
+
+homespeak:
+  id: hs
+  board: satellite1
+  pin: ${homespeak_pin}
+  server: ${homespeak_server}
+  firmware_version: ${homespeak_fw_version}
+  # Channel 0 is the XMOS's processed speech (echo cancelled against everything the board plays); channel 1 feeds
+  # the wake word.
+  microphone:
+    microphone: sat1_mics
+    channels: 0
+  speaker: homespeak_resampling_speaker
+  wake_words: [hey_jarvis, okay_nabu]
+  # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch.
+  muted: !lambda return id(satellite1_id).microphone_mute().effectively_muted(millis());
+  on_state_change:
+    - lambda: |-
+        // The stop word stops a ringing timer, or a reply, without the wake word.
+        if (id(hs).wants_stop_word()) id(stop).enable(); else id(stop).disable();
+    - if:
+        condition:
+          lambda: return id(hs).wants_duck();
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 20
+              duration: 0s
+        else:
+          - if:
+              condition:
+                not:
+                  media_player.is_announcing: external_media_player
+              then:
+                - mixer_speaker.apply_ducking:
+                    id: media_mixing_input
+                    decibel_reduction: 0
+                    duration: 1s
+    - script.execute: control_leds
+
+micro_wake_word:
+  on_wake_word_detected:
+    then:   # a mapping, so it replaces FutureProofHomes' list (strip_ha_voice.yaml)
+      - homespeak.wake:
+          id: hs
+          word: !lambda return wake_word;
+
+switch:
+  - platform: template
+    id: !extend timer_ringing
+    on_turn_on:
+      - script.execute: control_leds
+    on_turn_off:
+      - script.execute: control_leds
+  - platform: satellite1
+    id: !extend master_mute_switch
+    on_turn_on:
+      - script.execute: control_leds
+
+media_player:
+  - platform: speaker_source
+    id: !extend external_media_player
+    # FutureProofHomes' HTTP source only: Sendspin is taken out (strip_ha_voice.yaml).
+    media_pipeline:
+      sources: [http_media_source]
+    on_state:
+      - if:
+          condition:
+            and:
+              - lambda: return !id(hs).wants_duck();
+              - not:
+                  media_player.is_announcing: external_media_player
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 0
+                duration: 1s
+
+binary_sensor:
+  - platform: gpio
+    id: !extend btn_action
+    on_multi_click:
+      # One press: stop a ringing timer, else cancel the open turn, else talk (push to talk).
+      - timing:
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress);
+              then:
+                - event.trigger:
+                    id: action_button_press_event
+                    event_type: "single_press"
+                - homespeak.action_press: hs
+      # Two presses: snooze a ringing alarm (a ringing timer just stops).
+      - timing:
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress);
+              then:
+                - event.trigger:
+                    id: action_button_press_event
+                    event_type: "double_press"
+                - homespeak.snooze: hs
+      # Three presses: only the Home Assistant event, as before.
+      - timing:
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress);
+              then:
+                - event.trigger:
+                    id: action_button_press_event
+                    event_type: "triple_press"
+      # A long press (1 to 10 s): say the pairing code again while pairing.
+      - timing:
+          - ON for at least 1s
+        then:
+          - event.trigger:
+              id: action_button_press_event
+              event_type: "long_press"
+          - homespeak.say_pairing_code: hs
+      # Factory reset, as FutureProofHomes has it: a warning at 10 s, the reset at 22 s (it erases the Homespeak
+      # token too, so the device pairs again).
+      - timing:
+          - ON for at least 10s
+        then:
+          - if:
+              condition:
+                lambda: return !id(action_button_touched);
+              then:
+                - light.turn_on:
+                    brightness: 100%
+                    id: voice_assistant_leds
+                    effect: "Factory Reset Coming Up"
+                - script.execute:
+                    id: play_sound
+                    priority: true
+                    sound_file: "factory_reset_initiated_sound"
+                - wait_until:
+                    binary_sensor.is_off: btn_action
+                - light.turn_off: voice_assistant_leds
+                - script.execute:
+                    id: play_sound
+                    priority: true
+                    sound_file: "factory_reset_cancelled_sound"
+      - timing:
+          - ON for at least 22s
+        then:
+          - if:
+              condition:
+                lambda: return !id(action_button_touched);
+              then:
+                - memory_flasher.request_factory_reset_reboot:
+
+script:
+  - id: !extend check_if_timers_active
+    then:
+      - lambda: id(is_timer_active) = id(hs).timer_active();
+  - id: !extend fetch_first_active_timer
+    then:
+      - lambda: id(first_active_timer) = id(hs).first_timer();
+
+  # The LED ring from Homespeak's state, with FutureProofHomes' effects (docs: esphome/README.md, "The LED ring").
+  - id: !extend control_leds
+    then:
+      - lambda: |-
+          using homespeak::LedState;
+          id(check_if_timers_active).execute();
+          if (id(is_timer_active)) {
+            id(fetch_first_active_timer).execute();
+          }
+          const LedState led = id(hs).led_state();
+          if (id(xmos_flashing_state) > 0) {
+            id(control_leds_xmos_flasher_state_update).execute();
+          } else if (id(improv_ble_in_progress)) {
+            id(control_leds_improv_ble_state).execute();
+          } else if (id(init_in_progress)) {
+            id(control_leds_init_state).execute();
+          } else if (!id(wifi_id).is_connected()) {
+            id(control_leds_no_ha_connection_state).execute();
+          } else if (id(volume_buttons_touched)) {
+            id(control_leds_volume_buttons_touched).execute();
+          } else if (id(btn_action).state) {
+            id(control_leds_action_button_touched).execute();
+          } else if (id(jack_plugged_recently)) {
+            id(control_leds_jack_plugged_recently).execute();
+          } else if (id(jack_unplugged_recently)) {
+            id(control_leds_jack_unplugged_recently).execute();
+          } else if (id(warning)) {
+            id(control_leds_warning).execute();
+          } else if (led == LedState::PAIRING) {
+            id(control_leds_homespeak_pairing).execute();
+          } else if (led == LedState::OFFLINE) {
+            id(control_leds_homespeak_offline).execute();
+          } else if (led == LedState::RINGING) {
+            id(control_leds_timer_ringing).execute();
+          } else if (led == LedState::WAKING) {
+            id(control_leds_voice_assistant_waiting_for_command_phase).execute();
+          } else if (led == LedState::LISTENING) {
+            id(control_leds_voice_assistant_listening_for_command_phase).execute();
+          } else if (led == LedState::THINKING) {
+            id(control_leds_voice_assistant_thinking_phase).execute();
+          } else if (led == LedState::SPEAKING) {
+            id(control_leds_voice_assistant_replying_phase).execute();
+          } else if (led == LedState::ERROR) {
+            id(control_leds_voice_assistant_error_phase).execute();
+          } else if (id(is_timer_active)) {
+            id(control_leds_timer_ticking).execute();
+          } else if (id(master_mute_switch).state || led == LedState::MUTED) {
+            id(control_leds_muted_or_silent).execute();
+          } else if (id(external_media_player).is_muted()) {
+            id(control_leds_muted_or_silent).execute();
+          } else {
+            id(control_leds_voice_assistant_idle_phase).execute();
+          }
+
+  # Pairing: amber twinkle while the code waits for approval on Homespeak's Devices page.
+  - id: control_leds_homespeak_pairing
+    then:
+      - light.turn_on:
+          brightness: 66%
+          red: 100%
+          green: 55%
+          blue: 0%
+          id: voice_assistant_leds
+          effect: "Twinkle"
+
+  # No link to Homespeak (Wi-Fi is up): slow purple twinkle until it reconnects.
+  - id: control_leds_homespeak_offline
+    then:
+      - light.turn_on:
+          brightness: 50%
+          red: 60%
+          green: 0%
+          blue: 100%
+          id: voice_assistant_leds
+          effect: "Twinkle"
+
+# Wi-Fi over Bluetooth (Improv; hold the Action button to authorise), as FutureProofHomes' own build. Bluetooth is
+# switched off once Wi-Fi is up, to leave the memory to TLS.
+improv_ble:
+  authorizer: btn_action
+  on_start:
+    - lambda: id(improv_ble_in_progress) = true;
+    - script.execute: control_leds
+  on_provisioned:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+  on_stop:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+
+wifi:
+  on_disconnect:
+    - ble.enable:
+  on_connect:
+    - delay: 5s  # time for Improv's result to reach the phone
+    - ble.disable:
+
+# Over-the-air updates need a password (secrets.yaml beside satellite1.yaml, never committed: esphome/README.md).
+ota:
+  - platform: esphome
+    id: !extend ota_esphome
+    password: !secret ota_password
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+  deassert_rts_dtr: true
+  logs:
+    ltr_als_ps: WARN
+
+# The start-up LEDs end once Homespeak has been tried and FutureProofHomes' XMOS check has decided: their check
+# flashes the XMOS firmware only while init_in_progress is set (satellite1.base.yaml, on_xmos_connected and
+# on_xmos_no_response), so it must not end before that. Their own 10-minute timeout still ends it if the XMOS never
+# answers.
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (!id(init_in_progress) || !id(hs).started()) return false;
+              if (!id(satellite1_id).is_xmos_connected() || id(xflash).in_progress() ||
+                  id(xflash).boot_flash_pending())
+                return false;
+              return !id(xflash).has_image_embedded() ||
+                     id(xflash).match_embedded(id(satellite1_id).xmos_fw_version) ||
+                     id(xflash).flash_attempted_this_boot();
+          then:
+            - lambda: id(init_in_progress) = false;
+            - script.execute: control_leds
+
+# Home Assistant is optional here: the API would otherwise reboot the device after 15 minutes without a Home
+# Assistant connection, cutting a turn, a ringing timer or a sleep sound short.
+api:
+  reboot_timeout: 0s
+
+# Home Assistant can set the API's encryption key (it then also authenticates OTA uploads) only in the first
+# 15 minutes after a boot, so nobody on the network can take the device over later. Restart it to adopt it.
+provisioning:
+  timeout: 15min

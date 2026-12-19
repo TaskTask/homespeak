@@ -1,0 +1,206 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
+#pragma once
+// The device side of Homespeak's voice protocol (docs/protocol.md) for an ESPHome board: hello and welcome, wake
+// words, turns and their phases, mic and speaker frames, timers rung on the device (offline too), the wake chime,
+// sleep sounds and the mute switch. The board's glue (homespeak.cpp) owns the link and the audio I/O and calls in
+// from the main loop; this file has no ESP-IDF in it, so the host tests drive it with a fake link and clock.
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "mixer.h"
+#include "sounds.h"
+#include "wire.h"
+
+namespace hs_core {
+
+// What the LED ring shows (homespeak.yaml's control_leds maps it to FutureProofHomes' effects).
+enum class LedState : uint8_t {
+  STARTING,   // not on Wi-Fi yet, or the link hasn't been tried
+  OFFLINE,    // no link to Homespeak
+  PAIRING,    // waiting for approval on the Devices page
+  IDLE,
+  WAKING,     // a wake word was heard and sent; waiting for turn_start
+  LISTENING,  // a turn is open (listening, a follow-up, an alert turn waiting for "stop")
+  THINKING,
+  SPEAKING,
+  RINGING,    // a timer or alarm rings
+  ERROR,      // turn_error, for 2 s
+  MUTED,
+};
+
+enum class Phase : uint8_t { IDLE, LISTENING, THINKING, SPEAKING, ALERT, FOLLOW_UP };
+
+struct TimerInfo {
+  std::string id;
+  std::string kind;  // timer or alarm
+  std::string name;
+  double ends_at = 0.0;  // server clock
+  double duration_s = 0.0;
+  bool ringing = false;
+  bool is_alarm() const { return this->kind == "alarm"; }
+};
+
+// For the "Timer Tick" LED effect: the timer that ends first.
+struct LedTimer {
+  uint32_t seconds_left = 0;
+  uint32_t total_seconds = 0;
+};
+
+struct DeviceConfig {
+  double follow_up_s = 5.0;
+  float duck_db = 18.0f;
+  float min_wake_score = 0.5f;
+  std::string wake_sound = "off";  // soft, bell, low or off
+  int wake_volume = 0;             // 0..8
+};
+
+// What the satellite needs from the board.
+class SatelliteIO {
+ public:
+  virtual ~SatelliteIO() = default;
+  virtual bool send_text(const std::string &json) = 0;
+  virtual bool send_binary(const uint8_t *data, size_t len) = 0;
+  // Download a .nsnd from the server (same origin only); answer with Satellite::sound_fetched.
+  virtual void fetch_sound(const std::string &id, const std::string &url, const std::string &hash) = 0;
+  // Render a generated sleep sound (slow: off the main loop); answer with Satellite::sound_generated.
+  virtual void generate_sound(const std::string &id) = 0;
+  // Start or stop the mic source (it runs only while a turn is open).
+  virtual void set_mic(bool on) = 0;
+  virtual void log(int level, const std::string &msg) = 0;  // 0 debug, 1 info, 2 warning
+};
+
+class Satellite {
+ public:
+  // The wake score this device reports. microWakeWord only fires above its own cutoff (hey_jarvis 0.97, "slightly
+  // sensitive") and gives the automation no probability, so every wake it reports is a confident one: 0.9 clears
+  // the server's floor (0.5) and ranks above the laptop's openWakeWord threshold when two devices hear one wake.
+  static constexpr float kWakeScore = 0.9f;
+  static constexpr double kWakingS = 3.0;  // the "waking" LEDs without a turn_start
+  static constexpr double kErrorS = 2.0;
+  // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
+  static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
+
+  Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
+
+  void set_fw(std::string fw) { this->fw_ = std::move(fw); }
+  void set_wake_words(std::vector<std::string> w) { this->wake_words_ = std::move(w); }
+  void set_aec(bool aec) { this->aec_ = aec; }
+
+  // ---- the link (the board calls these)
+  void link_up(double now);    // connected: sends hello
+  void link_down(double now);  // lost: a turn ends here, timers keep ringing from what we know
+  void handle_text(std::string_view json, double now);
+  void handle_audio(const uint8_t *data, size_t len);
+  // Mic audio, 16 kHz mono, any length: sent as 20 ms frames while a turn is open.
+  void mic(const int16_t *pcm, size_t n);
+  // Once a second, and after events: ring due timers, report sound changes.
+  void tick(double now);
+
+  // ---- the board's inputs
+  void wake(std::string_view word, double now);  // a microWakeWord detection ("stop" is the stop model)
+  void action_press(double now);                 // the Action button, once
+  void snooze(double now);                       // the Action button, twice
+  void set_mute(bool muted, double now);
+  void set_pairing(bool pairing) { this->pairing_ = pairing; }
+  void set_offline(bool offline) { this->offline_ = offline; }
+
+  // ---- sounds the board finished
+  void sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now);
+  void sound_generated(const std::string &id, std::shared_ptr<int16_t> pcm, size_t n, double now);
+
+  // ---- for the LEDs and the YAML
+  LedState led_state(double now) const;
+  bool turn_open() const { return this->turn_.has_value(); }
+  Phase phase() const { return this->phase_; }
+  bool ringing(double now) const { return !this->ringing_ids(now).empty() || this->mixer_.ringing(now); }
+  bool wants_stop_word(double now) const;
+  bool wants_duck(double now) const;
+  bool timer_active(double now) const;
+  LedTimer first_timer(double now) const;
+  bool muted() const { return this->mute_; }
+  bool connected() const { return this->connected_; }
+  double server_offset() const { return this->clock_offset_; }
+  const DeviceConfig &config() const { return this->config_; }
+  std::vector<std::string> ringing_ids(double now) const;
+  // Bumped whenever something the LEDs show may have changed.
+  uint32_t revision() const { return this->revision_; }
+
+  // Say the pairing code through the speaker ("Homespeak pairing code: 1 2 3 4 5 6").
+  void say_code(std::string_view code);
+
+ protected:
+  bool send_(const std::string &json) { return this->io_.send_text(json); }
+  void hello_();
+  void report_sound_(bool force, double now);
+  std::string sound_report_json_(double now);
+  void apply_config_(const void *json_object);
+  void set_timers_(const void *json_array, double now);
+  void set_phase_(Phase p, double now);
+  void end_turn_(double now);
+  void cancel_turn_(double now);
+  void stop_alert_(double now);
+  void make_room_(const std::string &incoming, size_t size);
+  void play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes, double now);
+  void chime_();
+  void changed_() { this->revision_++; }
+
+  SatelliteIO &io_;
+  Mixer &mixer_;
+  const Assets &assets_;
+  std::string fw_ = "satellite1-dev";
+  std::vector<std::string> wake_words_;
+  bool aec_ = false;
+
+  bool connected_ = false;
+  bool pairing_ = false;
+  bool offline_ = true;
+  bool mute_ = false;
+  std::optional<uint8_t> turn_;
+  bool alert_turn_ = false;
+  Phase phase_ = Phase::IDLE;
+  uint16_t mic_seq_ = 0;
+  MicFramer framer_;
+  double clock_offset_ = 0.0;  // server time - local time
+  DeviceConfig config_;
+  double waking_until_ = 0.0;
+  bool chimed_ = false;  // this wake already chimed
+  double error_until_ = 0.0;
+
+  std::map<std::string, TimerInfo> timers_;
+  std::vector<std::string> timer_order_;
+  std::set<std::string> rung_;      // timers this device rang
+  std::set<std::string> silenced_;  // stopped here (the server is told)
+  bool pending_snooze_ = false;
+  bool was_ringing_ = false;
+
+  // sleep sounds
+  struct Held {
+    std::shared_ptr<uint8_t> blob;
+    size_t len = 0;
+    NsndHeader header;
+    std::string hash;
+    double used = 0.0;  // last played (or fetched), for make_room_
+  };
+  std::map<std::string, Held> held_;
+  std::map<std::string, std::pair<std::shared_ptr<int16_t>, size_t>> generated_;
+  struct PendingPlay {
+    std::string id;
+    std::optional<int> volume;
+    std::optional<double> minutes;
+  };
+  std::optional<PendingPlay> pending_play_;
+  std::string last_sound_report_;
+  uint32_t revision_ = 0;
+};
+
+const char *phase_name(Phase p);
+
+}  // namespace hs_core

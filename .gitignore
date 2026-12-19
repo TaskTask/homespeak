@@ -12,3 +12,7 @@ sounds.local.yaml
 /tests/results/
 brand/out/
 /models/
+# The Satellite1 firmware build (esphome/README.md): its cache, the local OTA password, and the .gitignore esphome writes
+/esphome/.esphome/
+/esphome/secrets.yaml
+/esphome/.gitignore

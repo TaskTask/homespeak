@@ -1,0 +1,696 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
+#include "satellite.h"
+
+#include <ArduinoJson.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "pairing.h"
+#include "sha256.h"
+
+namespace hs_core {
+
+const char *phase_name(Phase p) {
+  switch (p) {
+    case Phase::IDLE:
+      return "idle";
+    case Phase::LISTENING:
+      return "listening";
+    case Phase::THINKING:
+      return "thinking";
+    case Phase::SPEAKING:
+      return "speaking";
+    case Phase::ALERT:
+      return "alert";
+    case Phase::FOLLOW_UP:
+      return "follow_up";
+  }
+  return "?";
+}
+
+namespace {
+std::string str(JsonVariantConst v) {
+  const char *s = v.as<const char *>();
+  return s != nullptr ? std::string(s) : std::string();
+}
+
+// "Hey Jarvis" -> "hey_jarvis", as the wake words the server knows.
+std::string word_id(std::string_view w) {
+  std::string s;
+  for (char c : w) {
+    if (c >= 'A' && c <= 'Z')
+      s.push_back(static_cast<char>(c - 'A' + 'a'));
+    else if (c == ' ' || c == '-')
+      s.push_back('_');
+    else
+      s.push_back(c);
+  }
+  return s;
+}
+
+std::string to_json(const JsonDocument &doc) {
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+}  // namespace
+
+Satellite::Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets)
+    : io_(io), mixer_(mixer), assets_(assets) {}
+
+// ------------------------------------------------------------------------------------------------------------ link
+void Satellite::link_up(double now) {
+  this->connected_ = true;
+  this->offline_ = false;
+  this->hello_();
+  this->report_sound_(true, now);
+  this->changed_();
+}
+
+void Satellite::link_down(double now) {
+  this->connected_ = false;
+  this->offline_ = true;
+  if (this->turn_)
+    this->end_turn_(now);
+  this->waking_until_ = 0.0;
+  this->changed_();
+}
+
+void Satellite::hello_() {
+  JsonDocument doc;
+  doc["t"] = "hello";
+  JsonObject proto = doc["proto"].to<JsonObject>();
+  proto["major"] = kProtoMajor;
+  proto["minor"] = kProtoMinor;
+  doc["fw"] = this->fw_;
+  doc["mute"] = this->mute_;
+  JsonObject caps = doc["caps"].to<JsonObject>();
+  JsonArray ww = caps["wake_words"].to<JsonArray>();
+  for (const auto &w : this->wake_words_)
+    ww.add(w);
+  ww.add("push_to_talk");
+  JsonArray sounds = caps["sounds"].to<JsonArray>();
+  for (const auto &kv : this->held_) {
+    JsonObject s = sounds.add<JsonObject>();
+    s["id"] = kv.first;
+    s["hash"] = kv.second.hash;
+  }
+  JsonArray gen = caps["generated"].to<JsonArray>();
+  for (const auto &g : generated_ids())
+    gen.add(g);
+  caps["speaker"] = true;
+  caps["aec"] = this->aec_;
+  caps["display"] = false;
+  JsonObject sound = doc["sound"].to<JsonObject>();
+  sound["playing"] = this->mixer_.playing();
+  const std::string sid = this->mixer_.sound_id();
+  if (sid.empty())
+    sound["sound"] = nullptr;
+  else
+    sound["sound"] = sid;
+  sound["volume"] = this->mixer_.volume();
+  sound["ends_at"] = nullptr;
+  this->send_(to_json(doc));
+}
+
+// ------------------------------------------------------------------------------------------------------ from server
+void Satellite::handle_text(std::string_view json, double now) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json.data(), json.size()) != DeserializationError::Ok || !doc.is<JsonObject>()) {
+    this->io_.log(2, "bad message from the server");
+    return;
+  }
+  const std::string t = str(doc["t"]);
+  if (t == "ping") {
+    this->send_("{\"t\":\"pong\"}");
+  } else if (t == "welcome") {
+    JsonVariantConst proto = doc["proto"];
+    if (proto["major"].is<int>() && proto["major"].as<int>() != kProtoMajor)
+      this->io_.log(2, "the server speaks another protocol major; it will close the link");
+    if (doc["server_time"].is<double>())
+      this->clock_offset_ = doc["server_time"].as<double>() - now;
+    JsonVariantConst cfg = doc["config"];
+    this->apply_config_(&cfg);
+    JsonVariantConst timers = doc["timers"];
+    this->set_timers_(&timers, now);
+    if (this->pending_snooze_) {
+      this->pending_snooze_ = !this->send_("{\"t\":\"timer.snooze\"}");
+    } else if (!this->silenced_.empty()) {
+      JsonDocument m;  // stopped here while the server couldn't hear it
+      m["t"] = "timer.stop";
+      JsonArray ids = m["ids"].to<JsonArray>();
+      for (const auto &id : this->silenced_)
+        ids.add(id);
+      this->send_(to_json(m));
+    }
+    this->io_.log(1, "welcome: on Homespeak");
+  } else if (t == "config") {
+    JsonVariantConst cfg = doc["config"];
+    this->apply_config_(&cfg);
+  } else if (t == "turn_start") {
+    this->turn_ = static_cast<uint8_t>(doc["turn"].as<int>() & 0xFF);
+    this->alert_turn_ = doc["alert"].as<bool>();
+    this->mic_seq_ = 0;
+    this->framer_.reset();
+    this->waking_until_ = 0.0;
+    this->chimed_ = false;
+    this->io_.set_mic(true);
+    this->set_phase_(this->alert_turn_ ? Phase::ALERT : Phase::LISTENING, now);
+  } else if (t == "alert") {
+    this->set_phase_(Phase::ALERT, now);
+  } else if (t == "listening") {
+    this->set_phase_(Phase::LISTENING, now);
+  } else if (t == "thinking") {
+    this->set_phase_(Phase::THINKING, now);
+  } else if (t == "speaking") {
+    this->set_phase_(Phase::SPEAKING, now);
+  } else if (t == "reply_end") {
+    if (this->turn_)
+      this->set_phase_(Phase::FOLLOW_UP, now);
+  } else if (t == "turn_end") {
+    if (!this->turn_ || !doc["turn"].is<int>() || (doc["turn"].as<int>() & 0xFF) == *this->turn_)
+      this->end_turn_(now);
+  } else if (t == "turn_reject") {
+    this->io_.log(1, "another device answered (" + str(doc["reason"]) + ")");
+    this->waking_until_ = 0.0;
+    this->chimed_ = false;
+    this->end_turn_(now);
+  } else if (t == "turn_error") {
+    this->io_.log(2, "the turn failed (" + str(doc["reason"]) + ")");
+    this->error_until_ = now + kErrorS;
+    this->changed_();
+  } else if (t == "stop_playback") {
+    this->mixer_.clear_speech();
+  } else if (t == "timers") {
+    JsonVariantConst list = doc["list"];
+    this->set_timers_(&list, now);
+  } else if (t == "sound.play") {
+    std::optional<int> vol;
+    std::optional<double> minutes;
+    if (doc["volume"].is<int>())
+      vol = doc["volume"].as<int>();
+    if (doc["minutes"].is<double>())
+      minutes = doc["minutes"].as<double>();
+    this->play_sound_(str(doc["sound"]), vol, minutes, now);
+  } else if (t == "sound.stop") {
+    this->pending_play_.reset();
+    this->mixer_.stop();
+    this->report_sound_(true, now);
+  } else if (t == "sound.volume") {
+    this->mixer_.set_volume(doc["level"].as<int>());
+    this->report_sound_(true, now);
+  } else if (t == "sound.fetch") {
+    const std::string id = str(doc["id"]);
+    if (!valid_sound_id(id)) {
+      this->io_.log(2, "sound.fetch with a bad id");
+      return;
+    }
+    JsonVariantConst tp = doc["then_play"];
+    if (tp.is<JsonObjectConst>()) {
+      PendingPlay p;
+      p.id = str(tp["sound"]).empty() ? id : str(tp["sound"]);
+      if (tp["volume"].is<int>())
+        p.volume = tp["volume"].as<int>();
+      if (tp["minutes"].is<double>())
+        p.minutes = tp["minutes"].as<double>();
+      this->pending_play_ = p;
+    }
+    const size_t size = doc["size"].is<size_t>() ? doc["size"].as<size_t>() : 0;
+    if (size > kHeldBudget) {
+      this->io_.log(2, id + " is too big to keep");
+      this->sound_fetched(id, nullptr, 0, now);
+      return;
+    }
+    this->make_room_(id, size);
+    this->io_.fetch_sound(id, str(doc["url"]), str(doc["hash"]));
+  }
+  // Anything else (pong, the screen's messages, newer ones) is ignored, as the protocol says.
+}
+
+void Satellite::apply_config_(const void *json_object) {
+  JsonVariantConst cfg = *static_cast<const JsonVariantConst *>(json_object);
+  if (!cfg.is<JsonObjectConst>())
+    return;
+  if (cfg["follow_up_s"].is<double>())
+    this->config_.follow_up_s = cfg["follow_up_s"].as<double>();
+  if (cfg["duck_db"].is<float>()) {
+    this->config_.duck_db = cfg["duck_db"].as<float>();
+    this->mixer_.set_duck_db(this->config_.duck_db);
+  }
+  if (cfg["min_wake_score"].is<float>())
+    this->config_.min_wake_score = cfg["min_wake_score"].as<float>();
+  JsonVariantConst ws = cfg["wake_sound"];
+  if (ws.is<JsonObjectConst>()) {
+    this->config_.wake_sound = str(ws["sound"]);
+    this->config_.wake_volume = std::max(0, std::min(8, ws["volume"].as<int>()));
+  } else {
+    this->config_.wake_sound = "off";  // a server before 1.2: no chime
+    this->config_.wake_volume = 0;
+  }
+}
+
+void Satellite::set_timers_(const void *json_array, double now) {
+  JsonVariantConst list = *static_cast<const JsonVariantConst *>(json_array);
+  this->timers_.clear();
+  this->timer_order_.clear();
+  if (list.is<JsonArrayConst>()) {
+    for (JsonVariantConst v : list.as<JsonArrayConst>()) {
+      TimerInfo t;
+      t.id = str(v["id"]);
+      if (t.id.empty() || this->timers_.count(t.id))
+        continue;
+      t.kind = str(v["kind"]);
+      t.name = str(v["name"]);
+      t.ends_at = v["ends_at"].as<double>();
+      t.duration_s = v["duration_s"].as<double>();
+      t.ringing = v["ringing"].as<bool>();
+      this->timer_order_.push_back(t.id);
+      this->timers_[t.id] = t;
+    }
+  }
+  for (auto it = this->rung_.begin(); it != this->rung_.end();)
+    it = this->timers_.count(*it) ? std::next(it) : this->rung_.erase(it);
+  for (auto it = this->silenced_.begin(); it != this->silenced_.end();)
+    it = this->timers_.count(*it) ? std::next(it) : this->silenced_.erase(it);
+  if (this->mixer_.ringing(now) && this->ringing_ids(now).empty()) {
+    this->mixer_.stop_ring();  // stopped elsewhere (voice, a tool, the screen) or cancelled
+    this->io_.log(1, "ring stopped (server)");
+  }
+  this->changed_();
+}
+
+void Satellite::handle_audio(const uint8_t *data, size_t len) {
+  AudioFrame f;
+  if (!parse_frame(data, len, f) || f.kind != kKindSpeaker)
+    return;
+  if (f.turn != 0 && (!this->turn_ || *this->turn_ != f.turn))
+    return;  // a closed turn's reply
+  this->mixer_.add_speech(f.pcm, f.samples);
+}
+
+// ------------------------------------------------------------------------------------------------------------- mic
+void Satellite::mic(const int16_t *pcm, size_t n) {
+  if (!this->turn_ || this->mute_ || !this->connected_)
+    return;
+  const uint8_t turn = *this->turn_;
+  this->framer_.push(pcm, n, [this, turn](const int16_t *frame) {
+    uint8_t buf[kMicFrameBytes];
+    this->mic_seq_ = static_cast<uint16_t>(this->mic_seq_ + 1);
+    pack_mic_frame(turn, this->mic_seq_, frame, buf);
+    this->io_.send_binary(buf, sizeof(buf));
+  });
+}
+
+// ----------------------------------------------------------------------------------------------------------- turns
+void Satellite::set_phase_(Phase p, double now) {
+  this->phase_ = p;
+  this->mixer_.set_duck(p != Phase::IDLE, now);
+  // the ring sounds while idle or while an alert turn waits for "stop"; it holds while someone talks
+  this->mixer_.hold_ring(p != Phase::IDLE && p != Phase::ALERT);
+  this->changed_();
+}
+
+void Satellite::end_turn_(double now) {
+  this->turn_.reset();
+  this->alert_turn_ = false;
+  this->io_.set_mic(false);
+  this->set_phase_(Phase::IDLE, now);
+}
+
+void Satellite::cancel_turn_(double now) {
+  if (!this->turn_)
+    return;
+  JsonDocument m;
+  m["t"] = "turn_end";
+  m["turn"] = *this->turn_;
+  m["reason"] = "cancelled";
+  this->send_(to_json(m));
+  this->mixer_.clear_speech();
+  this->end_turn_(now);
+}
+
+// ------------------------------------------------------------------------------------------------- board's inputs
+void Satellite::wake(std::string_view word, double now) {
+  const std::string w = word_id(word);
+  if (w == "stop") {  // the stop model: stop a ring, or the reply, with no wake word
+    if (this->ringing(now)) {
+      this->stop_alert_(now);
+    } else if (this->turn_ && (this->phase_ == Phase::SPEAKING || this->phase_ == Phase::THINKING)) {
+      this->cancel_turn_(now);
+    }
+    return;
+  }
+  if (this->mute_)
+    return;
+  if (this->ringing(now)) {  // a wake while something rings stops it (no chime, no turn)
+    this->stop_alert_(now);
+    return;
+  }
+  if (this->turn_)
+    return;
+  if (!this->connected_) {
+    this->io_.log(2, "wake word heard but there's no link to Homespeak");
+    this->error_until_ = now + kErrorS;
+    this->changed_();
+    return;
+  }
+  const bool ptt = w == "push_to_talk";
+  const float score = ptt ? 1.0f : kWakeScore;
+  JsonDocument m;
+  m["t"] = "wake";
+  m["word"] = w;
+  m["score"] = score;
+  m["at"] = static_cast<int64_t>(now * 1000.0);
+  if (!this->send_(to_json(m)))
+    return;
+  this->waking_until_ = now + kWakingS;
+  if (!this->chimed_ && score >= this->config_.min_wake_score) {
+    this->chime_();
+    this->chimed_ = true;
+  }
+  this->changed_();
+}
+
+void Satellite::chime_() {
+  if (this->config_.wake_sound.empty() || this->config_.wake_sound == "off" || this->config_.wake_volume <= 0)
+    return;
+  auto pcm = this->assets_.decode("wake_" + this->config_.wake_sound);
+  if (pcm.empty())
+    return;
+  this->mixer_.add_cue(std::move(pcm), volume_gain(this->config_.wake_volume));
+}
+
+void Satellite::action_press(double now) {
+  if (this->ringing(now)) {
+    this->stop_alert_(now);
+  } else if (this->turn_) {
+    this->cancel_turn_(now);
+  } else if (!this->mute_) {
+    this->wake("push_to_talk", now);
+  }
+}
+
+void Satellite::snooze(double now) {
+  const auto ids = this->ringing_ids(now);
+  if (ids.empty() && !this->mixer_.ringing(now))
+    return;
+  this->silenced_.insert(ids.begin(), ids.end());
+  this->mixer_.stop_ring();
+  this->io_.log(1, "snoozed (button)");
+  if (!this->send_("{\"t\":\"timer.snooze\"}"))
+    this->pending_snooze_ = true;
+  this->changed_();
+}
+
+void Satellite::stop_alert_(double now) {
+  const auto ids = this->ringing_ids(now);
+  this->silenced_.insert(ids.begin(), ids.end());
+  this->mixer_.stop_ring();
+  this->io_.log(1, "ring stopped (button or stop word)");
+  JsonDocument m;
+  m["t"] = "timer.stop";
+  JsonArray a = m["ids"].to<JsonArray>();
+  for (const auto &id : ids)
+    a.add(id);
+  this->send_(to_json(m));
+  this->changed_();
+}
+
+void Satellite::set_mute(bool muted, double /*now*/) {
+  if (muted == this->mute_)
+    return;
+  this->mute_ = muted;
+  JsonDocument m;
+  m["t"] = "mute";
+  m["state"] = muted;
+  this->send_(to_json(m));
+  if (muted)
+    this->waking_until_ = 0.0;
+  this->changed_();
+}
+
+// ------------------------------------------------------------------------------------------------------- the clock
+void Satellite::tick(double now) {
+  const double n = now + this->clock_offset_;
+  for (const auto &id : this->timer_order_) {
+    const TimerInfo &t = this->timers_[id];
+    if (this->rung_.count(id) || this->silenced_.count(id))
+      continue;
+    const double cap = t.is_alarm() ? MixerConst::kAlarmRingMaxS : MixerConst::kRingMaxS;
+    if ((t.ringing || t.ends_at <= n) && n - t.ends_at < cap) {
+      this->rung_.insert(id);
+      this->io_.log(1, std::string(t.is_alarm() ? "alarm " : "timer ") + t.name + " rang");
+      this->mixer_.ring(std::max(5.0, cap - (n - t.ends_at)), t.is_alarm(), now);
+      JsonDocument m;
+      m["t"] = "timer.rang";
+      m["id"] = id;
+      this->send_(to_json(m));
+      this->changed_();
+    }
+  }
+  if (this->waking_until_ > 0.0 && now >= this->waking_until_) {
+    this->waking_until_ = 0.0;
+    this->chimed_ = false;
+    this->changed_();
+  }
+  if (this->error_until_ > 0.0 && now >= this->error_until_) {
+    this->error_until_ = 0.0;
+    this->changed_();
+  }
+  if (this->connected_)
+    this->report_sound_(false, now);
+  const bool ringing = this->ringing(now);
+  if (ringing != this->was_ringing_) {  // a ring that ended by itself: the LEDs, ducking and the stop word follow
+    this->was_ringing_ = ringing;
+    this->changed_();
+  }
+}
+
+// The timers ringing here: rung, not stopped, and not past their ring time (5 minutes, 10 for an alarm, as the
+// server), so one nobody stopped while offline stops showing and ducking when its ring ends.
+std::vector<std::string> Satellite::ringing_ids(double now) const {
+  std::vector<std::string> out;
+  const double n = now + this->clock_offset_;
+  const bool sounding = this->mixer_.ringing(now);
+  for (const auto &id : this->timer_order_) {
+    if (!this->rung_.count(id) || this->silenced_.count(id))
+      continue;
+    auto it = this->timers_.find(id);
+    if (it == this->timers_.end())
+      continue;
+    const double cap = it->second.is_alarm() ? MixerConst::kAlarmRingMaxS : MixerConst::kRingMaxS;
+    if (n - it->second.ends_at < cap || sounding)
+      out.push_back(id);
+  }
+  return out;
+}
+
+// -------------------------------------------------------------------------------------------------------- sounds
+std::string Satellite::sound_report_json_(double /*now*/) {
+  JsonDocument m;
+  m["t"] = "sound.state";
+  m["playing"] = this->mixer_.playing();
+  const std::string sid = this->mixer_.sound_id();
+  if (sid.empty())
+    m["sound"] = nullptr;
+  else
+    m["sound"] = sid;
+  m["volume"] = this->mixer_.volume();
+  auto e = this->mixer_.ends_at();
+  if (e)
+    m["ends_at"] = std::round(*e + this->clock_offset_);
+  else
+    m["ends_at"] = nullptr;
+  return to_json(m);
+}
+
+void Satellite::report_sound_(bool force, double now) {
+  const std::string j = this->sound_report_json_(now);
+  if (force || j != this->last_sound_report_) {
+    if (this->send_(j))
+      this->last_sound_report_ = j;
+  }
+}
+
+// Downloaded sounds stay in PSRAM up to kHeldBudget: before another download, let go of the least recently played
+// ones (never the one playing) and tell the server, which fetches them again when wanted.
+void Satellite::make_room_(const std::string &incoming, size_t size) {
+  size_t total = size;
+  for (const auto &kv : this->held_)
+    if (kv.first != incoming)
+      total += kv.second.len;
+  const std::string playing = this->mixer_.playing() ? this->mixer_.sound_id() : std::string();
+  JsonDocument m;
+  m["t"] = "sound.dropped";
+  JsonArray ids = m["ids"].to<JsonArray>();
+  while (total > kHeldBudget) {
+    auto victim = this->held_.end();
+    for (auto it = this->held_.begin(); it != this->held_.end(); ++it) {
+      if (it->first == playing || it->first == incoming)
+        continue;
+      if (victim == this->held_.end() || it->second.used < victim->second.used)
+        victim = it;
+    }
+    if (victim == this->held_.end())
+      break;
+    total -= victim->second.len;
+    ids.add(victim->first);
+    this->held_.erase(victim);
+  }
+  if (ids.size() > 0)
+    this->send_(to_json(m));
+}
+
+void Satellite::play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes,
+                            double now) {
+  auto h = this->held_.find(id);
+  if (h != this->held_.end()) {
+    this->pending_play_.reset();
+    h->second.used = now;
+    auto loop = std::make_shared<NsndLoop>(h->second.blob, h->second.len, h->second.header);
+    this->mixer_.play(id, loop, volume, minutes, now);
+    this->report_sound_(true, now);
+    return;
+  }
+  if (recipe_for(id)) {
+    auto g = this->generated_.find(id);
+    if (g != this->generated_.end()) {
+      this->pending_play_.reset();
+      this->mixer_.play(id, std::make_shared<PcmLoop>(g->second.first, g->second.second), volume, minutes, now);
+      this->report_sound_(true, now);
+    } else {
+      this->pending_play_ = PendingPlay{id, volume, minutes};
+      this->io_.generate_sound(id);
+    }
+    return;
+  }
+  this->io_.log(2, "can't play " + id + ": not held");
+  this->report_sound_(true, now);
+}
+
+void Satellite::sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now) {
+  bool ok = false;
+  if (blob && valid_sound_id(id)) {
+    auto h = parse_nsnd(blob.get(), len, true);
+    if (h) {
+      Held held;
+      held.blob = blob;
+      held.len = len;
+      held.header = *h;
+      held.hash = sha256_hex(blob.get(), len).substr(0, 16);
+      held.used = now;
+      this->held_[id] = held;
+      ok = true;
+    } else {
+      this->io_.log(2, "fetched " + id + " isn't a sound file");
+    }
+  }
+  JsonDocument m;
+  m["t"] = "sound.fetched";
+  m["id"] = id;
+  m["ok"] = ok;
+  this->send_(to_json(m));
+  if (ok && this->pending_play_ && this->pending_play_->id == id) {
+    PendingPlay p = *this->pending_play_;
+    this->play_sound_(p.id, p.volume, p.minutes, now);
+  } else if (!ok && this->pending_play_ && this->pending_play_->id == id) {
+    this->pending_play_.reset();
+  }
+}
+
+void Satellite::sound_generated(const std::string &id, std::shared_ptr<int16_t> pcm, size_t n, double now) {
+  if (!pcm || n == 0) {
+    this->io_.log(2, "couldn't make " + id);
+    if (this->pending_play_ && this->pending_play_->id == id)
+      this->pending_play_.reset();
+    this->report_sound_(true, now);
+    return;
+  }
+  // Keep one generated loop: 20 s at 16 kHz is 640 kB of PSRAM.
+  this->generated_.clear();
+  this->generated_[id] = {pcm, n};
+  if (this->pending_play_ && this->pending_play_->id == id) {
+    PendingPlay p = *this->pending_play_;
+    this->play_sound_(p.id, p.volume, p.minutes, now);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- the pairing
+void Satellite::say_code(std::string_view code) {
+  size_t i = 0;
+  for (const auto &clip : code_clips(code)) {
+    auto pcm = this->assets_.decode(clip);
+    // the phrase, a pause, then the digits a quarter second apart
+    const size_t gap = i == 0 ? 0 : (i == 1 ? kSampleRate * 4 / 10 : kSampleRate / 4);
+    i++;
+    if (!pcm.empty())
+      this->mixer_.add_cue(std::move(pcm), 0.8f, gap);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------ for the LEDs
+LedState Satellite::led_state(double now) const {
+  if (this->pairing_)
+    return LedState::PAIRING;
+  if (this->ringing(now))
+    return LedState::RINGING;
+  if (this->offline_)
+    return LedState::OFFLINE;
+  if (this->error_until_ > now)
+    return LedState::ERROR;
+  if (this->turn_) {
+    switch (this->phase_) {
+      case Phase::THINKING:
+        return LedState::THINKING;
+      case Phase::SPEAKING:
+        return LedState::SPEAKING;
+      default:
+        return LedState::LISTENING;
+    }
+  }
+  if (this->waking_until_ > now)
+    return LedState::WAKING;
+  if (this->mute_)
+    return LedState::MUTED;
+  return LedState::IDLE;
+}
+
+bool Satellite::wants_stop_word(double now) const {
+  return this->ringing(now) || (this->turn_ && this->phase_ == Phase::SPEAKING);
+}
+
+bool Satellite::wants_duck(double now) const {
+  return this->turn_.has_value() || this->ringing(now) || this->mixer_.speech_pending_s() > 0.0 ||
+         this->mixer_.cue_playing();
+}
+
+bool Satellite::timer_active(double now) const {
+  const double n = now + this->clock_offset_;
+  for (const auto &kv : this->timers_)
+    if (!kv.second.ringing && kv.second.ends_at > n)
+      return true;
+  return false;
+}
+
+LedTimer Satellite::first_timer(double now) const {
+  const double n = now + this->clock_offset_;
+  LedTimer out;
+  double best = 0.0;
+  bool found = false;
+  for (const auto &kv : this->timers_) {
+    const TimerInfo &t = kv.second;
+    if (t.ringing || t.ends_at <= n)
+      continue;
+    if (!found || t.ends_at < best) {
+      found = true;
+      best = t.ends_at;
+      out.seconds_left = static_cast<uint32_t>(t.ends_at - n);
+      out.total_seconds = static_cast<uint32_t>(t.duration_s > 0 ? t.duration_s : t.ends_at - n);
+    }
+  }
+  return out;
+}
+
+}  // namespace hs_core

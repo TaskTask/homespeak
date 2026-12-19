@@ -80,7 +80,8 @@ exactly as below.
    advertising on that network.
 4. Give it a **Name** (such as "Guest room nightstand") and a **Room**. What it may connect as (voice, screen or
    both) comes from the request; a new screen starts as not run by Homespeak until you switch it over.
-   You never type a device ID: the device's ID comes from its hardware (for example `nightstand-d1b804`); it
+   You never type a device ID: the device's ID comes from its hardware (for example `nightstand-d1b804`, or
+   `satellite1-d1b804` for a Satellite1); it
    shows under **Replacing a broken one?**, folded.
    **Replacing a broken one?** → **Use it as**: an existing device, to put this hardware in its place (or to give
    it the voice or screen it hasn't got yet). It keeps that device's pages and settings; leave Room empty to keep
@@ -94,6 +95,13 @@ add**: that revokes the other hardware's token (it disconnects) before the new o
 with a typed-in token (`DEVICE_TOKENS`, below) can't be replaced this way; remove its entry first.
 
 Pressing **Not now** ends the request; the device is told and can try again.
+
+### A Satellite1
+
+A Satellite1 has no screen: it **says** its code through its speaker ("Homespeak pairing code: 1 2 3 4 5 6"), and
+the banner reads "A new Satellite1 wants to join". Hold its Action button for a second to hear the code again. It
+has Homespeak's certificate pin built into its firmware, so it can only pair with that server; the pin on the
+page is still worth a look. Its firmware and steps are in [esphome/README.md](../esphome/README.md).
 
 ## Revoking a device
 

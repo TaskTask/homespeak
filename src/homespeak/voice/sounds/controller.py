@@ -90,6 +90,13 @@ class SoundController:
         if m.get("ok") and sid:
             self.dev(name).holds[sid] = self.catalog.file_hash(sid) or ""
 
+    def device_dropped(self, name: str, m: dict[str, Any]) -> None:
+        """The device let go of downloaded sounds to make room (1.2): the next play of one fetches it again."""
+        holds = self.dev(name).holds
+        for sid in m.get("ids") or []:
+            if isinstance(sid, str):
+                holds.pop(sid, None)
+
     def _apply_state(self, d: DeviceSound, m: dict[str, Any]) -> None:
         d.playing = bool(m.get("playing"))
         if m.get("sound"):

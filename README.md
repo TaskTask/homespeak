@@ -28,6 +28,7 @@ decided while building it: [docs/decisions.md](docs/decisions.md). Contributing 
 | [docs/design/content-types.md](docs/design/content-types.md) | Plan: typed results (route, place, recipe, list, event, photo), how screens render them, what each send-to target accepts |
 | [docs/speakers.md](docs/speakers.md) | Who is talking: enrolling a voice (in person), checking, tuning, deleting; never for security |
 | [docs/phase0.md](docs/phase0.md) | How the voice side was tried before the voice board (laptop client, spoken runs) |
+| [esphome/README.md](esphome/README.md) | Built, not yet on the hardware: the FutureProofHomes Satellite1 as a voice device (build, flash, pairing, LEDs, buttons) |
 
 ## What runs
 
@@ -84,7 +85,7 @@ devices, entities, calendars) is config, kept on the server and out of this repo
 | **Follow-up** | just say the next thing within 5 s | The mic closes by 10 s after a reply unless words were heard. |
 | **Mute from the screen** | the Mute tile on a paired screen | `mute.set` (protocol 1.1). |
 | **Private links (TLS)** | (how everything connects) | wss:// and https:// on 8766 with the server's own certificate pinned on each client; plain ws:// is off (since Dec 14 2026: 8765 serves only /healthz, sounds and the certificate). The web page on 8780 uses the same certificate. |
-| **Clients** | the laptop client (`voice-laptop`), the Mac menu bar app ([clients/macos](clients/macos/README.md)) | Stand-ins for the voice board; each its own device with its own token. |
+| **Clients** | the laptop client (`voice-laptop`), the Mac menu bar app ([clients/macos](clients/macos/README.md)) | Stand-ins for the voice board; each its own device with its own token. The Satellite1 firmware ([esphome](esphome/README.md)) is built, not yet tried on the hardware (Planned). |
 
 The realtime brains (gemini-live, gpt-live, eleven-rt) are built but OpenRouter refuses them for this account.
 
@@ -99,6 +100,9 @@ Dec 17 2026:
 - Restart the voice engine from the web page, between turns
 - Phase 2.5: screen protocol 2 (live on voice_dev; left: the bedroom and the lab wall; [plan](docs/screen-protocol-2.md))
 - Voice board firmware: play the wake sound from `config.wake_sound` (added Dec 18 2026)
+- The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
+  (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
+  ring); not yet flashed or tried on the hardware
 
 The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
 and its issue links redirect): [voice-assistant issues](https://github.com/TaskTask/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).
@@ -166,6 +170,7 @@ evals/            the evals' house (evals/house), cases, HA snapshot and fixture
 deploy/           Dockerfile, compose.yaml
 brand/            the icon (SVG sources; build.sh makes the PNGs, favicon.ico and the web page's copies)
 clients/macos/    the macOS menu bar app (Swift; .github/workflows/macos.yml)
+esphome/          the Satellite1 firmware: FutureProofHomes' config plus our homespeak component (.github/workflows/satellite1.yml)
 tools/            laptop_client.py, tts_latency.py
 ```
 

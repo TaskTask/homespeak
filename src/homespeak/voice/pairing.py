@@ -43,6 +43,7 @@ TOUCH_SAVE_S = 60.0              # last-used times reach the file at most once a
 KINDS = ("voice", "display", "both")
 # the hardware id becomes a slot name and a file name (screens/<hw>.yaml): the device-id rules (core/store.py)
 HW_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+MODEL_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,31})?$")  # the pair hello's optional model
 NAME_MAX = 40
 FW_MAX = 64
 
@@ -84,7 +85,11 @@ def parse_hello(msg: dict[str, Any]) -> dict[str, str]:
         raise PairRefused(f"kind must be one of {', '.join(KINDS)}", 4003)
     fw = _clean_text(msg.get("fw"), FW_MAX)
     name = _clean_text(msg.get("name"), NAME_MAX) or hw
-    return {"hw": hw, "kind": kind, "fw": fw, "name": name}
+    # 1.2, optional: the hardware model ("satellite1"), so the page can say what is asking. Anything else is dropped.
+    model = str(msg.get("model") or "").strip().lower()
+    if not MODEL_RE.match(model):
+        model = ""
+    return {"hw": hw, "kind": kind, "fw": fw, "name": name, "model": model}
 
 
 # ---------------------------------------------------------------------------------------------------------- tokens
@@ -228,11 +233,12 @@ class PairRequest:
     ip: str
     created: float
     expires: float
+    model: str = ""
     result: asyncio.Future = field(repr=False, default=None)  # type: ignore[assignment]
 
     def public(self, now: float) -> dict[str, Any]:
         return {"id": self.id, "code": self.code, "hw": self.hw, "kind": self.kind, "fw": self.fw, "name": self.name,
-                "ip": self.ip, "created": self.created, "expires": self.expires,
+                "model": self.model, "ip": self.ip, "created": self.created, "expires": self.expires,
                 "expires_in": max(0, round(self.expires - now))}
 
 

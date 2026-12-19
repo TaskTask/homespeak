@@ -1,0 +1,204 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
+#include "ws_link.h"
+
+#include <cstring>
+
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+
+#include "pairing.h"
+#include "sha256.h"
+#include "esphome/core/log.h"
+
+namespace esphome::homespeak {
+
+static const char *const TAG = "homespeak.link";
+// Queued events, each up to a speaker frame or a JSON message, in internal RAM: about 2 s of reply audio.
+static constexpr size_t kMaxEvents = 96;
+
+// ----------------------------------------------------------------------------------------------------- the pin
+static std::mutex s_pin_lock;
+static std::string s_pin;
+static std::string s_rejected;
+static mbedtls_x509_crt s_no_ca;  // an empty trust anchor list: the pin decides, as esp_crt_bundle does with its own
+static bool s_no_ca_ready = false;
+
+void set_tls_pin(const std::string &pin) {
+  std::lock_guard<std::mutex> g(s_pin_lock);
+  s_pin = pin;
+}
+
+std::string take_rejected_certificate() {
+  std::lock_guard<std::mutex> g(s_pin_lock);
+  std::string out;
+  out.swap(s_rejected);
+  return out;
+}
+
+// mbedTLS calls this for each certificate in the server's chain, the server's own last (depth 0). Only that one is
+// judged, by the SHA-256 of its DER bytes; the handshake itself proves the server holds its key.
+static int pin_verify(void * /*ctx*/, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+  if (depth > 0) {
+    *flags = 0;
+    return 0;
+  }
+  const std::string got = ::hs_core::sha256_hex(crt->raw.p, crt->raw.len);
+  std::lock_guard<std::mutex> g(s_pin_lock);
+  if (s_pin.size() == 64 && ::hs_core::pin_matches(got, s_pin)) {
+    *flags = 0;
+  } else {
+    s_rejected = got;
+    *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+  }
+  return 0;
+}
+
+esp_err_t pin_tls_attach(void *ssl_conf) {
+  auto *conf = static_cast<mbedtls_ssl_config *>(ssl_conf);
+  if (!s_no_ca_ready) {
+    mbedtls_x509_crt_init(&s_no_ca);
+    s_no_ca_ready = true;
+  }
+  mbedtls_ssl_conf_ca_chain(conf, &s_no_ca, nullptr);
+  mbedtls_ssl_conf_authmode(conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+  mbedtls_ssl_conf_verify(conf, pin_verify, nullptr);
+  return ESP_OK;
+}
+
+// ------------------------------------------------------------------------------------------------------ the link
+bool WsLink::open(const std::string &uri, const std::string &headers) {
+  this->close();
+  this->uri_ = uri;
+  this->headers_ = headers;
+  esp_websocket_client_config_t cfg{};
+  cfg.uri = this->uri_.c_str();
+  cfg.headers = this->headers_.empty() ? nullptr : this->headers_.c_str();
+  cfg.crt_bundle_attach = pin_tls_attach;
+  cfg.skip_cert_common_name_check = true;  // the pin is stricter than a name check
+  cfg.disable_auto_reconnect = true;       // the component decides when to try again
+  cfg.buffer_size = 2048;
+  cfg.task_stack = 8192;
+  cfg.task_prio = 5;
+  cfg.network_timeout_ms = 10000;
+  cfg.ping_interval_sec = 10;
+  cfg.pingpong_timeout_sec = 30;
+  this->client_ = esp_websocket_client_init(&cfg);
+  if (this->client_ == nullptr) {
+    ESP_LOGE(TAG, "can't make a WebSocket client");
+    return false;
+  }
+  esp_websocket_register_events(this->client_, WEBSOCKET_EVENT_ANY, &WsLink::handler_, this);
+  if (esp_websocket_client_start(this->client_) != ESP_OK) {
+    ESP_LOGE(TAG, "can't start the WebSocket client");
+    this->close();
+    return false;
+  }
+  return true;
+}
+
+void WsLink::close() {
+  if (this->client_ == nullptr)
+    return;
+  esp_websocket_client_handle_t c = this->client_;
+  this->client_ = nullptr;
+  if (esp_websocket_client_is_connected(c))
+    esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
+  esp_websocket_client_destroy(c);
+  std::lock_guard<std::mutex> g(this->lock_);
+  this->events_.clear();
+  this->partial_.clear();
+}
+
+bool WsLink::connected() const { return this->client_ != nullptr && esp_websocket_client_is_connected(this->client_); }
+
+bool WsLink::send_text(const std::string &text, uint32_t timeout_ms) {
+  if (!this->connected())
+    return false;
+  return esp_websocket_client_send_text(this->client_, text.data(), static_cast<int>(text.size()),
+                                        pdMS_TO_TICKS(timeout_ms)) == static_cast<int>(text.size());
+}
+
+bool WsLink::send_binary(const uint8_t *data, size_t len, uint32_t timeout_ms) {
+  if (!this->connected())
+    return false;
+  return esp_websocket_client_send_bin(this->client_, reinterpret_cast<const char *>(data), static_cast<int>(len),
+                                       pdMS_TO_TICKS(timeout_ms)) == static_cast<int>(len);
+}
+
+bool WsLink::pop(Event &out) {
+  std::lock_guard<std::mutex> g(this->lock_);
+  if (this->events_.empty())
+    return false;
+  out = std::move(this->events_.front());
+  this->events_.pop_front();
+  return true;
+}
+
+void WsLink::push_(Event e) {
+  std::lock_guard<std::mutex> g(this->lock_);
+  if (this->events_.size() >= kMaxEvents) {
+    // the main loop fell behind: keep control messages, drop the oldest audio
+    for (auto it = this->events_.begin(); it != this->events_.end(); ++it) {
+      if (it->type == Event::BINARY) {
+        this->events_.erase(it);
+        break;
+      }
+    }
+    if (this->events_.size() >= kMaxEvents)
+      this->events_.pop_front();
+  }
+  this->events_.push_back(std::move(e));
+}
+
+void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *event_data) {
+  auto *self = static_cast<WsLink *>(arg);
+  auto *d = static_cast<esp_websocket_event_data_t *>(event_data);
+  switch (id) {
+    case WEBSOCKET_EVENT_CONNECTED:
+      self->push_(Event{Event::CONNECTED, {}, 0});
+      break;
+    case WEBSOCKET_EVENT_DISCONNECTED:
+    case WEBSOCKET_EVENT_CLOSED:
+      self->push_(Event{Event::DISCONNECTED, {}, 0});
+      break;
+    case WEBSOCKET_EVENT_ERROR:
+      if (d != nullptr && d->error_handle.esp_ws_handshake_status_code != 0)
+        self->push_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
+      self->push_(Event{Event::DISCONNECTED, {}, 0});
+      break;
+    case WEBSOCKET_EVENT_DATA: {
+      if (d == nullptr)
+        break;
+      if (d->op_code == 0x08) {  // close: a 2-byte code, then the reason
+        int code = 0;
+        if (d->data_len >= 2)
+          code = (static_cast<uint8_t>(d->data_ptr[0]) << 8) | static_cast<uint8_t>(d->data_ptr[1]);
+        std::string reason;
+        if (d->data_len > 2)
+          reason.assign(d->data_ptr + 2, d->data_len - 2);
+        self->push_(Event{Event::CLOSED_BY_SERVER, reason, code});
+        break;
+      }
+      if (d->op_code != 0x01 && d->op_code != 0x02 && d->op_code != 0x00)
+        break;  // ping and pong are the client's
+      if (d->payload_offset == 0) {
+        self->partial_.clear();
+        if (d->op_code != 0x00)
+          self->partial_op_ = d->op_code;
+      }
+      if (d->payload_len > 64 * 1024)
+        break;  // nothing Homespeak sends is this big
+      self->partial_.append(d->data_ptr, d->data_len);
+      if (d->payload_offset + d->data_len >= d->payload_len) {
+        self->push_(Event{self->partial_op_ == 0x02 ? Event::BINARY : Event::TEXT, std::move(self->partial_), 0});
+        self->partial_.clear();
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+}  // namespace esphome::homespeak

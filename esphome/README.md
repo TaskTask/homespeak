@@ -1,0 +1,142 @@
+# The Satellite1 as a Homespeak voice device
+
+Firmware that turns a [FutureProofHomes Satellite1](https://futureproofhomes.net) (ESP32-S3 with the XMOS XU316
+audio HAT) into a Homespeak voice device: it pairs on the Devices page like the screens, talks to Homespeak over
+wss:// with the server's certificate pin built in, and does wake words, turns, replies, timers, the wake chime and
+sleep sounds through its own speaker. Not tried on the hardware yet (see [Status](#status)).
+
+How it is put together (path B of the Satellite1 research, #49): FutureProofHomes' own ESPHome config,
+pinned to a release, drives the hardware (and flashes the XMOS firmware on first boot); their Home Assistant voice
+assistant is taken out; and our ESPHome component, `components/homespeak`, speaks Homespeak's protocol
+([docs/protocol.md](../docs/protocol.md)).
+
+| File | What it is |
+|---|---|
+| `satellite1.yaml` | The device: FutureProofHomes' config as a package (`satellite1_ref`, now `v0.2.2`), then ours |
+| `homespeak/strip_ha_voice.yaml` | Takes out `voice_assistant:` and the automations that used it |
+| `homespeak/homespeak.yaml` | The homespeak component, its speaker input on their mixer, the wake words, buttons and LED ring |
+| `components/homespeak/` | The component. `homespeak.*` and `ws_link.*` are the ESP-IDF side (the link, pairing, mic, speaker, a worker task); the rest is portable C++ (protocol, mixer, sounds, pairing rules) |
+| `components/homespeak/assets/` | Clips built into the firmware: the three wake chimes, and "Homespeak pairing code:" and the digits (`tools/satellite1/make_assets.py`) |
+| `tests/` | Host tests of the portable part (`tests/run.sh`, g++ with ASan and UBSan); `fixtures/` are the hellos it sends, replayed against the server by `tests/test_pairing.py` |
+
+## Build
+
+ESPHome 2026.10.2 (the version FutureProofHomes' v0.2.2 pins). From this directory:
+
+```bash
+pip install esphome==2026.10.2
+echo 'ota_password: "<a long random string>"' > secrets.yaml     # never committed (.gitignore)
+esphome compile satellite1.yaml
+```
+
+The firmware is `.esphome/build/satellite1/build/firmware.factory.bin` (first flash) and `firmware.ota.bin`
+(updates). CI builds it on every change under `esphome/` (`.github/workflows/satellite1.yml`, GitHub-hosted runners
+only) and keeps both as the `satellite1-homespeak-firmware` artifact.
+
+- **The certificate pin** (`homespeak_pin`) is the full SHA-256 of Homespeak's certificate, the one every client
+  pins. It is not secret (the server logs it and `/healthz` shows it). To build for another Homespeak:
+  `esphome -s homespeak_pin <64 hex digits> compile satellite1.yaml`.
+- **The server**: found by its mDNS advert (`_homespeak._tcp`, only one whose `pin` TXT matches the built-in pin).
+  If the device can't see the advert (another VLAN), build with `-s homespeak_server wss://<host>:8766`.
+- **The device ID** is `satellite1-` and the last six hex digits of the Wi-Fi MAC (as ESPHome's own name suffix).
+  It is never configured: the prefix comes from the board.
+
+## First flash and Wi-Fi
+
+1. **Back up what's on it** first: `esptool.py --chip esp32s3 --port /dev/ttyACM0 read_flash 0 0x1000000
+   satellite1-backup.bin` (16 MB, a few minutes).
+2. Flash by USB-C: `esphome run satellite1.yaml --device /dev/ttyACM0` (or `esptool.py write_flash 0x0
+   firmware.factory.bin`). On first boot the ESP32 flashes the XMOS firmware that comes with FutureProofHomes'
+   release (the ring shows it); leave it powered.
+3. **Wi-Fi first, nothing else**: give it Wi-Fi with Improv, over USB serial right after flashing
+   (`esphome run` asks) or over Bluetooth (the ring breathes blue; press the Action button to allow it). No Wi-Fi
+   is in the YAML.
+4. Then pairing ([below](#pairing)). Updates after that go over the air with `ota_password`.
+
+FutureProofHomes' Sendspin (Music Assistant's streaming) is taken out: it let anything on the network play through
+the speaker with no pairing. Home Assistant can still play through the media player over the API.
+
+ESPHome's native API stays on (FutureProofHomes' sensors, the radar, Home Assistant if you want them there). Its key
+can be provisioned at runtime only in the first 15 minutes after a boot (`provisioning:`), since it also guards OTA.
+
+## Pairing
+
+Once on Wi-Fi with no token, the device finds Homespeak and opens `/v1/pair` (kind `voice`, model `satellite1`).
+It **says the code through its speaker** ("Homespeak pairing code: 1 2 3 4 5 6") and logs it with the server's
+short pin; the ring twinkles amber while it waits. On the Devices page the banner says "A new Satellite1 wants to
+join"; check the code it said, and that the pin the page shows is the server's (the device only connects to the
+built-in pin anyway), then approve. Hold the Action button for a second to hear the code again.
+
+The device keeps the token only if it is for its own ID and the server's full pin is the built-in one; it keeps the
+token in flash (NVS). If Homespeak refuses the token three times in a row, or the device is removed on the Devices
+page, it forgets the token and pairs again. A rejected request waits for a press of the Action button. A factory
+reset (hold the Action button 22 s) erases the token too; the device ID stays.
+
+## Using it
+
+| | What happens |
+|---|---|
+| Wake word | "Hey Jarvis" or "Okay Nabu", on the device (microWakeWord on the XMOS's wake-word channel). The chime is the one set on the Devices page (Activation sound), played at once from the firmware's own copy |
+| "Stop" | While a timer rings or a reply plays: stops it, no wake word |
+| Action button, once | Stops a ring, or ends the turn, or (idle) starts a turn with no wake word |
+| Action button, twice | Snooze (alarms come back in 9 minutes) |
+| Action button, held 1 s | Says the pairing code again (while pairing); logs the device ID |
+| Hardware mute switch | Mutes the mics in the XMOS; the device tells Homespeak (`mute`) |
+| Volume buttons | FutureProofHomes' volume, for everything |
+
+Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. Sleep sounds come
+from `sound.fetch` (same origin, same pinned TLS, hash checked) or are generated on the device (surf, fan, brown,
+pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Downloads share 3 MB: the
+least recently played go first (never the one playing), and the device tells the server (`sound.dropped`), which
+fetches one again when it is wanted. A timer nobody stops rings for 5 minutes (an alarm 10), as on the server, and
+then stops showing on the ring too. Music from FutureProofHomes'
+media player is ducked during a turn.
+
+### The LED ring
+
+FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `homespeak/homespeak.yaml`):
+
+| State | Ring |
+|---|---|
+| Starting, XMOS flashing, Improv | FutureProofHomes' own |
+| No Wi-Fi | FutureProofHomes' "no connection" |
+| Pairing (waiting for approval) | amber twinkle |
+| Offline (no link to Homespeak) | purple twinkle |
+| Woken, waiting for the turn | their "waiting for command" |
+| Listening | their listening |
+| Thinking | their thinking |
+| Speaking | their replying |
+| Timer ringing | their timer ring |
+| Error (turn failed, or a wake with no link) | their error, 2 s |
+| Timer running | their timer tick (the first timer's progress) |
+| Muted | their muted |
+
+## Decisions
+
+- **Wake word on the device (microWakeWord), not on the server.** Nothing leaves the room until a wake word is
+  heard, which is how every Homespeak device works; the models FutureProofHomes ships are already tuned for the
+  XMOS's dedicated wake-word channel; and server-side detection would mean streaming every room's audio all the time
+  over Wi-Fi. microWakeWord gives no score, only a detection above its own cutoff, so the device reports a fixed
+  0.9: above the server's floor (0.5), and a confident wake when two devices hear the same one.
+- **Echo cancellation is not reported** (`aec: false` in `hello`) until it has been tried in the room: the XMOS
+  cancels echo of what plays through the Satellite1's own speaker, which should be enough, but it is unmeasured.
+- **The pin is built in**, so there is no trust on first use: the device can't be paired to another server.
+- **FutureProofHomes' config as a package, not a fork**, pinned to a release: their XMOS firmware, pins and fixes
+  come with a bump of `satellite1_ref`. Their full `satellite1.yaml` is not used (it would let their update
+  server replace this firmware).
+
+## The v1 hardware
+
+FutureProofHomes' config has one build for every revision: the same pins and the same XMOS firmware (v1.1.0 in
+v0.2.2). Nothing is v1-only. What differs on v1:
+
+- the radar: the first Satellite1 has its LD2410 or LD2450 mounted directly (the config detects which); only the
+  Satellite1.1 HAT has the 4-pin cable;
+- the speaker crossover: FutureProofHomes' newer releases add an EQ profile ("Red Crossover (before 9/26)") for the
+  first enclosures; v0.2.2 has no profile choice;
+- the temperature and light sensors sit where the board's heat reaches them on early units (FutureProofHomes' FAQ).
+
+## Status
+
+Built and tested on the host; **not yet flashed or tried on the hardware** (Ryan's v1 dev kit). Next: back up and
+flash it, Wi-Fi, pair, then a wake word, a full turn, a timer, the chime, a sleep sound and the LED states.

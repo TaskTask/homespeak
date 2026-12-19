@@ -1,0 +1,57 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+name: Satellite1 firmware
+
+# The FutureProofHomes Satellite1 as a Homespeak voice device (esphome/README.md): the component's host tests, then
+# the firmware built with the pinned ESPHome. GitHub-hosted runners only: this runs on pull requests from forks.
+on:
+  push:
+    branches: [main]
+    paths: ["esphome/**", ".github/workflows/satellite1.yml"]
+  pull_request:
+    paths: ["esphome/**", ".github/workflows/satellite1.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: esphome
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests (pairing, frames, mixer, sounds, satellite)
+        run: tests/run.sh
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install esphome==2026.10.2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/esphome
+            ~/.cache/Espressif
+            ~/.platformio
+          key: esphome-2026.10.2-${{ hashFiles('esphome/satellite1.yaml') }}
+          restore-keys: esphome-2026.10.2-
+      # A throwaway OTA password for the build only; a real device's comes from your own secrets.yaml.
+      - name: secrets.yaml for the build
+        run: |
+          echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
+      - name: Validate the config
+        run: esphome config satellite1.yaml > /dev/null
+      - name: Build
+        run: esphome compile satellite1.yaml
+      - name: Collect the firmware
+        run: |
+          mkdir -p "$RUNNER_TEMP/fw"
+          cp .esphome/build/satellite1/build/firmware.factory.bin .esphome/build/satellite1/build/firmware.ota.bin "$RUNNER_TEMP/fw/"
+          ls -l "$RUNNER_TEMP/fw"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satellite1-homespeak-firmware
+          path: ${{ runner.temp }}/fw/
+          if-no-files-found: error

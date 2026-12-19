@@ -357,6 +357,8 @@ class Hub:
             await self.services.sounds.device_state(sat.name, m)
         elif t == "sound.fetched":
             self.services.sounds.device_fetched(sat.name, m)
+        elif t == "sound.dropped":
+            self.services.sounds.device_dropped(sat.name, m)
         elif t == "timer.rang":
             if m.get("id"):
                 await self.services.timers.rang(str(m["id"]))

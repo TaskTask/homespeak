@@ -15,8 +15,13 @@ function ago(ts) {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
+// Hardware that says which model it is in its pair hello (docs/protocol.md, Pairing): its name, and whether it shows
+// the code or says it through its speaker.
+const MODELS = { satellite1: { noun: "Satellite1", says: true } };
+
 // What a pairing device is, in words: a nightstand has both a voice and a screen.
-function kindNoun(kind) {
+function kindNoun(kind, model) {
+  if (MODELS[model]) return MODELS[model].noun;
   return kind === "both" ? "nightstand" : kind === "display" ? "screen" : "voice device";
 }
 
@@ -30,7 +35,7 @@ const spacedCode = (code) => (code.length === 6 ? `${code.slice(0, 3)} ${code.sl
 // ------------------------------------------------------------------ approve dialog
 function openApproveDialog({ h, api, toast, req, pin, devices, areasInfo, renderAreaControl, onDone }) {
   const dlg = document.getElementById("dialog");
-  const noun = kindNoun(req.kind);
+  const noun = kindNoun(req.kind, req.model);
   // a device's ID is its hardware id (req.hw), never typed: it names the slots it pairs for. A device whose slot
   // already is that id (pairing again) is the default target.
   const mine = devices.find((d) => (d.voice && d.voice.id === req.hw)
@@ -144,19 +149,19 @@ export function pairingPanel({ h, api, toast, ask, devices, areasInfo, renderAre
     box.hidden = !pending.length;
     const one = pending.length === 1;
     box.replaceChildren(h("div", { class: "grow" },
-      h("strong", {}, one ? `A new ${kindNoun(pending[0].kind)} wants to join.` : `${pending.length} devices want to join.`),
+      h("strong", {}, one ? `A new ${kindNoun(pending[0].kind, pending[0].model)} wants to join.` : `${pending.length} devices want to join.`),
       ...pending.map((req) => h("div", { class: "pair-request" },
         h("div", { class: "pair-request-text" },
           one ? null : h("strong", {}, `${req.name} `),
           "Code ", h("span", { class: "pair-code" }, spacedCode(req.code)),
-          h("span", { class: "hint" }, ` · check the ${kindNoun(req.kind)} shows the same · `
+          h("span", { class: "hint" }, ` · check the ${kindNoun(req.kind, req.model)} ${MODELS[req.model]?.says ? "says" : "shows"} the same · `
             + `expires in ${Math.max(1, Math.round(req.expires_in / 60))} min`)),
         h("div", { class: "row-actions" },
           h("button", {
             type: "button", class: "primary btn-sm",
             onclick: () => openApproveDialog({ h, api, toast, req, pin, devices, areasInfo, renderAreaControl,
                                                onDone: () => { poll(); onChanged(); } }),
-          }, `Add ${kindNoun(req.kind)}…`),
+          }, `Add ${kindNoun(req.kind, req.model)}…`),
           h("button", {
             type: "button", class: "btn-sm quiet",
             onclick: async () => {
