@@ -74,8 +74,10 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
 - A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
 - A voice reply covers the photo; the screen holds the next swap until it is gone. The doorbell and a pop-up
   picture cover it as they cover the clock; the photos come back after a pop-up picture.
-- Outside `hours`, or with no album chosen, no key, a source that is down, or firmware without the photo page
-  (its hello caps lack `photo`), it is the clock. `GET api/screens` (the engine's status) says why in `photos.note`.
+- Outside `hours` it is the clock. With no photos to be had (no album chosen, no key, albums with no photos, a
+  source that is down, or firmware without the photo page: its hello caps lack `photo`), the screen stays on its
+  pages, as with the screensaver off, not a bare clock (D78); after finding no photo it tries again at an idle 10
+  minutes later. `GET api/screens` (the engine's status) says why in `photos.note`.
 - A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
   keeps one 20 KB frame a minute going (about 0.3 KB/s), and the screen decodes it behind the black.
 - The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo

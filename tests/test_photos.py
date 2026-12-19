@@ -373,14 +373,46 @@ async def test_idle_screen_goes_from_the_clock_to_photos_and_a_tap_wakes_it(tmp_
     await stop_engine(eng)
 
 
-async def test_old_firmware_keeps_the_clock(tmp_path):
+async def test_old_firmware_stays_on_its_pages(tmp_path):
     eng, link, src = await photo_screen(tmp_path, caps="cardData+touch+doorbell")
-    await eng.show("voice_dev", "screensaver")
-    await asyncio.sleep(0.05)
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "home"                # as with the screensaver off: no bare clock
     await eng.show("voice_dev", PHOTO_PAGE)
-    assert eng.live["voice_dev"]["page"] == "screensaver"
+    assert eng.live["voice_dev"]["page"] == "home"
     assert not any(m[0] == p2.FRAME for m in link.msgs()) and src.images == 0
     assert "firmware" in eng.status()["screens"][0]["photos"]["note"]
+    await stop_engine(eng)
+
+
+async def test_photos_not_set_up_leave_the_screen_on_its_pages(tmp_path):
+    eng, link, src = await photo_screen(tmp_path)
+    (tmp_path / "data" / "secrets.yaml").write_text("{}")     # no key: photos are not set up
+    eng.photos.load()
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "home" and src.images == 0
+    assert "stays on its pages" in eng.status()["screens"][0]["photos"]["note"]
+    await stop_engine(eng)
+
+
+async def test_albums_with_no_photos_send_the_screen_back_to_its_pages(tmp_path):
+    src = FakeSource(n=0)
+    eng, link, _ = await photo_screen(tmp_path, after=20)
+    eng.photos._make = lambda doc, key: src
+    eng.photos.source = src
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "screensaver"          # the clock while the first photo is looked for
+    for _ in range(200):
+        if eng.live["voice_dev"]["page"] == "home":
+            break
+        await asyncio.sleep(0.01)
+    assert eng.live["voice_dev"]["page"] == "home" and not eng.photos.usable()
+    # the next idle doesn't put the bare clock up again while the albums are empty
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "home"
     await stop_engine(eng)
 
 

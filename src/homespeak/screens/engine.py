@@ -212,7 +212,7 @@ class ScreenEngine:
             page = str(live.get("page") or "")
             if page == PHOTO_PAGE and not self._photo_ok(name, doc):
                 page = "screensaver"
-            if page == "screensaver" and not doc["screensaver"]["enabled"]:
+            if page == "screensaver" and not self._saver_on(name, doc):
                 page = ""
             if page and page not in ("screensaver", PHOTO_PAGE) and page_by_id(doc, page) is None:
                 page = ""
@@ -279,7 +279,7 @@ class ScreenEngine:
         if not page_id:
             raise ScreenError(f"{name} has no page to show")
         if page_id == PHOTO_PAGE and not self._photo_ok(name, doc):
-            page_id = "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc)
+            page_id = "screensaver" if self._saver_on(name, doc) else wake_page(doc)
         frame = self._render(name, doc, page_id)
         live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
         previous = live.get("page") or ""
@@ -669,6 +669,17 @@ class ScreenEngine:
         local = local_now(doc, self.now())
         return in_hours(local.hour * 60 + local.minute, settings["hours"]["start"], settings["hours"]["end"])
 
+    def _saver_on(self, name: str, doc: dict[str, Any]) -> bool:
+        """Whether the screen's screensaver takes over when it idles. A photos screensaver does only while photos
+        can be had: set up, with photos to show, and firmware with the photo page. Without them the screen stays
+        on its pages, as with the screensaver off (the clock is for outside the photo hours and the wait before
+        the first photo, not a stand-in for photos that aren't there)."""
+        if not doc["screensaver"]["enabled"]:
+            return False
+        if self._photo_settings(doc) is None:
+            return True
+        return bool(self.photos is not None and self.photos.usable() and self._photo_capable(name))
+
     def _photo_ok(self, name: str, doc: dict[str, Any]) -> bool:
         settings = self._photo_settings(doc)
         return bool(settings is not None and self.photos is not None and self.photos.ready()
@@ -687,9 +698,12 @@ class ScreenEngine:
             return {}
         note = ""
         if self.photos is None or not self.photos.ready():
-            note = (self.photos.error if self.photos is not None else "") or "photos are not set up (Settings, Photos)"
+            note = ((self.photos.error if self.photos is not None else "") or "photos are not set up (Settings, Photos)"
+                    ) + ": the screen stays on its pages"
+        elif not self.photos.usable():
+            note = (self.photos.error or "no photos in the chosen albums") + ": the screen stays on its pages for now"
         elif not self._photo_capable(name):
-            note = "the screen's firmware has no photo page: it shows the clock"
+            note = "the screen's firmware has no photo page: the screen stays on its pages"
         elif not self._photo_hours(doc, settings):
             note = "outside the photo hours: the clock"
         page = (self.live.get(name) or {}).get("page")
@@ -749,9 +763,14 @@ class ScreenEngine:
                 page = live.get("page")
                 if not doc or not doc["enabled"] or not live.get("online") or page not in ("screensaver", PHOTO_PAGE):
                     return
+                if not self._saver_on(name, doc):
+                    # No photos to be had (not set up, none in the albums, the source down, old firmware): the
+                    # screen's pages, as with no screensaver, rather than a bare clock
+                    await self.show(name, wake_page(doc))
+                    return
                 if not self._photo_ok(name, doc):
                     if page == PHOTO_PAGE:
-                        await self.show(name, "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc))
+                        await self.show(name, "screensaver")
                         return
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
@@ -759,6 +778,8 @@ class ScreenEngine:
                 if (self.live.get(name) or {}).get("page") not in ("screensaver", PHOTO_PAGE):
                     return
                 if shot is None:
+                    if not self._saver_on(name, doc):
+                        continue   # the top of the loop takes the screen back to its pages
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
                 await self._photo_send(name, doc, shot)
@@ -952,7 +973,7 @@ class ScreenEngine:
         current = str(self.live.get(name, {}).get("page") or "")
         if current in ("screensaver", PICTURE_PAGE, PHOTO_PAGE) or _is_doorbell(doc, current):
             return
-        target = "screensaver" if doc["screensaver"]["enabled"] else wake_page(doc)
+        target = "screensaver" if self._saver_on(name, doc) else wake_page(doc)
         if target and target != current:
             await self.show(name, target)
 
