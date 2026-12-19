@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
@@ -24,7 +26,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://homespeak.app"
-Repository = "https://github.com/rgregg/homespeak"
+Repository = "https://github.com/TaskTask/homespeak"
 
 [project.optional-dependencies]
 sounds = ["scipy>=1.13", "soundfile>=0.12"]

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Secrets: data/secrets.yaml (mode 600), written only by core, never served back. The environment wins, so the
 Environment variables keep working; the store is for values set from the web page (write-only there).
 

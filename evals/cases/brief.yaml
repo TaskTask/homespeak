@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Morning brief (#4): today's weather and the first calendar event (a template, not the model). Friday Dec 11: rain
 # until 4 PM, 46/38; the kids' dentist at 8:15. Jordan's call (Dec 13): only when asked (get_briefing), never on its
 # own after an alarm or timer; `morning_brief: enabled: true` would bring the after-alarm brief back.

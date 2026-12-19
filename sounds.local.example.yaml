@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Copy to sounds.local.yaml (git-ignored and docker-ignored) to try audio locally that we may not commit or ship.
 # Fields here replace the same sound's fields in sounds.yaml. Or point $VOICE_SOUNDS_LOCAL at a file elsewhere.
 # `voice-sounds build` then writes build/sounds/<id>.nsnd from it (build/ is git-ignored too); the Docker image

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # The acoustic smoke set: a few spoken prompts played from the laptop speaker into the ReSpeaker, chosen for mic,
 # voice and accent coverage (espeak and Piper, US/GB, fast, slow, whispered, over ocean noise) and for what only
 # the room can test (a timer or alarm ringing into the mic while "stop" is said). What the assistant *does* with

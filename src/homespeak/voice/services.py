@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Everything a tool can reach, in one place, so live server and evals wire the same tools to different backends."""
 from __future__ import annotations
 

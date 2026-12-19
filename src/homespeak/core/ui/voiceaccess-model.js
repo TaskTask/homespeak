@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Voice access, the page's logic without the DOM (node tests: tests/js/voiceaccess.test.mjs). The server sends every
 // Home Assistant entity with whether voice uses it; the page keeps the person's changes as a draft until Save.
 

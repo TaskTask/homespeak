@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Morning brief (#4)."""
 import asyncio
 import datetime as dt

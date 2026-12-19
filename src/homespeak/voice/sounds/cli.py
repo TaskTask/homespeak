@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """voice-sounds: build and preview sleep sounds.
 
   voice-sounds compose          make sounds/ocean_source.flac and rain_source.flac from licensed parts

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Clean-room MIT unified Devices List & Full-Page Device Editor for Homespeak.
 // Each logical device has 0-or-1 Voice and 0-or-1 Display, uses Home Assistant Area terminology,
 // and embeds the MIT Screen Designer directly inside the Display section.

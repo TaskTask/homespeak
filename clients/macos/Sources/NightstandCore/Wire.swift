@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import Foundation
 
 /// The device link's wire format (docs/protocol.md): JSON text frames with a string "t", and binary audio frames

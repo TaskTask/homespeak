@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """send_to_car: "send that to the Rivian" sends a destination to a car's navigation through Home Assistant (the car
 make's integration: cars/rivian.py for rivian.send_location).
 

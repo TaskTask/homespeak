@@ -1,3 +1,8 @@
+Homespeak, Copyright (c) 2026 TaskTask LLC
+Licensed under the MIT License; see LICENSE. The third-party material below keeps its own notices.
+
+---
+
 Homespeak includes material adapted from desk-robot (https://github.com/cgro00/desk-robot):
 Rocky's persona prompt, example replies and lines (prompts/agents/rocky.md, from server/brain/personality.py; the app copies it
 into its config as agents/rocky.md, where it can be edited)

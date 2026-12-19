@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Spoken cases: `say:` is synthesised once with ElevenLabs (cached), mixed with a background if given, and goes
 # through STT like a real turn. Skipped without ELEVENLABS_API_KEY.
 - id: audio-my-lamp-off

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Weather (#9): get_weather reads the house's weather entity (evals/ha/fixtures.yaml: Thursday night, rain
 # tomorrow 3 AM to 4 PM, high 46 low 38; Saturday partly cloudy 49/37, dry). Web search only when it's unavailable.
 - id: weather-tomorrow

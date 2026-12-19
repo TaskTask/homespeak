@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Data pages as the lab wall screen uses them: templates, icons, precision, how long a state has held, problems
 first, alert rules with `when:`, and sparklines from the recorder. Made-up entities; no Home Assistant."""
 from datetime import datetime, timedelta, timezone

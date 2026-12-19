@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Play prompts into the laptop client and score what the server did.
 
 The runner starts its own client (stop any other one first: the server knows each device once). It needs the

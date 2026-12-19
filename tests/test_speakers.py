@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Speaker recognition (nightstand-voice #14): the voiceprint store, matching, enrollment by voice and from the page,
 "my phone" / "my car" from who is talking, the turn log, and that nothing security-sensitive ever reads it.
 

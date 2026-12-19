@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The Brain interface: every brain (chain, realtime) looks the same to the rest of the server."""
 from __future__ import annotations
 

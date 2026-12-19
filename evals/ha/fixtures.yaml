@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # The eval house's information sources (made up, nothing from the real house): a weather entity with its forecasts,
 # for get_weather (#9), a shopping list (#11), two calendars (#10) and a music library (#7; the speakers are the house's,
 # from entities.yaml). The evals' clock starts at 22:30 on Thursday Dec 10 2026 (Pacific), so the data is

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """D44's "content left in the conversation when someone else speaks next": an exchange that read a gated calendar
 (level owner or known) keeps its answer out of the follow-up history, and what it left to send ("send that to my
 phone") goes only to the person it was read for, when they ask (tools/base.py keep_for_history, tools/phone.py)."""

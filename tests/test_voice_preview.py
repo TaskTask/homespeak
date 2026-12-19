@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The agent editor's voice preview (D66): the form's unsaved voice says a short sample. The voice engine speaks it
 (webchat.preview, control /speak/preview); core checks who asks, caches by voice, settings and text, and rate-limits
 each person (core/previews.py, /api/chat/voice-preview)."""

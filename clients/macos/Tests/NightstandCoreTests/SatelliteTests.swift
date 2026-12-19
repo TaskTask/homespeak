@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import Foundation
 import XCTest
 @testable import NightstandCore

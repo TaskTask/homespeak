@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """ha_control, ha_state, ha_list. The model never sees entity ids; the server resolves spoken names."""
 from __future__ import annotations
 

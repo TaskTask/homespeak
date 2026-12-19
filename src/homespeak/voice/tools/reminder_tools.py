@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Reminders (#1): set_reminder, list_reminders, edit_reminder, delete_reminder. The server keeps them
 (reminders/store.py) and speaks each one at its time, after a chime of its own."""
 from __future__ import annotations

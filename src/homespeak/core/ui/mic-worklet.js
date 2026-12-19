@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The microphone's samples, passed to the page in blocks of 2048 (about 43 ms at 48 kHz) for voice.js to turn into
 // 16 kHz PCM and send. It outputs nothing.
 class HomespeakMic extends AudioWorkletProcessor {

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The mDNS advert: Homespeak says where it is on the LAN as `_homespeak._tcp`, so a device can find it with only
 Wi-Fi set up (docs/screen-protocol-2-only.md, step 1).
 

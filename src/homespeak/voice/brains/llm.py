@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Streaming chat LLMs with tool use, behind one small interface.
 
 Messages are kept in a neutral form and converted per vendor:

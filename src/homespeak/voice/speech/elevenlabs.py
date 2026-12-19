@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """ElevenLabs: Scribe realtime STT (WebSocket, VAD commits), batch STT, and streaming TTS."""
 from __future__ import annotations
 

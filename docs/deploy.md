@@ -10,7 +10,7 @@ house's own addresses; none of them belong in this repo.
   uid 10001, with `/config` and `/data` as volumes, `HOMESPEAK_*` set, and a healthcheck on the voice engine's
   `/healthz`.
 - `.github/workflows/image.yml`: on every push to main, `pytest`, both agents' text evals from the replay cache with
-  `--strict`, `homespeak check` on `config.example`, then a multi-arch image `ghcr.io/rgregg/homespeak:latest` and
+  `--strict`, `homespeak check` on `config.example`, then a multi-arch image `ghcr.io/tasktask/homespeak:latest` and
   `:sha-<short>`.
 - `deploy/compose.yaml`: a docker compose file. Read-only root, `tmpfs` `/tmp`, no capabilities,
   no-new-privileges. Host ports, the image tag and the directory for `config/` and `data/` come from the

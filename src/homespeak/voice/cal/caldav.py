@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A read-only CalDAV client (RFC 4791) over aiohttp: find the account's calendars, then ask one for the events in a
 time range with recurring events expanded by the server.
 

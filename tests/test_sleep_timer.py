@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Sleep timer for sleep sounds (#6): set, change and clear it on the sound that is playing."""
 from homespeak.voice.devices.context import describe_now
 

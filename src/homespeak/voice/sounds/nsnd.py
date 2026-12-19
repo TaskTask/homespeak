@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The .nsnd file: a 64-byte header, then IMA ADPCM blocks. The loop point is the end of the file.
 
   0  4  magic "NSND"

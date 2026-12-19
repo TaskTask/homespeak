@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Protocol 2: the encoder against the firmware reference, the engine's protocol 2 driver, and the relay from the
 voice process. No broker, no Home Assistant, no screen."""
 import asyncio

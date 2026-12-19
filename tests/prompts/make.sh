@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Make a spoken test prompt (16 kHz mono WAV) with espeak-ng.
 # usage: tests/prompts/make.sh NAME "Text to say"
 # Needs espeak-ng, and numpy and scipy (the [laptop] extra).

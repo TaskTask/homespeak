@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """HAClient against a minimal HA WebSocket server."""
 import asyncio
 import json

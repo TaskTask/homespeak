@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Shopping list (#11) through an HA to-do entity."""
 from pathlib import Path
 

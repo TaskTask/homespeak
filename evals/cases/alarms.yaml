@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Alarms at a clock time. The default clock is Thursday 2026-12-10, 22:30 in America/Los_Angeles; `now` moves it.
 - id: alarm-7am
   must_pass: true

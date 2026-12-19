@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Human-friendly labels for LLM/realtime models and cached TTS voice/model catalogs (ElevenLabs, Fish Audio).
 
 Fetches available voices from provider APIs when keys are configured (with a short timeout and in-memory TTL

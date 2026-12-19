@@ -3,8 +3,8 @@
 One app for our voice agents and, from phase 2, our custom-firmware screens: a voice engine that talks to the voice
 satellites, clients and the screens' voice overlay, Home Assistant and the cloud models, and a web page to edit the
 voice agents and pick which one answers on each device. Home: [homespeak.app](https://homespeak.app) (nothing is
-served there yet). MIT ([LICENSE](LICENSE); Rocky's persona and the Fish Audio handling are adapted from
-cgro00/desk-robot, see [NOTICE](NOTICE)).
+served there yet). Copyright (c) 2026 TaskTask LLC, MIT ([LICENSE](LICENSE); Rocky's persona and the Fish Audio
+handling are adapted from cgro00/desk-robot, see [NOTICE](NOTICE)).
 
 It grew out of `rgregg/nightstand-voice` (seeded from its `e02ba6b`; that repo stays as the record of the history
 until it is archived, #1). The plan: `rgregg/nspanel-lovelace-ui`, `docs/plans/2026-12-14-unified-app.md`. What was
@@ -31,7 +31,7 @@ decided while building it: [docs/decisions.md](docs/decisions.md). Contributing 
 
 ## What runs
 
-One image (`ghcr.io/rgregg/homespeak`, built by CI on every push to main after the tests and evals pass), one
+One image (`ghcr.io/tasktask/homespeak`, built by CI on every push to main after the tests and evals pass), one
 container, three processes under a small supervisor (`homespeak run`), each restarted on its own:
 
 | Process | Ports | What it does |
@@ -88,7 +88,7 @@ The realtime brains (gemini-live, gpt-live, eleven-rt) are built but OpenRouter 
 
 ## Planned
 
-Homespeak issues: [all open](https://github.com/rgregg/homespeak/issues). New ideas and bugs go there too. As of
+Homespeak issues: [all open](https://github.com/TaskTask/homespeak/issues). New ideas and bugs go there too. As of
 Dec 17 2026:
 
 - Verify the nightly backup covers the server's config and data
@@ -99,7 +99,7 @@ Dec 17 2026:
 - Voice board firmware: play the wake sound from `config.wake_sound` (added Dec 18 2026)
 
 The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
-and its issue links redirect): [voice-assistant issues](https://github.com/rgregg/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).
+and its issue links redirect): [voice-assistant issues](https://github.com/TaskTask/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).
 Old number to new: nightstand-voice #1 to #4 are #59 to #62, #6 to #26 are #63 to #83, #28 to #34 are #84 to #90.
 Reminders, recipes (looked up on the web, step by step), timer countdowns on the screen, the morning brief, sleep
 timer, music, safe mode with a real lock, weather, calendar, shopping list (each built, open until tried in the room:

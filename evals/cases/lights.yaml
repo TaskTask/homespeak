@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Lights and switches. Device voice-jordan: bedroom (its lamp, `mine: voice-jordan`, is light.bedside_lamp_north).
 - id: my-lamp-off
   must_pass: true

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Which provider answers travel questions. One entry per provider: its module and the environment variables its
 key can come from (the server's environment, or your shell's locally). Adding one is a module and a line here."""
 from __future__ import annotations

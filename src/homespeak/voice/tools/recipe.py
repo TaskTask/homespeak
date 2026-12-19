@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """show_recipe (#2): a recipe on the nightstand screen as a title, an ingredients list and numbered steps.
 
 The model passes the recipe as structured fields and says a short spoken summary; it never has to read lists or

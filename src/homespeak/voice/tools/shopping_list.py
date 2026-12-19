@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Shopping list (#11) through a Home Assistant to-do entity (`shopping_list:` in voice.yaml): add_to_shopping_list,
 read_shopping_list, remove_from_shopping_list (some items, or clear it)."""
 from __future__ import annotations

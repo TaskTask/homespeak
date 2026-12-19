@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Turn a screen config plus entity states into protocol 1.0 commands.
 
 `render` is the 1.0 driver. Protocol 2 (`p2.py`) translates the same frames and is chosen in `driver_for` for the

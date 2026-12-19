@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 import pytest
 
 from homespeak.voice.ha.entities import EntityFile, EntityFileError, normalize

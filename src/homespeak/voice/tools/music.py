@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Music on Home Assistant's speakers (#7): play_music, music_control, whats_playing, move_music.
 
 Speakers are the media_player entities listed in entities.yaml (by name only: a room's TVs and hubs never come in

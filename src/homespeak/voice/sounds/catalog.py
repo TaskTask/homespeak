@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The sleep-sound library (sounds.yaml)."""
 from __future__ import annotations
 

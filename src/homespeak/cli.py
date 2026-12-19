@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """homespeak: run the app or one of its processes, import an old config, check a config.
 
     homespeak run              the supervisor: voice, core and screens (what the container runs)

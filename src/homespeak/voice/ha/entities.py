@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The entity file (entities.yaml): the only entities voice can see, grouped by room, with spoken names."""
 from __future__ import annotations
 

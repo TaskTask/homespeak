@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Home Assistant-style templates in a screen's data pages (`{{ states('sensor.x') | float(0) | round(1) }}`).
 
 Data-page text fields (a tile's `value`, `sub` and `unit`, a status row's `state`, `detail` and `warning`, a

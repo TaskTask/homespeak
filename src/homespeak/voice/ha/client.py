@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Home Assistant WebSocket client: registries at start, state changes for exposed entities, call_service."""
 from __future__ import annotations
 

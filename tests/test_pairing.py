@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Pairing (docs/screen-protocol-2-only.md, step 1): /v1/pair, the token store, approval on the Devices page, revoke,
 the mDNS advert. End to end: a fake device on wss://, the voice engine, its control API and core's web API."""
 import asyncio

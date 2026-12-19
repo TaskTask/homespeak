@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The screen engine: one protocol driver per screen, Home Assistant state, MQTT when it is configured.
 
 A screen with `enabled: false` is never published to, so importing a live panel cannot take it over. MQTT is

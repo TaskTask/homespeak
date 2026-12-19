@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Safe mode (#8): security devices answer status and move only in the safe direction, whatever the model asks."""
 import pytest
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Calendar (#10), read-only: get_calendar_events, straight from the calendar server over CalDAV (cal/), not through
 Home Assistant, for the calendars listed by display name under `calendar: calendars:` in voice.yaml.
 

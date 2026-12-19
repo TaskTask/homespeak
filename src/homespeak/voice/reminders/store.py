@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Reminders: the server keeps them (SQLite on the data volume, like timers), and at the due time the hub speaks
 them on the device that set them, after a chime of their own ("Reminder: take out the bins.").
 

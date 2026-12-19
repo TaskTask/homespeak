@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A scripted voice device for proving a server: connect over wss:// with the certificate pin, say hello, press
 talk, stream a WAV (16 kHz mono) as mic frames, and report what the server heard, said and sent.
 

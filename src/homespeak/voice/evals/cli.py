@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """voice-eval: run the eval set against brains, compare runs, promote logged turns to cases.
 
   voice-eval run --brain chain-haiku                  one brain, all cases

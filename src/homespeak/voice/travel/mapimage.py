@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The route map for a screen: map tiles stitched around the route, the route drawn on them, and a header strip with
 the answer. Baseline JPEG of about 20 KB at the panel's size, the same budget as a doorbell camera frame on protocol
 2 (screens/engine.py P2_MAX_FRAME_BYTES), so it reaches a screen on weak Wi-Fi in a few seconds.

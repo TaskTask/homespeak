@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Resolve a spoken target ("my lamp", "the bathroom lights") to exposed entities. Never guesses."""
 from __future__ import annotations
 

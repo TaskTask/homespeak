@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Generated sounds (white, pink, brown, surf) for previews and for building synthetic beds. The firmware plays the
 same recipes natively; this is the reference for how they should sound."""
 from __future__ import annotations

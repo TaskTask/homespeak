@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # The evals' house: the voice.yaml the text evals were recorded with (the replay cache keys on the prompt it makes,
 # so keep it as it is or re-record). The live config is in the app's config directory (docs/config.md).
 # voice.yaml: no secrets and no hostnames. ${VAR} comes from the environment.

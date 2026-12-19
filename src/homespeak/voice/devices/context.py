@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The "Now:" line given to the brain with each request: time, place, what's playing, timers."""
 from __future__ import annotations
 

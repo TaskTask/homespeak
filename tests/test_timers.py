@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Timers: several at once, naming, cancel by name or duration, ringing until stopped (voice, button, screen),
 the alert turn that hears "stop", reconnects and restarts, and the laptop's ring (gaps, mic gating, ducking)."""
 import asyncio

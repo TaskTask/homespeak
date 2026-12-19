@@ -10,7 +10,7 @@ A commit that adds, changes or removes something a user can say or hear is done 
 1. **The README capabilities are updated in the same commit.** That means [What it can do](README.md#what-it-can-do)
    (an example phrase or two, and the marks: **not live** until the server runs the commit, **not tried in the
    room** until someone has used it from the bed) and [Planned](README.md#planned) (it links the
-   [issues](https://github.com/rgregg/homespeak/issues) and keeps a dated copy: add an issue when it opens; when one closes, take it off and describe the feature in What it can
+   [issues](https://github.com/TaskTask/homespeak/issues) and keeps a dated copy: add an issue when it opens; when one closes, take it off and describe the feature in What it can
    do). Also update the marks when a deploy or a test in the room changes them.
 2. Unit tests cover it, and `pytest` passes.
 3. Eval cases in `evals/cases/` cover what the assistant should do with the new words. Mark a case `must_pass` if
@@ -23,6 +23,9 @@ A commit that adds, changes or removes something a user can say or hear is done 
 
 ## Ground rules
 
+- Every source file we write starts with the two-line header `Copyright (c) 2026 TaskTask LLC` /
+  `SPDX-License-Identifier: MIT` in its comment syntax (`python tools/check_headers.py --fix` adds it; pytest checks
+  it). Code adapted from another project keeps its own notice instead: list it in NOTICE and in the tool's `SKIP`.
 - Rules every voice agent needs (tools, the house, brevity, safety) go in `prompts/base.md`, once; it ships with the
   code. A persona (`agents/<name>.md` in the config directory, edited on the web page; the starting ones are in
   `prompts/agents/`) holds only who that agent is and how they talk; it never repeats or loosens a base rule.

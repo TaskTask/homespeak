@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The CalDAV calendar source (#10) against a small fake CalDAV server: discovery, the expanded REPORT, iCalendar
 parsing (recurring instances, time zones, all-day, cancelled), the login staying out of errors and logs."""
 import base64

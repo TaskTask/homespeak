@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The person-present gate for personal mail and calendars (D44, D45, D58/D64): who may hear what.
 
 Each calendar has an access level (`calendar: calendars:` in voice.yaml, D45):

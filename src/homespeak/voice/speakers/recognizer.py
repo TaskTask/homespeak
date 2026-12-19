@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Who is talking: the speech of an exchange against the enrolled voiceprints, and enrolling a voice.
 
 A match is only used when it is clear: enough speech (min_seconds), a cosine score of at least `threshold` with the

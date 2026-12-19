@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Voice agents (#27): the shared base and each agent's persona, voice and lines; the Fish Audio TTS."""
 import json
 from pathlib import Path

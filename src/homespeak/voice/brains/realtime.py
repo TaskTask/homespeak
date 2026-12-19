@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Realtime brain: one speech-to-speech session per exchange, OpenAI Realtime protocol (GA event names).
 
 The same adapter talks to OpenAI directly and to OpenRouter's Realtime API (public alpha, OpenAI-Realtime events,

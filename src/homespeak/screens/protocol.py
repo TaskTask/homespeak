@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Protocol 1.0 on the wire: tilde-separated commands to a custom-firmware screen, and the comma-separated
 events it sends back.
 

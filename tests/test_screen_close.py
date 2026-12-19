@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A long reply held on the screen (instructions, a recipe) and closing it by voice.
 
 The owner, Dec 14 2026: instructions should stay on the screen until closed. The screen holds a long reply itself

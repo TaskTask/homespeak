@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Music on HA speakers (#7): the house's Music Assistant players from entities.yaml (the bedroom display is the
 # bedroom's default; the TV only by name) and a fake library (fixtures.yaml).
 - id: music-artist-kitchen

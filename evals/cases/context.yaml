@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Follow-up context: what one exchange leaves behind for the next.
 - id: unclear-turn-not-carried-over
   must_pass: true

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 import Foundation
 
 /// What the satellite plays, mixed to one mono stream: reply speech, a looping sleep sound (fades, ducking, sleep

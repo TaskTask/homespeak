@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Build brains from voice.yaml blocks."""
 from __future__ import annotations
 

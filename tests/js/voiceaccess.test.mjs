@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Voice access page logic (src/homespeak/core/ui/voiceaccess-model.js): filters, grouping, the draft.
 import { test } from "node:test";
 import assert from "node:assert/strict";

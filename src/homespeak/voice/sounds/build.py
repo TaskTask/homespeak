@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Turn a recording into a seamless, speaker-safe, loudness-matched loop and encode it as .nsnd."""
 from __future__ import annotations
 

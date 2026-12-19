@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 name: macOS app
 
 # The voice-mac menu bar app (clients/macos). Built and tested on a pinned macOS runner and Xcode; on main, the

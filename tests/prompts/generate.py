@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Make the prompt WAVs (16 kHz mono) listed in prompts.yaml. Free local TTS only.
 
 espeak voices need `espeak-ng`. Piper voices need piper-tts (PIPER_PYTHON, default ~/.cache/piper-venv/bin/python)

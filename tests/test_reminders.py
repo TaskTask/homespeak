@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Reminders (#1): the store, the tools, and speaking them at their time."""
 import datetime as dt
 from zoneinfo import ZoneInfo

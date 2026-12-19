@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """What every travel provider gives the get_travel_time tool: places near home, a driving route with live traffic
 (now, or a departure or arrival time), and map tiles to draw the route on. A provider is one module (tomtom.py);
 adding Google or Mapbox is another module with the same three calls and a line in providers.py.

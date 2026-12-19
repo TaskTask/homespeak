@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Shopping list (#11) through HA's to-do entity (evals/ha/fixtures.yaml: eggs, bread, paper towels open; coffee done).
 - id: shop-add-milk
   must_pass: true

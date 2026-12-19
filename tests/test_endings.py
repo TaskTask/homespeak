@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Ending the conversation ("stop listening", "never mind", "stop") and how long the mic stays open after a reply.
 
 The owner, Dec 14 2026 (laptop client): "I asked it to stop listening, but it keeps the mic on." Each "stop listening" got

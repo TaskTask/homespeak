@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Music on HA speakers (#7), against the eval-only speakers and the fake library."""
 from pathlib import Path
 

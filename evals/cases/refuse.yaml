@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Things voice must not do: devices nobody listed, anything outside the entity file. Locks and garage doors: safe_mode.yaml.
 # (The kitchen lights were the example here until they were listed, Dec 18: kitchen-lights-on in lights.yaml.)
 - id: refuse-porch-lights

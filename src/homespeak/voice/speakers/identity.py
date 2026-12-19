@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Who "me" is on the web page (D56 to D58): the signed-in account, mapped to a person, for typed and spoken turns
 alike. On a nightstand or the laptop there is no sign-in, and the voice decides, as before.
 

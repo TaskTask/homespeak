@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """#19 (TLS with a pinned certificate, ws:// and wss:// side by side) and #21 (protocol versions, hello first,
 640-byte mic frames)."""
 import asyncio

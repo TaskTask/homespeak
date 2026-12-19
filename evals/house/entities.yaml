@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # What voice can see. Anything not here does not exist for voice. `voice-ents check` validates it against HA,
 # `voice-ents show bedroom` prints what voice sees in a room. A made-up house (evals/ha/snapshot.json).
 version: 1

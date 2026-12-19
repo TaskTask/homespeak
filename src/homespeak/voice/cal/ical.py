@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Just enough iCalendar (RFC 5545) to read events: the title, the place, the start and the end, as aware datetimes.
 
 The CalDAV query asks the server to expand recurring events (RFC 4791 9.6.5), so each instance arrives on its own

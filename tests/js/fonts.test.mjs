@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // Entity and device IDs read in the UI font (the owner: "I still see a fixed-width font for the entity ID, why?").
 // Monospace is kept only for raw JSON, diffs, the troubleshooting dump and the pairing code.
 import assert from "node:assert/strict";

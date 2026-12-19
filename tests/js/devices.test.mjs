@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The Devices list's one status per device, in words (src/homespeak/core/ui/devices.js). Run: node --test tests/js/
 import assert from "node:assert/strict";
 import { test } from "node:test";

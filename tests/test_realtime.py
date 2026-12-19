@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """RealtimeBrain against a minimal OpenAI-Realtime-protocol server."""
 import base64
 import json

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Read an add-on's `panels.yaml` and `panel_devices.yaml` into `screens/<name>.yaml`.
 
 Custom-firmware panels only. A panel is imported when its model is `custom`, it is listed in

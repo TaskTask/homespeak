@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """voice.yaml loader. No secrets or hostnames live in the file: ${VAR} comes from the environment."""
 from __future__ import annotations
 

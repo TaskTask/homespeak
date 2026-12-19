@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Homespeak phase 1: the config directory, the store and its history, the web page's API, the voice engine's
 reload between turns, the control API and the supervisor."""
 import asyncio

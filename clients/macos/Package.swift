@@ -1,4 +1,6 @@
 // swift-tools-version:5.10
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The voice-mac satellite: a menu bar app that speaks the device protocol (docs/protocol.md).
 // NightstandCore is plain Foundation (protocol, framing, mixer, sounds, timers, the satellite state machine) so its
 // tests also run on Linux (`docker run swift:6.0 swift test`); NightstandVoice is the AppKit/SwiftUI/AVFoundation

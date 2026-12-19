@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Generic OpenID Connect (OIDC) Authorization Code + PKCE sign-in for Homespeak core.
 
 Everything is configured from optional environment variables (and OIDC_CLIENT_SECRET may also come from

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The turn log: one record per exchange (live or eval), SQLite plus audio files, JSONL export."""
 from __future__ import annotations
 

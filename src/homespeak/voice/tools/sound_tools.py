@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """play_sound, stop_sound, set_sound_volume, set_sleep_timer."""
 from __future__ import annotations
 

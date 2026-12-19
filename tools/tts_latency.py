@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Time to first audio for each voice agent's TTS in voice.yaml (#27).
 
     ELEVENLABS_API_KEY=... FISH_AUDIO_API_KEY=... python tools/tts_latency.py [--runs 5]

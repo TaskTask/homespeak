@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A fake Home Assistant for evals and tests: serves a snapshot's states and records service calls.
 
 It applies the obvious effect of each call (turn_on -> "on", brightness, cover position, climate target) so that a

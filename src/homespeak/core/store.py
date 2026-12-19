@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The config directory as the web page edits it: voice agents (agents/<name>.yaml and the persona
 agents/<name>.md) and which agent each device uses (devices.yaml). Core is the only process that writes it.
 

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The agent editor's voice preview (D66): what the page sends to api/chat/voice-preview and what it says while
 // it waits. Plain functions, no DOM, so node can test them (tests/js/voicepreview.test.mjs).
 

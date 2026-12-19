@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Agent editor overhaul: friendly mode/model options, cached TTS voice catalog (live + offline fallback),
 optional static lines, legacy map_screen stripping, combo voice+display devices, and UI ES module syntax."""
 from __future__ import annotations

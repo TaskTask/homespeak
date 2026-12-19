@@ -1,3 +1,5 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
 // The Screen Designer's live preview (src/homespeak/core/ui/preview/): the firmware's own UI built for the browser
 // (nightstand-screen tools/web). It must be a build with the firmware's Homespeak theme (nightstand-screen b6f7bce,
 // src/ui/theme.cpp): surfaces tinted teal from the add-on's background, off-white text, and the wordmark font.

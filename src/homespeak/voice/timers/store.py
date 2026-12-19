@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Timers: the server is the source of truth; devices and screens get a copy (with ends_at in server time).
 
 A timer runs until ends_at, then rings until someone stops it (voice, the talk button, the screen, a tool) or

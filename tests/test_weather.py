@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 import datetime as dt
 from pathlib import Path
 from zoneinfo import ZoneInfo

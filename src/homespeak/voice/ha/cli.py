@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """voice-ents: check, show and snapshot the entity file against Home Assistant.
 
   voice-ents check                    validate entities.yaml against live HA (or --snapshot FILE)

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Eval cases: YAML files of cases, each one or more spoken steps against a fake house, with structured checks."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """What the tools need from Home Assistant. The live client and the fake HA both provide it."""
 from __future__ import annotations
 

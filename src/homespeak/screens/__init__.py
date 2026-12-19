@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """The screen engine: custom-firmware screens on protocol 1.0 (MQTT), or protocol 2 (`protocol: 2`, over the voice
 link) once the screen says hello on it.
 

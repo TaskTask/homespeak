@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Good night (#5): voice.yaml's routine (this room's lights off, the shades closed, the usual sleep sound). Every
 # step goes through ha_control, so safe mode holds. Only bedroom entities so far: which other rooms and devices
 # the routine should cover is a question on #5.

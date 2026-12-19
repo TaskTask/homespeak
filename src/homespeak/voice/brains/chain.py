@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """Chain brain: speech-to-text, then an LLM with tools, then text-to-speech sentence by sentence."""
 from __future__ import annotations
 
