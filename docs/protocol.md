@@ -64,8 +64,8 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
 a minor change, since both sides ignore what they don't know. This document is 1.2 (1.1 added the screen's
 `mute.set` and the `device`/`screen` fields of `mute`; 1.2 added `min_wake_score` and `wake_sound` to the device's
-`config` and the `config` message, [The wake sound](#the-wake-sound), and the pair `hello`'s optional `model`; an
-older peer just ignores them).
+`config` and the `config` message, [The wake sound](#the-wake-sound), the pair `hello`'s optional `model` and the
+device's `sound.dropped`; an older peer just ignores them).
 
 - The device sends `proto` in `hello`; the server answers with its own in `welcome`. If the majors differ, the
   server closes the link with code **4001** and a reason such as `protocol 2.0 not supported; server speaks 1.0`.
@@ -172,6 +172,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
 | `sound.state` | `playing`, `sound`, `volume` 0–8, `ends_at` (server clock, s) or null | After any change, including fades finishing and the sleep timer running out. |
 | `sound.fetched` | `id`, `ok` | Result of a `sound.fetch`. |
+| `sound.dropped` | `ids[]` | (1.2) The device let go of these downloaded sounds to make room for another; the server fetches one again before playing it. |
 | `timer.rang` | `id` | The device started ringing a timer (from `ends_at`). The server marks it ringing if it hasn't already. |
 | `timer.stop` | `ids[]`? | The talk button stopped the ring. The server drops those ringing timers (all ringing ones if no `ids`). Re-sent after `welcome` if it happened while offline. |
 | `timer.snooze` | | A snooze button (the Mac app): as saying "snooze". Ringing alarms stop and come back in 9 minutes with the same name (a new id); ringing timers just stop. |

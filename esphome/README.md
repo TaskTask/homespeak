@@ -83,7 +83,10 @@ reset (hold the Action button 22 s) erases the token too; the device ID stays.
 
 Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. Sleep sounds come
 from `sound.fetch` (same origin, same pinned TLS, hash checked) or are generated on the device (surf, fan, brown,
-pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Music from FutureProofHomes'
+pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Downloads share 3 MB: the
+least recently played go first (never the one playing), and the device tells the server (`sound.dropped`), which
+fetches one again when it is wanted. A timer nobody stops rings for 5 minutes (an alarm 10), as on the server, and
+then stops showing on the ring too. Music from FutureProofHomes'
 media player is ducked during a turn.
 
 ### The LED ring

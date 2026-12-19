@@ -85,6 +85,8 @@ class Satellite {
   static constexpr float kWakeScore = 0.9f;
   static constexpr double kWakingS = 3.0;  // the "waking" LEDs without a turn_start
   static constexpr double kErrorS = 2.0;
+  // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
+  static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
 
   Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
 
@@ -118,7 +120,7 @@ class Satellite {
   LedState led_state(double now) const;
   bool turn_open() const { return this->turn_.has_value(); }
   Phase phase() const { return this->phase_; }
-  bool ringing(double now) const { return !this->ringing_ids().empty() || this->mixer_.ringing(now); }
+  bool ringing(double now) const { return !this->ringing_ids(now).empty() || this->mixer_.ringing(now); }
   bool wants_stop_word(double now) const;
   bool wants_duck(double now) const;
   bool timer_active(double now) const;
@@ -127,7 +129,7 @@ class Satellite {
   bool connected() const { return this->connected_; }
   double server_offset() const { return this->clock_offset_; }
   const DeviceConfig &config() const { return this->config_; }
-  std::vector<std::string> ringing_ids() const;
+  std::vector<std::string> ringing_ids(double now) const;
   // Bumped whenever something the LEDs show may have changed.
   uint32_t revision() const { return this->revision_; }
 
@@ -145,6 +147,7 @@ class Satellite {
   void end_turn_(double now);
   void cancel_turn_(double now);
   void stop_alert_(double now);
+  void make_room_(const std::string &incoming, size_t size);
   void play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes, double now);
   void chime_();
   void changed_() { this->revision_++; }
@@ -176,6 +179,7 @@ class Satellite {
   std::set<std::string> rung_;      // timers this device rang
   std::set<std::string> silenced_;  // stopped here (the server is told)
   bool pending_snooze_ = false;
+  bool was_ringing_ = false;
 
   // sleep sounds
   struct Held {
@@ -183,6 +187,7 @@ class Satellite {
     size_t len = 0;
     NsndHeader header;
     std::string hash;
+    double used = 0.0;  // last played (or fetched), for make_room_
   };
   std::map<std::string, Held> held_;
   std::map<std::string, std::pair<std::shared_ptr<int16_t>, size_t>> generated_;

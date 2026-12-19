@@ -217,6 +217,13 @@ void Satellite::handle_text(std::string_view json, double now) {
         p.minutes = tp["minutes"].as<double>();
       this->pending_play_ = p;
     }
+    const size_t size = doc["size"].is<size_t>() ? doc["size"].as<size_t>() : 0;
+    if (size > kHeldBudget) {
+      this->io_.log(2, id + " is too big to keep");
+      this->sound_fetched(id, nullptr, 0, now);
+      return;
+    }
+    this->make_room_(id, size);
     this->io_.fetch_sound(id, str(doc["url"]), str(doc["hash"]));
   }
   // Anything else (pong, the screen's messages, newer ones) is ignored, as the protocol says.
@@ -267,7 +274,7 @@ void Satellite::set_timers_(const void *json_array, double now) {
     it = this->timers_.count(*it) ? std::next(it) : this->rung_.erase(it);
   for (auto it = this->silenced_.begin(); it != this->silenced_.end();)
     it = this->timers_.count(*it) ? std::next(it) : this->silenced_.erase(it);
-  if (this->mixer_.ringing(now) && this->ringing_ids().empty()) {
+  if (this->mixer_.ringing(now) && this->ringing_ids(now).empty()) {
     this->mixer_.stop_ring();  // stopped elsewhere (voice, a tool, the screen) or cancelled
     this->io_.log(1, "ring stopped (server)");
   }
@@ -386,7 +393,7 @@ void Satellite::action_press(double now) {
 }
 
 void Satellite::snooze(double now) {
-  const auto ids = this->ringing_ids();
+  const auto ids = this->ringing_ids(now);
   if (ids.empty() && !this->mixer_.ringing(now))
     return;
   this->silenced_.insert(ids.begin(), ids.end());
@@ -397,8 +404,8 @@ void Satellite::snooze(double now) {
   this->changed_();
 }
 
-void Satellite::stop_alert_(double /*now*/) {
-  const auto ids = this->ringing_ids();
+void Satellite::stop_alert_(double now) {
+  const auto ids = this->ringing_ids(now);
   this->silenced_.insert(ids.begin(), ids.end());
   this->mixer_.stop_ring();
   this->io_.log(1, "ring stopped (button or stop word)");
@@ -454,13 +461,29 @@ void Satellite::tick(double now) {
   }
   if (this->connected_)
     this->report_sound_(false, now);
+  const bool ringing = this->ringing(now);
+  if (ringing != this->was_ringing_) {  // a ring that ended by itself: the LEDs, ducking and the stop word follow
+    this->was_ringing_ = ringing;
+    this->changed_();
+  }
 }
 
-std::vector<std::string> Satellite::ringing_ids() const {
+// The timers ringing here: rung, not stopped, and not past their ring time (5 minutes, 10 for an alarm, as the
+// server), so one nobody stopped while offline stops showing and ducking when its ring ends.
+std::vector<std::string> Satellite::ringing_ids(double now) const {
   std::vector<std::string> out;
-  for (const auto &id : this->timer_order_)
-    if (this->rung_.count(id) && !this->silenced_.count(id))
+  const double n = now + this->clock_offset_;
+  const bool sounding = this->mixer_.ringing(now);
+  for (const auto &id : this->timer_order_) {
+    if (!this->rung_.count(id) || this->silenced_.count(id))
+      continue;
+    auto it = this->timers_.find(id);
+    if (it == this->timers_.end())
+      continue;
+    const double cap = it->second.is_alarm() ? MixerConst::kAlarmRingMaxS : MixerConst::kRingMaxS;
+    if (n - it->second.ends_at < cap || sounding)
       out.push_back(id);
+  }
   return out;
 }
 
@@ -491,11 +514,41 @@ void Satellite::report_sound_(bool force, double now) {
   }
 }
 
+// Downloaded sounds stay in PSRAM up to kHeldBudget: before another download, let go of the least recently played
+// ones (never the one playing) and tell the server, which fetches them again when wanted.
+void Satellite::make_room_(const std::string &incoming, size_t size) {
+  size_t total = size;
+  for (const auto &kv : this->held_)
+    if (kv.first != incoming)
+      total += kv.second.len;
+  const std::string playing = this->mixer_.playing() ? this->mixer_.sound_id() : std::string();
+  JsonDocument m;
+  m["t"] = "sound.dropped";
+  JsonArray ids = m["ids"].to<JsonArray>();
+  while (total > kHeldBudget) {
+    auto victim = this->held_.end();
+    for (auto it = this->held_.begin(); it != this->held_.end(); ++it) {
+      if (it->first == playing || it->first == incoming)
+        continue;
+      if (victim == this->held_.end() || it->second.used < victim->second.used)
+        victim = it;
+    }
+    if (victim == this->held_.end())
+      break;
+    total -= victim->second.len;
+    ids.add(victim->first);
+    this->held_.erase(victim);
+  }
+  if (ids.size() > 0)
+    this->send_(to_json(m));
+}
+
 void Satellite::play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes,
                             double now) {
   auto h = this->held_.find(id);
   if (h != this->held_.end()) {
     this->pending_play_.reset();
+    h->second.used = now;
     auto loop = std::make_shared<NsndLoop>(h->second.blob, h->second.len, h->second.header);
     this->mixer_.play(id, loop, volume, minutes, now);
     this->report_sound_(true, now);
@@ -527,6 +580,7 @@ void Satellite::sound_fetched(const std::string &id, std::shared_ptr<uint8_t> bl
       held.len = len;
       held.header = *h;
       held.hash = sha256_hex(blob.get(), len).substr(0, 16);
+      held.used = now;
       this->held_[id] = held;
       ok = true;
     } else {

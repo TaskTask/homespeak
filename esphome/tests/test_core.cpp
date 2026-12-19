@@ -623,6 +623,45 @@ static void test_satellite() {
   CHECK(mixer.cue_playing());
   sat.set_pairing(true);
   CHECK(sat.led_state(1090) == LedState::PAIRING);
+  sat.set_pairing(false);
+  mixer.clear_cues();
+
+  // the PSRAM budget: before a download that wouldn't fit, the least recently played sounds go (never the one
+  // playing) and the server is told; one bigger than the budget isn't fetched at all
+  sat.sound_fetched("ocean", shared, blob.size(), 1091);
+  sat.handle_text(R"({"t":"sound.play","sound":"rain"})", 1092);
+  CHECK_EQ(mixer.sound_id(), std::string("rain"));
+  const size_t fetches = io.fetches.size();
+  const std::string big = std::to_string(Satellite::kHeldBudget - blob.size());
+  sat.handle_text(R"({"t":"sound.fetch","id":"waves","url":"https://h:8766/sounds/waves.nsnd","hash":"ab","size":)" +
+                      big + "}",
+                  1093);
+  CHECK_EQ(io.fetches.size(), fetches + 1);
+  auto dropped = io.last("sound.dropped");
+  CHECK_EQ(dropped["ids"].size(), 1u);
+  CHECK_EQ(std::string(dropped["ids"][0] | ""), std::string("ocean"));
+  const int drops = io.count("sound.dropped");
+  sat.handle_text(R"({"t":"sound.fetch","id":"huge","url":"https://h:8766/sounds/huge.nsnd","hash":"ab","size":)" +
+                      std::to_string(Satellite::kHeldBudget + 1) + "}",
+                  1094);
+  CHECK_EQ(io.fetches.size(), fetches + 1);
+  CHECK(!io.last("sound.fetched")["ok"].as<bool>());
+  CHECK_EQ(io.count("sound.dropped"), drops);
+  sat.handle_text(R"({"t":"sound.stop"})", 1095);
+
+  // a ring nobody stops (offline) ends after 5 minutes, and so do its LEDs, ducking and stop word
+  sat.link_down(1100);
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t9","kind":"timer","name":"eggs","duration_s":5,"ends_at":5101,)"
+                  R"("ringing":false}]})",
+                  1100);
+  sat.tick(1102);
+  CHECK(sat.ringing(1102));
+  CHECK(sat.led_state(1102) == LedState::RINGING);
+  const uint32_t rev = sat.revision();
+  sat.tick(1101 + MixerConst::kRingMaxS + 1);
+  CHECK(!sat.ringing(1101 + MixerConst::kRingMaxS + 1));
+  CHECK(!sat.wants_stop_word(1101 + MixerConst::kRingMaxS + 1));
+  CHECK(sat.revision() != rev);
 }
 
 // The hellos the firmware sends, as files the server's tests (tests/test_satellite1.py) replay against the real

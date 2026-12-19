@@ -40,7 +40,6 @@ homespeak:
   muted: !lambda return id(satellite1_id).microphone_mute().effectively_muted(millis());
   on_state_change:
     - lambda: |-
-        if (id(init_in_progress) && id(hs).started()) id(init_in_progress) = false;
         // The stop word stops a ringing timer, or a reply, without the wake word.
         if (id(hs).wants_stop_word()) id(stop).enable(); else id(stop).disable();
     - if:
@@ -304,6 +303,27 @@ logger:
   deassert_rts_dtr: true
   logs:
     ltr_als_ps: WARN
+
+# The start-up LEDs end once Homespeak has been tried and FutureProofHomes' XMOS check has decided: their check
+# flashes the XMOS firmware only while init_in_progress is set (satellite1.base.yaml, on_xmos_connected and
+# on_xmos_no_response), so it must not end before that. Their own 10-minute timeout still ends it if the XMOS never
+# answers.
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (!id(init_in_progress) || !id(hs).started()) return false;
+              if (!id(satellite1_id).is_xmos_connected() || id(xflash).in_progress() ||
+                  id(xflash).boot_flash_pending())
+                return false;
+              return !id(xflash).has_image_embedded() ||
+                     id(xflash).match_embedded(id(satellite1_id).xmos_fw_version) ||
+                     id(xflash).flash_attempted_this_boot();
+          then:
+            - lambda: id(init_in_progress) = false;
+            - script.execute: control_leds
 
 # Home Assistant can set the API's encryption key (it then also authenticates OTA uploads) only in the first
 # 15 minutes after a boot, so nobody on the network can take the device over later. Restart it to adopt it.

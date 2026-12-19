@@ -168,6 +168,16 @@ async def test_sound_fetch(toolset, ctx, services, device_send):
     assert m["then_play"] == {"sound": "rain"}
 
 
+async def test_a_sound_the_device_dropped_is_fetched_again(toolset, ctx, services, device_send):
+    """sound.dropped (1.2): a device short of memory (the Satellite1) lets go of a downloaded sound."""
+    await call(toolset, ctx, "play_sound", sound="rain")
+    await call(toolset, ctx, "play_sound", sound="rain")
+    assert device_send.sent[-1]["t"] == "sound.play"                     # held: no second download
+    services.sounds.device_dropped("voice-left", {"t": "sound.dropped", "ids": ["rain", 7, "nope"]})
+    await call(toolset, ctx, "play_sound", sound="rain")
+    assert device_send.sent[-1]["t"] == "sound.fetch"
+
+
 async def test_sound_fetch_fails(toolset, ctx, services, device_send):
     device_send.fetch_ok = False
     r = await call(toolset, ctx, "play_sound", sound="rain")

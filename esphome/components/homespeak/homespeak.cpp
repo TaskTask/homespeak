@@ -217,8 +217,10 @@ void HomespeakComponent::next_step_() {
 }
 
 void HomespeakComponent::start_find_() {
-  if (!this->server_.empty()) {  // typed: nothing to look up
-    this->next_step_();
+  if (!this->server_.empty()) {
+    // A typed server is never looked up: this only happens when it didn't parse (the YAML checks it too).
+    ESP_LOGE(TAG, "The server %s isn't wss://host[:port]: not connecting", this->server_.c_str());
+    this->set_phase_(Phase::STOPPED);
     return;
   }
   ESP_LOGI(TAG, "Looking for Homespeak (_homespeak._tcp)");

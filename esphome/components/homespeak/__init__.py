@@ -56,9 +56,13 @@ def _pin(value):
 
 
 def _server(value):
+    """Empty, or wss://host[:port] as the firmware parses it (pairing.cpp parse_server_url)."""
     value = cv.string_strict(value).strip()
-    if value and not re.fullmatch(r"wss://[^/@\s]+/?", value):
-        raise cv.Invalid("server must be empty (find Homespeak over mDNS) or wss://host[:port]")
+    if not value:
+        return value
+    m = re.fullmatch(r"wss://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,62}))(?::(\d{1,5}))?/?", value)
+    if not m or (m.group(2) is not None and not 1 <= int(m.group(2)) <= 65535):
+        raise cv.Invalid("server must be empty (find Homespeak over mDNS) or wss://host[:port], port 1-65535")
     return value
 
 
