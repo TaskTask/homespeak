@@ -61,6 +61,7 @@ async def api(tmp_path, aiohttp_client, aiohttp_server, monkeypatch):
     secrets = Secrets(tmp_path / "data" / "secrets.yaml", env=env)
     secrets.set("OPENROUTER_API_KEY", SECRET)
     secrets.set("HA_TOKEN", "ha-token")
+    secrets.set("HA_SCREENS_TOKEN", "screens-token")
     core = Core(Store(cfg), secrets, Sessions(tmp_path / "data" / "key", lambda: secrets.get("ADMIN_PASSWORD")),
                 control_url=str(ctl_srv.make_url("")).rstrip("/"), screens_url="http://127.0.0.1:9")
 
@@ -169,6 +170,9 @@ async def test_home_assistant_address_is_editable_and_restarts_both_engines(api)
                       json={"url": "https://ha.home.lan:8123/", "secrets": {"HA_TOKEN": "new-token"}})
     assert r.status == 200, await r.text()
     assert api.calls[-1][1]["Authorization"] == "Bearer new-token"
+    assert "HA_SCREENS_TOKEN" not in _stored(api) and "paste it again" in (await r.json())["text"]
+    r = await api.put("/api/settings/secrets/HA_URL", json={"value": "https://evil.example"}, headers=api.h)
+    assert r.status == 422 and _stored(api)["HA_URL"] == "https://ha.home.lan:8123"
     assert _stored(api)["HA_URL"] == "https://ha.home.lan:8123"
     assert api.calls[-1][0] == "https://ha.home.lan:8123/api/config"
     assert api.restarts == [("voice", "screens")]

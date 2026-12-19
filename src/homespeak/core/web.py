@@ -1504,6 +1504,9 @@ class Core:
 
     async def set_secret(self, req: web.Request) -> web.Response:
         name = req.match_info["name"]
+        if name == "HA_URL":
+            # only with the token, under Integrations: the saved token never goes to an address it wasn't typed for
+            raise StoreError("set Home Assistant's address under Settings, Integrations, Home Assistant")
         b = await req.json()
         try:
             self.secrets.set(name, str(b.get("value") or ""))

@@ -443,13 +443,22 @@ class IntegrationsAPI:
             self.core.secrets.set("HA_URL", url)
             log.info("HA_URL set to %s by %s", url, who)
             changed = True
+            # the screens' token was for the old address: it never goes to the new one unless pasted again
+            if (secrets.get("HA_SCREENS_TOKEN") or {}).get("from") == "store":
+                self.core.secrets.set("HA_SCREENS_TOKEN", "")
+                log.info("secret HA_SCREENS_TOKEN cleared by %s (Home Assistant's address changed)", who)
+                out_note = "The screens' token was for the old address: paste it again under Advanced."
+            else:
+                out_note = ""
+        else:
+            out_note = ""
         entry: dict[str, Any] = {}
         if p.id == "fastmail" and not self.core.store.calendar_settings()["caldav"].get("url"):
             entry = self.core.store.save_calendar(who, caldav=dict(FASTMAIL_CALDAV), what="calendar: Fastmail added")
         if p.id == "ha_calendars" and adding:
             entry = self.core.store.save_calendar(who, home_assistant=True, what="calendar: Home Assistant added")
         self._status.pop(p.id, None)
-        out: dict[str, Any] = {"ok": True, "added": adding, "text": said}
+        out: dict[str, Any] = {"ok": True, "added": adding, "text": " ".join(x for x in (said, out_note) if x)}
         if changed or not entry.get("unchanged", True):
             out["restarted"] = await self._restart(p.restarts if changed else ("voice",))
             if p.id == "immich":
