@@ -1201,7 +1201,7 @@ class Core:
 
     # ------------------------------------------------------------------ settings
     async def household(self, req: web.Request) -> web.Response:
-        """Settings > Household: night hours (voice.yaml) and which assistant is the default (set on Voice agents)."""
+        """Settings > Household: night hours (voice.yaml) and which assistant is the default (set on Agents)."""
         d = self.store.devices_doc()
         return web.json_response({"night": self.store.wake_sound_options()["night"],
                                   "default_agent": d.get("default_agent") or "default"})
