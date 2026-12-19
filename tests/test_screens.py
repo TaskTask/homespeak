@@ -785,6 +785,28 @@ async def test_reload_handles_deleted_page_and_enables_online_screen(tmp_path):
     assert any("cardGrid" in str(p) for _, p in bus.out)
 
 
+async def test_an_open_light_detail_follows_its_light_on_1_0(tmp_path):
+    ha = HA({"light.lamp": {"state": "off", "attributes": {}}})
+    eng, bus = engine(tmp_path, sample(), ha=ha)
+    await eng.on_result("voice_dev", "event,startup,55,eu,device=sunton,fw=1")
+    await eng.on_result("voice_dev", "event,pageOpenDetail,popupLight,light.lamp")
+    details = [p for _, p in bus.out if p.startswith("entityUpdateDetail~light.lamp~")]
+    assert split_tilde(details[-1])[4:6] == ["0", "disable"]
+
+    bus.out.clear()
+    ha.states["light.lamp"] = {"state": "on", "attributes": {"brightness": 255}}
+    await eng.on_ha("light.lamp", "off", "on")
+    details = [p for _, p in bus.out if p.startswith("entityUpdateDetail~light.lamp~")]
+    assert len(details) == 1 and split_tilde(details[0])[4:6] == ["1", "100"]
+
+    # Closed (renderCurrentPage, or bExit and a page): no more details for it.
+    await eng.on_result("voice_dev", "event,renderCurrentPage")
+    bus.out.clear()
+    ha.states["light.lamp"] = {"state": "off", "attributes": {}}
+    await eng.on_ha("light.lamp", "on", "off")
+    assert not any(p.startswith("entityUpdateDetail") for _, p in bus.out)
+
+
 async def test_disabled_screen_isolation_across_all_events(tmp_path):
     ha = HA({"light.lamp": {"state": "on", "attributes": {}}})
     eng, bus = engine(tmp_path, sample(enabled=False), ha=ha)

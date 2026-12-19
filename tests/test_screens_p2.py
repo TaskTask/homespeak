@@ -173,6 +173,41 @@ async def test_taps_opens_and_sleep_reach_home_assistant_through_slots(tmp_path)
     assert eng.live["voice_dev"]["page"] == "home"
 
 
+async def test_an_open_light_popup_follows_its_light(tmp_path):
+    """Opened while the light is off, the popup has no brightness slider. Turned on from the popup, it gets one:
+    the popup is sent again when its light changes, as the add-on did, until the screen closes it."""
+    ha = HA({"light.lamp": {"state": "off", "attributes": {}}})
+    eng, bus, link = await linked(tmp_path, ha=ha)
+    scr = eng.p2links["voice_dev"].screen
+    lamp = slot_of(link, "Lamp")
+    link.out.clear()
+    await eng.p2_message("voice_dev", p2.cbor([p2.OPEN, scr.page_id, lamp]))
+    assert link.msgs()[-1][3][2:4] == ["0", "disable"]  # off, no slider
+
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, lamp, "OnOff", "1"]))
+    assert ha.calls[-1][:2] == ("light", "turn_on")
+    link.out.clear()
+    ha.states["light.lamp"] = {"state": "on", "attributes": {"brightness": 255}}
+    await eng.on_ha("light.lamp", "off", "on")
+    popups = [m for m in link.msgs() if m[0] == p2.POPUP]
+    assert popups == [[p2.POPUP, p2.P_LIGHT, lamp, popups[0][3]]] and popups[0][3][2:4] == ["1", "100"]
+
+    # The slider: the popup follows the new brightness.
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, lamp, "brightnessSlider", "40"]))
+    assert ha.calls[-1][:3] == ("light", "turn_on", {"brightness_pct": 40})
+    link.out.clear()
+    ha.states["light.lamp"] = {"state": "on", "attributes": {"brightness": 102}}
+    await eng.on_ha("light.lamp", "on", "on")
+    assert [m[3][3] for m in link.msgs() if m[0] == p2.POPUP] == ["40"]
+
+    # Closed (the screen asks for its page again): no more popups for it.
+    await eng.p2_message("voice_dev", p2.cbor([p2.RESYNC, scr.page_id]))
+    link.out.clear()
+    ha.states["light.lamp"] = {"state": "off", "attributes": {}}
+    await eng.on_ha("light.lamp", "on", "off")
+    assert p2.POPUP not in link.kinds()
+
+
 async def test_window_merges_changes_until_the_screen_acks(tmp_path):
     ha = HA({"light.lamp": {"state": "on", "attributes": {}}})
     eng, bus, link = await linked(tmp_path, ha=ha)
