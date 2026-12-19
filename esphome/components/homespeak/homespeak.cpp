@@ -267,7 +267,9 @@ void HomespeakComponent::handle_pair_event_(const WsLink::Event &e) {
     case WsLink::Event::TEXT: {
       const auto m = ::hs_core::parse_pair_message(e.data);
       using K = ::hs_core::PairMessage::Kind;
-      if (m.kind == K::Code) {
+      if (m.kind == K::Ping) {
+        this->link_.send_text("{\"t\":\"pong\"}");
+      } else if (m.kind == K::Code) {
         this->pair_code_ = m.code;
         ESP_LOGI(TAG, "Pairing code %s, server pin %s: approve %s on Homespeak's Devices page", m.code.c_str(),
                  ::hs_core::short_pin_display(m.pin).c_str(), this->hw_.c_str());

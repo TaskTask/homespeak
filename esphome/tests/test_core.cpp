@@ -255,6 +255,8 @@ static void test_pairing() {
   CHECK_EQ(code.code, std::string("012345"));
   CHECK_EQ(code.pin, std::string("577fea773c74f5fa"));
   CHECK(parse_pair_message(R"({"t":"pair.code","code":"12345"})").kind == PairMessage::Kind::None);
+  // the server closes a pair link that doesn't answer its ping within 30 s (a new code each time)
+  CHECK(parse_pair_message(R"({"t":"ping"})").kind == PairMessage::Kind::Ping);
   CHECK(parse_pair_message(R"({"t":"pair.code","code":"12345a"})").kind == PairMessage::Kind::None);
   CHECK(parse_pair_message("not json").kind == PairMessage::Kind::None);
   CHECK(parse_pair_message(R"({"t":"pair.ok","pin":"x"})").kind == PairMessage::Kind::None);  // no token

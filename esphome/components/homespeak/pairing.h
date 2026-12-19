@@ -54,7 +54,8 @@ std::string server_url(const ServerAddress &a);
 std::string pair_hello(std::string_view hw, std::string_view fw, std::string_view model);
 
 struct PairMessage {
-  enum class Kind { None, Code, Ok, Rejected, Expired, Refused };
+  // Ping: the server's keep-alive; answer {"t":"pong"} (it closes a pair link silent for 30 s).
+  enum class Kind { None, Code, Ok, Rejected, Expired, Refused, Ping };
   Kind kind = Kind::None;
   std::string code;      // Code: 6 digits
   std::string pin;       // Code: the short pin (16 hex); Ok: the full pin (64 hex). Lower case.

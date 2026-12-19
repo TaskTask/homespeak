@@ -182,6 +182,8 @@ PairMessage parse_pair_message(std::string_view json) {
     m.device = str(doc["device"]);
     m.voice = str(doc["voice"]);
     m.kind = PairMessage::Kind::Ok;
+  } else if (t == "ping") {
+    m.kind = PairMessage::Kind::Ping;
   } else if (t == "pair.rejected") {
     m.kind = PairMessage::Kind::Rejected;
   } else if (t == "pair.expired") {
