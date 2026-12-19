@@ -124,7 +124,9 @@ this deploy (voice_dev is on protocol 2).
 Commands are the 1.0 tilde messages on `cmnd/<topic>/CustomSend`: `dimmode`, `timeout`, `time`, `date`,
 `pageType`, `entityUpd`, and for a data page `sectionUpd` / `trendUpd`. A repeated identical frame is not
 sent again. Taps call Home Assistant: lights and switches toggle, covers move, a climate mode or setpoint
-changes. A long press asks for `entityUpdateDetail`.
+changes. A long press asks for `entityUpdateDetail` (a light's or shutter's popup), which is sent again
+whenever that entity changes until the screen shows a page, so a light turned on from its popup gains its
+brightness slider.
 
 Limits, on purpose:
 

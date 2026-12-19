@@ -304,6 +304,7 @@ class ScreenEngine:
         if _is_doorbell(doc, previous) and previous != page_id:
             live["doorbell_from"] = ""
         live["page"] = page_id
+        live.pop("detail", None)  # a page closes the popup
         await self._publish_frame(doc, frame, force=force)
         self._sync_camera(name, page_id)
         if page_id != PICTURE_PAGE:
@@ -474,6 +475,11 @@ class ScreenEngine:
             page_id = live.get("page")
             if not doc["enabled"] or not page_id:
                 continue
+            detail = live.get("detail")
+            if detail and detail["entity"] == entity:
+                # The open popup follows its entity, as the add-on's did: opened on a light that was off, it has no
+                # brightness slider until it is sent again with the light on.
+                await self._detail(name, detail["popup"], entity, slot=detail["slot"])
             frame = self._render(name, doc, page_id)
             if entity not in frame.entities:
                 continue
@@ -582,6 +588,8 @@ class ScreenEngine:
             self._last[doc["topic"]] = list(frame.messages)
 
     async def _detail(self, name: str, popup: str, entity: str, slot: int | None = None) -> None:
+        """A light or shutter popup's content: when the screen opens it, and again when its entity changes while it
+        is open (until the screen shows a page, which closes it)."""
         doc = self.docs[name]
         if popup == "popupLight":
             fields = light_detail(entity, self.state_of)
@@ -589,6 +597,7 @@ class ScreenEngine:
             fields = shutter_detail(entity, self.state_of)
         else:
             return
+        self.live.setdefault(name, {})["detail"] = {"popup": popup, "entity": entity, "slot": slot}
         link = self._p2(name)
         if link is not None:
             if slot is not None:
@@ -989,6 +998,7 @@ class ScreenEngine:
         elif kind == p2.NEED and len(msg) >= 2 and isinstance(msg[1], int):
             await link.send(scr.need(msg[1]))
         elif kind == p2.RESYNC:
+            live.pop("detail", None)  # what the screen sends when its popup closes
             link.unacked.clear()
             await link.send(scr.resync())
         elif kind == p2.TAP and len(msg) >= 4 and msg[1] == scr.page_id:
