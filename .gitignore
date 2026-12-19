@@ -12,3 +12,6 @@ sounds.local.yaml
 /tests/results/
 brand/out/
 /models/
+# The Satellite1 firmware build (esphome/README.md): its cache and the local OTA password
+/esphome/.esphome/
+/esphome/secrets.yaml

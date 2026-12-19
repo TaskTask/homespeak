@@ -1,0 +1,44 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# Takes Home Assistant's voice assistant out of FutureProofHomes' Satellite1 config (esphome/satellite1.yaml), and
+# empties the automations that called it, so homespeak.yaml can put Homespeak's in their place.
+#
+# How the replacing works (ESPHome merges packages from the highest priority down, joining lists): a component with
+# an ID is changed with `!extend`, and the `!extend`s of one ID apply in package order, so a key removed here and set
+# again in homespeak.yaml (a later package) is replaced. A key that isn't in a list item with an ID (micro_wake_word's
+# on_wake_word_detected) is replaced in homespeak.yaml by writing the automation as a mapping (`then:`), which wins
+# over a list instead of being joined to it.
+#
+# Kept as they are: the hardware (XMOS, mics, DACs, amplifier, PD), the LED ring and its effects, the volume buttons,
+# the hardware mute, the sensors, the media player (Home Assistant and Sendspin can still play music) and the API
+# (Home Assistant still gets the sensors, without voice).
+
+voice_assistant: !remove
+
+switch:
+  - platform: template
+    id: !extend timer_ringing
+    on_turn_on: !remove
+    on_turn_off: !remove
+  - platform: satellite1
+    id: !extend master_mute_switch
+    on_turn_on: !remove
+
+binary_sensor:
+  - platform: gpio
+    id: !extend btn_action
+    on_multi_click: !remove
+
+media_player:
+  - platform: speaker_source
+    id: !extend external_media_player
+    on_state: !remove
+
+script:
+  - id: !extend control_leds
+    then: !remove
+  - id: !extend fetch_first_active_timer
+    then: !remove
+  - id: !extend check_if_timers_active
+    then: !remove

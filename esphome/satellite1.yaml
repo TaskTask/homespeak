@@ -1,0 +1,55 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# The FutureProofHomes Satellite1 as a Homespeak voice device (esphome/README.md).
+#
+# FutureProofHomes' own ESPHome config (pinned to a release) drives the hardware: the XMOS XU316 and its firmware
+# (flashed by the ESP32 on first boot), the mics, the amplifier and line out, the LED ring, the buttons and the
+# sensors. Their Home Assistant voice assistant is taken out (homespeak/strip_ha_voice.yaml) and the homespeak
+# component (components/homespeak) speaks Homespeak's own protocol instead: wss:// with the certificate pin built in,
+# pairing on /v1/pair, mic audio after the XMOS echo canceller, replies, chimes, timers and sleep sounds.
+#
+#   esphome compile esphome/satellite1.yaml
+#   esphome run esphome/satellite1.yaml --device /dev/ttyACM0     # first flash, by USB
+#
+# Wi-Fi comes from Improv (over USB serial while flashing, or Bluetooth with the Action button), never from this file.
+
+substitutions:
+  name: satellite1
+  friendly_name: Satellite1
+  # The Homespeak server's certificate pin: the SHA-256 of its certificate (docs/protocol.md, "TLS and the
+  # certificate pin"). Built into the firmware, so the device trusts only that server and needs no first-use trust.
+  # Not secret: the server logs it at every start and /healthz shows it. Another Homespeak: build with its pin
+  # (esphome -s homespeak_pin <64 hex> compile ...).
+  homespeak_pin: "577fea773c74f5fa9ee89f43b9c62a610663e11d9745d66f7a3f0c8e9bb61578"
+  # Optional: wss://<host>:8766 when the device can't see Homespeak's mDNS advert (another VLAN). Empty: discover.
+  homespeak_server: ""
+  # The FutureProofHomes release this build takes the hardware support from (their config and components).
+  satellite1_ref: v0.2.2
+  homespeak_fw_version: dev
+
+esphome:
+  name: ${name}
+  name_add_mac_suffix: true
+  friendly_name: ${friendly_name}
+
+packages:
+  satellite1:
+    url: https://github.com/FutureProofHomes/Satellite1-ESPHome
+    ref: ${satellite1_ref}
+    refresh: 1d
+    files:
+      - config/satellite1.base.yaml
+      - path: config/common/components.external.yaml
+        vars:
+          ext_comp_repo_url: https://github.com/FutureProofHomes/Satellite1-ESPHome
+          ext_comp_repo_ref: ${satellite1_ref}
+  # Order matters: the first takes out what Home Assistant's voice assistant needed, the second puts Homespeak in.
+  strip_ha_voice: !include homespeak/strip_ha_voice.yaml
+  homespeak: !include homespeak/homespeak.yaml
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [homespeak]

@@ -1,0 +1,680 @@
+// Copyright (c) 2026 TaskTask LLC
+// SPDX-License-Identifier: MIT
+//
+// Host tests for the homespeak component's portable core (esphome/components/homespeak: everything but
+// homespeak.* and ws_link.*, which need ESP-IDF): the wire format,
+// pairing, SHA-256, the ADPCM decoder (the golden vector of tests/test_sounds.py), the mixer and the protocol state
+// machine against a fake link. Built and run by esphome/tests/run.sh (CI: the satellite1 workflow).
+#include <ArduinoJson.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "mixer.h"
+#include "pairing.h"
+#include "satellite.h"
+#include "sha256.h"
+#include "sounds.h"
+#include "wire.h"
+
+using namespace hs_core;
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(cond)                                                       \
+  do {                                                                    \
+    g_checks++;                                                           \
+    if (!(cond)) {                                                        \
+      g_failed++;                                                         \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);         \
+    }                                                                     \
+  } while (0)
+#define CHECK_EQ(a, b)                                                                                   \
+  do {                                                                                                   \
+    g_checks++;                                                                                          \
+    if (!((a) == (b))) {                                                                                 \
+      g_failed++;                                                                                        \
+      std::printf("FAIL %s:%d: %s == %s\n", __FILE__, __LINE__, #a, #b);                                 \
+    }                                                                                                    \
+  } while (0)
+
+static const char *kPin = "577fea773c74f5fa9ee89f43b9c62a610663e11d9745d66f7a3f0c8e9bb61578";
+
+// ------------------------------------------------------------------------------------------------------- helpers
+static JsonDocument parse(const std::string &s) {
+  JsonDocument d;
+  deserializeJson(d, s);
+  return d;
+}
+
+// An .nsnd file (as sounds/nsnd.py writes it) from PCM, with a hand-rolled IMA ADPCM encoder that matches adpcm.py.
+static std::vector<uint8_t> make_nsnd(const std::vector<int16_t> &x, uint32_t rate, const char *id) {
+  static const int kSteps[89] = {
+      7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,    25,    28,
+      31,    34,    37,    41,    45,    50,    55,    60,    66,    73,    80,    88,    97,    107,   118,
+      130,   143,   157,   173,   190,   209,   230,   253,   279,   307,   337,   371,   408,   449,   494,
+      544,   598,   658,   724,   796,   876,   963,   1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,
+      2272,  2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,
+      9493,  10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+  static const int kIdx[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
+  std::vector<uint8_t> data;
+  const size_t per = 1017;
+  int idx = 0;
+  for (size_t b = 0; b < x.size(); b += per) {
+    std::vector<int> blk(x.begin() + b, x.begin() + std::min(x.size(), b + per));
+    while (blk.size() < per)
+      blk.push_back(blk.empty() ? 0 : blk.back());
+    int pred = blk[0];
+    data.push_back(pred & 0xFF);
+    data.push_back((pred >> 8) & 0xFF);
+    data.push_back(idx);
+    data.push_back(0);
+    std::vector<int> nib;
+    for (size_t i = 1; i < per; i++) {
+      int step = kSteps[idx], diff = blk[i] - pred, code = 0;
+      if (diff < 0) {
+        code = 8;
+        diff = -diff;
+      }
+      if (diff >= step) {
+        code |= 4;
+        diff -= step;
+      }
+      if (diff >= step >> 1) {
+        code |= 2;
+        diff -= step >> 1;
+      }
+      if (diff >= step >> 2)
+        code |= 1;
+      int d = step >> 3;
+      if (code & 1)
+        d += step >> 2;
+      if (code & 2)
+        d += step >> 1;
+      if (code & 4)
+        d += step;
+      pred = (code & 8) ? pred - d : pred + d;
+      pred = pred < -32768 ? -32768 : (pred > 32767 ? 32767 : pred);
+      idx = std::min(88, std::max(0, idx + kIdx[code]));
+      nib.push_back(code);
+    }
+    for (size_t i = 0; i < nib.size(); i += 2)
+      data.push_back(nib[i] | (nib[i + 1] << 4));
+  }
+  std::vector<uint8_t> out(64, 0);
+  std::memcpy(out.data(), "NSND", 4);
+  auto put16 = [&](size_t o, uint16_t v) {
+    out[o] = v & 0xFF;
+    out[o + 1] = v >> 8;
+  };
+  auto put32 = [&](size_t o, uint32_t v) {
+    for (int i = 0; i < 4; i++)
+      out[o + i] = (v >> (8 * i)) & 0xFF;
+  };
+  put16(4, 1);
+  put16(6, 1);
+  put32(8, rate);
+  put32(12, static_cast<uint32_t>(x.size()));
+  put32(16, crc32(data.data(), data.size()));
+  put16(20, 512);
+  out[22] = 1;
+  out[23] = 1;
+  std::memcpy(out.data() + 32, id, std::strlen(id));
+  out.insert(out.end(), data.begin(), data.end());
+  return out;
+}
+
+static std::vector<uint8_t> make_bundle(const std::vector<std::pair<std::string, std::vector<uint8_t>>> &clips) {
+  std::vector<uint8_t> out = {'H', 'S', 'A', '1', static_cast<uint8_t>(clips.size()), 0};
+  size_t off = 6 + clips.size() * 32;
+  for (const auto &c : clips) {
+    uint8_t e[32] = {0};
+    std::memcpy(e, c.first.data(), c.first.size());
+    for (int i = 0; i < 4; i++) {
+      e[24 + i] = (off >> (8 * i)) & 0xFF;
+      e[28 + i] = (c.second.size() >> (8 * i)) & 0xFF;
+    }
+    out.insert(out.end(), e, e + 32);
+    off += c.second.size();
+  }
+  for (const auto &c : clips)
+    out.insert(out.end(), c.second.begin(), c.second.end());
+  return out;
+}
+
+struct FakeIO : SatelliteIO {
+  std::vector<std::string> sent;
+  std::vector<std::vector<uint8_t>> frames;
+  std::vector<std::string> fetches, generates;
+  bool linked = true;
+  bool mic = false;
+  bool send_text(const std::string &json) override {
+    if (!linked)
+      return false;
+    sent.push_back(json);
+    return true;
+  }
+  bool send_binary(const uint8_t *data, size_t len) override {
+    frames.emplace_back(data, data + len);
+    return linked;
+  }
+  void fetch_sound(const std::string &id, const std::string &url, const std::string &hash) override {
+    fetches.push_back(id + " " + url + " " + hash);
+  }
+  void generate_sound(const std::string &id) override { generates.push_back(id); }
+  void set_mic(bool on) override { mic = on; }
+  void log(int, const std::string &) override {}
+  // the last message of type t, or an empty document
+  JsonDocument last(const std::string &t) {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      auto d = parse(*it);
+      if (std::string(d["t"] | "") == t)
+        return d;
+    }
+    return JsonDocument();
+  }
+  int count(const std::string &t) {
+    int n = 0;
+    for (auto &s : sent)
+      if (std::string(parse(s)["t"] | "") == t)
+        n++;
+    return n;
+  }
+};
+
+// ------------------------------------------------------------------------------------------------------- tests
+static void test_wire() {
+  int16_t pcm[kFrameSamples];
+  for (size_t i = 0; i < kFrameSamples; i++)
+    pcm[i] = static_cast<int16_t>(i * 100 - 16000);
+  uint8_t buf[kMicFrameBytes];
+  pack_mic_frame(7, 0x1234, pcm, buf);
+  CHECK_EQ(buf[0], 0x01);
+  CHECK_EQ(buf[1], 7);
+  CHECK_EQ(buf[2], 0x34);
+  CHECK_EQ(buf[3], 0x12);
+  AudioFrame f;
+  CHECK(parse_frame(buf, sizeof(buf), f));
+  CHECK_EQ(f.samples, kFrameSamples);
+  CHECK_EQ(f.seq, 0x1234);
+  CHECK_EQ(static_cast<int16_t>(f.pcm[2] | (f.pcm[3] << 8)), pcm[1]);
+  CHECK(!parse_frame(buf, 3, f));
+  CHECK(!parse_frame(buf, 7, f));  // odd PCM
+  uint8_t bad[6] = {9, 0, 0, 0, 0, 0};
+  CHECK(!parse_frame(bad, 6, f));
+
+  MicFramer fr;
+  int frames = 0;
+  std::vector<int16_t> chunk(500, 1);
+  for (int i = 0; i < 4; i++)
+    fr.push(chunk.data(), chunk.size(), [&](const int16_t *) { frames++; });
+  CHECK_EQ(frames, 6);  // 2000 samples: six whole 320-sample frames, 80 left
+}
+
+static void test_pairing() {
+  const uint8_t mac[6] = {0x24, 0x0a, 0xc4, 0xD1, 0xB8, 0x04};
+  CHECK_EQ(device_id_from_mac("satellite1-", mac), std::string("satellite1-d1b804"));
+  CHECK_EQ(*normalize_pin("57:7F:EA:77:3C:74:F5:FA"), std::string("577fea773c74f5fa"));
+  CHECK(!normalize_pin("577fea77"));
+  CHECK(!normalize_pin("577fea773c74f5fz"));
+  CHECK(pin_matches(kPin, "577fea773c74f5fa"));
+  CHECK(pin_matches(kPin, kPin));
+  CHECK(!pin_matches(kPin, "577fea773c74f5fb"));
+  CHECK(!pin_matches("577fea773c74f5fa", "577fea773c74f5fa"));  // the certificate's is always 64
+  CHECK_EQ(short_pin_display(kPin), std::string("577f ea77 3c74 f5fa"));
+  CHECK(advert_matches("1", "577FEA773C74F5FA", kPin));
+  CHECK(!advert_matches("2", "577fea773c74f5fa", kPin));
+  CHECK(!advert_matches("1", "0000000000000000", kPin));
+
+  auto a = parse_server_url("wss://homespeak.lan:9000/");
+  CHECK(a && a->host == "homespeak.lan" && a->port == 9000);
+  auto b = parse_server_url("wss://10.0.0.5");
+  CHECK(b && b->host == "10.0.0.5" && b->port == 8766);
+  auto c = parse_server_url("wss://[fd00::1]:8766");
+  CHECK(c && c->host == "fd00::1");
+  CHECK_EQ(server_url(*c), std::string("wss://[fd00::1]:8766"));
+  CHECK(!parse_server_url("ws://10.0.0.5:8765"));
+  CHECK(!parse_server_url("wss://h:0"));
+  CHECK(!parse_server_url("wss://h:99999"));
+  CHECK(!parse_server_url("wss://user@h"));
+  CHECK(!parse_server_url("wss://h/v1/device"));
+
+  auto hello = parse(pair_hello("satellite1-d1b804", "1.0", "satellite1"));
+  CHECK_EQ(std::string(hello["t"] | ""), std::string("hello"));
+  CHECK_EQ(std::string(hello["kind"] | ""), std::string("voice"));
+  CHECK_EQ(std::string(hello["hw"] | ""), std::string("satellite1-d1b804"));
+  CHECK_EQ(std::string(hello["name"] | ""), std::string("satellite1-d1b804"));
+  CHECK_EQ(std::string(hello["model"] | ""), std::string("satellite1"));
+  CHECK_EQ(hello["proto"]["major"].as<int>(), 1);
+
+  auto code = parse_pair_message(R"({"t":"pair.code","code":"012345","pin":"577FEA773C74F5FA","expires_in":600})");
+  CHECK(code.kind == PairMessage::Kind::Code);
+  CHECK_EQ(code.code, std::string("012345"));
+  CHECK_EQ(code.pin, std::string("577fea773c74f5fa"));
+  CHECK(parse_pair_message(R"({"t":"pair.code","code":"12345"})").kind == PairMessage::Kind::None);
+  CHECK(parse_pair_message(R"({"t":"pair.code","code":"12345a"})").kind == PairMessage::Kind::None);
+  CHECK(parse_pair_message("not json").kind == PairMessage::Kind::None);
+  CHECK(parse_pair_message(R"({"t":"pair.ok","pin":"x"})").kind == PairMessage::Kind::None);  // no token
+  auto ok = parse_pair_message(std::string(R"({"t":"pair.ok","token":"abc_DEF-123","device":"kitchen",)") +
+                               R"("voice":"satellite1-d1b804","screen":null,"pin":")" + kPin + "\"}");
+  CHECK(ok.kind == PairMessage::Kind::Ok);
+  CHECK_EQ(check_pair_ok(ok, "satellite1-d1b804", kPin), std::string());
+  CHECK(!check_pair_ok(ok, "satellite1-000000", kPin).empty());
+  PairMessage other = ok;
+  other.pin = std::string(64, 'a');
+  CHECK(!check_pair_ok(other, "satellite1-d1b804", kPin).empty());  // another server's certificate
+  CHECK(parse_pair_message(R"({"t":"pair.rejected"})").kind == PairMessage::Kind::Rejected);
+  CHECK(parse_pair_message(R"({"t":"pair.expired"})").kind == PairMessage::Kind::Expired);
+  CHECK_EQ(parse_pair_message(R"({"t":"pair.refused","reason":"too many"})").reason, std::string("too many"));
+
+  auto clips = code_clips("409");
+  CHECK_EQ(clips.size(), 4u);
+  CHECK_EQ(clips[0], std::string("pairing_code"));
+  CHECK_EQ(clips[1], std::string("digit_4"));
+  CHECK(code_clips("4a9").empty());
+  CHECK(token_ok("abc_DEF-123"));
+  CHECK(!token_ok("a b"));
+  CHECK(!token_ok("a\r\nX-Evil: 1"));
+  CHECK(!token_ok(""));
+}
+
+static void test_sha256() {
+  const char *abc = "abc";
+  CHECK_EQ(sha256_hex(reinterpret_cast<const uint8_t *>(abc), 3),
+           std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+  CHECK_EQ(sha256_hex(nullptr, 0), std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+  std::string m(1000, 'a');
+  Sha256 s;
+  for (int i = 0; i < 1000; i++)
+    s.update(reinterpret_cast<const uint8_t *>(m.data()), m.size());
+  uint8_t d[32];
+  s.finish(d);
+  CHECK_EQ(to_hex(d, 32), std::string("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+}
+
+static void test_sounds() {
+  const char *check = "123456789";
+  CHECK_EQ(crc32(reinterpret_cast<const uint8_t *>(check), 9), 0xCBF43926u);
+  // tests/test_sounds.py's golden vector: the first 12 bytes of the encoding decode to these.
+  const uint8_t enc[12] = {0x00, 0x00, 0x00, 0x00, 0x77, 0x77, 0xf7, 0xff, 0x97, 0x80, 0x00, 0x08};
+  int16_t out[32];
+  const size_t n = adpcm_decode_block(enc, sizeof(enc), out);
+  CHECK_EQ(n, 17u);
+  const int16_t want[12] = {0, 11, 41, 104, 240, 533, -98, -1455, -4365, 1871, -803, 7};
+  for (int i = 0; i < 12; i++)
+    CHECK_EQ(out[i], want[i]);
+
+  CHECK(valid_sound_id("ocean"));
+  CHECK(!valid_sound_id("../x"));
+  CHECK(!valid_sound_id(""));
+  CHECK(std::fabs(volume_gain(8) - 1.0f) < 1e-6f);
+  CHECK(std::fabs(volume_gain(7) - std::pow(10.0f, -0.2f)) < 1e-6f);
+  CHECK_EQ(volume_gain(0), 0.0f);
+
+  std::vector<int16_t> tone(4800);  // 0.2 s: 100 whole cycles of 500 Hz
+  for (size_t i = 0; i < tone.size(); i++)
+    tone[i] = static_cast<int16_t>(8000 * std::sin(2 * M_PI * 500 * i / 24000.0));
+  auto blob = make_nsnd(tone, 24000, "rain");
+  auto h = parse_nsnd(blob.data(), blob.size());
+  CHECK(h && h->rate == 24000 && h->samples == 4800 && h->id == "rain");
+  auto bad = blob;
+  bad[100] ^= 0xFF;
+  CHECK(!parse_nsnd(bad.data(), bad.size()));  // CRC
+  CHECK(!parse_nsnd(blob.data(), 40));
+  // decoded and resampled to 16 kHz, a loop of 4800 samples at 24 kHz is 3200 at 16 kHz
+  auto shared = std::shared_ptr<uint8_t>(new uint8_t[blob.size()], std::default_delete<uint8_t[]>());
+  std::memcpy(shared.get(), blob.data(), blob.size());
+  NsndLoop loop(shared, blob.size(), *h);
+  std::vector<float> o(3200 * 2);
+  loop.read(o.data(), o.size());
+  float peak = 0;
+  for (float v : o)
+    peak = std::max(peak, std::fabs(v));
+  CHECK(peak > 0.2f && peak < 0.3f);
+  CHECK(std::fabs(o[10] - o[3210]) < 0.02f);  // it loops
+
+  size_t gn = 0;
+  auto surf = render_recipe(*recipe_for("surf"), 5.0f, 16000, gn);
+  CHECK(surf && gn == 4 * 16000);
+  int16_t speak = 0;
+  for (size_t i = 0; i < gn; i++)
+    speak = std::max<int16_t>(speak, static_cast<int16_t>(std::abs(surf.get()[i])));
+  CHECK(speak > 10000 && speak <= 16384);
+  CHECK(!recipe_for("ocean"));
+  CHECK_EQ(generated_ids().size(), 4u);
+
+  std::vector<int16_t> beep(800, 1000);
+  auto clip = make_nsnd(beep, 16000, "wake_soft");
+  auto bundle = make_bundle({{"wake_soft", clip}});
+  Assets assets;
+  assets.set(bundle.data(), bundle.size());
+  CHECK(assets.has("wake_soft"));
+  CHECK(!assets.has("wake_bell"));
+  CHECK_EQ(assets.decode("wake_soft").size(), 800u);
+}
+
+static void test_mixer() {
+  Mixer m(16000, 1);
+  int16_t out[320];
+  CHECK(!m.active(0));
+  std::vector<uint8_t> pcm(640);
+  for (size_t i = 0; i < 320; i++) {
+    pcm[2 * i] = 0x10;  // 0x1000
+    pcm[2 * i + 1] = 0x10;
+  }
+  m.add_speech(pcm.data(), 320);
+  CHECK(m.active(0));
+  CHECK(std::fabs(m.speech_pending_s() - 0.02) < 1e-9);
+  m.render(out, 320, 0);
+  CHECK(std::abs(out[10] - 0x1010) <= 1);
+  CHECK(!m.active(0));
+  // the speech queue holds at most its capacity
+  for (int i = 0; i < 100; i++)
+    m.add_speech(pcm.data(), 320);
+  CHECK(m.speech_pending_s() <= 1.0);
+  m.clear_speech();
+  CHECK_EQ(m.speech_pending_s(), 0.0);
+
+  // the ring: a burst, held quiet while someone talks, stopped
+  m.ring(10, false, 100);
+  CHECK(m.ringing(100));
+  m.render(out, 320, 100);
+  int peak = 0;
+  for (int16_t v : out)
+    peak = std::max(peak, std::abs(static_cast<int>(v)));
+  CHECK(peak > 1000);
+  m.hold_ring(true);
+  m.render(out, 320, 100);
+  peak = 0;
+  for (int16_t v : out)
+    peak = std::max(peak, std::abs(static_cast<int>(v)));
+  CHECK_EQ(peak, 0);
+  m.stop_ring();
+  CHECK(!m.ringing(100));
+
+  // a sleep sound fades in; the sleep timer ends it
+  std::vector<int16_t> dc(16000, 8000);
+  auto data = big_array<int16_t>(dc.size());
+  std::memcpy(data.get(), dc.data(), dc.size() * 2);
+  m.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, 1.0, 200);
+  CHECK(m.playing());
+  CHECK_EQ(m.sound_id(), std::string("brown"));
+  CHECK(m.ends_at() && std::fabs(*m.ends_at() - 260) < 1e-6);
+  for (int i = 0; i < 150; i++)  // 3 s: past the 2 s fade-in
+    m.render(out, 320, 200 + i * 0.02);
+  CHECK(std::abs(out[0] - 8000) < 10);
+  m.set_duck_db(20);
+  m.set_duck(true, 203);
+  for (int i = 0; i < 20; i++)
+    m.render(out, 320, 203 + i * 0.02);
+  CHECK(std::abs(out[0] - 800) < 10);  // 20 dB down
+  // the same sound again only sets the sleep timer
+  m.play("brown", nullptr, std::nullopt, std::nullopt, 204);
+  CHECK(!m.ends_at());
+  CHECK(m.playing());
+  m.stop();
+  for (int i = 0; i < 200; i++)
+    m.render(out, 320, 205 + i * 0.02);
+  CHECK(!m.playing());
+  CHECK_EQ(m.sound_id(), std::string());
+}
+
+static void test_satellite() {
+  std::vector<int16_t> beep(800, 1000);
+  auto bundle = make_bundle({{"wake_soft", make_nsnd(beep, 16000, "wake_soft")},
+                             {"pairing_code", make_nsnd(beep, 16000, "pairing_code")},
+                             {"digit_1", make_nsnd(beep, 16000, "digit_1")}});
+  Assets assets;
+  assets.set(bundle.data(), bundle.size());
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-test");
+  sat.set_wake_words({"hey_jarvis", "okay_nabu"});
+
+  CHECK(sat.led_state(0) == LedState::OFFLINE);
+  sat.link_up(1000);
+  auto hello = io.last("hello");
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 2);
+  CHECK_EQ(hello["caps"]["wake_words"].size(), 3u);
+  CHECK_EQ(std::string(hello["caps"]["wake_words"][2] | ""), std::string("push_to_talk"));
+  CHECK_EQ(hello["caps"]["generated"].size(), 4u);
+  CHECK(hello["caps"]["speaker"].as<bool>());
+  CHECK(!hello["caps"]["display"].as<bool>());
+  CHECK(io.sent.front().find("\"hello\"") != std::string::npos);  // hello comes first
+
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":2},"server_time":5000,"config":{"follow_up_s":5,)"
+                  R"("duck_db":18,"max_turn_s":30,"min_wake_score":0.5,"wake_sound":{"sound":"soft","volume":6}},)"
+                  R"("timers":[]})",
+                  1000);
+  CHECK_EQ(sat.server_offset(), 4000.0);
+  CHECK_EQ(sat.config().wake_sound, std::string("soft"));
+  CHECK(sat.led_state(1000) == LedState::IDLE);
+
+  // a wake: sent with the device's score, chimes once, the LEDs show it
+  sat.wake("Hey Jarvis", 1001);
+  auto wake = io.last("wake");
+  CHECK_EQ(std::string(wake["word"] | ""), std::string("hey_jarvis"));
+  CHECK(std::fabs(wake["score"].as<float>() - 0.9f) < 1e-6f);
+  CHECK(mixer.cue_playing());
+  CHECK(sat.led_state(1001) == LedState::WAKING);
+  mixer.clear_cues();
+  sat.wake("Hey Jarvis", 1001.5);
+  CHECK(!mixer.cue_playing());  // once per wake
+  CHECK_EQ(io.count("wake"), 2);
+
+  // a turn: mic frames are 644 bytes with the turn number; speaker frames of another turn are dropped
+  sat.handle_text(R"({"t":"turn_start","turn":3})", 1002);
+  CHECK(io.mic);
+  CHECK(sat.led_state(1002) == LedState::LISTENING);
+  std::vector<int16_t> mic(700, 5);
+  sat.mic(mic.data(), mic.size());
+  CHECK_EQ(io.frames.size(), 2u);
+  CHECK_EQ(io.frames[0].size(), 644u);
+  CHECK_EQ(io.frames[0][1], 3);
+  CHECK_EQ(io.frames[1][2], 2);  // seq
+  uint8_t spk[4 + 640] = {0x02, 4, 0, 0};
+  sat.handle_audio(spk, sizeof(spk));
+  CHECK_EQ(mixer.speech_pending_s(), 0.0);
+  spk[1] = 3;
+  sat.handle_audio(spk, sizeof(spk));
+  CHECK(mixer.speech_pending_s() > 0.0);
+  spk[1] = 0;  // turn 0 (a reminder) always plays
+  sat.handle_audio(spk, sizeof(spk));
+  sat.handle_text(R"({"t":"thinking"})", 1003);
+  CHECK(sat.led_state(1003) == LedState::THINKING);
+  sat.handle_text(R"({"t":"speaking"})", 1003);
+  CHECK(sat.led_state(1003) == LedState::SPEAKING);
+  CHECK(sat.wants_stop_word(1003));
+  CHECK(sat.wants_duck(1003));
+  sat.handle_text(R"({"t":"stop_playback","turn":3})", 1003);
+  CHECK_EQ(mixer.speech_pending_s(), 0.0);
+  sat.handle_text(R"({"t":"turn_end","turn":2,"reason":"done"})", 1004);  // another turn's end
+  CHECK(sat.turn_open());
+  sat.handle_text(R"({"t":"turn_end","turn":3,"reason":"done"})", 1004);
+  CHECK(!sat.turn_open());
+  CHECK(!io.mic);
+  CHECK(sat.led_state(1004) == LedState::IDLE);
+
+  // the Action button: push to talk, then cancel the open turn
+  sat.action_press(1010);
+  CHECK_EQ(std::string(io.last("wake")["word"] | ""), std::string("push_to_talk"));
+  CHECK_EQ(io.last("wake")["score"].as<float>(), 1.0f);
+  sat.handle_text(R"({"t":"turn_start","turn":4})", 1010);
+  sat.action_press(1011);
+  auto te = io.last("turn_end");
+  CHECK_EQ(te["turn"].as<int>(), 4);
+  CHECK_EQ(std::string(te["reason"] | ""), std::string("cancelled"));
+  CHECK(!sat.turn_open());
+
+  // timers ring on the device from ends_at (server clock), even offline
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t1","kind":"timer","name":"pasta timer","duration_s":60,)"
+                  R"("ends_at":5030,"ringing":false},{"id":"a1","kind":"alarm","name":"8 AM alarm","duration_s":0,)"
+                  R"("ends_at":9000,"ringing":false}]})",
+                  1020);
+  CHECK(sat.timer_active(1020));
+  LedTimer lt = sat.first_timer(1020);
+  CHECK_EQ(lt.seconds_left, 10u);
+  CHECK_EQ(lt.total_seconds, 60u);
+  sat.tick(1029);
+  CHECK(!sat.ringing(1029));
+  sat.link_down(1030);
+  sat.tick(1030);
+  CHECK(sat.ringing(1030));
+  CHECK(sat.led_state(1030) == LedState::RINGING);  // offline, the ring still shows
+  // the button stops it here; the server hears about it after welcome
+  sat.action_press(1031);
+  CHECK(!sat.ringing(1031));
+  io.sent.clear();
+  sat.link_up(1040);
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":2},"server_time":5040,"config":{},"timers":[)"
+                  R"({"id":"t1","kind":"timer","name":"pasta timer","duration_s":60,"ends_at":5030,"ringing":true}]})",
+                  1040);
+  auto stop = io.last("timer.stop");
+  CHECK_EQ(stop["ids"].size(), 1u);
+  CHECK_EQ(std::string(stop["ids"][0] | ""), std::string("t1"));
+  sat.tick(1041);
+  CHECK(!sat.ringing(1041));  // silenced stays silenced
+  CHECK_EQ(sat.config().wake_sound, std::string("off"));  // no wake_sound: a server before 1.2
+
+  // a ring the server stops elsewhere stops here too; the stop word stops a ring
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t2","kind":"timer","name":"tea","duration_s":5,"ends_at":5045,)"
+                  R"("ringing":false}]})",
+                  1041);
+  sat.tick(1046);
+  CHECK(sat.ringing(1046));
+  CHECK_EQ(io.count("timer.rang"), 1);
+  sat.handle_text(R"({"t":"timers","list":[]})", 1047);
+  CHECK(!sat.ringing(1047));
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t3","kind":"alarm","name":"alarm","duration_s":0,"ends_at":5050,)"
+                  R"("ringing":false}]})",
+                  1048);
+  sat.tick(1051);
+  CHECK(sat.ringing(1051));
+  CHECK(sat.wants_stop_word(1051));
+  sat.wake("Stop", 1052);
+  CHECK(!sat.ringing(1052));
+  CHECK_EQ(std::string(io.last("timer.stop")["ids"][0] | ""), std::string("t3"));
+  // snooze while an alarm rings
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t4","kind":"alarm","name":"alarm","duration_s":0,"ends_at":5055,)"
+                  R"("ringing":false}]})",
+                  1053);
+  sat.tick(1056);
+  sat.snooze(1057);
+  CHECK(!sat.ringing(1057));
+  CHECK_EQ(io.count("timer.snooze"), 1);
+
+  // mute: reported, wakes ignored, the LEDs show it
+  sat.set_mute(true, 1060);
+  CHECK(io.last("mute")["state"].as<bool>());
+  const int wakes = io.count("wake");
+  sat.wake("hey_jarvis", 1061);
+  CHECK_EQ(io.count("wake"), wakes);
+  CHECK(sat.led_state(1061) == LedState::MUTED);
+  sat.set_mute(false, 1062);
+
+  // sleep sounds: a generated one is made off the main loop, then plays and is reported
+  sat.handle_text(R"({"t":"sound.play","sound":"brown","volume":4,"minutes":30})", 1070);
+  CHECK_EQ(io.generates.size(), 1u);
+  size_t gn = 0;
+  auto pcm = render_recipe(*recipe_for("brown"), 5.0f, 16000, gn);
+  sat.sound_generated("brown", pcm, gn, 1071);
+  CHECK(mixer.playing());
+  auto st = io.last("sound.state");
+  CHECK_EQ(std::string(st["sound"] | ""), std::string("brown"));
+  CHECK_EQ(st["volume"].as<int>(), 4);
+  CHECK(std::fabs(st["ends_at"].as<double>() - (1071 + 1800 + 4000)) < 1.0);
+  sat.handle_text(R"({"t":"sound.volume","level":2})", 1072);
+  CHECK_EQ(io.last("sound.state")["volume"].as<int>(), 2);
+  // a fetched one: checked, kept, listed in hello, played
+  sat.handle_text(R"({"t":"sound.fetch","id":"rain","url":"https://h:8766/sounds/rain.nsnd","size":1,)"
+                  R"("hash":"abcd","then_play":{"sound":"rain","volume":5}})",
+                  1073);
+  CHECK_EQ(io.fetches.size(), 1u);
+  std::vector<int16_t> tone(5000, 3000);
+  auto blob = make_nsnd(tone, 24000, "rain");
+  auto shared = std::shared_ptr<uint8_t>(new uint8_t[blob.size()], std::default_delete<uint8_t[]>());
+  std::memcpy(shared.get(), blob.data(), blob.size());
+  sat.sound_fetched("rain", shared, blob.size(), 1074);
+  CHECK(io.last("sound.fetched")["ok"].as<bool>());
+  CHECK_EQ(std::string(io.last("sound.state")["sound"] | ""), std::string("rain"));
+  sat.link_up(1075);
+  CHECK_EQ(std::string(io.last("hello")["caps"]["sounds"][0]["id"] | ""), std::string("rain"));
+  CHECK_EQ(std::string(io.last("hello")["caps"]["sounds"][0]["hash"] | "").size(), 16u);
+  sat.handle_text(R"({"t":"sound.stop"})", 1076);
+  CHECK(!mixer.playing());
+  sat.sound_fetched("junk", nullptr, 0, 1077);
+  CHECK(!io.last("sound.fetched")["ok"].as<bool>());
+
+  // a turn_error shows for 2 s; a wake with no link shows it too
+  sat.handle_text(R"({"t":"turn_error","reason":"brain"})", 1080);
+  CHECK(sat.led_state(1080) == LedState::ERROR);
+  sat.tick(1083);
+  CHECK(sat.led_state(1083) == LedState::IDLE);
+  sat.handle_text(R"({"t":"ping"})", 1084);
+  CHECK_EQ(io.count("pong"), 1);
+
+  // the pairing code is said: the phrase, then a digit per clip
+  mixer.clear_cues();
+  sat.say_code("11");
+  CHECK(mixer.cue_playing());
+  sat.set_pairing(true);
+  CHECK(sat.led_state(1090) == LedState::PAIRING);
+}
+
+// The hellos the firmware sends, as files the server's tests (tests/test_satellite1.py) replay against the real
+// server: run.sh --write-fixtures rewrites them after a deliberate change.
+static std::string read_file(const std::string &path) {
+  std::string out;
+  if (FILE *f = std::fopen(path.c_str(), "rb")) {
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+      out.append(buf, n);
+    std::fclose(f);
+  }
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+    out.pop_back();
+  return out;
+}
+
+static void check_fixture(const char *name, const std::string &got) {
+  const std::string path = std::string(HS_FIXTURES) + "/" + name;
+  if (std::getenv("HS_WRITE_FIXTURES") != nullptr) {
+    FILE *f = std::fopen(path.c_str(), "wb");
+    CHECK(f != nullptr);
+    if (f != nullptr) {
+      std::fputs((got + "\n").c_str(), f);
+      std::fclose(f);
+    }
+    return;
+  }
+  CHECK_EQ(read_file(path), got);
+}
+
+static void test_fixtures() {
+  check_fixture("pair_hello.json", pair_hello("satellite1-a1b2c3", "satellite1-dev", "satellite1"));
+  Assets assets;
+  Mixer mixer(16000, 1);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-dev");
+  sat.set_wake_words({"hey_jarvis", "okay_nabu"});
+  sat.link_up(1000);
+  check_fixture("device_hello.json", io.sent.empty() ? std::string() : io.sent.front());
+}
+
+int main() {
+  test_fixtures();
+  test_wire();
+  test_pairing();
+  test_sha256();
+  test_sounds();
+  test_mixer();
+  test_satellite();
+  std::printf("%d checks, %d failed\n", g_checks, g_failed);
+  return g_failed == 0 ? 0 : 1;
+}

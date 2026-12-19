@@ -116,3 +116,18 @@ The speaker eval's audio (evals/speakers/) is synthetic, made with espeak-ng's f
 Homespeak uses python-zeroconf (https://github.com/python-zeroconf/python-zeroconf) for its mDNS advert, as an
 unmodified dependency installed from PyPI. It is licensed under the GNU Lesser General Public License, version 2.1
 or later; its source is available from that repository and from PyPI.
+
+---
+
+The Satellite1 firmware (esphome/):
+- It is built with ESPHome (https://github.com/esphome/esphome) and FutureProofHomes' Satellite1-ESPHome
+  (https://github.com/FutureProofHomes/Satellite1-ESPHome), both under the ESPHome License: their Python under the
+  MIT License, their C++ under the GNU General Public License, version 3. Neither is in this repository: the build
+  fetches FutureProofHomes' config and components at a pinned release. A firmware binary built from esphome/ is a
+  combined work under the GPL v3; the homespeak component's own sources here stay MIT.
+- The wake-word models (hey_jarvis, okay_nabu, stop) are microWakeWord models from FutureProofHomes' config, fetched
+  at build time, not stored here.
+- The spoken pairing-code clips (esphome/components/homespeak/assets/pairing_code.nsnd, digit_*.nsnd) were spoken by
+  Piper (https://github.com/OHF-Voice/piper1-gpl, GPL v3; only its audio output is kept, none of its code) with the
+  en_US-libritts_r-medium voice, trained on LibriTTS-R (CC BY 4.0, https://www.openslr.org/141/; Koizumi et al.,
+  "LibriTTS-R: A Restored Multi-Speaker Text-to-Speech Corpus", 2023).

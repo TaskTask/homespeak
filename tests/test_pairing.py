@@ -186,6 +186,42 @@ async def test_pair_a_new_voice_device_connects_without_a_restart(stack):
         assert (await stack.next(scr))["t"] == "hello"
 
 
+async def test_a_satellite1_pairs_and_connects_with_the_firmwares_own_hellos(stack):
+    """The Satellite1 firmware's pair and device hellos, exactly as it sends them (esphome/tests/fixtures, written
+    by its host tests): a voice device whose ID is its hardware id, said by model on the page."""
+    fixtures = Path(__file__).resolve().parents[1] / "esphome" / "tests" / "fixtures"
+    pair_hello = json.loads((fixtures / "pair_hello.json").read_text())
+    device_hello = json.loads((fixtures / "device_hello.json").read_text())
+    hw = pair_hello["hw"]
+    ws = await stack.http.ws_connect(stack.url("/v1/pair"))
+    await ws.send_str(json.dumps(pair_hello))
+    code = await stack.next(ws)
+    assert code["t"] == "pair.code" and code["pin"] == stack.pin[:16]
+    [req] = (await (await stack.core.get("/api/pairing")).json())["pending"]
+    assert (req["hw"], req["kind"], req["model"], req["name"]) == (hw, "voice", "satellite1", hw)
+    status, res = await stack.approve(code["id"], code=code["code"], voice=True, area="Office",
+                                      new={"name": "Office"})
+    assert status == 200 and res["id"] == hw
+    ok = await stack.next(ws)
+    # the firmware keeps the token only for its own voice slot and the full pin built into it (pairing.cpp)
+    assert ok["t"] == "pair.ok" and ok["voice"] == hw and ok["screen"] is None and ok["pin"] == stack.pin
+    auth = {"Authorization": f"Bearer {ok['token']}"}
+    async with stack.http.ws_connect(stack.url(f"/v1/device?name={hw}"), headers=auth) as dev:
+        await dev.send_str(json.dumps(device_hello))
+        welcome = await stack.next(dev)
+        assert welcome["t"] == "welcome" and welcome["proto"]["major"] == 1
+        assert {"follow_up_s", "duck_db", "min_wake_score", "wake_sound"} <= set(welcome["config"])
+        assert welcome["timers"] == []
+
+
+def test_parse_hello_model():
+    h = parse_hello({"hw": "satellite1-a1b2c3", "kind": "voice", "model": "Satellite1"})
+    assert h["model"] == "satellite1"
+    assert parse_hello({"hw": "abcd1234", "kind": "voice"})["model"] == ""
+    for junk in ("../x", "x" * 33, "two words", "-lead"):
+        assert parse_hello({"hw": "abcd1234", "kind": "voice", "model": junk})["model"] == ""
+
+
 # ------------------------------------------------------------------ no, expired, wrong
 async def test_rejected(stack):
     ws, code = await stack.pair_link()
@@ -514,7 +550,7 @@ def test_token_store_keeps_only_hashes_mode_600(tmp_path):
 
 def test_parse_hello():
     h = parse_hello({"hw": "nightstand-d1b804", "kind": "Both", "fw": "1.2\n", "name": "  Kitchen\x00 panel  "})
-    assert h == {"hw": "nightstand-d1b804", "kind": "both", "fw": "1.2", "name": "Kitchen panel"}
+    assert h == {"hw": "nightstand-d1b804", "kind": "both", "fw": "1.2", "name": "Kitchen panel", "model": ""}
     assert parse_hello({"hw": "abcd1234", "kind": "voice"})["name"] == "abcd1234"
     # the hardware id becomes the device's ID, its slot names and a file name: device-id rules only
     for bad in ({"hw": "", "kind": "voice"}, {"hw": "x" * 65, "kind": "voice"}, {"hw": "ok", "kind": "tv"},

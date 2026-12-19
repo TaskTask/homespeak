@@ -64,7 +64,8 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
 a minor change, since both sides ignore what they don't know. This document is 1.2 (1.1 added the screen's
 `mute.set` and the `device`/`screen` fields of `mute`; 1.2 added `min_wake_score` and `wake_sound` to the device's
-`config` and the `config` message, [The wake sound](#the-wake-sound); an older peer just ignores them).
+`config` and the `config` message, [The wake sound](#the-wake-sound), and the pair `hello`'s optional `model`; an
+older peer just ignores them).
 
 - The device sends `proto` in `hello`; the server answers with its own in `welcome`. If the majors differ, the
   server closes the link with code **4001** and a reason such as `protocol 2.0 not supported; server speaks 1.0`.
@@ -104,7 +105,7 @@ token comes back on it), no
 
 | Device → server | Fields |
 |---|---|
-| `hello` | `proto{major,minor}`, `hw` (the device's permanent ID, from its hardware, e.g. `nightstand-` and the last 6 hex digits of the MAC: 1-64 of `a-z 0-9 _ -`, starting with a letter or digit; it becomes the device's slot name, below), `kind` (`voice`, `display` or `both`), `fw`, `name` (a suggested label, at most 40 printable characters; default the `hw`) |
+| `hello` | `proto{major,minor}`, `hw` (the device's permanent ID, from its hardware, e.g. `nightstand-` and the last 6 hex digits of the MAC: 1-64 of `a-z 0-9 _ -`, starting with a letter or digit; it becomes the device's slot name, below), `kind` (`voice`, `display` or `both`), `fw`, `name` (a suggested label, at most 40 printable characters; default the `hw`), `model`? (1.2, optional: the hardware, 1-32 of `a-z 0-9 _ -`, e.g. `satellite1`; the Devices page names it, and says the device speaks its code; anything else is ignored) |
 | `ping` | answered with `pong` (the server also pings every 10 s and drops a link silent for 30 s) |
 
 | Server → device | Fields |
