@@ -252,7 +252,7 @@ void HomespeakComponent::start_device_link_() {
 }
 
 void HomespeakComponent::log_rejected_certificate_() {
-  const std::string bad = last_rejected_certificate();
+  const std::string bad = take_rejected_certificate();
   if (!bad.empty())
     ESP_LOGE(TAG, "The server's certificate (%s) isn't the one built in (%s): not connecting", bad.c_str(),
              this->pin_.c_str());
@@ -313,8 +313,16 @@ void HomespeakComponent::handle_pair_event_(const WsLink::Event &e) {
         this->after_(10, Phase::PAIRING);
       }
       break;
-    case WsLink::Event::DISCONNECTED:
     case WsLink::Event::HTTP_STATUS:
+      if (e.code == 429) {  // the server allows 5 pair links per address in 10 minutes
+        ESP_LOGW(TAG, "Homespeak is limiting pairing attempts from this address; trying again in a minute");
+        this->link_.close();
+        this->after_(60, Phase::PAIRING);
+        break;
+      }
+      ESP_LOGW(TAG, "The pair link got HTTP %d", e.code);
+      [[fallthrough]];
+    case WsLink::Event::DISCONNECTED:
       this->log_rejected_certificate_();
       this->link_.close();
       // Couldn't reach it (or the certificate wasn't the pinned one): after a few tries look the server up again.

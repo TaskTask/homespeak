@@ -15,9 +15,9 @@
 namespace esphome::homespeak {
 
 // The pin every TLS connection made through pin_tls_attach is checked against (64 hex digits), and the SHA-256 of
-// the last certificate that didn't match, for the log.
+// the last certificate that didn't match, for the log (taking it clears it).
 void set_tls_pin(const std::string &pin);
-std::string last_rejected_certificate();
+std::string take_rejected_certificate();
 // For esp-tls's crt_bundle_attach: verify the server by the pin instead of a CA bundle.
 esp_err_t pin_tls_attach(void *ssl_conf);
 

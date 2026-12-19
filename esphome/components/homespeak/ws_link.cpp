@@ -29,9 +29,11 @@ void set_tls_pin(const std::string &pin) {
   s_pin = pin;
 }
 
-std::string last_rejected_certificate() {
+std::string take_rejected_certificate() {
   std::lock_guard<std::mutex> g(s_pin_lock);
-  return s_rejected;
+  std::string out;
+  out.swap(s_rejected);
+  return out;
 }
 
 // mbedTLS calls this for each certificate in the server's chain, the server's own last (depth 0). Only that one is
@@ -163,9 +165,6 @@ void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *ev
     case WEBSOCKET_EVENT_ERROR:
       if (d != nullptr && d->error_handle.esp_ws_handshake_status_code != 0)
         self->push_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
-      if (d != nullptr && d->error_handle.esp_tls_cert_verify_flags != 0)
-        ESP_LOGW(TAG, "the server's certificate isn't the built-in one (it is %s)",
-                 last_rejected_certificate().c_str());
       self->push_(Event{Event::DISCONNECTED, {}, 0});
       break;
     case WEBSOCKET_EVENT_DATA: {
