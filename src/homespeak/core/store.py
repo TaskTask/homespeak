@@ -335,8 +335,9 @@ class Store:
         _, doc = self._voice_yaml()
         w = doc.get("weather") if isinstance(doc.get("weather"), dict) else {}
         sl = doc.get("shopping_list") if isinstance(doc.get("shopping_list"), dict) else {}
-        return {"weather": str(w.get("entity") or ""), "weather_fallback": str(w.get("fallback") or ""),
-                "shopping_list": str(sl.get("entity") or "")}
+        from ..voice.config import expand_env      # "${VOICE_SHOPPING_LIST:-todo.to_do}": the entity it is now
+        return {"weather": str(expand_env(w.get("entity") or "")), "weather_fallback": str(expand_env(w.get("fallback") or "")),
+                "shopping_list": str(expand_env(sl.get("entity") or ""))}
 
     def save_ha_features(self, b: dict[str, Any], who: str) -> dict[str, Any]:
         """PUT {weather?, shopping_list?}: entity ids (empty: none). Only the entity changes; other keys stay."""

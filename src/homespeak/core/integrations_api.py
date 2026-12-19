@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .web import Core
 
 log = logging.getLogger("homespeak.core")
-CHECK_TIMEOUT = aiohttp.ClientTimeout(total=8)
+CHECK_TIMEOUT = aiohttp.ClientTimeout(total=6)
 STATUS_TTL_S = 60.0
 LEVELS = ("owner", "known", "anyone")
 
@@ -182,13 +182,20 @@ class IntegrationsAPI:
         return {"level": "ok", "text": "Connected"}
 
     async def list(self, req: web.Request) -> web.Response:
+        """?quick=1: at once, with the statuses already known (others null), so the page draws straight away and
+        then asks again for the rest."""
+        quick = req.query.get("quick") in ("1", "true")
         secrets = self._secrets()
         present = self._present(secrets)
         cal, agents = self.core.store.calendar_settings(), self._agents()
         ha = await self._ha_status() if present & {"home_assistant", "ha_calendars"} else (503, {})
         order = list(PROVIDERS)
         ids = sorted(present, key=lambda pid: (list(TYPES).index(PROVIDERS[pid].type), order.index(pid)))
-        statuses = await asyncio.gather(*(self._status_of(pid, secrets, ha) for pid in ids))
+        if quick:
+            now = time.monotonic()
+            statuses = [hit[1] if (hit := self._status.get(pid)) and now - hit[0] < STATUS_TTL_S else None for pid in ids]
+        else:
+            statuses = await asyncio.gather(*(self._status_of(pid, secrets, ha) for pid in ids))
         items = [{"id": pid, "type": PROVIDERS[pid].type, "name": PROVIDERS[pid].name,
                   "detail": self._detail(pid, cal, agents, ha[1]), "status": st,
                   "default": pid == DEFAULT_VOICE} for pid, st in zip(ids, statuses)]
@@ -223,7 +230,7 @@ class IntegrationsAPI:
             "what": p.what, "help": p.help, "secrets": secret_state(p, secrets), "default": p.id == DEFAULT_VOICE,
             "from_server": from_server(p, secrets) + [k for k in p.extra_secrets
                                                      if (secrets.get(k) or {}).get("from") == "environment"],
-            "status": await self._status_of(p.id, secrets, ha, fresh=True),
+            "status": await self._status_of(p.id, secrets, ha),
             "detail": self._detail(p.id, cal, agents, ha[1]),
         }
         out.update(self._page(p, cal, agents, ha[1], secrets, present))
