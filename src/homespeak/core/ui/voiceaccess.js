@@ -1,43 +1,12 @@
 // Copyright (c) 2026 TaskTask LLC
 // SPDX-License-Identifier: MIT
-// Settings > Services > Home Assistant (the link's state, Test connection) and the Voice access page
-// (#settings/voice-access): which Home Assistant things voice can use, by area and device, with spoken names.
+// The Voice access page (#settings/voice-access, from Settings > Integrations > Home Assistant): which Home
+// Assistant things voice can use, by area and device, with spoken names.
 // Changes stay a draft until Save; the server writes them into entities.yaml (core/voice_access.py, D68).
 import { saveControls, setUnsaved } from "./unsaved.js";
 import { KINDS, deviceState, group, makeDraft, missingSummary, safetyNote, splitNames } from "./voiceaccess-model.js";
 
 const fmt = (n) => Number(n || 0).toLocaleString();
-
-// ------------------------------------------------------------------ Settings > Services > Home Assistant
-export async function haServiceDetails(row, { h, api, toast }) {
-  if (!row) return;
-  const status = row.querySelector(".status");
-  const box = h("div", { class: "ha-details" }, h("p", { class: "hint" }, "Checking the link…"));
-  row.insertBefore(box, row.querySelector("details"));
-  let s;
-  try { s = await api("GET", "api/settings/home-assistant"); } catch (x) { box.replaceChildren(h("p", { class: "hint" }, x.message)); return; }
-  const linkText = !s.engine ? "Unknown: the voice engine isn't answering" : s.connected ? "Connected" : "Not connected";
-  if (status) { status.textContent = linkText; status.className = "status" + (s.connected ? " ok" : " attn"); }
-  const result = h("span", { class: "hint", role: "status" });
-  const test = h("button", { type: "button", onclick: async () => {
-    test.disabled = true; result.textContent = "Testing…";
-    try {
-      const r = await api("POST", "api/settings/home-assistant/test");
-      result.textContent = `Home Assistant answered: version ${r.version || "unknown"}, ${fmt(r.entities)} entities.`;
-    } catch (x) { result.textContent = `No answer: ${x.message}`; }
-    test.disabled = false;
-  } }, "Test connection");
-  const tokenText = { environment: "Set on the server", store: "Saved here", missing: "Not set" }[s.token] || s.token;
-  box.replaceChildren(
-    h("dl", { class: "facts" },
-      h("dt", {}, "Link"), h("dd", {}, s.connected ? `Connected${s.version ? ` · Home Assistant ${s.version}` : ""}` : linkText),
-      h("dt", {}, "Address"), h("dd", {}, s.url ? h("span", { class: "mono" }, s.url) : "Not set", h("span", { class: "hint" }, " · set on the server (HA_URL)")),
-      h("dt", {}, "Token"), h("dd", {}, tokenText, h("span", { class: "hint" }, " · never shown")),
-      ...(s.ha_entities != null ? [h("dt", {}, "Entities"), h("dd", {}, `${fmt(s.ha_entities)} in Home Assistant · ${fmt(s.voice_entities)} for voice`)] : []),
-      ...(s.entity_error ? [h("dt", {}, "Problems"), h("dd", { class: "hint" }, s.entity_error)] : [])),
-    h("div", { class: "actions" }, h("a", { class: "btn primary", href: "#settings/voice-access" }, "Choose what voice can use"), test, result),
-  );
-}
 
 // ------------------------------------------------------------------ the Voice access page
 export async function mountVoiceAccess({ h, api, toast, main, reloadNote }) {
@@ -68,7 +37,7 @@ export async function mountVoiceAccess({ h, api, toast, main, reloadNote }) {
 
   main.replaceChildren(
     h("div", { class: "editor-head" },
-      h("a", { class: "back-link", href: "#settings" }, "← Settings"),
+      h("a", { class: "back-link", href: "#settings/integrations/home_assistant" }, "← Home Assistant"),
       h("div", { class: "page-head" },
         h("div", {}, h("h1", { class: "page-title" }, "Voice access"),
           h("p", { class: "hint" }, "What the assistant can see and control in Home Assistant. New things in Home Assistant start off.")),

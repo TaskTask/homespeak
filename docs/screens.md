@@ -44,7 +44,7 @@ A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute
 ## The photo screensaver
 
 `screensaver: kind: photos` turns a screen's idle clock into family photos (decisions D71 to D77). The source and its albums are one
-choice for the house, under Settings > Photos (`photos.yaml` in the config directory; the key is `IMMICH_API_KEY`
+choice for the house, under Settings > Integrations > Immich (`photos.yaml` in the config directory; the key is `IMMICH_API_KEY`
 in the secrets store with the server it is for, `IMMICH_KEY_URL`, written only by a signed-in person, D75). Per screen:
 
 ```yaml

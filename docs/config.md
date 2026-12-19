@@ -378,7 +378,7 @@ Screen config is `screens/<name>.yaml`. See [screens.md](screens.md). Not live u
 ### Photos (`photos.yaml`)
 
 The photo screensaver's source and the albums it shows, for every screen set to Photos ([screens.md](screens.md#the-photo-screensaver)).
-Written by the page (Settings > Photos) or `PUT api/photos`; album ids only, never names, and never in a repo.
+Written by the page (Settings > Integrations > Immich) or `PUT api/photos`; album ids only, never names, and never in a repo.
 
 ```yaml
 source: immich
@@ -405,7 +405,7 @@ Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASS
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `DEVICE_TOKENS`, `API_TOKENS`, `FASTMAIL_CALDAV_USERNAME`,
 `FASTMAIL_CALDAV_PASSWORD`, `IMMICH_API_KEY`, `IMMICH_KEY_URL`.
 `IMMICH_API_KEY` is Homespeak's own read-only Immich key (`album.read`, `person.read`, `asset.read`, `asset.view`;
-made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Photos
+made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Integrations > Immich
 (`PUT api/photos`, signed in), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the
 screen engine reads it at once (the store first, then the environment, where both must be set). A new server address
 without a key clears both (D75).
