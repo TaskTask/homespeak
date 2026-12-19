@@ -148,9 +148,9 @@ Limits, on purpose:
   logged once; a save refuses one that doesn't compile. Stat tiles and trends send their `icon`; `precision` sets a
   value's decimals; `unit: ''` hides the entity's unit; a text state shows as it is. A status row's `state:` template
   gives `up`/`warn`/`down`/`unknown` (`warning:` marks an up row as degraded); without `detail:` it shows how long it
-  has held (`up 3 d`, `for 3 d`, from Home Assistant's `last_changed`); `sort: problems_first` puts down, then warn
-  rows first; without `summary:` it says `10 of 11 up`. An alert rule is on when its `when:` template is true, else
-  when its entity is in `state` (default `on`); rules show worst first, with `sub` defaulting to how long; footer
+  has held (`up 3 d`, `for 3 d`, from Home Assistant's `last_changed`); rows show in the order they are saved,
+  as the designer lists them (an old `sort:` is ignored and dropped on the next save); without `summary:` it says
+  `10 of 11 up`. An alert rule is on when its `when:` template is true, else when its entity is in `state` (default `on`); rules show worst first, with `sub` defaulting to how long; footer
   lines are notes. The header badge counts the rules that are on across the screen's data pages. A trend section's
   summary is its window (`-24h`) and its two stats `stat1`/`stat2` (default `peak` and `avg`) of the series.
 - Sparklines (`trend:` on a stat tile) and trend sections come from Home Assistant's recorder: 5-minute statistics

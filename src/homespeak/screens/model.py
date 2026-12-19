@@ -195,6 +195,8 @@ def _section(raw: Any, where: str) -> dict[str, Any]:
         raise ScreenError(f"{where}.type must be one of {', '.join(SECTION_TYPES)}, not {kind!r}")
     out = dict(raw)
     out["type"] = kind
+    # rows always show in the saved order, as the designer lists them: an old `sort: problems_first` is dropped
+    out.pop("sort", None)
     if out.get("columns") not in (None, ""):
         out["columns"] = _int(out["columns"], f"{where}.columns", 0, 12)
     for key in ("entities", "rules"):

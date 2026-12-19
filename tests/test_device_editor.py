@@ -1129,6 +1129,68 @@ const groups = container.querySelectorAll(".strip-group").map((g) => g.textConte
 if (groups.join("|") !== "When idle|Swipe order|Pop-ups" && !groups.includes("Opened from a button")) throw new Error("strip groups: " + groups);
 ctrl3.destroy();
 
+// --- 3b. Removing a data row: that row goes (not another), its card and Remove button name it, a bar offers Undo,
+// and the same entity's alert rule elsewhere on the screen is offered for removal too (it kept "UNAS media share
+// not mounted" on the preview).
+async function removeUnas(answer) {{
+  const doc = {{ ...JSON.parse(JSON.stringify(sampleDoc)), default_page: "srv", pages: [
+    {{ id: "srv", type: "data", title: "Servers", hidden: false, layout: "full", sections: [
+      {{ type: "status", title: "Services", entities: [
+        {{ entity: "binary_sensor.server", name: "Server" }},
+        {{ entity: "sensor.frigate_status", name: "Frigate" }},
+        {{ entity: "binary_sensor.unas_mounted", name: "UNAS media share" }},
+        {{ entity: "sensor.ups", name: "UPS" }},
+      ] }},
+    ] }},
+    {{ id: "probs", type: "data", title: "Problems", hidden: false, layout: "full", sections: [
+      {{ type: "alerts", title: "Alerts", rules: [
+        {{ entity: "binary_sensor.server", state: "off", severity: "critical", title: "Server down" }},
+        {{ entity: "binary_sensor.unas_mounted", state: "off", severity: "serious", title: "UNAS media share not mounted" }},
+      ] }},
+    ] }},
+  ] }};
+  const asked = [];
+  const box = new FakeEl("div");
+  body.append(box);
+  const ctrl = mountScreenDesigner({{
+    h, api: async () => ({{ ok: true, page: "srv", messages: [] }}), toast: () => {{}},
+    ask: async (q) => {{ asked.push(q); return answer; }}, container: box, screenId: "lab", doc, haEntities: [],
+  }});
+  const heads = box.querySelectorAll(".data-item-head").map((el) => el.textContent);
+  if (heads[2] !== "UNAS media sharebinary_sensor.unas_mounted") throw new Error("card heads: " + heads);
+  const card = box.querySelectorAll(".data-item-card").find((c) => c.querySelector(".data-item-head").textContent.startsWith("UNAS"));
+  const rm = card.querySelectorAll("button").find((b) => b.textContent === "Remove");
+  if (rm.getAttribute("aria-label") !== "Remove UNAS media share") throw new Error("Remove does not name its row");
+  rm.dispatch("click");
+  await new Promise((r) => setTimeout(r, 10));
+  return {{ doc, asked, box, ctrl }};
+}}
+const rowNames = (doc) => doc.pages[0].sections[0].entities.map((e) => e.name).join(",");
+{{
+  const {{ doc, asked, box, ctrl }} = await removeUnas(true);
+  if (rowNames(doc) !== "Server,Frigate,UPS") throw new Error("wrong rows left: " + rowNames(doc));
+  if (asked.length !== 1 || !asked[0].items.some((i) => i.includes("UNAS media share not mounted"))) throw new Error("alert rule not offered: " + JSON.stringify(asked));
+  const rules = doc.pages[1].sections[0].rules.map((r) => r.title).join(",");
+  if (rules !== "Server down") throw new Error("alert rule not removed: " + rules);
+  const bar = box.querySelector(".undo-bar");
+  if (!bar || !bar.textContent.includes("Removed UNAS media share and 1 more.")) throw new Error("no undo bar: " + (bar && bar.textContent));
+  bar.querySelector("button").dispatch("click");
+  if (rowNames(doc) !== "Server,Frigate,UNAS media share,UPS") throw new Error("undo did not put the row back in place: " + rowNames(doc));
+  if (doc.pages[1].sections[0].rules.length !== 2 || doc.pages[1].sections[0].rules[1].title !== "UNAS media share not mounted") throw new Error("undo did not put the rule back");
+  if (box.querySelector(".undo-bar")) throw new Error("undo bar still shown after undo");
+  ctrl.destroy();
+}}
+{{
+  const {{ doc, box, ctrl }} = await removeUnas(null);
+  if (rowNames(doc) !== "Server,Frigate,UPS") throw new Error("row not removed when the alert is kept");
+  if (doc.pages[1].sections[0].rules.length !== 2) throw new Error("alert rule removed although the answer was cancel");
+  if (!box.querySelector(".undo-bar").textContent.includes("Removed UNAS media share.")) throw new Error("undo bar missing");
+  // any other change ends the undo
+  box.querySelectorAll(".data-item-card")[0].querySelectorAll("input")[1].dispatch("input");
+  if (!box.querySelector(".undo-bar").hidden) throw new Error("undo bar outlived the next change");
+  ctrl.destroy();
+}}
+
 // --- 4. Should-fix #5: mountDevicesList ignores stale resolution after root is detached ---
 const resolvers = [];
 const slowApi = () => new Promise((r) => {{ resolvers.push(r); }});

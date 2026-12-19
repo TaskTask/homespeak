@@ -8,7 +8,7 @@ import pytest
 
 from homespeak.screens import protocol as wire
 from homespeak.screens.engine import ScreenEngine, bucket_means, bucket_steps, fetch_series
-from homespeak.screens.model import ScreenError, validate
+from homespeak.screens.model import ScreenError, dump_screen, validate
 from homespeak.screens.protocol import split_tilde
 from homespeak.screens.render import render
 from homespeak.voice.ha.client import HAClient
@@ -140,22 +140,30 @@ def test_stat_tiles_icons_precision_templates_and_units():
     assert tiles[3][3:5] == ["porch", ""]                               # a text state shows as it is
 
 
-def test_status_rows_problems_first_default_detail_and_summary():
+def test_status_rows_saved_order_default_detail_and_summary():
+    # rows keep the saved order (a down row is not moved up), the order the designer lists them in
     status = sections(draw("servers"))[1]
     assert status[3:7] == ["Services", "3 of 4 up", "2", "4"]
     rows = [status[7 + i * 4: 7 + (i + 1) * 4] for i in range(4)]
-    assert rows[0] == ["binary_sensor.media_share", "down", "Media share", "for 3 d"]
-    assert rows[1] == ["binary_sensor.server", "up", "Server", "up 3 d"]
-    assert rows[2] == ["sensor.nvr_status", "up", "NVR", "up 9 h"]
+    assert rows[0] == ["binary_sensor.server", "up", "Server", "up 3 d"]
+    assert rows[1] == ["sensor.nvr_status", "up", "NVR", "up 9 h"]
+    assert rows[2] == ["binary_sensor.media_share", "down", "Media share", "for 3 d"]
     assert rows[3] == ["sensor.ups_status", "up", "UPS", "Online · 100%"]
+
+
+def test_an_old_sort_key_loads_without_error_and_is_dropped():
+    doc = validate("lab", DOC, strict=True)
+    services = doc["pages"][0]["sections"][1]
+    assert "sort" not in services
+    assert "sort:" not in dump_screen(doc)
 
 
 def test_domain_templates_alert_rules_footer_and_problem_badge():
     frame = draw("problems")
     cams, alerts = sections(frame)
     assert cams[4] == "1 of 3 detecting"
-    assert [cams[8 + i * 4] for i in range(3)] == ["warn", "warn", "up"]          # problems first, stable
-    assert cams[7 + 3] == "off" and cams[7 + 8 + 3] == ""
+    assert [cams[8 + i * 4] for i in range(3)] == ["up", "warn", "warn"]          # saved order
+    assert cams[7 + 3] == "" and cams[7 + 4 + 3] == "off"
     body = alerts[7:]
     found = [body[i:i + 4] for i in range(0, len(body), 4)]
     assert found == [
