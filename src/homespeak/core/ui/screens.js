@@ -390,6 +390,30 @@ function cloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
+/** Where else a data page row's entity shows on this screen: rows in other sections and alert rules, on any data
+ * page. Taking a row out of a status list leaves these, so the line still shows (an alert like "... not mounted").
+ * `keep` is the row being removed, left out of the list. Each use is { list, item, where }. */
+export function otherEntityUses(doc, entity, keep = null) {
+  const uses = [];
+  if (!entity) return uses;
+  for (const pg of doc.pages || []) {
+    if (pg.type !== "data") continue;
+    for (const sec of pg.sections || []) {
+      const at = `${pg.title || pg.id}, ${sec.title || sec.type}`;
+      if (sec.type === "alerts") {
+        for (const rule of sec.rules || []) {
+          if (rule.entity === entity) uses.push({ list: sec.rules, item: rule, where: `Alert "${rule.title || entity}" (${at})` });
+        }
+      } else if (Array.isArray(sec.entities)) {
+        for (const row of sec.entities) {
+          if (row !== keep && row.entity === entity) uses.push({ list: sec.entities, item: row, where: `${row.name || entity} (${at})` });
+        }
+      }
+    }
+  }
+  return uses;
+}
+
 // ------------------------------------------------------------------ clean-room SVG mini-thumbnails
 function svgNode(tag, attrs = {}, kids = []) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -736,6 +760,7 @@ export function mountScreenDesigner({
   let lastMessages = [];    // what the preview last drew
   let openItem = -1;        // the button (row) whose editor is open on the selected page, -1 for none
   let itemDrag = -1;
+  let undoRemoved = null;   // the data rows (and alert rules) the last Remove took out, until the next change
 
   function setDataJsonError(msg) {
     dataJsonError = msg || "";
@@ -783,6 +808,11 @@ export function mountScreenDesigner({
   }
 
   function notifyDirty() {
+    if (undoRemoved) {
+      undoRemoved = null;
+      const bar = root.querySelector(".undo-bar");
+      if (bar) bar.hidden = true;
+    }
     onErrorChange(dataJsonError);
     const jsonBox = root.querySelector("[data-sections-json]");
     const pg = currentPage();
@@ -1479,6 +1509,50 @@ export function mountScreenDesigner({
     );
   }
 
+  const rowLabel = (row) => row.name || row.entity || "New row";
+
+  // Takes `row` (the object, not its index) out of a data section; a bar under the section names it, with Undo.
+  // When the same entity shows elsewhere on the screen (an alert rule, a row in another section), offers to take
+  // those out too: otherwise the line the person removed still shows in the preview and on the screen.
+  async function removeRow(sec, row) {
+    const at = sec.entities.indexOf(row);
+    if (at < 0) return;
+    sec.entities.splice(at, 1);
+    const label = rowLabel(row);
+    const removed = [{ list: sec.entities, item: row, at }];
+    notifyDirty();
+    undoRemoved = { sec, removed, text: `Removed ${label}.` };
+    draw();
+    const uses = otherEntityUses(doc, row.entity);
+    if (!uses.length) return;
+    const yes = await ask({
+      title: `${label} is also on other parts of this screen`,
+      text: `It still shows here after removing the row. Remove ${uses.length === 1 ? "it" : "these"} too?`,
+      items: uses.map((u) => u.where),
+      ok: uses.length === 1 ? "Remove it too" : `Remove all ${uses.length}`,
+      danger: true,
+    });
+    // only if nothing changed while the question was open (the row is still out, the bar still this one)
+    if (!yes || destroyed || !undoRemoved || undoRemoved.removed !== removed) return;
+    for (const u of uses) {
+      const i = u.list.indexOf(u.item);
+      if (i < 0) continue;
+      u.list.splice(i, 1);
+      removed.push({ list: u.list, item: u.item, at: i });
+    }
+    notifyDirty();
+    undoRemoved = { sec, removed, text: `Removed ${label} and ${removed.length - 1} more.` };
+    draw();
+  }
+
+  function undoRemove() {
+    if (!undoRemoved) return;
+    const { removed } = undoRemoved;
+    for (const r of [...removed].reverse()) r.list.splice(Math.min(r.at, r.list.length), 0, r.item);
+    notifyDirty();
+    draw();
+  }
+
   function renderSectionCard(pg, sec, idx) {
     const kind = sec.type || "stats";
 
@@ -1616,10 +1690,31 @@ export function mountScreenDesigner({
       body = h(
         "div",
         {},
-        ...sec.entities.map((row, rIdx) =>
-          h(
+        ...sec.entities.map((row, rIdx) => {
+          // the row's name and entity on top of its card, so which row it is (and which one Remove takes) is plain
+          const headName = h("strong", {}, rowLabel(row));
+          const headEntity = h("code", {}, row.entity || "");
+          const removeBtn = h(
+            "button",
+            {
+              type: "button",
+              class: "quiet danger",
+              "aria-label": `Remove ${rowLabel(row)}`,
+              title: `Remove ${rowLabel(row)}`,
+              onclick: () => removeRow(sec, row),
+            },
+            "Remove",
+          );
+          const renamed = () => {
+            headName.textContent = rowLabel(row);
+            headEntity.textContent = row.entity || "";
+            removeBtn.setAttribute("aria-label", `Remove ${rowLabel(row)}`);
+            removeBtn.setAttribute("title", `Remove ${rowLabel(row)}`);
+          };
+          return h(
             "div",
             { class: "data-item-card" },
+            h("div", { class: "data-item-head" }, headName, headEntity),
             h(
               "div",
               { class: "row" },
@@ -1628,13 +1723,13 @@ export function mountScreenDesigner({
                 list: kind === "status" ? lists.all : lists.sensor,
                 placeholder: "sensor.temperature",
                 "aria-label": "Entity",
-                oninput: (e) => { row.entity = e.target.value.trim(); notifyDirty(); },
+                oninput: (e) => { row.entity = e.target.value.trim(); renamed(); notifyDirty(); },
               }),
               h("input", {
                 value: row.name || "",
                 placeholder: "Label",
                 "aria-label": "Label",
-                oninput: (e) => { row.name = e.target.value; notifyDirty(); },
+                oninput: (e) => { row.name = e.target.value; renamed(); notifyDirty(); },
               }),
               kind === "status"
                 ? h(
@@ -1776,22 +1871,10 @@ export function mountScreenDesigner({
                 },
                 "↓",
               ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "quiet danger",
-                  onclick: () => {
-                    sec.entities.splice(rIdx, 1);
-                    notifyDirty();
-                    draw();
-                  },
-                },
-                "Remove",
-              ),
+              removeBtn,
             ),
-          ),
-        ),
+          );
+        }),
         h(
           "button",
           {
@@ -1914,6 +1997,14 @@ export function mountScreenDesigner({
         ),
       ),
       body,
+      undoRemoved && undoRemoved.sec === sec
+        ? h(
+            "div",
+            { class: "undo-bar", role: "status" },
+            h("span", {}, undoRemoved.text),
+            h("button", { type: "button", class: "btn-sm", onclick: () => undoRemove() }, "Undo"),
+          )
+        : null,
     );
   }
 

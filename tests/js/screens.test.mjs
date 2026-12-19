@@ -171,3 +171,26 @@ test("a new page's id is made from its title; one Buttons type replaces Home and
   pages.push({ id: "climate" });
   assert.equal(createBlankPage({ type: "thermo", defaultTitle: "Climate" }, pages).id, "climate-2");
 });
+
+test("otherEntityUses finds a row's entity in alert rules and other sections on any data page, not the row itself", async () => {
+  const { otherEntityUses } = await import("../../src/homespeak/core/ui/screens.js");
+  const row = { entity: "binary_sensor.nas", name: "NAS" };
+  const doc = { pages: [
+    { id: "a", type: "data", title: "Servers", sections: [
+      { type: "status", title: "Services", entities: [{ entity: "sensor.x", name: "X" }, row] },
+      { type: "stats", entities: [{ entity: "binary_sensor.nas", name: "NAS again" }] },
+    ] },
+    { id: "b", type: "data", title: "Problems", sections: [
+      { type: "alerts", title: "Alerts", rules: [
+        { entity: "binary_sensor.nas", state: "off", title: "NAS not mounted" },
+        { entity: "sensor.x", state: "off", title: "X down" },
+      ] },
+    ] },
+    { id: "c", type: "grid", title: "Home", items: [{ entity: "binary_sensor.nas" }] },
+  ] };
+  const uses = otherEntityUses(doc, "binary_sensor.nas", row);
+  assert.deepEqual(uses.map((u) => u.where), ["NAS again (Servers, stats)", 'Alert "NAS not mounted" (Problems, Alerts)']);
+  assert.deepEqual(otherEntityUses(doc, ""), []);
+  assert.equal(uses[1].list, doc.pages[1].sections[0].rules, "a use carries the list it is in");
+  assert.ok(!uses.some((u) => u.item === doc.pages[2].items[0]), "grid tiles are not data rows");
+});

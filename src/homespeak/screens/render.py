@@ -397,7 +397,6 @@ class _Data:
 
 _DATA_WORDS = ("up", "warn", "down", "unknown")
 _SEVERITY = {"critical": 3, "serious": 2, "warning": 1, "note": 0}
-_PROBLEMS_FIRST = {"down": 0, "warn": 1, "unknown": 2, "up": 3}
 _STAT_NAMES = {"peak": "peak", "max": "max", "min": "min", "avg": "avg"}
 
 
@@ -537,8 +536,6 @@ def _section_fields(sec: dict[str, Any], d: _Data) -> list[str]:
                 since = _since(st, d.now)
                 detail = "" if not since else (f"up {since}" if word == "up" else f"for {since}")
             lines.append((word, [entity, word, d.text(row.get("name")) or entity, detail]))
-        if str(sec.get("sort") or "") == "problems_first":
-            lines.sort(key=lambda line: _PROBLEMS_FIRST.get(line[0], 2))
         for _word, fields in lines:
             items += fields
         n = len(lines)
