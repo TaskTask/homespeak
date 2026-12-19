@@ -120,13 +120,20 @@ key. The local `admin` login is nobody (D62) and API tokens can't be listed. A s
 calendar:                       # read-only, over CalDAV (the login from the environment variables named here)
   caldav: { url: "https://caldav.fastmail.com/dav/", username_env: FASTMAIL_CALDAV_USERNAME,
             password_env: FASTMAIL_CALDAV_PASSWORD }
+  home_assistant: true          # also Home Assistant's calendars (calendar.* entities), over the voice engine's link
   cache_minutes: 5
   calendars:                    # by display name, as the voice engine's log lists them at start
     - Family                                            # anyone may hear it
     - { name: Alex, say: Alex's calendar, owner: alex }  # owner: only Alex, present
     - { name: School, access: known }                    # any recognised person
     - { name: Holidays, access: off }                    # never read
+    - { name: calendar.family, say: the family calendar }  # a Home Assistant calendar: by entity id
 ```
+
+Settings > Integrations sets all of this from the page: Fastmail (the CalDAV account and its login) and Home
+Assistant calendars are each an integration, and each one's page lists its calendars with Read, the spoken name, the
+owner and who may hear it. A name that starts with `calendar.` is Home Assistant's; any other is the CalDAV
+account's. Home Assistant calendars need the Home Assistant integration (no login of their own).
 
 `access:` is who may hear a calendar (D45, `voice/personal.py`): `owner` (only its `owner:`, present), `known` (any
 present person), `anyone`, or `off`. Present means recognised by voice on a device (a clear match), or signed in on

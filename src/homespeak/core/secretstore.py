@@ -21,6 +21,7 @@ KNOWN = {
     "ELEVENLABS_API_KEY": "speech to text and the default voice (ElevenLabs)",
     "FISH_AUDIO_API_KEY": "Fish Audio voices (an agent with vendor fish)",
     "TOMTOM_API_KEY": "travel times and route maps (TomTom Routing, Search, map tiles)",
+    "HA_URL": "Home Assistant's address (not a secret: the page shows it), set under Integrations, Home Assistant",
     "HA_TOKEN": "Home Assistant long-lived token of the voice user",
     "HA_SCREENS_TOKEN": "Home Assistant long-lived token for the screens (for now the voice user's token, D33)",
     "MQTT_HOST": "broker hostname for custom screens (login home-mqtt-homespeak; unset until a screen is cut over)",
@@ -34,6 +35,11 @@ KNOWN = {
                       "asset.view); set it with the server under Settings, Photos",
     "IMMICH_KEY_URL": "the Immich server IMMICH_API_KEY was entered for; the key is sent only there (set with it)",
 }
+
+
+# Settings kept here only so each process gets them in its environment like the keys; not secret, so the page may
+# show them back.
+PLAIN = {"HA_URL"}
 
 
 class Secrets:
@@ -53,8 +59,11 @@ class Secrets:
 
     def status(self) -> dict[str, dict[str, str]]:
         f = self._file()
-        return {n: {"what": what, "from": "environment" if self.env.get(n) else "store" if f.get(n) else "missing"}
-                for n, what in KNOWN.items()}
+        out = {n: {"what": what, "from": "environment" if self.env.get(n) else "store" if f.get(n) else "missing"}
+               for n, what in KNOWN.items()}
+        for n in PLAIN:
+            out[n]["value"] = self.get(n)
+        return out
 
     def set(self, name: str, value: str) -> None:
         if name not in KNOWN:

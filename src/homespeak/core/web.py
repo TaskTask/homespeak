@@ -29,6 +29,7 @@ from ..voice.auth import hash_token, parse_tokens
 from ..voice.control import control_port, read_token
 from .auth import COOKIE, Sessions, client_of, set_session_cookie
 from .oidc import ERROR_MESSAGES, OIDCClient, OIDCConfig, OIDCError, clear_txn_cookie, safe_next, set_txn_cookie
+from .integrations_api import IntegrationsAPI
 from .secretstore import Secrets
 from .store import Store, StoreError
 from .previews import PreviewCache, PreviewLimit
@@ -699,6 +700,13 @@ class Core:
     def _agent_options(self) -> dict[str, Any]:
         opts = self.store.voice_options()
         opts["tts"] = self.tts_voices.cached_options(self.store.configured_tts_voices())
+        # the agent form offers only the voice providers set up under Integrations (a vendor an agent already uses
+        # stays, so its form still shows what it has)
+        present = IntegrationsAPI(self)._present()
+        used = {str(((a.get("settings") or {}).get("tts") or {}).get("vendor") or "") for a in
+                (self.store.agent(n) for n in self.store.agent_names())}
+        opts["tts_vendors"] = [v for v in opts.get("tts_vendors") or [] if v in present or v in used]
+        opts["integrations"] = sorted(present)
         return opts
 
     async def agents(self, req: web.Request) -> web.Response:
@@ -1496,6 +1504,9 @@ class Core:
 
     async def set_secret(self, req: web.Request) -> web.Response:
         name = req.match_info["name"]
+        if name == "HA_URL":
+            # only with the token, under Integrations: the saved token never goes to an address it wasn't typed for
+            raise StoreError("set Home Assistant's address under Settings, Integrations, Home Assistant")
         b = await req.json()
         try:
             self.secrets.set(name, str(b.get("value") or ""))
@@ -1586,6 +1597,7 @@ class Core:
         r.add_post("/api/settings/voices/{person}/enroll", self.voice_enroll)
         r.add_delete("/api/settings/voices/{person}", self.voice_delete)
         r.add_put("/api/settings/secrets/{name}", self.set_secret)
+        IntegrationsAPI(self).routes(r)
         return app
 
 

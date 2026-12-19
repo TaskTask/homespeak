@@ -907,7 +907,7 @@ async def build(cfg: Config) -> Server:
     services = Services(ha=ha, exposure=exposure, timers=timers, catalog=catalog, sounds=sounds,
                         searcher=OpenRouterSearcher(), timezone=cfg.timezone, features=cfg.features,
                         reminders=ReminderStore(cfg.data_dir / "reminders.sqlite"),
-                        calendar=make_calendar(cfg.features, cfg.timezone))
+                        calendar=make_calendar(cfg.features, cfg.timezone, ha=ha))
     from .screen_relay import show_picture
     from .travel import make_provider
     services.travel = make_provider(cfg.features.travel)
@@ -950,24 +950,31 @@ async def build(cfg: Config) -> Server:
     return srv
 
 
-def make_calendar(features, timezone: str, env: dict[str, str] | None = None):
-    """The calendar reader for `calendar: caldav:` in voice.yaml, with the login from the environment; None (and a
-    log line) when it isn't set up. The login is never logged."""
+def make_calendar(features, timezone: str, env: dict[str, str] | None = None, ha=None):
+    """The calendar reader for `calendar:` in voice.yaml: CalDAV (`caldav:`, the login from the environment) and/or
+    Home Assistant's calendars (`home_assistant: true`, over `ha`, the voice engine's link). None (and a log line)
+    when neither is set up. The login is never logged."""
     from zoneinfo import ZoneInfo
 
     from .cal import CalendarReader
     from .cal.caldav import CalDAVSource
+    from .cal.ha import HACalendarSource, MultiSource
     env = os.environ if env is None else env
     dav = features.caldav
-    if not dav.get("url"):
-        return None
-    user, pw = env.get(dav.get("username_env", ""), ""), env.get(dav.get("password_env", ""), "")
-    if not user or not pw:
-        log.warning("calendar: %s and %s are not both set; calendar questions will say the calendar can't be "
-                    "reached", dav.get("username_env"), dav.get("password_env"))
-        return None
     tz = ZoneInfo(timezone)
-    return CalendarReader(CalDAVSource(dav["url"], user, pw, tz), tz, ttl_s=features.calendar_cache_s)
+    caldav = None
+    if dav.get("url"):
+        user, pw = env.get(dav.get("username_env", ""), ""), env.get(dav.get("password_env", ""), "")
+        if user and pw:
+            caldav = CalDAVSource(dav["url"], user, pw, tz)
+        else:
+            log.warning("calendar: %s and %s are not both set; calendar questions will say the calendar can't be "
+                        "reached", dav.get("username_env"), dav.get("password_env"))
+    hac = HACalendarSource(ha, tz) if features.ha_calendars and ha is not None else None
+    if caldav is None and hac is None:
+        return None
+    source = caldav if hac is None else MultiSource(caldav, hac)
+    return CalendarReader(source, tz, ttl_s=features.calendar_cache_s)
 
 
 async def _log_calendars(reader, configured: dict[str, str]) -> None:

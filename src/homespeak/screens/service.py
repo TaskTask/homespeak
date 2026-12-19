@@ -105,6 +105,7 @@ class Control:
         app = web.Application(middlewares=[self._guard])
         app.router.add_get("/status", self.status)
         app.router.add_post("/reload", self.reload)
+        app.router.add_post("/restart", self.restart)
         app.router.add_post("/show", self.show)
         app.router.add_post("/ring", self.ring)
         app.router.add_post("/picture", self.picture)
@@ -173,6 +174,18 @@ class Control:
 
     async def status(self, req: web.Request) -> web.Response:
         return web.json_response(self.engine.status())
+
+    async def restart(self, req: web.Request) -> web.Response:
+        """The Home Assistant address or the screens' token changed under Integrations: they are read at start, so
+        the screen engine stops and the supervisor starts it again. Screens relink on their own."""
+        import signal
+
+        async def later() -> None:
+            await asyncio.sleep(0.2)
+            log.info("restarting for new settings (asked from the web page)")
+            os.kill(os.getpid(), signal.SIGTERM)
+        self._restart_task = asyncio.get_running_loop().create_task(later())
+        return web.json_response({"ok": True})
 
     async def reload(self, req: web.Request) -> web.Response:
         try:
