@@ -53,6 +53,9 @@ only) and keeps both as the `satellite1-homespeak-firmware` artifact.
    is in the YAML.
 4. Then pairing ([below](#pairing)). Updates after that go over the air with `ota_password`.
 
+FutureProofHomes' Sendspin (Music Assistant's streaming) is taken out: it let anything on the network play through
+the speaker with no pairing. Home Assistant can still play through the media player over the API.
+
 ESPHome's native API stays on (FutureProofHomes' sensors, the radar, Home Assistant if you want them there). Its key
 can be provisioned at runtime only in the first 15 minutes after a boot (`provisioning:`), since it also guards OTA.
 

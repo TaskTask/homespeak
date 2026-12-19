@@ -84,6 +84,9 @@ switch:
 media_player:
   - platform: speaker_source
     id: !extend external_media_player
+    # FutureProofHomes' HTTP source only: Sendspin is taken out (strip_ha_voice.yaml).
+    media_pipeline:
+      sources: [http_media_source]
     on_state:
       - if:
           condition:

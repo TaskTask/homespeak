@@ -11,10 +11,18 @@
 # over a list instead of being joined to it.
 #
 # Kept as they are: the hardware (XMOS, mics, DACs, amplifier, PD), the LED ring and its effects, the volume buttons,
-# the hardware mute, the sensors, the media player (Home Assistant and Sendspin can still play music) and the API
-# (Home Assistant still gets the sensors, without voice).
+# the hardware mute, the sensors, the media player (Home Assistant can still play music) and the API (Home Assistant
+# still gets the sensors, without voice).
+#
+# Sendspin is taken out too (Ryan, Dec 19 2026): it lets anything on the network stream to the speaker with no
+# pairing ("Unpaired access: YES"), so Music Assistant can't play through it.
 
 voice_assistant: !remove
+sendspin: !remove
+
+media_source:
+  - platform: sendspin
+    id: !remove sendspin_media_source
 
 switch:
   - platform: template
@@ -31,9 +39,13 @@ binary_sensor:
     on_multi_click: !remove
 
 media_player:
+  - platform: sendspin
+    id: !remove sendspin_group_media_player
   - platform: speaker_source
     id: !extend external_media_player
     on_state: !remove
+    media_pipeline:
+      sources: !remove
 
 script:
   - id: !extend control_leds
