@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <cstdlib>
 #include <vector>
 
 namespace hs_core {
@@ -28,6 +29,24 @@ template<typename T> std::shared_ptr<T> big_array(size_t n) {
     return nullptr;
   return std::shared_ptr<T>(p, [](T *q) { big_free(q); });
 }
+// For std::vector: on the device plain malloc never uses PSRAM (CONFIG_SPIRAM_USE_CAPS_ALLOC), so anything larger
+// than a few kB (clips, generated sounds) must come through here. Out of PSRAM is fatal, as std::bad_alloc would be.
+template<typename T> struct BigAllocator {
+  using value_type = T;
+  BigAllocator() = default;
+  template<typename U> BigAllocator(const BigAllocator<U> & /*other*/) {}
+  T *allocate(size_t n) {
+    void *p = big_alloc(n * sizeof(T));
+    if (p == nullptr)
+      std::abort();
+    return static_cast<T *>(p);
+  }
+  void deallocate(T *p, size_t /*n*/) { big_free(p); }
+  template<typename U> bool operator==(const BigAllocator<U> & /*other*/) const { return true; }
+  template<typename U> bool operator!=(const BigAllocator<U> & /*other*/) const { return false; }
+};
+using Pcm = std::vector<int16_t, BigAllocator<int16_t>>;
+using FloatBuf = std::vector<float, BigAllocator<float>>;
 
 uint32_t crc32(const uint8_t *data, size_t len);
 
@@ -116,7 +135,7 @@ class Assets {
     this->len_ = len;
   }
   // The clip as 16 kHz PCM, or empty if there's no such clip.
-  std::vector<int16_t> decode(std::string_view name) const;
+  Pcm decode(std::string_view name) const;
   bool has(std::string_view name) const;
 
  protected:

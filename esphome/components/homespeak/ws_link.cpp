@@ -14,6 +14,8 @@
 namespace esphome::homespeak {
 
 static const char *const TAG = "homespeak.link";
+// Queued events, each up to a speaker frame or a JSON message, in internal RAM: about 2 s of reply audio.
+static constexpr size_t kMaxEvents = 96;
 
 // ----------------------------------------------------------------------------------------------------- the pin
 static std::mutex s_pin_lock;
@@ -133,7 +135,7 @@ bool WsLink::pop(Event &out) {
 
 void WsLink::push_(Event e) {
   std::lock_guard<std::mutex> g(this->lock_);
-  if (this->events_.size() >= 256) {
+  if (this->events_.size() >= kMaxEvents) {
     // the main loop fell behind: keep control messages, drop the oldest audio
     for (auto it = this->events_.begin(); it != this->events_.end(); ++it) {
       if (it->type == Event::BINARY) {
@@ -141,7 +143,7 @@ void WsLink::push_(Event e) {
         break;
       }
     }
-    if (this->events_.size() >= 256)
+    if (this->events_.size() >= kMaxEvents)
       this->events_.pop_front();
   }
   this->events_.push_back(std::move(e));

@@ -61,7 +61,7 @@ class Mixer {
   double speech_pending_s();
 
   // ---- cues: played once, in order, after a gap; not cleared by stop_playback
-  void add_cue(std::vector<int16_t> pcm, float gain, size_t gap_samples = 0);
+  void add_cue(Pcm pcm, float gain, size_t gap_samples = 0);
   void clear_cues();
   bool cue_playing();
 
@@ -105,7 +105,7 @@ class Mixer {
   size_t speech_cap_ = 0, speech_head_ = 0, speech_len_ = 0;
   // cues
   struct Cue {
-    std::vector<int16_t> pcm;
+    Pcm pcm;
     float gain;
     size_t gap;  // samples of silence before it
     size_t pos = 0;

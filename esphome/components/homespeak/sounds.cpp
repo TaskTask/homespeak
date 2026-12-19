@@ -238,7 +238,7 @@ struct Noise {
 
 // A slow, irregular 0.25..1 envelope: one wave every 7-13 s, rising fast and falling slowly (generate.py's swell).
 void apply_swell(float *x, size_t n, uint32_t rate, Noise &rng) {
-  std::vector<float> env(n, 0.0f);
+  FloatBuf env(n, 0.0f);
   size_t t = 0;
   while (t < n) {
     const size_t length = static_cast<size_t>((7.0f + 6.0f * rng.uniform()) * static_cast<float>(rate));
@@ -389,10 +389,10 @@ bool Assets::has(std::string_view name) const {
   return this->find_(name, d, l);
 }
 
-std::vector<int16_t> Assets::decode(std::string_view name) const {
+Pcm Assets::decode(std::string_view name) const {
   const uint8_t *d;
   size_t l;
-  std::vector<int16_t> out;
+  Pcm out;
   if (!this->find_(name, d, l))
     return out;
   auto h = parse_nsnd(d, l, true);

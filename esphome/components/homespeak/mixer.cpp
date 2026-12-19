@@ -50,7 +50,7 @@ double Mixer::speech_pending_s() {
 }
 
 // ------------------------------------------------------------------------------------------------------------ cues
-void Mixer::add_cue(std::vector<int16_t> pcm, float gain, size_t gap_samples) {
+void Mixer::add_cue(Pcm pcm, float gain, size_t gap_samples) {
   std::lock_guard<std::mutex> g(this->lock_);
   if (this->cues_.size() >= 32)
     return;
