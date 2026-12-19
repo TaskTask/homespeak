@@ -1181,6 +1181,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         screenId: draft.display.screen_id || dev.id,
         getScreenId: () => draft.display.screen_id || dev.id,
         doc: draft.display.doc,
+        saved: dev.display.has_config ? dev.display.doc : null,
         haEntities,
         onChange: () => markDirty(),
         onErrorChange: (err) => { designerError = err; },

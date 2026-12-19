@@ -414,6 +414,35 @@ export function otherEntityUses(doc, entity, keep = null) {
   return uses;
 }
 
+/** JSON with sorted keys, so a section edited back to what was saved compares equal. */
+function stableJson(v) {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
+}
+
+/** What a collapsed data section says on its header: how many rows or rules, or what a trend shows. */
+export function sectionSummary(sec) {
+  const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  if (sec.type === "alerts") return n((sec.rules || []).length, "rule", "rules");
+  if (sec.type === "trend") return sec.name || sec.entity || "no entity";
+  return n((sec.entities || []).length, "row", "rows");
+}
+
+/** Whether section `idx` of page `pageId` differs from the saved screen (no saved screen: nothing to compare). */
+export function sectionChanged(saved, pageId, idx, sec) {
+  if (!saved) return false;
+  const pg = (saved.pages || []).find((p) => p.id === pageId);
+  const was = pg && pg.type === "data" ? (pg.sections || [])[idx] : undefined;
+  return was === undefined || stableJson(was) !== stableJson(sec);
+}
+
+/** The page index and section index a save or preview error names ("pages[2] (lab).sections[1].entities[0]..."). */
+export function sectionInError(message) {
+  const m = /pages\[(\d+)\][^.]*\.sections\[(\d+)\]/.exec(String(message || ""));
+  return m ? { page: Number(m[1]), section: Number(m[2]) } : null;
+}
+
 // ------------------------------------------------------------------ clean-room SVG mini-thumbnails
 function svgNode(tag, attrs = {}, kids = []) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -738,6 +767,7 @@ export function mountScreenDesigner({
   screenId,
   getScreenId = null,
   doc,
+  saved = null,
   haEntities = [],
   onChange = () => {},
   onErrorChange = () => {},
@@ -761,6 +791,44 @@ export function mountScreenDesigner({
   let openItem = -1;        // the button (row) whose editor is open on the selected page, -1 for none
   let itemDrag = -1;
   let undoRemoved = null;   // the data rows (and alert rules) the last Remove took out, until the next change
+  let previewError = null;  // { page, section } the last preview error named, if it named one
+
+  // Collapsed data sections, by the section itself (so a move or a removal keeps it right), kept in the browser per
+  // screen as { pageId: [section index, ...] }.
+  const collapsed = new WeakSet();
+  const collapseKey = () => `homespeak.screen-collapsed.${activeScreenId()}`;
+  try {
+    const kept = JSON.parse(globalThis.localStorage?.getItem(collapseKey()) || "{}");
+    for (const pg of doc.pages || []) {
+      for (const i of Array.isArray(kept[pg.id]) ? kept[pg.id] : []) {
+        if (pg.type === "data" && pg.sections?.[i]) collapsed.add(pg.sections[i]);
+      }
+    }
+  } catch { /* nothing kept, or no storage */ }
+  function keepCollapsed() {
+    const out = {};
+    for (const pg of doc.pages || []) {
+      const idx = (pg.type === "data" ? pg.sections || [] : []).flatMap((sec, i) => (collapsed.has(sec) ? [i] : []));
+      if (idx.length) out[pg.id] = idx;
+    }
+    try { globalThis.localStorage?.setItem(collapseKey(), JSON.stringify(out)); } catch { /* storage full or off */ }
+  }
+
+  // The unsaved and error marks on the data section headers, updated in place as things change.
+  function markSections() {
+    const pg = currentPage();
+    if (!pg || pg.type !== "data") return;
+    const pageAt = (doc.pages || []).indexOf(pg);
+    for (const head of root.querySelectorAll("[data-sec-idx]")) {
+      const i = Number(head.getAttribute("data-sec-idx"));
+      const sec = pg.sections?.[i];
+      if (!sec) continue;
+      const unsaved = head.querySelector("[data-mark-unsaved]");
+      const error = head.querySelector("[data-mark-error]");
+      if (unsaved) unsaved.hidden = !sectionChanged(saved, pg.id, i, sec);
+      if (error) error.hidden = !(previewError && previewError.page === pageAt && previewError.section === i);
+    }
+  }
 
   function setDataJsonError(msg) {
     dataJsonError = msg || "";
@@ -820,6 +888,7 @@ export function mountScreenDesigner({
       jsonBox.value = JSON.stringify(pg.sections || [], null, 2);
     }
     onChange();
+    markSections();
     schedulePreview();
   }
 
@@ -867,11 +936,14 @@ export function mountScreenDesigner({
       if (destroyed || !root.isConnected || seq !== previewSeq) return;
       if (errBox) { errBox.textContent = e.message; errBox.hidden = false; }
       cmdPre.textContent = "";
+      previewError = sectionInError(e.message);
+      markSections();
       return;
     }
     if (destroyed || !root.isConnected || seq !== previewSeq) return;
 
     lastMessages = res.messages || [];
+    if (previewError) { previewError = null; markSections(); }
     cmdPre.textContent = lastMessages.join("\n");
 
     if (wasmBroken) {
@@ -1893,14 +1965,33 @@ export function mountScreenDesigner({
       );
     }
 
-    return h(
-      "div",
-      { class: "section-card" },
-      h(
+    const isCollapsed = collapsed.has(sec);
+    const name = sec.title || `Section ${idx + 1}`;
+    const toggle = () => {
+      if (collapsed.has(sec)) collapsed.delete(sec);
+      else collapsed.add(sec);
+      keepCollapsed();
+      draw(false, false);
+    };
+    const pageAt = (doc.pages || []).indexOf(pg);
+    const head = h(
         "div",
-        { class: "section-card-head" },
+        { class: "section-card-head", "data-sec-idx": String(idx) },
+        h("button", {
+          type: "button",
+          class: "quiet icon-btn section-toggle",
+          "aria-expanded": isCollapsed ? "false" : "true",
+          "aria-label": `${isCollapsed ? "Expand" : "Collapse"} ${name}`,
+          title: isCollapsed ? "Expand" : "Collapse",
+          onclick: toggle,
+        }, isCollapsed ? "▸" : "▾"),
         h("span", { class: "pill" }, kind),
-        h("strong", {}, sec.title || `Section ${idx + 1}`),
+        h("strong", { class: "section-name", onclick: toggle }, name),
+        isCollapsed ? h("span", { class: "section-sum" }, sectionSummary(sec)) : null,
+        h("span", { class: "pill pill-warn", "data-mark-unsaved": "1", title: "Changed since the last save",
+                    hidden: !sectionChanged(saved, pg.id, idx, sec) }, "Unsaved"),
+        h("span", { class: "pill pill-bad", "data-mark-error": "1", title: "The preview found a problem in this section",
+                    hidden: !(previewError && previewError.page === pageAt && previewError.section === idx) }, "Error"),
         h(
           "div",
           { class: "section-card-actions" },
@@ -1950,7 +2041,12 @@ export function mountScreenDesigner({
             "×",
           ),
         ),
-      ),
+      );
+    if (isCollapsed) return h("div", { class: "section-card collapsed" }, head);
+    return h(
+      "div",
+      { class: "section-card" },
+      head,
       h(
         "div",
         { class: "row" },
@@ -2039,8 +2135,22 @@ export function mountScreenDesigner({
 
     const sectionsHost = h("div", { class: "sections-host" });
     const renderSectionsIntoHost = () => {
+      const allCollapsed = pg.sections.every((sec) => collapsed.has(sec));
+      const setAll = (fold) => {
+        for (const sec of pg.sections) {
+          if (fold) collapsed.add(sec);
+          else collapsed.delete(sec);
+        }
+        keepCollapsed();
+        draw(false, false);
+      };
       sectionsHost.replaceChildren(
-        h("h4", {}, `Sections (${pg.sections.length} / 4)`),
+        h("div", { class: "sections-host-head" },
+          h("h4", {}, `Sections (${pg.sections.length} / 4)`),
+          pg.sections.length > 1
+            ? h("button", { type: "button", class: "btn-sm quiet", onclick: () => setAll(!allCollapsed) },
+              allCollapsed ? "Expand all" : "Collapse all")
+            : null),
         ...pg.sections.map((sec, idx) => renderSectionCard(pg, sec, idx)),
         pg.sections.length < 4
           ? h(
@@ -2615,7 +2725,7 @@ export function mountScreenDesigner({
     );
   }
 
-  function draw(force = false) {
+  function draw(force = false, preview = true) {
     if (destroyed || (!force && !root.isConnected)) return;
     if (selectedId !== "screensaver" && !(doc.pages || []).some((p) => p.id === selectedId)) {
       selectedId = doc.default_page || doc.pages?.[0]?.id || "screensaver";
@@ -2631,7 +2741,8 @@ export function mountScreenDesigner({
         renderPreviewPane(),
       ),
     );
-    schedulePreview(true);
+    if (preview) schedulePreview(true);
+    else markSections();
   }
 
   draw(true);
