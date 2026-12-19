@@ -5,9 +5,9 @@ import { mountDeviceEditor, mountDevicesList } from "./devices.js";
 import { buttonLabel, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";
 import { PREVIEW_MAX_TEXT, previewError, previewLabel, previewProblem, previewTts, sampleText } from "./voicepreview.js";
 import { renderPeople } from "./people.js";
-import { renderPhotos } from "./photos.js";
+import { mountAddIntegration, mountIntegration, renderIntegrations } from "./integrations.js";
 import { installCombos } from "./combo.js";
-import { haServiceDetails, mountVoiceAccess } from "./voiceaccess.js";
+import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
 
 // An agent's form is redrawn from the server when you pick another agent or leave the page: ask first when it has
@@ -685,13 +685,16 @@ function agentForm(a, options, ttsCatalog) {
         h("div", {}, h("label", {}, "Model"), modelSelect),
         effortWrap),
       customModelWrap,
-      h("p", { class: "hint" }, "Every model call goes through OpenRouter. Standard runs speech-to-text, LLM, and text-to-speech; Realtime uses speech-to-speech directly."),
+      h("p", { class: "hint" }, "Every model call goes through ", h("a", { href: "#settings/integrations/openrouter" }, "OpenRouter"),
+        ". Standard runs speech-to-text, LLM, and text-to-speech; Realtime uses speech-to-speech directly."),
       h("h3", {}, "Voice"),
       realtimeVoiceNote,
       h("div", { class: "row" },
         h("div", {}, h("label", {}, "Speech provider"), vendorSelect),
         voiceWrap,
         ttsModelWrap),
+      h("p", { class: "hint" }, "Only the voice providers set up under Integrations show here. ",
+        h("a", { href: "#settings/integrations/add/voice" }, "Add a voice provider"), "."),
       customVoiceWrap,
       customTtsModelWrap,
       voiceHint,
@@ -759,17 +762,9 @@ async function showDevices(sub = "") {
 }
 
 // ------------------------------------------------------------------ settings
-// Secrets grouped by what they are for, in plain words; the variable names show under Advanced.
-const SERVICES = [
-  { name: "AI models", what: "OpenRouter: every answer the assistant gives", keys: ["OPENROUTER_API_KEY"] },
-  { name: "Voices", what: "ElevenLabs: listening and speaking", keys: ["ELEVENLABS_API_KEY"] },
-  { name: "Extra voices", what: "Fish Audio: only for an assistant that uses a Fish voice", keys: ["FISH_AUDIO_API_KEY"] },
-  { name: "Home Assistant", what: "Lights, thermostats, rooms and everything else in the house", keys: ["HA_TOKEN"], id: "ha",
-    replace: "Replace the token" },
-  { name: "Maps and travel times", what: "TomTom: \"how long to the office?\"", keys: ["TOMTOM_API_KEY"] },
-  { name: "Calendar", what: "Fastmail calendar (CalDAV): \"what's on tomorrow?\"", keys: ["FASTMAIL_CALDAV_USERNAME", "FASTMAIL_CALDAV_PASSWORD"],
-    labels: ["Login", "App password"] },
-];
+// Keys that aren't an integration's (Settings > Integrations has those), in plain words; the variable names show.
+const INTEGRATION_KEYS = ["OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "FISH_AUDIO_API_KEY", "HA_URL", "HA_TOKEN", "HA_SCREENS_TOKEN",
+  "TOMTOM_API_KEY", "FASTMAIL_CALDAV_USERNAME", "FASTMAIL_CALDAV_PASSWORD", "IMMICH_API_KEY", "IMMICH_KEY_URL"];
 const SIGNIN = [
   { name: "Admin password", what: "For this page (user admin) when single sign-on isn't used", keys: ["ADMIN_PASSWORD"], labels: ["New password"],
     replace: "Change the password" },
@@ -777,7 +772,6 @@ const SIGNIN = [
 const ADVANCED = [
   { name: "Screens over MQTT", what: "Only for screens not yet on the Homespeak link", keys: ["MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD"],
     labels: ["Broker host", "Username", "Password"] },
-  { name: "Home Assistant for screens", what: "The screens' own Home Assistant token", keys: ["HA_SCREENS_TOKEN"] },
   { name: "Hand-set device tokens", what: "Devices set up before pairing existed (name=sha256,…)", keys: ["DEVICE_TOKENS"] },
   { name: "API tokens", what: "For scripts calling Homespeak's agent API (name=sha256[:scopes],…)", keys: ["API_TOKENS"] },
   { name: "Single sign-on secret", what: "The OIDC client's secret", keys: ["OIDC_CLIENT_SECRET"] },
@@ -823,12 +817,13 @@ async function showSettings() {
   ]);
   const reload = () => showSettings().catch((x) => toast(x.message, true));
   const rows = (list) => list.map((svc) => serviceRow(svc, secrets, reload)).filter(Boolean);
-  const listed = new Set([...SERVICES, ...SIGNIN, ...ADVANCED].flatMap((s) => s.keys).concat(["IMMICH_API_KEY", "IMMICH_KEY_URL"]));
+  // an integration's keys (and HA_URL, HA_SCREENS_TOKEN, IMMICH_KEY_URL) are on its page under Integrations
+  const listed = new Set([...SIGNIN, ...ADVANCED].flatMap((s) => s.keys).concat(INTEGRATION_KEYS));
   const others = Object.keys(secrets).filter((k) => !listed.has(k))
     .map((k) => ({ name: k, what: secrets[k].what, keys: [k] }));
 
   const people = h("section", { class: "panel" }, h("h2", {}, "People"), h("p", { class: "hint" }, "Loading…"));
-  const photos = h("section", { class: "panel", id: "photos-panel" }, h("h2", {}, "Photos"), h("p", { class: "hint" }, "Loading…"));
+  const integrations = h("section", { class: "panel", id: "integrations-panel" }, h("h2", {}, "Integrations"), h("p", { class: "hint" }, "Checking each one…"));
   const system = h("div", {}, h("p", { class: "hint" }, "Loading…"));
   let systemLoaded = false;
   main.replaceChildren(
@@ -836,10 +831,7 @@ async function showSettings() {
       h("p", { class: "hint" }, "For the whole house. Each device has its own page under Devices."))),
     household(house),
     people,
-    h("section", { class: "panel" }, h("h2", {}, "Services"),
-      h("p", { class: "hint" }, "Accounts Homespeak uses. A key set on the server itself wins over one saved here."),
-      ...rows(SERVICES)),
-    photos,
+    integrations,
     h("section", { class: "panel" }, h("h2", {}, "Sign-in"), ...rows(SIGNIN)),
     h("details", { class: "panel advanced-panel", ontoggle: (e) => {
       if (!e.target.open || systemLoaded) return;
@@ -850,9 +842,8 @@ async function showSettings() {
     ...rows([...ADVANCED, ...others]),
     h("h3", {}, "System"), system),
   );
-  haServiceDetails(main.querySelector('[data-svc="ha"]'), { h, api, toast });
-  renderPhotos(photos, { h, api, toast }).catch((x) => {
-    photos.replaceChildren(h("h2", {}, "Photos"), h("p", {}, h("span", { class: "dot bad" }), x.message));
+  renderIntegrations(integrations, { h, api }).catch((x) => {
+    integrations.replaceChildren(h("h2", {}, "Integrations"), h("p", {}, h("span", { class: "dot bad" }), x.message));
   });
   renderPeople(people, { h, api, toast, ask, micButton, reloadNote, csrf: () => state.csrf }).catch((x) => {
     people.replaceChildren(h("h2", {}, "People"), h("p", {}, h("span", { class: "dot bad" }), x.message));
@@ -940,6 +931,11 @@ async function route() {
   try {
     if (tab === "devices") await showDevices(sub);
     else if (tab === "settings" && sub === "voice-access") activeUnmount = await mountVoiceAccess({ h, api, toast, main, reloadNote });
+    else if (tab === "settings" && sub.startsWith("integrations/")) {
+      const [, first = "", type = "", provider = ""] = sub.split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+      if (first === "add") await mountAddIntegration({ h, api, toast, main, navigate, type, provider });
+      else await mountIntegration({ h, api, toast, ask, main, navigate, id: first });
+    }
     else await (pages[tab] || showAgents)();
   } catch (x) { if (x.message !== "sign in") toast(x.message, true); }
 }
