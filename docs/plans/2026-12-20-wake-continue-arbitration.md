@@ -3,7 +3,8 @@
 
 # Plan: a second opinion on the wake word, talking straight through it, and one device answering
 
-Status: **proposal, nothing built.** Written 2026-12-20 for the owner to decide on. Issues: second-opinion wake
+Status: **accepted 2026-12-20** (the owner took every recommendation; see [Decisions](#decisions)). Built in
+separate PRs in the order below. Issues: second-opinion wake
 #81, continue talking #82, multi-device arbitration #83. Related: #16 (custom wake word), #18 (speaker ID), #49
 (Satellite1), #70 ("didn't catch that" cue).
 
@@ -84,12 +85,11 @@ anything is said or done.
 - **LED:** back to idle straight away, with no error colour. The server sends `turn_end{reason: "false_wake"}`
   (a new reason, protocol 1.4), and an old device just ends the turn.
 - **Sound:** none. The device's own chime has already played (D59), and an error sound for a wake nobody meant would
-  be worse than the chime. Ryan's call: hold the chime until the verdict instead. That makes a real wake's chime
-  about 100-300 ms later, but then a false wake makes no sound at all.
+  be worse than the chime. (Decided: the chime stays at once; holding it would make every real wake's chime
+  100-300 ms later.)
 - **Turn log:** yes, a row with `wake.verify{engine, score, passed: false}` and no STT, model or reply, so false
-  wakes can be counted per device and night. **Audio: only the 1.5 s wake clip**, kept like other turn audio
-  (`keep_audio_days`), and never what came after it. That is enough to tune the threshold, and it doesn't keep the
-  room's conversation. Ryan's call: keep the clip or keep no audio.
+  wakes can be counted per device and night. **No audio** (decided): only the scores are kept, never the clip or
+  what came after it.
 - The STT session already opened is closed and its text dropped. Nothing reaches the model.
 - Push-to-talk, screen taps and alert turns are never checked.
 
@@ -194,13 +194,16 @@ the voiceprint. With pre-roll, speaker ID gets the wake word's audio too, as abo
 The total is about 44-60 worker hours. Item 1 should go first and alone, because it fixes a bug seen in the house
 today.
 
-## Decisions for Ryan
+## Decisions
 
-1. Approve item 1 (the double-answer fix) to be built now?
-2. Rejected wakes: keep the 1.5 s wake clip in the turn log for tuning, or keep no audio at all?
-3. Wake chime: keep playing it at once (a false wake still chimes), or hold it until the server's check (100-300 ms
-   later on every real wake, silent on a false one)?
-4. Verifier engine: sherpa-onnx KWS (Apache-2.0, works for a custom wake word), as recommended, or openWakeWord
-   (non-commercial models)?
-5. The laptop (voice-ryan, Office) hears the Satellite1's wakes: give it `never_wins_over` the Satellite1, or stop
-   running its wake word while the Satellite1 is in earshot? And which room is the Satellite1 in?
+The owner decided on 2026-12-20:
+
+1. Build the arbitration fix (item 1) now, as its own PR.
+2. A rejected wake keeps **no audio**: the turn log row has the scores only.
+3. The wake chime plays **at once**, as today (a false wake still chimes).
+4. The second check uses **sherpa-onnx** (KWS, Apache-2.0).
+5. When the laptop (voice-ryan) and the Satellite1 both hear a wake, **the Satellite1 answers**. The Satellite1 is
+   in the **Office** (set on the Devices page the same day).
+
+Then items 2, 3 and 4, each in its own PR. Satellite1 firmware changes are batched: it has no Wi-Fi update path
+yet.
