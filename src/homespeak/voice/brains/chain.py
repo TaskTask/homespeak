@@ -1,12 +1,20 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Chain brain: speech-to-text, then an LLM with tools, then text-to-speech sentence by sentence."""
+"""Chain brain: speech-to-text, then an LLM with tools, then text-to-speech as the sentences come.
+
+Speech (D93): the first sentence goes to the TTS on its own, so the reply starts as soon as it can; each later
+request takes every sentence that is ready by then, so a reply is a few longer requests rather than one per
+sentence (it waits while more than KEEP_AHEAD_S of audio is left to play). Each request carries what was already said (previous_text) and the text the model has written past it
+so far (next_text), for a TTS that takes them (ElevenLabs), so the intonation runs on across requests. Audio is
+fetched as fast as the TTS sends it, not as fast as the device plays it, so the next request starts while the
+last one is still playing; and it goes out in whole 20 ms frames, so the framing pads only the reply's last one."""
 from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, Callable
 
+from ..protocol import FRAME_BYTES
 from ..speech.base import STT, TTS
 from .base import LeadStrip, Turn, TurnEvent, run_tool_calls, split_sentences
 from .llm import LLM
@@ -16,6 +24,10 @@ MAX_ROUNDS = 5
 # MAX_ROUNDS still ends with something spoken (#56): what was found, and what wasn't done.
 LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can run now. Answer the user from what "
                    "the tools returned so far, and say briefly what you could not finish.]")
+# The next TTS request waits, gathering the sentences the model writes meanwhile into one, until less than this
+# much fetched audio is left to play (or the reply is all written). Well above a TTS's time to first audio
+# (~200 ms, spikes to ~800 ms), so the device doesn't run dry waiting for it.
+KEEP_AHEAD_S = 1.0
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
 # Said in the agent's voice when a tool round is slow and the model said nothing before it (#59). Spoken only: it
@@ -74,7 +86,9 @@ class ChainBrain:
         messages = list(turn.history) + [{"role": "user", "text": user_text}]
         tools = turn.tools.for_brain(self.name)
         speech_q: asyncio.Queue[str | None] = asyncio.Queue()
-        speaker = asyncio.create_task(self._speak(turn, speech_q)) if (turn.speak and self.tts) else None
+        pending = {"text": ""}               # what the model has written past the last whole sentence (next_text)
+        speaker = (asyncio.create_task(self._speak(turn, speech_q, lambda: pending["text"]))
+                   if (turn.speak and self.tts) else None)
         reply_parts: list[str] = []
         try:
             for rnd in range(MAX_ROUNDS):
@@ -101,6 +115,7 @@ class ChainBrain:
                         buf += text
                         await turn.emit(TurnEvent("reply_text", {"delta": text}))
                         sentences, buf = split_sentences(buf)
+                        pending["text"] = buf
                         for s in sentences:
                             await speech_q.put(s)
                     elif ev.kind == "tool_call":
@@ -112,6 +127,7 @@ class ChainBrain:
                     round_text += rest
                     buf += rest
                     await turn.emit(TurnEvent("reply_text", {"delta": rest}))
+                pending["text"] = ""
                 if buf.strip():
                     await speech_q.put(buf.strip())
                 if last and calls:
@@ -149,13 +165,92 @@ class ChainBrain:
         await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts)}))
         return added
 
-    async def _speak(self, turn: Turn, q: asyncio.Queue) -> None:
-        while True:
-            s = await q.get()
-            if s is None:
-                return
-            data = {"filler": True} if isinstance(s, Filler) else {}
-            async for pcm in self.tts.synthesize(str(s)):
-                if turn.cancelled.is_set():
+    async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
+        """Play what _fetch gets as it comes (the hub paces it to the device)."""
+        audio: asyncio.Queue[tuple[bytes, dict] | None] = asyncio.Queue()
+        fetcher = asyncio.create_task(self._fetch(turn, q, audio, upcoming))
+        try:
+            while True:
+                item = await audio.get()
+                if item is None or turn.cancelled.is_set():
+                    break
+                await turn.emit(TurnEvent("reply_audio", item[1], audio=item[0]))
+            if not turn.cancelled.is_set():
+                await fetcher                # a TTS failure fails the turn, as before
+        finally:
+            fetcher.cancel()
+
+    async def _fetch(self, turn: Turn, q: asyncio.Queue, audio: asyncio.Queue, upcoming: Callable[[], str]) -> None:
+        """One TTS request at a time: the sentences ready when it starts (a filler always alone), with what was
+        said before them and what the model has written after them so far. Its audio goes out in whole 20 ms
+        frames (a chunk's odd end waits for the next chunk), so the hub's framing pads only a request's last one,
+        which falls in the clip's own trailing silence, not the middle of a word."""
+        said, ended, held = "", False, None
+        context = bool(getattr(self.tts, "takes_context", False))
+        clock = {"start": 0.0, "samples": 0}
+
+        def left() -> float:                 # seconds of fetched audio not yet played, if it plays as it comes
+            return clock["start"] + clock["samples"] / 16000 - time.monotonic() if clock["start"] else 0.0
+
+        def take(item) -> bool:              # False: the item ends this request's text (the end, or a filler)
+            nonlocal ended, held
+            if item is None:
+                ended = True
+                return False
+            if isinstance(item, Filler) or isinstance(parts[0], Filler):
+                held = item
+                return False
+            parts.append(item)
+            return True
+
+        try:
+            while not ended:
+                s = held if held is not None else await q.get()
+                held = None
+                if s is None:
                     return
-                await turn.emit(TurnEvent("reply_audio", data, audio=pcm))
+                parts = [s]
+                while True:
+                    if not all(take(q.get_nowait()) for _ in range(q.qsize())):
+                        break
+                    wait = left() - KEEP_AHEAD_S
+                    if wait <= 0:
+                        break
+                    try:
+                        nxt = await asyncio.wait_for(q.get(), wait)
+                    except asyncio.TimeoutError:
+                        break
+                    if not take(nxt):
+                        break
+                filler = isinstance(s, Filler)
+                text = " ".join(str(p) for p in parts)
+                kw: dict[str, str] = {}
+                if context and not filler:
+                    kw = {"previous_text": said, "next_text": "" if ended else _whole_words(upcoming())}
+                data = {"filler": True} if filler else {}
+                carry = b""
+                async for pcm in self.tts.synthesize(text, **kw):
+                    if turn.cancelled.is_set():
+                        return
+                    if not clock["start"] or left() <= 0:      # playing from now (the first audio, or after a gap)
+                        clock["start"], clock["samples"] = time.monotonic(), 0
+                    clock["samples"] += len(pcm) // 2
+                    pcm = carry + pcm
+                    cut = len(pcm) - len(pcm) % FRAME_BYTES
+                    carry = pcm[cut:]
+                    if cut:
+                        audio.put_nowait((pcm[:cut], data))
+                if carry:
+                    audio.put_nowait((carry, data))
+                if not filler:
+                    said = f"{said} {text}".strip()
+        finally:
+            audio.put_nowait(None)
+
+
+def _whole_words(text: str) -> str:
+    """Streamed text up to its last whole word ("Want me to tu" -> "Want me to"), for next_text."""
+    text = text.strip()
+    if not text:
+        return ""
+    return text if text[-1] in ".,!?;:" else text.rpartition(" ")[0].strip()

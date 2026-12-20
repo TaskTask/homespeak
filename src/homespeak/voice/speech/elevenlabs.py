@@ -130,27 +130,70 @@ class ScribeBatchSTT:
         return Transcript((d.get("text") or "").strip(), end)
 
 
+# optimize_streaming_latency is deprecated (stream API reference), and eleven_v4_turbo refuses it with a 400
+# "unsupported_model" (seen Dec 19). It is left off for every v4 and v3 model; the older ones keep it as before.
+_NO_LATENCY_PARAM = ("eleven_v3", "eleven_v4")
+# How much of what was already said goes with each request as previous_text: enough for the sentence before and
+# the one before that, which is what carries the intonation over.
+PREVIOUS_TEXT_CHARS = 600
+
+
+def takes_latency_param(model: str) -> bool:
+    return not model.startswith(_NO_LATENCY_PARAM)
+
+
+_http_session: tuple[asyncio.AbstractEventLoop, aiohttp.ClientSession] | None = None
+
+
+def _http() -> aiohttp.ClientSession:
+    """One HTTP session for every ElevenLabs voice (agents' brains, previews), kept alive between requests, so the
+    requests of a reply after the first don't each open a new TLS connection. A session belongs to one event
+    loop (tests and tools run several), so a new loop gets a new one."""
+    global _http_session
+    loop = asyncio.get_running_loop()
+    if _http_session is None or _http_session[0] is not loop or _http_session[1].closed:
+        _http_session = (loop, aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)))
+    return _http_session[1]
+
+
 class ElevenLabsTTS:
+    """Streams 16 kHz PCM from POST /v1/text-to-speech/{voice}/stream, over the shared session (_http).
+
+    `previous_text` / `next_text` (stream API body fields) tell the model what was said before this request and
+    what comes after it, so a reply spoken in several requests keeps its intonation across them instead of each
+    sentence starting fresh and ending as if it were the last."""
+
+    takes_context = True
+
     def __init__(self, voice: str, model: str = "eleven_flash_v2_5", speed: float | None = None):
         self.name = f"elevenlabs/{model}"
         self.voice = voice
         self.model = model
         self.speed = speed
 
-    async def synthesize(self, text: str) -> AsyncIterator[bytes]:
+    def request(self, text: str, previous_text: str = "", next_text: str = "") -> tuple[str, dict]:
+        """The URL and JSON body for one request."""
         body: dict = {"text": text, "model_id": self.model}
         if self.speed:
             body["voice_settings"] = {"speed": self.speed}
-        url = f"{API}/v1/text-to-speech/{self.voice}/stream?output_format=pcm_16000&optimize_streaming_latency=3"
-        async with aiohttp.ClientSession() as s:
-            async with s.post(url, json=body, headers={"xi-api-key": _key()},
-                              timeout=aiohttp.ClientTimeout(total=30)) as r:
-                if r.status != 200:
-                    raise RuntimeError(f"tts {r.status}: {(await r.text())[:200]}")
-                carry = b""
-                async for chunk in r.content.iter_chunked(3200):
-                    chunk = carry + chunk
-                    cut = len(chunk) - (len(chunk) % 2)
-                    carry = chunk[cut:]
-                    if cut:
-                        yield chunk[:cut]
+        if previous_text:
+            body["previous_text"] = previous_text[-PREVIOUS_TEXT_CHARS:]
+        if next_text:
+            body["next_text"] = next_text
+        q = {"output_format": "pcm_16000"}
+        if takes_latency_param(self.model):
+            q["optimize_streaming_latency"] = "3"
+        return f"{API}/v1/text-to-speech/{self.voice}/stream?{urlencode(q)}", body
+
+    async def synthesize(self, text: str, previous_text: str = "", next_text: str = "") -> AsyncIterator[bytes]:
+        url, body = self.request(text, previous_text, next_text)
+        async with _http().post(url, json=body, headers={"xi-api-key": _key()}) as r:
+            if r.status != 200:
+                raise RuntimeError(f"tts {r.status}: {(await r.text())[:200]}")
+            carry = b""
+            async for chunk in r.content.iter_chunked(3200):
+                chunk = carry + chunk
+                cut = len(chunk) - (len(chunk) % 2)
+                carry = chunk[cut:]
+                if cut:
+                    yield chunk[:cut]

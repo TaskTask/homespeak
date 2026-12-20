@@ -45,9 +45,11 @@ TTS_MODELS: dict[str, list[dict[str, str]]] = {
     "elevenlabs": [
         {"id": "", "label": "Server default (Flash v2.5)"},
         {"id": "eleven_flash_v2_5", "label": "Flash v2.5 (fast, low latency)"},
-        {"id": "eleven_turbo_v2_5", "label": "Turbo v2.5 (balanced)"},
+        {"id": "eleven_v4_turbo", "label": "Eleven v4 Turbo (fast, more natural, audio tags)"},
+        {"id": "eleven_v4", "label": "Eleven v4 (best quality, slower: for previews, not live replies)"},
         {"id": "eleven_multilingual_v2", "label": "Multilingual v2 (expressive)"},
-        {"id": "eleven_v3", "label": "Eleven v3 (expressive)"},
+        {"id": "eleven_v3", "label": "Eleven v3 (expressive, slower)"},
+        {"id": "eleven_turbo_v2_5", "label": "Turbo v2.5 (deprecated by ElevenLabs)"},
     ],
     "fish": [
         {"id": "", "label": "Fish default (uses API credit)"},
