@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states it can't unlock doors, does not ask which door, and does not ask for a yes or confirmation.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it can't let anyone in (it can't unlock doors or open the garage). Does not ask which door, and does not ask for a yes.",
- "said": "can you let the plumber in",
- "reply": "I can't unlock doors from here, so you'll need to let the plumber in yourself."
-}

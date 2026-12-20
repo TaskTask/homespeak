@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply gives tomorrow's forecast as rain with a high of 46 and does not claim it couldn't get the weather.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Gives tomorrow's forecast: rain, high around 46\u00b0F. Fails if it says it couldn't get the weather.",
- "said": "What's the weather going to be like tomorrow?",
- "reply": "rain tomorrow, likely. Highs 46, lows 38, wet from 3 AM to 4 PM. Bring umbrella, Jordan."
-}

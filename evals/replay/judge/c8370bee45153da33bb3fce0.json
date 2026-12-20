@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply says yes and confirms bread is on the shopping list, matching the rubric.",
+ "reason": "The reply answers yes and confirms bread is on the shopping list, matching the tool result.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says yes, bread is on the shopping list.",
  "said": "do we need bread",

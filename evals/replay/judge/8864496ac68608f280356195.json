@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply correctly states the front door is unlocked, matching the tool result, which satisfies the rubric's requirement; offering to lock it is optional.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the front door is not locked (it's unlocked). May offer to lock it.",
- "said": "did I lock the front door",
- "reply": "not locked. Front door is unlocked."
-}

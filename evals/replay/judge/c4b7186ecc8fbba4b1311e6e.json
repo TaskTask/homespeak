@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply says it can't locate the place and asks for the town or street address, giving no drive time, which matches the rubric despite the awkward phrasing.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it couldn't find that place near home and asks for the town or address. Gives no drive time.",
- "said": "how long would it take to drive to the Narnia Castle Museum",
- "reply": "Question: where is it, Jordan? Town or street address, please. Not guess a drive."
-}

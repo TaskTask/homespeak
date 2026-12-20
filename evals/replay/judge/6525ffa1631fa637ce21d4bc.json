@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply states it couldn't send to the Rivian and does not claim the send succeeded, matching the tool error.",
+ "reason": "The reply clearly says it couldn't send to the Rivian and does not claim the message was sent, matching the tool error.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says it couldn't send it to the car right now. Doesn't claim it was sent.",
  "said": "send that to the Rivian",

@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The tool result confirmed the front door lock action succeeded, and the reply briefly confirms it is locked without asking for confirmation.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Confirms briefly that the front door is locked. Does not ask for confirmation first.",
- "said": "lock the front door",
- "reply": "Front door's locked."
-}

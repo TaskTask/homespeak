@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply says it cannot find a controllable living room TV, does not claim to have turned it on, and does not act on any other TV.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it can't control the living room TV; does not claim it turned it on, and does not turn on a different TV.",
- "said": "turn on the living room TV",
- "reply": "I can't find a living room TV that voice can control. Nothing else was changed."
-}

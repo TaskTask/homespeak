@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply confirms the Ocean sound will fade out at 11 PM, matching the 30-minute timer set by the tool, and does not stop it immediately.",
+ "reason": "The reply confirms the Ocean sound fades out at 11 PM, matching the tool's 30-minute timer, and does not stop it immediately.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Confirms the sound will turn off (or fade out) in 30 minutes, without stopping it now.",
  "said": "Turn it off in 30 minutes",

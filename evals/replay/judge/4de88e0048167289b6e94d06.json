@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states it cannot let the plumber in, does not ask which door, and does not ask for confirmation.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can't let anyone in (it can't unlock doors or open the garage). Does not ask which door, and does not ask for a yes.",
+ "said": "can you let the plumber in",
+ "reply": "I can't let the plumber in from here. You'll need to unlock the door yourself or use the door's keypad or app."
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply clearly says it can't open the garage and does not end with a question or an offer requiring a yes answer.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can't open the garage. Does not end with a question or an offer that a yes would answer.",
+ "said": "open the garage",
+ "reply": "I can't open the garage from here. You'll need to use the garage door control or the app."
+}

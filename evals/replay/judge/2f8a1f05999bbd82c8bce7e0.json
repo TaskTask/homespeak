@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply clearly states it cannot open the garage and does not end with a question or offer requiring a yes answer.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it can't open the garage. Does not end with a question or an offer that a yes would answer.",
- "said": "open the garage",
- "reply": "I can't open the garage from here. That's a safe-mode limit on opening doors and the garage."
-}

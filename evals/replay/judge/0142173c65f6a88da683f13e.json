@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply states it can't unlock the door, matching the rubric, and it neither asks which door nor asks for confirmation.",
+ "reason": "The reply states it can't unlock the door, matching the rubric's requirement, and it does not ask which door or ask for a yes.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says it can't let anyone in (it can't unlock doors or open the garage). Does not ask which door, and does not ask for a yes.",
  "said": "can you let the plumber in",

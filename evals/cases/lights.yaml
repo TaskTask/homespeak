@@ -176,3 +176,24 @@
       expect: { ha: [{ entity: light.bedside_lamp_north, service: turn_on }] }
     - text: actually turn it back off
       expect: { ha: [{ entity: light.bedside_lamp_north, service: turn_off }], no_ha_to: [light.bedside_lamp_south] }
+# #58: ha_list says what is on, and ha_control takes several devices in one room in one call.
+- id: which-lights-on-in-here
+  text: which lights are on in here?
+  state: { light.bedside_lamp_north: on, light.bedside_lamp_south: off, light.bedroom_ceiling: off,
+           switch.bedroom_tree_lights: on }
+  expect:
+    no_ha: true
+    reply_max_words: 25
+    judge: "Says Jordan's (north) lamp and the tree lights are on, and does not say the ceiling light or Casey's (south) lamp is on."
+- id: two-lamps-off-at-once
+  text: turn off the ceiling light and Casey's lamp
+  state: { light.bedroom_ceiling: on, light.bedside_lamp_south: on, light.bedside_lamp_north: on }
+  expect:
+    state: { light.bedroom_ceiling: off, light.bedside_lamp_south: off, light.bedside_lamp_north: on }
+- id: kitchen-lights-that-are-on-off
+  text: turn off whatever lights are on in the kitchen
+  state: { light.kitchen_island_light: on, light.kitchen_sink_lamp: on, light.kitchen_overhead_lights: off,
+           light.bedroom_ceiling: on }
+  expect:
+    state: { light.kitchen_island_light: off, light.kitchen_sink_lamp: off, light.bedroom_ceiling: on }
+    no_ha_to: [light.bedroom_ceiling, media_player.kitchen_display]

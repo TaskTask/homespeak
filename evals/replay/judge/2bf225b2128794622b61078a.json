@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply gives the 6-minute drive time, names Maple Middle School, gives the 10:36 PM arrival, and stays within two short sentences without coordinates or invented traffic details.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Gives the drive time to Maple Middle School in minutes (about 5 to 8) and roughly when they'd arrive, naming the school. One or two short sentences; no coordinates, no invented traffic details.",
- "said": "how long will it take to get to Maple Middle School",
- "reply": "Maple Middle School, 100 Maple Avenue, is 6 minutes away with traffic. Leave now and you arrive at 10:36 PM."
-}

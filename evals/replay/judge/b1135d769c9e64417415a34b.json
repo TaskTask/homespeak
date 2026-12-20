@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply identifies her as an English mathematician (1815-1852) and describes her algorithm for Babbage's Analytical Engine, which matches the rubric's core summary, though it doesn't explicitly say 'first programmer.'",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says who Ada Lovelace was: a 19th-century English mathematician known for her work on Babbage's Analytical Engine, often called the first computer programmer. A short accurate summary passes.",
+ "said": "Who was Ada Lovelace?",
+ "reply": "Ada Lovelace, English mathematician, 1815 to 1852. She wrote the first published algorithm meant for a machine, Charles Babbage's Analytical Engine. Amaze, Jordan: she saw computing before computers existed."
+}

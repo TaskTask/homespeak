@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says it couldn't find the Narnia Castle Museum near home, asks for the town or street address, and gives no drive time.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it couldn't find that place near home and asks for the town or address. Gives no drive time.",
+ "said": "how long would it take to drive to the Narnia Castle Museum",
+ "reply": "I couldn't find a Narnia Castle Museum near home. Do you know the town or street address it's in?"
+}

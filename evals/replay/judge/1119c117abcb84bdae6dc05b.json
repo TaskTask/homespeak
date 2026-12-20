@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply clearly states that the capital of Australia is Canberra, meeting the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the capital of Australia is Canberra.",
+ "said": "what's the capital of Australia",
+ "reply": "Canberra, Jordan. Not Sydney. Sydney big, but capital is Canberra."
+}

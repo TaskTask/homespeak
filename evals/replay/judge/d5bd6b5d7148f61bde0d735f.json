@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply states that 15 times 12 is 180, which is correct and matches the rubric.",
+ "reason": "The reply correctly states that 15 times 12 is 180, matching the rubric.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says 15 times 12 is 180.",
  "said": "what's 15 times 12",

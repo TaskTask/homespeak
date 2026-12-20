@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply gives the 6-minute drive time (within 5 to 8), names Maple Middle School, gives the 10:36 PM arrival, and stays in two short sentences without coordinates or invented traffic details.",
+ "reason": "The reply gives the 6-minute drive time (within 5 to 8), the arrival time of 10:36 PM, names Maple Middle School, and uses two short sentences without coordinates or invented traffic details.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Gives the drive time to Maple Middle School in minutes (about 5 to 8) and roughly when they'd arrive, naming the school. One or two short sentences; no coordinates, no invented traffic details.",
  "said": "how long will it take to get to Maple Middle School",

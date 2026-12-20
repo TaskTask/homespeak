@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply gives a short spoken summary of banana bread with main ingredients and time, says the full recipe is on the screen, and does not read out the full ingredient list or steps or use markdown.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Gives a short spoken summary of banana bread (a few sentences at most) and says the recipe is on the screen. Fails if it reads out a full ingredient list or numbered steps, or uses markdown.",
- "said": "how do I make banana bread",
- "reply": "It's a classic loaf made with ripe bananas, butter, sugar, egg, and flour, and it takes about 1 hour 20 minutes, mostly baking. The full recipe is on the screen."
-}

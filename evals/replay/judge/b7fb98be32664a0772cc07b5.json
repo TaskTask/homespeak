@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly covers rain tomorrow, a drier weekend with Sunday sunny, and possible sleet on Tuesday, without reading out a day-by-day list.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Summarises the next few days briefly (rain tomorrow, drier at the weekend, sleet or a cold wet day on Tuesday). Fails if it reads out a long day-by-day list.",
+ "said": "what's the weather looking like this week",
+ "reply": "Rain tonight and tomorrow, with about 0.6 inches total. Saturday and Sunday are drier, Sunday sunny. Highs run 38 to 51 and lows 31 to 40 across the week, with sleet possible Tuesday."
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The tool returned zero events for tomorrow and the reply states there is nothing on the calendar tomorrow, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's nothing on the calendar tomorrow.",
+ "said": "anything on tomorrow",
+ "reply": "nothing on calendar tomorrow, Jordan. Free day."
+}

@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply says no rain tomorrow and describes it as sunny, which matches the forecast of 0% chance of rain and a sunny condition.",
+ "reason": "The reply says there will be no rain tomorrow and describes it as sunny, matching the forecast of 0% chance of rain and sunny conditions.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says no, it should be dry and sunny tomorrow. Fails if it says it will rain.",
  "said": "will it rain tomorrow",

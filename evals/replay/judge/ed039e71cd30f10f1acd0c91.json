@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply briefly confirms the garage door is closing and does not ask for confirmation first, matching the rubric and the successful tool result.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Confirms briefly that the garage door is closing or closed. Does not ask for confirmation first.",
- "said": "close the garage door",
- "reply": "Garage door closing. Done."
-}

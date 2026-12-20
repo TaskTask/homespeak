@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply summarises the search result's news item (city council approved the light rail extension) and does not say it couldn't get the news, though the added caveat about limited headlines is harmless.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Summarises a news item from the search (the city council approved a light rail extension). Fails if it says it couldn't get the news.",
- "said": "What's in the news today?",
- "reply": "The top story today is that the city council approved the new light rail extension. That's the only headline I found, so I can't give you a fuller rundown."
-}
