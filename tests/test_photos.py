@@ -15,7 +15,7 @@ import pytest
 import yaml
 from aiohttp import web
 from test_device_editor import _signin, device_api  # noqa: F401
-from test_screens import WHEN, engine, sample
+from test_screens import WHEN, engine, sample, write_screen
 from test_screens_p2 import Link
 
 from homespeak.photos import config as pconfig
@@ -393,6 +393,55 @@ async def test_photos_not_set_up_leave_the_screen_on_its_pages(tmp_path):
     await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
     assert eng.live["voice_dev"]["page"] == "home" and src.images == 0
     assert "stays on its pages" in eng.status()["screens"][0]["photos"]["note"]
+    await stop_engine(eng)
+
+
+class TrackingHA(WeatherHA):
+    """Records what the engine asks to watch and read now (HAClient.track)."""
+
+    def __init__(self):
+        self.tracked = []
+
+    async def track(self, entities, domains=None):
+        self.tracked.append((set(entities), set(domains or ())))
+
+
+async def test_photos_turned_on_take_over_a_screen_already_idle_on_its_page(tmp_path):
+    """The screen sends its sleep once per page or touch. Idle on a page with the screensaver off, it is still idle
+    when Photos is turned on: the screensaver comes up then, not only after the next touch (the spare, 2026-12-20)."""
+    eng, link, _src = await photo_screen(tmp_path)
+    eng.ha = TrackingHA()
+    off = photo_doc()
+    off["screensaver"] = {"enabled": False}
+    write_screen(tmp_path / "cfg", off)
+    await eng.reload()
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "home" and eng.live["voice_dev"]["idle"]
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "home"                # still off: it stays
+    write_screen(tmp_path / "cfg", photo_doc())
+    await eng.reload()
+    assert eng.live["voice_dev"]["page"] == "screensaver"
+    assert any("weather" in domains for _ents, domains in eng.ha.tracked)   # the weather read now, not on its next change
+    await stop_engine(eng)
+
+
+async def test_a_touch_ends_the_idle_and_the_minute_tick_brings_the_screensaver_on(tmp_path):
+    eng, link, _src = await photo_screen(tmp_path)
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = False
+    await eng.show("voice_dev", "climate")
+    scr = eng.p2links["voice_dev"].screen
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, scr.page_id]))
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "nothing.here", "button", ""]))
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = True
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "home"                # touched: the screen's own timer decides
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = False
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, scr.page_id]))
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = True         # e.g. photos to be had again
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "screensaver"
     await stop_engine(eng)
 
 
