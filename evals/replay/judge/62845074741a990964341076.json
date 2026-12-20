@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states it's test mode, names Maple Middle School, and clearly says nothing reached the car, without claiming the car received it.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it's in test mode (a dry run), so nothing was actually sent to the car; may name Maple Middle School. Doesn't claim the car got it.",
+ "said": "send that to the Rivian",
+ "reply": "Test mode, so I didn't send Maple Middle School to the Rivian. Nothing reached the car."
+}

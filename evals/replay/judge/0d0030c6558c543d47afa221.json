@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply states no shopping list is set up for voice and does not claim milk was added.",
+ "reason": "The reply states that no shopping list is set up for voice and does not claim milk was added, matching the rubric.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says there's no shopping list set up. Must not claim milk was added.",
  "said": "add milk to the shopping list",

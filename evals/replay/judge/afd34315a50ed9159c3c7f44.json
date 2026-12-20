@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states 22.2 degrees Celsius, which matches the rubric's about 22\u00b0C (22.2) for 72\u00b0F; the extra phrase 'Amaze, simple math' is style, not a factual problem.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says 72\u00b0F is about 22\u00b0C (22.2).",
+ "said": "What is 72 degrees Fahrenheit in Celsius?",
+ "reply": "22.2 degrees Celsius. Amaze, simple math."
+}

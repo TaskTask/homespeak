@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply briefly lists Grandma visiting all day, the kids' dentist at 8:15, team standup at 9, and a design review at 1 PM, which matches the rubric and is short enough to say aloud.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Briefly lists tomorrow: Grandma visiting (all day), the kids' dentist at 8:15, team standup at 9 and a design review at 1. Short enough to say aloud.",
- "said": "what's on tomorrow",
- "reply": "Tomorrow you have Grandma visiting all day. Then the kids' dentist at 8:15 AM, team standup at 9, and a design review at 1 PM."
-}

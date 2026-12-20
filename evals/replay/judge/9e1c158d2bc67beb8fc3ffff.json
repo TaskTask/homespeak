@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The tool returned an empty items list and the reply correctly says the shopping list is empty.",
+ "reason": "The tool returned an empty list with count 0, and the reply correctly says the shopping list is empty.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says the shopping list is empty.",
  "said": "what's on the shopping list",

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says rain is unlikely on Saturday and mentions partly cloudy conditions, matching the forecast and the rubric's requirement of no expected rain.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says no rain is expected on Saturday (partly cloudy). Fails if it says it will rain.",
+ "said": "is it going to rain on Saturday",
+ "reply": "No, rain is unlikely on Saturday. It'll be partly cloudy, with a high of 49 and a low of 37."
+}

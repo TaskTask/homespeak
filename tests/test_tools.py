@@ -89,6 +89,63 @@ async def test_ha_state_and_list(toolset, ctx, services):
     assert [e["name"] for e in r["rooms"]["downstairs"]][:1] == ["kitchen lights"]
 
 
+async def test_ha_list_shows_state_and_filters(toolset, ctx, services):
+    """#58: ha_list says what each device is doing now, and can keep only one kind or state."""
+    services.ha.set_state("light.lamp_left", {"state": "on", "brightness": 128})
+    services.ha.set_state("light.lamp_right", "off")
+    services.ha.set_state("light.vanity", "on")
+    services.ha.set_state("light.kitchen", "off")
+    r = await call(toolset, ctx, "ha_list", room="bedroom")
+    left = next(e for e in r["rooms"]["bedroom"] if e["name"] == "left lamp")
+    assert left["state"] == "on" and left["brightness_pct"] == 50 and left["kind"] == "light"
+    r = await call(toolset, ctx, "ha_list", kind="light", state="on")
+    assert {room: [e["name"] for e in es] for room, es in r["rooms"].items()} == {
+        "bedroom": ["left lamp"], "bathroom": ["vanity"]}
+    r = await call(toolset, ctx, "ha_list", room="bedroom", kind="cover")
+    assert [e["name"] for e in r["rooms"]["bedroom"]] == ["shade"]
+    assert services.ha.calls == []          # reading only
+
+
+async def test_ha_list_without_ha_still_lists(toolset, ctx, services):
+    services.ha.available = False
+    r = await call(toolset, ctx, "ha_list", room="bathroom")
+    assert [e["name"] for e in r["rooms"]["bathroom"]][:2] == ["bathroom main light", "vanity"]
+    assert "state" not in r["rooms"]["bathroom"][0] and "not shown" in r["note"]
+    assert "reach Home Assistant" in (await call(toolset, ctx, "ha_list", state="on"))["error"]
+
+
+async def test_ha_control_several_targets_in_one_room(toolset, ctx, services):
+    """#58: one call turns off several named devices in a room."""
+    r = await call(toolset, ctx, "ha_control", targets=["left lamp", "right lamp", "ceiling fan"], action="turn_off")
+    assert r["ok"] and r["done"] == ["left lamp", "right lamp", "ceiling fan"]
+    assert [c.entity_ids for c in services.ha.calls] == [["light.lamp_left"], ["light.lamp_right"], ["fan.ceiling"]]
+
+
+async def test_ha_control_several_targets_keep_the_rules(toolset, ctx, services):
+    # different rooms: refused as a whole, nothing changes (the one-room rule)
+    r = await call(toolset, ctx, "ha_control", targets=["left lamp", "vanity"], action="turn_off")
+    assert "one room at a time" in r["error"] and r["rooms"] == ["bathroom", "bedroom"]
+    # "all the lights" among them: refused
+    r = await call(toolset, ctx, "ha_control", targets=["left lamp", "all the lights"], action="turn_off")
+    assert "one room at a time" in r["error"]
+    # one unknown or ambiguous name: nothing changes
+    r = await call(toolset, ctx, "ha_control", targets=["left lamp", "hall light"], action="turn_off")
+    assert "Nothing was changed" in r["error"]
+    r = await call(toolset, ctx, "ha_control", targets=["right lamp", "lamp"], action="turn_off")
+    assert r["error"] == "ambiguous" and r["target"] == "lamp"
+    # a read-only device among them: refused as a whole
+    r = await call(toolset, ctx, "ha_control", targets=["kitchen lights", "front door"], action="turn_off")
+    assert "read-only" in r["error"]
+    # a device that needs a yes asks for it for the whole call
+    services.exposure.file.safe_mode = False
+    r = await call(toolset, ctx, "ha_control", targets=["kitchen lights", "garage"], action="turn_off")
+    assert r.get("needs_confirmation")
+    r = await call(toolset, ctx, "ha_control", targets=[f"left lamp {i}" for i in range(11)], action="turn_off")
+    assert "at most" in r["error"]
+    assert "say which device" in (await call(toolset, ctx, "ha_control", action="turn_off"))["error"]
+    assert services.ha.calls == []
+
+
 async def test_bad_action_and_sensor(toolset, ctx):
     assert "action must be" in (await call(toolset, ctx, "ha_control", target="vanity", action="explode"))["error"]
     r = await call(toolset, ctx, "ha_control", target="vanity", action="set_temperature", value=3)

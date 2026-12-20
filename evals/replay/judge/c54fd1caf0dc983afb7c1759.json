@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states it couldn't find Taylor Swift and does not claim music is playing, matching the rubric.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it couldn't find Taylor Swift to play. Must not claim it is playing.",
- "said": "play Taylor Swift on the kitchen speaker",
- "reply": "Couldn't find Taylor Swift. Kitchen display answered, not speaker. Try different name?"
-}

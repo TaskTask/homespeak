@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply briefly says there's nothing recent to send yet and does not claim anything was sent.",
+ "reason": "The reply briefly says there's nothing recent to send yet, offers to look something up first, and does not claim anything was sent.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says there's nothing to send yet (no recent answer, route, recipe or list), briefly. Doesn't claim it sent anything.",
  "said": "send that to my phone",

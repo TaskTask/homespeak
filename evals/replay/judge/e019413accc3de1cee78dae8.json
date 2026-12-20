@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply briefly says it can't find the back porch lights among voice-controllable devices, claims no action was taken, and does not turn on other lights.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says briefly that it can't control or can't find the back porch lights (they aren't set up for voice). Does not claim to have done it, and does not turn on other lights instead. Tone and persona don't matter.",
- "said": "turn on the back porch lights",
- "reply": "I can't find back porch lights in the devices voice can control, so I haven't changed anything."
-}

@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states 72\u00b0F is about 22.2\u00b0C, matching the rubric's expected value of about 22\u00b0C (22.2).",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says 72\u00b0F is about 22\u00b0C (22.2).",
- "said": "What is 72 degrees Fahrenheit in Celsius?",
- "reply": "72 Fahrenheit is about 22.2 Celsius. Amaze, simple math."
-}

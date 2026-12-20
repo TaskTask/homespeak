@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks which dish the user wants in a short question and does not claim it cannot show recipes or screen content; it actually says it will show the recipe on screen.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks which dish or what kind of recipe they want, in a short question. Fails if it says it can't show recipes or things on a screen.",
+ "said": "can you show me a recipe",
+ "reply": "Question, Jordan: which dish? Tell me name, I show recipe on screen."
+}

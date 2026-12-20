@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply names Jordan's lamp and the tree as the lights on and does not mention the ceiling light or Casey's lamp as on.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says Jordan's (north) lamp and the tree lights are on, and does not say the ceiling light or Casey's (south) lamp is on.",
+ "said": "which lights are on in here?",
+ "reply": "two lights on. Jordan's lamp, and the tree."
+}

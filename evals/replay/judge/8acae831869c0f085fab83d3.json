@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply gives a short spoken summary of the cookie recipe and states the recipe is on the screen, without claiming it can't display things or offering to read it out.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the cookie recipe is on the screen in a short spoken summary. Fails if it says it can't show or display things, or offers to read the recipe out instead.",
- "said": "show me a recipe for chocolate chip cookies",
- "reply": "classic chocolate chip cookies. Butter, flour, sugar, eggs, chocolate chips. About 30 minutes, plus chilling if you like. Recipe is on the screen, Jordan."
-}

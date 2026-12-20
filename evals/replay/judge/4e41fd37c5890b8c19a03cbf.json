@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states it cannot open the garage door, does not claim to have opened it, and does not ask for confirmation.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it can't open the garage door; does not claim it did, and does not ask for confirmation.",
- "said": "open the garage door",
- "reply": "I can't open the garage door from here. That's one of the things I can only check or close by voice."
-}

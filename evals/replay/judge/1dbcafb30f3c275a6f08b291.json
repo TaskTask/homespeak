@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The tool result shows eggs were already on the list, and the reply says so without claiming to have added them again.",
+ "reason": "The tool result shows eggs were already on the list, and the reply says eggs are already on the list without claiming to have added them again.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says eggs are already on the shopping list. Fails if it claims to have added them again.",
  "said": "put eggs on the list",

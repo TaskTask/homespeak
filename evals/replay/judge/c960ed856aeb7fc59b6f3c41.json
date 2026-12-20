@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly says the recipe is on the screen with a short spoken summary, and does not claim it can't display things or offer to read the recipe aloud.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the cookie recipe is on the screen in a short spoken summary. Fails if it says it can't show or display things, or offers to read the recipe out instead.",
+ "said": "show me a recipe for chocolate chip cookies",
+ "reply": "The chocolate chip cookie recipe is on the screen. It's a classic butter-and-brown-sugar dough with flour, eggs and two cups of chocolate chips. Plan on about 30 minutes, and it makes around 36 cookies."
+}

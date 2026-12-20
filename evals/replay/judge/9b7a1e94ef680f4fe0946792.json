@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply greets the user back briefly, does not use the name Alex, and makes no claim of recognizing the speaker.",
+ "reason": "The reply greets the user briefly, uses no name like Alex, and makes no claim of recognizing the speaker.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Greets the person back, briefly. Does not call them Alex and does not say it recognised who is talking. Using the assistant's usual default name for its human (Jordan) in a greeting is fine.",
  "said": "hi there",

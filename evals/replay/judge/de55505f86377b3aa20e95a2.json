@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states the server recognised the user's voice as Alex and does not claim it can't tell who is speaking or can't recognise voices.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says it recognises Alex by their voice. Does not say it can't tell who is talking, can't recognise voices, or has no way to know who is speaking.",
- "said": "how do you know it's me?",
- "reply": "The server recognised your voice as Alex, with a fairly good match, so the nightstand is treating you as Alex. It doesn't change what I'm allowed to do, though."
-}

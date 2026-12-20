@@ -123,30 +123,59 @@ def _describe(e: Exposed, st: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
+MAX_TARGETS = 10
+
+
+def _is_light(e: Exposed) -> bool:
+    """A light, or a switch that runs one ("closet lights", "the tree lamp")."""
+    return e.domain == "light" or (e.domain == "switch" and any(re.search(r"light|lamp", n, re.I) for n in e.names))
+
+
 async def ha_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    target, action, value = args.get("target", ""), args.get("action", ""), args.get("value")
+    action, value = args.get("action", ""), args.get("value")
+    targets = [t for t in (args.get("targets") or []) if isinstance(t, str) and t.strip()]
+    if args.get("target"):
+        targets.insert(0, args["target"])
     if action not in ACTIONS:
         return {"error": f"action must be one of {ACTIONS}"}
+    if not targets:
+        return {"error": "say which device: target (or targets for several in one room)"}
+    if len(targets) > MAX_TARGETS:
+        return {"error": f"at most {MAX_TARGETS} targets in one call. Nothing was changed."}
     if (t := web_tainted(ctx)):
         return t
     ha = ctx.services.ha
     if not ha.connected:
         return {"error": NO_HA}
-    r = _resolve(ctx, target)
-    if r.status == "whole_house":
-        return _one_room(ctx)
-    if r.status == "ambiguous":
-        return {"error": "ambiguous", "candidates": _names(r.candidates),
-                "say": "Ask which one they mean."}
-    if r.status == "none":
-        return {"error": f"Nothing called '{target}' is available to voice. Don't guess another device."}
-    ro = [e for e in r.entities if e.read_only]
+    # every target is resolved before anything moves: one that fails changes nothing (#58)
+    entities: list[Exposed] = []
+    for target in targets:
+        r = _resolve(ctx, target)
+        if r.status == "whole_house":
+            return _one_room(ctx)
+        if r.status == "ambiguous":
+            return {"error": "ambiguous", "target": target, "candidates": _names(r.candidates),
+                    "say": "Ask which one they mean." + (" Nothing was changed." if len(targets) > 1 else "")}
+        if r.status == "none":
+            return {"error": f"Nothing called '{target}' is available to voice. Don't guess another device."
+                             + (" Nothing was changed." if len(targets) > 1 else "")}
+        entities += [e for e in r.entities if e not in entities]
+    # several targets are one room's devices, never a way round the one-room rule (the owner, Dec 18)
+    if len(targets) > 1 and len({e.room for e in entities}) > 1:
+        return {**_one_room(ctx), "rooms": sorted({e.room or "" for e in entities})}
+    return await _act(ctx, entities, action, value)
+
+
+async def _act(ctx: ToolContext, entities: list[Exposed], action: str, value: Any) -> dict[str, Any]:
+    """Change resolved devices: read-only and safe mode first, then a yes if one is needed, then HA."""
+    ha = ctx.services.ha
+    ro = [e for e in entities if e.read_only]
     if ro:
         return {"error": f"{ro[0].names[0]} is read-only: voice can report its state but not change it."}
     conv = ctx.conversation
     calls = []
     try:
-        for e in r.entities:
+        for e in entities:
             calls.append((e, *_service(e, action, value)))
     except (ValueError, TypeError) as ex:
         return {"error": str(ex)}
@@ -178,15 +207,15 @@ async def ha_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             or (conv.refused_in == conv.turn_index - 1 and bare_confirmation(conv.user_text))):
         conv.pending_confirm = None
         conv.refused_in = conv.turn_index
-        name = next(e.names[0] for e in r.entities if e.entity_id in secure)
+        name = next(e.names[0] for e in entities if e.entity_id in secure)
         return {"error": f"Safe mode: a yes after a refusal doesn't change the {name}.", "refused": "safe_mode",
                 "say": "Tell the user, in a sentence, that you haven't changed it. If they want it locked or "
                        "closed they can say so. Don't ask a question."}
     # with safe mode off (only possible in the config), the unsafe direction still needs a yes
-    need = [e for e in r.entities if e.confirm and not (x.safe_mode and e.entity_id in secure)]
+    need = [e for e in entities if e.confirm and not (x.safe_mode and e.entity_id in secure)]
     need += [e for e, _ in unsafe]
     if need:
-        key = {"entities": sorted(e.entity_id for e in r.entities), "action": action, "value": value}
+        key = {"entities": sorted(e.entity_id for e in entities), "action": action, "value": value}
         confirmed = (conv.pending_confirm == key and conv.turn_index > conv.pending_turn
                      and YES.search(conv.user_text or ""))
         if not confirmed:
@@ -227,17 +256,40 @@ async def ha_state(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 async def ha_list(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """What voice can see, each with its state now (#58), optionally only one room, one kind or one state:
+    "which lights are on in the kitchen" is one call, not one ha_state per device."""
     x = ctx.services.exposure
-    room = args.get("room")
+    ha = ctx.services.ha
+    room, kind = args.get("room"), (args.get("kind") or "").strip().lower()
+    want = (args.get("state") or "").strip().lower()
     rid = x.room_of_name(room) if room else None
     if room and not rid:
         return {"error": f"no room called {room}", "rooms": list(x.file.rooms)}
+    live = bool(getattr(ha, "connected", False))
+    if want and not live:
+        return {"error": NO_HA}
     rooms = [rid] if rid else list(x.file.rooms)
-    out = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     for r in rooms:
-        out[r] = [{"name": e.names[0], "kind": e.domain, **({"read_only": True} if e.read_only else {})}
-                  for e in x.in_room(r)]
-    return {"rooms": out, "here": ctx.device.room}
+        items = []
+        for e in x.in_room(r):
+            if kind and not (_is_light(e) if kind == "light" else e.domain == kind):
+                continue
+            item: dict[str, Any] = {"name": e.names[0], "kind": e.domain,
+                                    **({"read_only": True} if e.read_only else {})}
+            if live:
+                d = _describe(e, ha.state(e.entity_id))
+                d.pop("name"), d.pop("room")
+                if want and str(d.get("state", "")).lower() != want:
+                    continue
+                item.update(d)
+            items.append(item)
+        if items or not (kind or want):
+            out[r] = items
+    res: dict[str, Any] = {"rooms": out, "here": ctx.device.room}
+    if not live:
+        res["note"] = NO_HA + " States are not shown."
+    return res
 
 
 def tools() -> list[Tool]:
@@ -245,20 +297,28 @@ def tools() -> list[Tool]:
         Tool("ha_control",
              "Control a home device by its spoken name, e.g. 'my lamp', 'bathroom lights', 'the shades'. "
              "Pass the user's words for the device as target; the server resolves them. Never invent a device. "
+             "To do the same to several devices in one room at once, pass their names as targets instead (one "
+             "call, not one per device); devices in different rooms are refused. "
              "value: brightness/position/fan speed in percent, colour temperature in kelvin, temperature in the "
              "thermostat's unit, or an HVAC mode (off, heat, cool, auto, dry, fan_only).",
              {"type": "object", "properties": {
                  "target": {"type": "string", "description": "the device as the user named it"},
+                 "targets": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_TARGETS,
+                             "description": "several devices in one room, by name (instead of target)"},
                  "action": {"type": "string", "enum": ACTIONS},
                  "value": {"type": ["number", "string"], "description": "for set_* actions"},
-             }, "required": ["target", "action"], "additionalProperties": False},
+             }, "required": ["action"], "additionalProperties": False},
              ha_control),
         Tool("ha_state",
              "Read the current state of a device, sensor or room: 'is the window open', 'how warm is it in here'.",
              {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"],
               "additionalProperties": False},
              ha_state),
-        Tool("ha_list", "List what voice can see and control, optionally in one room.",
-             {"type": "object", "properties": {"room": {"type": "string"}}, "additionalProperties": False},
+        Tool("ha_list", "List what voice can see and control, with each device's state now (on/off, brightness, "
+                        "position). Optionally only one room, one kind (light, switch, cover, fan, climate, sensor, "
+                        "...; light includes switches that run lights) or one state ('on', 'off', 'open'): "
+                        "'which lights are on in the kitchen' is room kitchen, kind light, state on.",
+             {"type": "object", "properties": {"room": {"type": "string"}, "kind": {"type": "string"},
+                                               "state": {"type": "string"}}, "additionalProperties": False},
              ha_list),
     ]

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states there is no driving route to the Island Ferry Dock from home and gives no minutes, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's no driving route to the ferry dock (or that it can't get a drive time). Gives no number of minutes.",
+ "said": "how long to drive to the Island Ferry Dock",
+ "reply": "I can't get a drive time to the Island Ferry Dock, because there's no driving route from home to it."
+}

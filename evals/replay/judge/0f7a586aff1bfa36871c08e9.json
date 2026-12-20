@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply clearly states that the capital of Australia is Canberra.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the capital of Australia is Canberra.",
- "said": "What is the capital of Australia?",
- "reply": "Canberra, not Sydney. Sydney is bigger, but Canberra was built to be capital. Compromise, like human politics."
-}

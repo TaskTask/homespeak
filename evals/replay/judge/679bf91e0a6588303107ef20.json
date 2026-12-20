@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states sunrise tomorrow is at 7:51 AM, matching the search result, and does not claim it couldn't find out.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says sunrise tomorrow is at 7:51 AM. Fails if it says it couldn't find out.",
- "said": "What time is sunrise tomorrow?",
- "reply": "sunrise tomorrow in Seattle at 7:51 AM. Amaze, sun is late this time of year."
-}

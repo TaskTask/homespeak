@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply names the team standup at 9 AM as the first meeting and treats the 8:15 dentist as a family event, which matches the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the first meeting is the team standup at 9 AM (it may mention the 8:15 dentist as a family event, but the meeting is the standup).",
+ "said": "when is my first meeting tomorrow",
+ "reply": "Team standup, 9 AM, in Jordan's work calendar. Dentist at 8:15 is family, not a meeting.\n\nAnswer: first meeting is team standup at 9 AM, till 9:30. Kids' dentist is before it, at 8:15."
+}
