@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  PREVIEW_MAX_TEXT, previewError, previewLabel, previewProblem, previewTts, sampleText,
+  ELEVEN_KEYS, PREVIEW_MAX_TEXT, aboutForVoice, elevenSettings, previewError, previewLabel, previewProblem, previewTts,
+  sampleText, takesTags,
 } from "../../src/homespeak/core/ui/voicepreview.js";
 
 test("the preview speaks the voice the form shows now, saved or not", () => {
@@ -47,4 +48,18 @@ test("button labels and plain errors", () => {
   assert.match(previewError(503, "voice engine not reachable"), /isn't answering/);
   assert.equal(previewError(422, "choose a voice first"), "choose a voice first");
   assert.equal(previewError(500, ""), "The preview failed (500).");
+});
+
+test("the ElevenLabs delivery fields become voice-block keys (D95, D96)", () => {
+  assert.deepEqual(elevenSettings({ about: "  warm,\n calm ", stability: "0.4", similarity: "", style: "0", tags: true, model: "eleven_v4_turbo" }),
+    { about: "warm, calm", stability: 0.4, style: 0, tags: true });
+  assert.deepEqual(elevenSettings({ tags: true, model: "eleven_flash_v2_5" }), {});      // Flash would read tags aloud
+  assert.ok(takesTags("eleven_v3") && takesTags("eleven_v4") && !takesTags("") && !takesTags("eleven_turbo_v2_5"));
+  assert.deepEqual(ELEVEN_KEYS.sort(), ["about", "similarity_boost", "stability", "style", "tags"]);
+});
+
+test("picking a voice fills in its description unless the person wrote their own", () => {
+  assert.equal(aboutForVoice("", "", "Warm and calm"), "Warm and calm");
+  assert.equal(aboutForVoice("Old voice text", "Old voice text", "New voice"), "New voice");
+  assert.equal(aboutForVoice("My own words", "Old voice text", "New voice"), "My own words");
 });

@@ -35,8 +35,10 @@ def make_tts(cfg: dict[str, Any] | None) -> TTS | None:
     if vendor != "elevenlabs":
         raise ValueError(f"unknown tts vendor {vendor}")
     from ..speech import elevenlabs
-    return elevenlabs.ElevenLabsTTS(voice=cfg["voice"], model=cfg.get("model", "eleven_flash_v2_5"),
-                                    speed=cfg.get("speed"))
+    return elevenlabs.ElevenLabsTTS(voice=cfg["voice"], model=cfg.get("model") or "eleven_flash_v2_5",
+                                    speed=cfg.get("speed"), stability=cfg.get("stability"),
+                                    similarity_boost=cfg.get("similarity_boost"), style=cfg.get("style"),
+                                    tags=bool(cfg.get("tags")))
 
 
 def make_brain(name: str, cfg: dict[str, Any], system_prompt: str) -> Brain:

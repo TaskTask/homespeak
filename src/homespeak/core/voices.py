@@ -122,12 +122,16 @@ def friendly_model_name(model_id: str | None, brain_name: str = "") -> str:
     return name
 
 
-def _format_voice(entry: dict[str, str]) -> dict[str, str]:
+def _format_voice(entry: dict[str, Any]) -> dict[str, Any]:
     vid = str(entry.get("id") or "").strip()
     name = str(entry.get("name") or "").strip() or _short_voice_label(vid)
     note = str(entry.get("note") or "").strip()
     label = f"{name} — {note}" if note else name
-    return {"id": vid, "name": name, "label": label, **({"note": note} if note else {})}
+    out: dict[str, Any] = {"id": vid, "name": name, "label": label, **({"note": note} if note else {})}
+    for k in ("about", "settings"):           # ElevenLabs: its description, its saved delivery settings (D95)
+        if entry.get(k):
+            out[k] = entry[k]
+    return out
 
 
 def _short_voice_label(vid: str, hint: str = "") -> str:
@@ -273,7 +277,12 @@ class TTSVoiceCatalog:
             labels = v.get("labels") or {}
             notes = [str(labels[k]).strip() for k in ("accent", "description", "use_case") if labels.get(k)]
             note = ", ".join(notes[:2]) or str(v.get("category") or "").strip()
-            voices.append({"id": vid, "name": name, "note": note})
+            about = " ".join(str(v.get("description") or "").split())[:300]
+            saved = v.get("settings") if isinstance(v.get("settings"), dict) else {}
+            settings = {k: saved[k] for k in ("stability", "similarity_boost", "style")
+                        if isinstance(saved.get(k), (int, float))}
+            voices.append({"id": vid, "name": name, "note": note,
+                           **({"about": about} if about else {}), **({"settings": settings} if settings else {})})
         return voices
 
     async def _fetch_fish(self, api_key: str, configured_ids: list[str]) -> list[dict[str, str]]:

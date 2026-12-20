@@ -142,6 +142,37 @@ def takes_latency_param(model: str) -> bool:
     return not model.startswith(_NO_LATENCY_PARAM)
 
 
+# Models that perform audio tags ([laughs], [whispers], ...); the rest would say them (docs, Dec 19).
+_TAG_MODELS = ("eleven_v3", "eleven_v4")
+VOICE_SETTINGS = ("stability", "similarity_boost", "style", "use_speaker_boost", "speed")
+# "Both variants use two voice settings: Stability and Similarity ... Style and Speed sliders are not available in
+# Eleven v4" (docs, Eleven v4 page).
+V4_SETTINGS = ("stability", "similarity_boost")
+SAVED_TTL_S = 600.0
+_saved: dict[str, tuple[float, dict]] = {}
+
+
+def takes_tags(model: str) -> bool:
+    return model.startswith(_TAG_MODELS)
+
+
+async def saved_settings(voice: str) -> dict:
+    """The voice's saved settings (GET /v1/voices/{id}/settings), cached for SAVED_TTL_S; {} if they can't be had
+    (the agent's own values still go)."""
+    hit = _saved.get(voice)
+    if hit and time.monotonic() - hit[0] < SAVED_TTL_S:
+        return hit[1]
+    try:
+        async with _http().get(f"{API}/v1/voices/{voice}/settings", headers={"xi-api-key": _key()},
+                               timeout=aiohttp.ClientTimeout(total=3)) as r:
+            d = await r.json(content_type=None) if r.status == 200 else {}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        d = {}
+    got = {k: d[k] for k in VOICE_SETTINGS if isinstance(d, dict) and d.get(k) is not None}
+    _saved[voice] = (time.monotonic(), got)
+    return got
+
+
 _http_session: tuple[asyncio.AbstractEventLoop, aiohttp.ClientSession] | None = None
 
 
@@ -165,17 +196,34 @@ class ElevenLabsTTS:
 
     takes_context = True
 
-    def __init__(self, voice: str, model: str = "eleven_flash_v2_5", speed: float | None = None):
+    def __init__(self, voice: str, model: str = "eleven_flash_v2_5", speed: float | None = None,
+                 stability: float | None = None, similarity_boost: float | None = None, style: float | None = None,
+                 tags: bool = False):
         self.name = f"elevenlabs/{model}"
         self.voice = voice
         self.model = model
         self.speed = speed
+        # the agent's own delivery settings; None leaves the voice's saved one
+        self.overrides = {k: float(v) for k, v in (("stability", stability), ("similarity_boost", similarity_boost),
+                                                   ("style", style), ("speed", speed)) if v not in (None, "")}
+        self.tags = bool(tags) and takes_tags(model)       # audio tags reach the model (D96); else they're removed
 
-    def request(self, text: str, previous_text: str = "", next_text: str = "") -> tuple[str, dict]:
+    async def voice_settings(self) -> dict:
+        """What goes in voice_settings: nothing when the agent sets nothing (the voice's saved settings apply, as
+        the API does without the field); else the agent's values over the voice's saved ones (fetched once), so
+        setting one never resets the others. Eleven v4 takes only stability and similarity."""
+        if not self.overrides:
+            return {}
+        merged = {**await saved_settings(self.voice), **self.overrides}
+        allowed = V4_SETTINGS if self.model.startswith("eleven_v4") else VOICE_SETTINGS
+        return {k: v for k, v in merged.items() if k in allowed}
+
+    def request(self, text: str, previous_text: str = "", next_text: str = "",
+                settings: dict | None = None) -> tuple[str, dict]:
         """The URL and JSON body for one request."""
         body: dict = {"text": text, "model_id": self.model}
-        if self.speed:
-            body["voice_settings"] = {"speed": self.speed}
+        if settings:
+            body["voice_settings"] = settings
         if previous_text:
             body["previous_text"] = previous_text[-PREVIOUS_TEXT_CHARS:]
         if next_text:
@@ -186,7 +234,7 @@ class ElevenLabsTTS:
         return f"{API}/v1/text-to-speech/{self.voice}/stream?{urlencode(q)}", body
 
     async def synthesize(self, text: str, previous_text: str = "", next_text: str = "") -> AsyncIterator[bytes]:
-        url, body = self.request(text, previous_text, next_text)
+        url, body = self.request(text, previous_text, next_text, await self.voice_settings())
         async with _http().post(url, json=body, headers={"xi-api-key": _key()}) as r:
             if r.status != 200:
                 raise RuntimeError(f"tts {r.status}: {(await r.text())[:200]}")

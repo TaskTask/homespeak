@@ -137,6 +137,60 @@ class LeadStrip:
         return _LEAD.sub("", self.buf, count=1)
 
 
+# An audio tag ([laughs], [whispers], [strong French accent]): a short bracketed run of words (D96).
+_TAG = re.compile(r"\[[A-Za-z][A-Za-z' -]{0,31}\][ \t]*")
+_TAG_START = re.compile(r"\[(?:[A-Za-z][A-Za-z' -]{0,31})?")
+
+
+def strip_tags(text: str) -> str:
+    """Text with its audio tags taken out (for the screen, history and transcripts, and any voice that would say
+    them aloud)."""
+    return re.sub(r"[ \t]{2,}", " ", _TAG.sub("", text)).strip() if "[" in text else text
+
+
+class TagStrip:
+    """Streamed reply text with audio tags taken out, for what is shown. Text is held only from a "[" until it is
+    a whole tag (dropped) or can't be one (passed on)."""
+
+    def __init__(self) -> None:
+        self.buf = ""
+        self.spaced = True                  # what was shown so far ends in a space (or nothing was): a space
+        self.dropped = False                # right after a dropped tag isn't shown again
+
+    def feed(self, text: str) -> str:
+        self.buf += text
+        out = ""
+        while self.buf:
+            if self.dropped:
+                if self.spaced:
+                    self.buf = self.buf.lstrip(" ")
+                    if not self.buf:
+                        break
+                self.dropped = False
+            i = self.buf.find("[")
+            if i < 0:
+                out, self.buf = out + self.buf, ""
+                break
+            out, rest = out + self.buf[:i], self.buf[i:]
+            if out:
+                self.spaced = out.endswith(" ")
+            m = _TAG.match(rest)
+            if m:
+                self.buf, self.dropped = rest[m.end():], True
+                continue
+            if _TAG_START.fullmatch(rest):
+                self.buf = rest                 # could still be a tag: wait for more
+                break
+            out, self.buf = out + rest[0], rest[1:]
+        if out:
+            self.spaced = out.endswith(" ")
+        return out
+
+    def flush(self) -> str:
+        out, self.buf = self.buf, ""
+        return out
+
+
 def split_sentences(buf: str) -> tuple[list[str], str]:
     """Pull complete sentences off the front of streamed text; return (sentences, rest)."""
     out = []

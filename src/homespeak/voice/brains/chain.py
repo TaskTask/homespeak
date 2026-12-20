@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from ..protocol import FRAME_BYTES
 from ..speech.base import STT, TTS
-from .base import LeadStrip, Turn, TurnEvent, run_tool_calls, split_sentences
+from .base import LeadStrip, TagStrip, Turn, TurnEvent, run_tool_calls, split_sentences, strip_tags
 from .llm import LLM
 
 MAX_ROUNDS = 5
@@ -86,8 +86,12 @@ class ChainBrain:
         messages = list(turn.history) + [{"role": "user", "text": user_text}]
         tools = turn.tools.for_brain(self.name)
         speech_q: asyncio.Queue[str | None] = asyncio.Queue()
+        # Audio tags (D96) go to a voice that performs them and nowhere else: what is shown, kept in the history and
+        # logged (round_text) never has them, and a voice that would say them aloud gets the text without them.
+        tags = bool(getattr(self.tts, "tags", False))
+        spoken = (lambda t: t) if tags else strip_tags
         pending = {"text": ""}               # what the model has written past the last whole sentence (next_text)
-        speaker = (asyncio.create_task(self._speak(turn, speech_q, lambda: pending["text"]))
+        speaker = (asyncio.create_task(self._speak(turn, speech_q, lambda: spoken(pending["text"])))
                    if (turn.speak and self.tts) else None)
         reply_parts: list[str] = []
         try:
@@ -98,7 +102,7 @@ class ChainBrain:
                 await turn.emit(TurnEvent("llm_request", {"model": self.llm.model, "messages": len(messages),
                                                           **({"last_round": True} if last else {})}))
                 buf, round_text, calls, usage = "", "", [], {}
-                lead = LeadStrip()
+                lead, shown = LeadStrip(), TagStrip()
                 prompt = turn.system_prompt if turn.system_prompt is not None else self.system_prompt
                 # the tools stay in the request (a history holding tool calls needs them) but none may be called
                 extra: dict[str, Any] = {"tool_choice": "none"} if last else {}
@@ -111,25 +115,29 @@ class ChainBrain:
                         text = lead.feed(ev.text)
                         if not text:
                             continue
-                        round_text += text
                         buf += text
-                        await turn.emit(TurnEvent("reply_text", {"delta": text}))
+                        text = shown.feed(text)
+                        if text:
+                            round_text += text
+                            await turn.emit(TurnEvent("reply_text", {"delta": text}))
                         sentences, buf = split_sentences(buf)
                         pending["text"] = buf
                         for s in sentences:
-                            await speech_q.put(s)
+                            if spoken(s):
+                                await speech_q.put(spoken(s))
                     elif ev.kind == "tool_call":
                         calls.append(ev.tool_call)
                     elif ev.kind == "done":
                         usage = ev.usage
                 rest = lead.flush()
+                buf += rest
+                rest = shown.feed(rest) + shown.flush()
                 if rest:
                     round_text += rest
-                    buf += rest
                     await turn.emit(TurnEvent("reply_text", {"delta": rest}))
                 pending["text"] = ""
-                if buf.strip():
-                    await speech_q.put(buf.strip())
+                if spoken(buf.strip()):
+                    await speech_q.put(spoken(buf.strip()))
                 if last and calls:
                     calls = []      # a vendor that ignored tool_choice: nothing runs past the last round
                 if last and not round_text.strip() and not turn.cancelled.is_set():
