@@ -828,3 +828,104 @@ async def test_filler_audio_is_not_first_audio_in_the_turn_log():
     r.event(TurnEvent("reply_audio", {"filler": True}, audio=b"\0\0", t=1.1))
     r.event(TurnEvent("reply_audio", {}, audio=b"\0\0", t=2.0))
     assert r.marks["filler_audio"] == 1.1 and r.marks["first_audio"] == 2.0 and r.marks["tool_wait"] == 1.0
+
+
+# ---------------------------------------------------------------- the wake pre-roll (#82, protocol 1.4)
+def numbered_frame(i):
+    """A frame whose first sample says which one it is, so a test can tell what the STT got."""
+    f = bytearray(speech_frame())
+    f[0:2] = int(i).to_bytes(2, "little", signed=True)
+    return bytes(f)
+
+
+class RecordingSTT:
+    """Reads frames until None-end or `n` frames per call, and answers with the next text."""
+
+    partials = False
+
+    def __init__(self, texts, n=None):
+        self.name = "rec-stt"
+        self.texts = list(texts)
+        self.n = n
+        self.got: list[list[bytes]] = []
+
+    async def transcribe(self, audio, on_partial):
+        from homespeak.voice.speech.base import Transcript
+        got = []
+        async for f in audio:
+            got.append(f)
+            if self.n and len(got) >= self.n:
+                break
+        self.got.append(got)
+        return Transcript(self.texts.pop(0) if self.texts else "")
+
+
+def preroll_hub(cfg, services, toolset, stt, responses):
+    llm = ScriptedLLM(responses)
+    brains = {"test": ChainBrain("test", "S", llm, stt, FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    hub.llm = llm
+    return hub
+
+
+async def test_preroll_reaches_the_stt_without_the_wake_word(cfg, services, toolset):
+    from homespeak.voice.devices.hub import PREROLL_MARGIN_FRAMES
+    stt = RecordingSTT(["What time is it?"])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Ten."), DONE]])
+    sat, link = await connect(hub)
+    # the wake with 1 s of pre-roll (50 frames), its frames as turn 0, then live turn-0 frames before turn_start
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 1000})
+    for i in range(50):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    for i in range(50, 55):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    assert sat.turn is None and len(sat.pending) == 55
+    await asyncio.sleep(0.06)                       # the window closes: the turn opens with the pending audio
+    at = sat.turn
+    assert at is not None and at.preroll and sat.pending is None
+    assert len(at.wake_pcm) == (50 - PREROLL_MARGIN_FRAMES) * 640
+    hub.satellite_audio(sat, 0, numbered_frame(55))           # still before the device saw turn_start
+    hub.satellite_audio(sat, at.number, numbered_frame(56))   # now numbered
+    hub.satellite_audio(sat, 0, numbered_frame(99))           # a stray turn-0 frame after that is dropped
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    firsts = [int.from_bytes(f[0:2], "little", signed=True) for f in stt.got[0]]
+    assert firsts == list(range(50 - PREROLL_MARGIN_FRAMES, 57))
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("What time is it?")
+
+
+async def test_preroll_of_a_device_that_lost_is_dropped(hub_factory):
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.satellite_message(left, {"t": "wake", "score": 0.6, "pre_ms": 500})
+    await hub.satellite_message(right, {"t": "wake", "score": 0.9, "pre_ms": 500})
+    for i in range(10):
+        hub.satellite_audio(left, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    assert left.turn is None and left.pending is None and "turn_reject" in ll.types()
+    hub.satellite_audio(left, 0, numbered_frame(1))           # it keeps sending until it hears: dropped
+    assert left.pending is None
+    await hub.cancel_turn(right)
+
+
+async def test_low_score_wake_with_preroll_is_rejected_so_the_audio_stops(hub_factory):
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.2, "pre_ms": 1500})
+    assert link.text[-1] == {"t": "turn_reject", "reason": "low_score"} and sat.pending is None
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.2})           # a device without pre-roll: as before
+    assert [m.get("reason") for m in link.text].count("low_score") == 1
+
+
+async def test_wake_word_only_listens_again(cfg, services, toolset):
+    """ "Hey Jarvis." and a pause: the STT commits the wake word alone; the brain listens on for the request."""
+    stt = RecordingSTT(["Hey, Jarvis.", "What time is it?"], n=5)
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Ten."), DONE]])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "hello", "fw": "t", "caps": {"wake_words": ["hey_jarvis"]}, "mute": False})
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2 and len(stt.got[1]) == 5        # the second listen read on from the same audio
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("What time is it?")

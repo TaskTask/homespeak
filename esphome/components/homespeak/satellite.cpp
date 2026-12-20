@@ -66,6 +66,7 @@ void Satellite::link_up(double now) {
   this->offline_ = false;
   this->links_++;
   this->hello_();
+  this->update_mic_();
   this->report_sound_(true, now);
   this->changed_();
 }
@@ -76,6 +77,8 @@ void Satellite::link_down(double now) {
   if (this->turn_)
     this->end_turn_(now);
   this->waking_until_ = 0.0;
+  this->stop_pre_();
+  this->update_mic_();
   this->changed_();
 }
 
@@ -128,6 +131,7 @@ void Satellite::hello_() {
     diag["wifi_drops"] = d.wifi_drops;
     diag["links"] = this->links_;
   }
+  caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
   JsonObject sound = doc["sound"].to<JsonObject>();
   sound["playing"] = this->mixer_.playing();
   const std::string sid = this->mixer_.sound_id();
@@ -181,7 +185,9 @@ void Satellite::handle_text(std::string_view json, double now) {
     this->framer_.reset();
     this->waking_until_ = 0.0;
     this->chimed_ = false;
-    this->io_.set_mic(true);
+    this->pre_streaming_ = false;  // from here the frames carry the turn's number
+    this->pre_len_ = 0;
+    this->update_mic_();
     this->set_phase_(this->alert_turn_ ? Phase::ALERT : Phase::LISTENING, now);
   } else if (t == "alert") {
     this->set_phase_(Phase::ALERT, now);
@@ -201,6 +207,7 @@ void Satellite::handle_text(std::string_view json, double now) {
     this->io_.log(1, "another device answered (" + str(doc["reason"]) + ")");
     this->waking_until_ = 0.0;
     this->chimed_ = false;
+    this->stop_pre_();
     this->end_turn_(now);
   } else if (t == "turn_error") {
     this->io_.log(2, "the turn failed (" + str(doc["reason"]) + ")");
@@ -317,15 +324,35 @@ void Satellite::handle_audio(const uint8_t *data, size_t len) {
 
 // ------------------------------------------------------------------------------------------------------------- mic
 void Satellite::mic(const int16_t *pcm, size_t n) {
-  if (!this->turn_ || this->mute_ || !this->connected_)
+  if (this->mute_ || !this->connected_)
     return;
-  const uint8_t turn = *this->turn_;
+  if (!this->turn_ && !this->pre_streaming_) {
+    // idle: keep the last kPreSamples for the next wake
+    if (this->pre_.size() != kPreSamples)
+      this->pre_.assign(kPreSamples, 0);
+    for (size_t i = 0; i < n; i++) {
+      this->pre_[this->pre_head_] = pcm[i];
+      this->pre_head_ = (this->pre_head_ + 1) % kPreSamples;
+    }
+    this->pre_len_ = std::min(kPreSamples, this->pre_len_ + n);
+    return;
+  }
+  const uint8_t turn = this->turn_ ? *this->turn_ : 0;  // 0: a wake's audio before the turn is decided
   this->framer_.push(pcm, n, [this, turn](const int16_t *frame) {
     uint8_t buf[kMicFrameBytes];
     this->mic_seq_ = static_cast<uint16_t>(this->mic_seq_ + 1);
     pack_mic_frame(turn, this->mic_seq_, frame, buf);
     this->io_.send_binary(buf, sizeof(buf));
   });
+}
+
+// The mic runs whenever it could be needed: the link is up and the device isn't muted (the ring needs it idle).
+void Satellite::update_mic_() { this->io_.set_mic(this->connected_ && !this->mute_); }
+
+void Satellite::stop_pre_() {
+  this->pre_streaming_ = false;
+  this->pre_len_ = 0;
+  this->framer_.reset();
 }
 
 // ----------------------------------------------------------------------------------------------------------- turns
@@ -340,7 +367,7 @@ void Satellite::set_phase_(Phase p, double now) {
 void Satellite::end_turn_(double now) {
   this->turn_.reset();
   this->alert_turn_ = false;
-  this->io_.set_mic(false);
+  this->stop_pre_();  // the ring starts again from now: nothing of the turn is sent with the next wake
   this->set_phase_(Phase::IDLE, now);
 }
 
@@ -388,8 +415,27 @@ void Satellite::wake(std::string_view word, double now) {
   m["word"] = w;
   m["score"] = score;
   m["at"] = static_cast<int64_t>(now * 1000.0);
+  // The pre-roll (1.4): the ring's audio up to now (the wake word and anything said straight after it) follows
+  // as turn 0, then the live mic, until turn_start or turn_reject. Push-to-talk sends none of what came before
+  // the press. A second wake while streaming sends no second pre-roll.
+  const bool flush = !this->pre_streaming_;
+  const size_t pre = flush && !ptt ? this->pre_len_ : 0;
+  if (flush)
+    m["pre_ms"] = static_cast<int>(pre / 16);
   if (!this->send_(to_json(m)))
     return;
+  if (flush) {
+    this->pre_streaming_ = true;
+    this->mic_seq_ = 0;
+    this->framer_.reset();
+    const size_t start = (this->pre_head_ + kPreSamples - pre) % kPreSamples;
+    std::vector<int16_t> held(pre);
+    for (size_t i = 0; i < pre; i++)
+      held[i] = this->pre_[(start + i) % kPreSamples];
+    this->pre_len_ = 0;
+    if (!held.empty())
+      this->mic(held.data(), held.size());
+  }
   this->waking_until_ = now + kWakingS;
   if (!this->chimed_ && score >= this->config_.min_wake_score) {
     this->chime_();
@@ -451,8 +497,11 @@ void Satellite::set_mute(bool muted, double /*now*/) {
   m["t"] = "mute";
   m["state"] = muted;
   this->send_(to_json(m));
-  if (muted)
+  if (muted) {
     this->waking_until_ = 0.0;
+    this->stop_pre_();
+  }
+  this->update_mic_();
   this->changed_();
 }
 
@@ -478,6 +527,8 @@ void Satellite::tick(double now) {
   if (this->waking_until_ > 0.0 && now >= this->waking_until_) {
     this->waking_until_ = 0.0;
     this->chimed_ = false;
+    if (!this->turn_)
+      this->stop_pre_();  // no turn_start came: stop sending the wake's audio
     this->changed_();
   }
   if (this->error_until_ > 0.0 && now >= this->error_until_) {

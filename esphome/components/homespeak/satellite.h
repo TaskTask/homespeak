@@ -104,6 +104,9 @@ class Satellite {
   // the server's floor (0.5) and ranks above the laptop's openWakeWord threshold when two devices hear one wake.
   static constexpr float kWakeScore = 0.9f;
   static constexpr double kWakingS = 3.0;  // the "waking" LEDs without a turn_start
+  // The mic audio kept while idle (#82): the last 1.5 s, sent with a wake so the server has the wake word and
+  // whatever was said straight after it. 48 KB, in PSRAM on the board (a large allocation).
+  static constexpr size_t kPreSamples = 24000;
   static constexpr double kErrorS = 2.0;
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
@@ -124,7 +127,9 @@ class Satellite {
   void link_down(double now);  // lost: a turn ends here, timers keep ringing from what we know
   void handle_text(std::string_view json, double now);
   void handle_audio(const uint8_t *data, size_t len);
-  // Mic audio, 16 kHz mono, any length: sent as 20 ms frames while a turn is open.
+  // Mic audio, 16 kHz mono, any length: sent as 20 ms frames while a turn is open, and from a wake until the
+  // server opens the turn or gives it to another device (as turn 0, after the pre-roll); kept in the pre-roll
+  // ring otherwise. The mic runs whenever the link is up and the device isn't muted.
   void mic(const int16_t *pcm, size_t n);
   // Once a second, and after events: ring due timers, report sound changes.
   void tick(double now);
@@ -178,6 +183,8 @@ class Satellite {
   void make_room_(const std::string &incoming, size_t size);
   void play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes, double now);
   void chime_();
+  void update_mic_();
+  void stop_pre_();
   void changed_() { this->revision_++; }
 
   SatelliteIO &io_;
@@ -199,6 +206,10 @@ class Satellite {
   Phase phase_ = Phase::IDLE;
   uint16_t mic_seq_ = 0;
   MicFramer framer_;
+  std::vector<int16_t> pre_;  // the pre-roll ring (kPreSamples, allocated on first use)
+  size_t pre_head_ = 0;       // where the next sample goes
+  size_t pre_len_ = 0;        // samples held
+  bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject
   double clock_offset_ = 0.0;  // server time - local time
   DeviceConfig config_;
   double waking_until_ = 0.0;

@@ -595,3 +595,49 @@ def test_wake_sounds_do_not_wake_hey_jarvis():
             assert max(scores) < 0.45, (sid, vol, max(scores))
             runs = max((len(r) for r in "".join("1" if s >= 0.5 else "0" for s in scores).split("0")), default=0)
             assert runs == 0, (sid, vol)
+
+
+async def test_laptop_preroll_wake_word_and_after(tmp_path):
+    """#82: idle mic audio is kept (1.5 s); a wake sends pre_ms and those frames as turn 0, then the live mic as
+    turn 0 until turn_start; turn_reject stops it; push-to-talk sends nothing from before the press."""
+    from homespeak.voice.laptop.client import PRE_ROLL_S, WAKING_S
+    sent, frames = [], []
+    clk = Clock()
+
+    async def text(s):
+        sent.append(protocol.parse(s))
+
+    async def binary(b):
+        frames.append(protocol.unpack_audio(b))
+
+    async def fetch(url):
+        raise AssertionError
+
+    lap = Satellite(Mixer(48000), SoundStore(tmp_path / "c", None, 48000), text, binary, fetch, now=clk)
+    lap.wake_sound = {"sound": "off", "volume": 0}
+    for i in range(100):                                     # 2 s of idle audio in 20 ms frames
+        await lap.mic(bytes([i % 256, 0]) * 320)
+    assert frames == []
+    await lap.wake("hey_jarvis", 0.9)
+    assert sent[-1]["t"] == "wake" and sent[-1]["pre_ms"] == int(PRE_ROLL_S * 1000)
+    assert len(frames) == 75 and all(f.turn == 0 for f in frames) and frames[0].pcm[0] == 25   # the last 1.5 s
+    await lap.mic(b"\x07\x00" * 320)
+    assert len(frames) == 76 and frames[-1].turn == 0
+    await lap.on_text({"t": "turn_start", "turn": 5})
+    await lap.mic(b"\x07\x00" * 320)
+    assert frames[-1].turn == 5
+    await lap.on_text({"t": "turn_end", "turn": 5, "reason": "done"})
+    frames.clear()
+    await lap.mic(b"\x01\x00" * 320)
+    assert frames == []                                      # idle again: into the ring
+    await lap.wake("hey_jarvis", 0.9)
+    assert sent[-1]["pre_ms"] == 20 and len(frames) == 1     # only what came after the turn
+    await lap.on_text({"t": "turn_reject", "reason": "other_device"})
+    frames.clear()
+    await lap.mic(b"\x01\x00" * 320)
+    assert frames == []
+    await lap.wake("push_to_talk", 1.0)
+    assert sent[-1]["pre_ms"] == 0 and frames == []
+    clk.t += WAKING_S + 0.1                                  # nobody answered: it stops sending
+    await lap.mic(b"\x01\x00" * 320)
+    assert frames == []
