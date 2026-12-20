@@ -55,6 +55,8 @@ def default_screen_doc(screen_id: str, paired_voice: str = "", board: str = "sun
         "sleep_brightness": 10,
         "screen_brightness": 100,
         "background": "ha-dark",
+        "density": "comfortable",
+        "home_layout": "classic",
         "default_page": "home",
         "board": board or "sunton-4.3",
         "host": "",
@@ -1220,7 +1222,7 @@ class Store:
                              dry_run: bool = False) -> dict[str, Any]:
         allowed = {"enabled", "topic", "locale", "time_zone", "time_format", "date_format", "sleep_timeout",
                    "sleep_brightness", "screen_brightness", "background", "default_page", "board", "host",
-                   "paired_voice", "protocol", "screensaver"}
+                   "paired_voice", "protocol", "screensaver", "density", "home_layout"}
         unknown = sorted(set(settings) - allowed)
         if unknown:
             raise StoreError(f"unknown setting {unknown[0]}")

@@ -1131,6 +1131,24 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ...dimOpts.map(([v, l]) => h("option", { value: v, selected: v === dimNow }, l)),
       ),
       help("With nobody touching it, the screen dims and shows the clock (or its first page)."),
+      h("div", { class: "row" },
+        h("div", {},
+          h("label", { for: "disp-density" }, "Density"),
+          h(
+            "select",
+            { id: "disp-density", onchange: (e) => { sdoc.density = e.target.value; markDirty(); designer?.triggerPreview(); } },
+            ...[["comfortable", "Comfortable"], ["compact", "Compact"]].map(([v, l]) =>
+              h("option", { value: v, selected: (sdoc.density || "comfortable") === v }, l)),
+          )),
+        h("div", {},
+          h("label", { for: "disp-home-layout" }, "Home layout"),
+          h(
+            "select",
+            { id: "disp-home-layout", onchange: (e) => { sdoc.home_layout = e.target.value; markDirty(); designer?.triggerPreview(); } },
+            ...[["classic", "Classic"], ["split", "Split clock"]].map(([v, l]) =>
+              h("option", { value: v, selected: (sdoc.home_layout || "classic") === v }, l)),
+          ))),
+      help("Comfortable keeps tiles the size they are on the 4.3\" screen; compact fits more. Split clock puts the clock and up to 4 sensors on the left of the home page and its buttons on the right. Needs screen firmware that supports them (the Homespeak link)."),
       advanced,
       renderPagesTeaser(sdoc),
     );

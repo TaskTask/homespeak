@@ -33,6 +33,13 @@ def budget(board: str) -> int:
     return BUDGET.get(board or "", 48 * 1024)
 
 
+def card_encoding(board: str) -> str:
+    """How a screen's SD card frames are made, in short: part of its card set's identity (photos/sets.py), so a
+    set made another way (the blurry 20 KB frames before 2026-12-20) empties and fills again rather than
+    showing its old frames until the nightly turnover replaces them."""
+    return f"b{budget(board)}"
+
+
 def _fill(img, w: int, h: int):
     from PIL import Image, ImageFilter
     src_w, src_h = img.size
