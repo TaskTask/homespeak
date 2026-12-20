@@ -32,6 +32,11 @@ esphome compile satellite1.yaml
 The firmware is `.esphome/build/satellite1/build/firmware.factory.bin` (first flash) and `firmware.ota.bin`
 (updates). CI builds it on every change under `esphome/` (`.github/workflows/satellite1.yml`, GitHub-hosted runners
 only) and keeps both as the `satellite1-homespeak-firmware` artifact.
+On main it also publishes the OTA image as a signed GitHub release (`firmware-<run>-<attempt>`, the newest 10 kept)
+that Homespeak's Devices page compares each device's firmware with
+([docs/plans/firmware-updates.md](../docs/plans/firmware-updates.md)). CI builds with the commit as the version, so the
+device says `fw: satellite1-<commit>` and `board: satellite1` in its hello (protocol 1.3); a local build says
+`satellite1-dev` (`-s homespeak_fw_version <v>` to set it).
 
 - **The certificate pin** (`homespeak_pin`) is the full SHA-256 of Homespeak's certificate, the one every client
   pins. It is not secret (the server logs it and `/healthz` shows it). To build for another Homespeak:

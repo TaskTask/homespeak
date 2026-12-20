@@ -85,6 +85,10 @@ void Satellite::hello_() {
   proto["major"] = kProtoMajor;
   proto["minor"] = kProtoMinor;
   doc["fw"] = this->fw_;
+  if (!this->board_.empty()) {
+    doc["board"] = this->board_;
+    doc["variant"] = this->variant_;
+  }
   doc["mute"] = this->mute_;
   JsonObject caps = doc["caps"].to<JsonObject>();
   JsonArray ww = caps["wake_words"].to<JsonArray>();

@@ -40,6 +40,7 @@ void HomespeakComponent::setup() {
   set_tls_pin(this->pin_);
 
   this->sat_.set_fw(this->model_ + "-" + this->fw_);
+  this->sat_.set_board(this->model_);
   this->sat_.set_wake_words(this->wake_words_);
   this->sat_.set_aec(this->aec_);
 

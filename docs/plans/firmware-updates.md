@@ -3,7 +3,8 @@
 
 # Plan: firmware updates from the Devices page
 
-A plan; nothing here is built. Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is
+A plan; **steps 1 and 2 are built** (2026-12-20, [As built](#as-built-steps-1-and-2)), not yet deployed; the rest
+is not. Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is
 out-of-date and there is newer firmware available and allow me to OTA update it from there". Issue
 [#53](https://github.com/TaskTask/homespeak/issues/53). This is step 6 of
 [screen-protocol-2-only.md](../screen-protocol-2-only.md) ("OTA through Homespeak"), widened to the Satellite1.
@@ -204,6 +205,29 @@ step 2 fixes the messages, and their code can be ready before the hardware is. T
 round A (the first in-person slot outside Tue–Thu 8–6, such as a weekend or a Monday or Friday evening), then
 round C, which waits on #49. Steps 1–3 alone give Ryan the "you're out of date" view, with no firmware change and
 no hardware time.
+
+## As built (steps 1 and 2)
+
+Asked for by Ryan on 2026-12-20 ("work on the update detection logic and firmware version tracking"). The open
+questions took their recommended answers as defaults: the signing key only as an Actions secret (D87), every main
+build offered, and updates off per device (D88).
+
+- **The feed.** `tools/firmware/release.py` (nightstand-screen's `scripts/fw_release.py` is a copy) writes the
+  manifest from the images and their sidecars, signs it with `FIRMWARE_SIGNING_KEY` and checks the signature
+  against the public key before anything is published. nightstand-screen's `firmware.yml` builds all six envs;
+  Homespeak's `satellite1.yml` adds a release job. Both publish on main as a prerelease `firmware-<run>-<attempt>`
+  and keep the newest 10. A pull request signs but doesn't publish.
+- **Versions.** The screens needed no firmware change: their hello already says `fw` and the board, and the
+  `+p2only` suffix marks the variant. The Satellite1 now says `board` and `variant` (protocol 1.3), and CI builds
+  it with its commit as the version (`satellite1-<commit>`; a local build is still `satellite1-dev`). The `ota`
+  field (trial, confirmed, rolled back) waits for step 4.
+- **The check.** `core/firmware.py` polls the releases hourly, keeps only verified manifests (`data/firmware/
+  feed.json`, checked again on load), remembers each device's last-seen firmware (`devices.json`), and answers
+  up to date / newer firmware (with commits behind, from GitHub's compare) / not a release build / no release for
+  the board. The Devices page shows it under Hardware, and the list says "newer firmware available".
+- **Differences from the design above:** the public key is in the code, not `firmware/keys.yaml` (it is the
+  project's key, not house config). Core doesn't download images yet; that comes with step 3, when one is offered.
+  The Board choice already existed (a screen's Board type), so nothing was added for it.
 
 ## Risks
 

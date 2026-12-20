@@ -16,7 +16,7 @@
 namespace hs_core {
 
 constexpr int kProtoMajor = 1;
-constexpr int kProtoMinor = 2;
+constexpr int kProtoMinor = 3;  // 1.3: `board` and `variant` in hello (firmware updates)
 
 // The device ID from the Wi-Fi MAC: the board's prefix and the last three bytes in lower-case hex
 // ("satellite1-a1b2c3"). It is the pair link's hw and the name the device connects as. Never configured or stored:

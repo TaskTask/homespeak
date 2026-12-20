@@ -440,7 +440,8 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 2);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 3);
+  CHECK(hello["board"].isNull());  // no board set: not sent
   CHECK_EQ(hello["caps"]["wake_words"].size(), 3u);
   CHECK_EQ(std::string(hello["caps"]["wake_words"][2] | ""), std::string("push_to_talk"));
   CHECK_EQ(hello["caps"]["generated"].size(), 4u);
@@ -703,6 +704,7 @@ static void test_fixtures() {
   FakeIO io;
   Satellite sat(io, mixer, assets);
   sat.set_fw("satellite1-dev");
+  sat.set_board("satellite1");
   sat.set_wake_words({"hey_jarvis", "okay_nabu"});
   sat.link_up(1000);
   check_fixture("device_hello.json", io.sent.empty() ? std::string() : io.sent.front());

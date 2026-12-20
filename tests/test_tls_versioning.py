@@ -278,3 +278,13 @@ async def test_refusals_close_with_a_reason(running):
                 if m.type != aiohttp.WSMsgType.TEXT:
                     break
             assert m.type == aiohttp.WSMsgType.CLOSE and m.data == protocol.CLOSE_BAD_FRAME and "320" in m.extra
+
+
+async def test_hello_says_which_firmware_image_it_runs(hub):
+    """1.3: `board` and `variant` in hello, for the Devices page's firmware check (core/firmware.py)."""
+    sat = await hub.satellite_connected("voice-left", FakeLink())
+    await hub.satellite_message(sat, {**HELLO, "fw": "satellite1-1a2b3c4", "board": "Satellite1", "variant": "std"})
+    assert (sat.fw, sat.board, sat.variant) == ("satellite1-1a2b3c4", "satellite1", "std")
+    sat2 = await hub.satellite_connected("voice-right", FakeLink())
+    await hub.satellite_message(sat2, {**HELLO, "board": "../etc", "variant": 3})
+    assert (sat2.board, sat2.variant) == ("", "")

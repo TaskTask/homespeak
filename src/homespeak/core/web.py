@@ -27,6 +27,7 @@ from ..paths import config_dir, data_dir
 from ..screens.engine import screens_port
 from ..voice.auth import hash_token, parse_tokens
 from ..voice.control import control_port, read_token
+from .firmware import FirmwareFeed, parse_fw
 from .auth import COOKIE, Sessions, client_of, set_session_cookie
 from .oidc import ERROR_MESSAGES, OIDCClient, OIDCConfig, OIDCError, clear_txn_cookie, safe_next, set_txn_cookie
 from .integrations_api import IntegrationsAPI
@@ -145,8 +146,10 @@ def web_port() -> int:
 class Core:
     def __init__(self, store: Store, secrets: Secrets, sessions: Sessions, control_url: str | None = None,
                  screens_url: str | None = None, oidc: OIDCClient | None = None,
-                 tts_voices: TTSVoiceCatalog | None = None):
+                 tts_voices: TTSVoiceCatalog | None = None, firmware: FirmwareFeed | None = None):
         self.store = store
+        # in memory and never polling unless given one (make_core gives the real one, in data/firmware)
+        self.firmware = firmware if firmware is not None else FirmwareFeed(None)
         self.secrets = secrets
         self.sessions = sessions
         self.oidc = oidc if oidc is not None else OIDCClient(OIDCConfig())
@@ -792,11 +795,15 @@ class Core:
             voice["connected"] = bool(st.get("connected"))
             voice["secure"] = bool(st.get("secure"))
             voice["fw"] = str(st.get("fw") or "")
+            voice["board"] = str(st.get("board") or "")
+            voice["variant"] = str(st.get("variant") or "")
             voice["busy"] = bool(st.get("busy"))
         else:
             voice["connected"] = False
             voice["secure"] = False
             voice["fw"] = ""
+            voice["board"] = ""
+            voice["variant"] = ""
             voice["busy"] = False
 
         if display["enabled"]:
@@ -817,6 +824,35 @@ class Core:
 
         return {**row, "voice": voice, "display": display}
 
+    async def _with_firmware(self, dev: dict[str, Any]) -> dict[str, Any]:
+        """The device's firmware against the newest release for its board (core/firmware.py), read-only. A screen's
+        own firmware wins (it says its board); else the voice link's. Remembered per device, so an offline device
+        still shows what it last ran."""
+        voice, display = dev["voice"], dev["display"]
+        fw = board = variant = ""
+        if display.get("enabled") and display.get("firmware"):
+            fw = display["firmware"]
+            board = display.get("reported_board") or display.get("board") or ""
+        elif voice.get("enabled") and voice.get("fw"):
+            fw, board, variant = voice["fw"], voice.get("board") or "", voice.get("variant") or ""
+        seen_at = None
+        if fw:
+            self.firmware.note_seen(dev["id"], fw, board, variant or parse_fw(fw, board).variant)
+        elif (rec := self.firmware.last_seen(dev["id"])):
+            fw, board, variant, seen_at = rec.get("fw") or "", rec.get("board") or "", rec.get("variant") or "", rec.get("at")
+        info = await self.firmware.describe(board, fw, variant)
+        # Updating from here is step 3 of docs/plans/firmware-updates.md; until then, and by default after, it is off.
+        return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "updates": "off"}}
+
+    async def firmware_status(self, req: web.Request) -> web.Response:
+        return web.json_response({"ok": True, **self.firmware.status()})
+
+    async def firmware_check(self, req: web.Request) -> web.Response:
+        """Check now: poll the releases (at most once a minute; the poller does it hourly anyway)."""
+        if time.time() - (self.firmware.checked_at or 0) >= 60:
+            await self.firmware.refresh()
+        return web.json_response({"ok": not self.firmware.error, **self.firmware.status()})
+
     def _device_or_404(self, name: str, *, allow_screen_alias: bool = False) -> dict[str, Any]:
         try:
             return self.store.logical_device(name, allow_screen_alias=allow_screen_alias)
@@ -834,7 +870,8 @@ class Core:
     async def devices(self, req: web.Request) -> web.Response:
         d = self.store.devices_doc()
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
-        logical = [self._enrich_device(r, voice_st, screens_st) for r in self.store.logical_devices()]
+        logical = [await self._with_firmware(self._enrich_device(r, voice_st, screens_st))
+                   for r in self.store.logical_devices()]
         return web.json_response({
             "default_agent": d.get("default_agent") or "default",
             "devices": d.get("devices") or {},
@@ -842,6 +879,7 @@ class Core:
             "agents": self.store.agent_names(),
             "voice": voice_st,
             "screens_engine": bool(screens_st),
+            "firmware": self.firmware.status(),
         })
 
     async def device_detail(self, req: web.Request) -> web.Response:
@@ -850,7 +888,7 @@ class Core:
         allow_screens = "*" in scopes or "screens" in scopes
         d = self.store.devices_doc()
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
-        enriched = self._enrich_device(row, voice_st, screens_st)
+        enriched = await self._with_firmware(self._enrich_device(row, voice_st, screens_st))
         if not allow_screens:
             enriched = self._strip_screen_doc(enriched)
         return web.json_response({
@@ -1557,6 +1595,8 @@ class Core:
         r.add_delete("/api/devices/{name}", self.delete_device)
         r.add_put("/api/devices/{name}/agent", self.device_agent)
         r.add_put("/api/default-agent", self.default_agent)
+        r.add_get("/api/firmware", self.firmware_status)
+        r.add_post("/api/firmware/check", self.firmware_check)
         r.add_get("/api/pairing", self.pairing)
         r.add_post("/api/pairing/{rid}/approve", self.pairing_approve)
         r.add_post("/api/pairing/{rid}/reject", self.pairing_reject)
@@ -1612,7 +1652,7 @@ def make_core() -> Core:
         lambda: secrets.get("ADMIN_PASSWORD"),
         allow_without_password=lambda: oidc.enabled,
     )
-    return Core(Store(config_dir()), secrets, sessions, oidc=oidc)
+    return Core(Store(config_dir()), secrets, sessions, oidc=oidc, firmware=FirmwareFeed(data_dir() / "firmware"))
 
 
 async def _tls_context(wait_s: float):
@@ -1652,7 +1692,9 @@ async def serve(stop: asyncio.Event | None = None) -> None:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):
             pass
+    poller = asyncio.create_task(core.firmware.run(stop))   # the firmware releases, hourly (core/firmware.py)
     try:
         await stop.wait()
     finally:
+        poller.cancel()
         await runner.cleanup()
