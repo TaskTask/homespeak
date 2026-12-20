@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from ..speech.base import STT, TTS
-from .base import LeadStrip, Turn, TurnEvent, split_sentences
+from .base import LeadStrip, Turn, TurnEvent, run_tool_calls, split_sentences
 from .llm import LLM
 
 MAX_ROUNDS = 5
@@ -121,13 +121,7 @@ class ChainBrain:
                 added.append(assistant)
                 if not calls:
                     break
-                for c in calls:
-                    await turn.emit(TurnEvent("tool_call", {"id": c["id"], "name": c["name"], "args": c["args"]}))
-                    if turn.cancelled.is_set():
-                        break
-                    rec = await turn.tools.call(c["name"], c["args"], turn.tool_ctx, allowed={t.name for t in tools})
-                    await turn.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"],
-                                                              "result": rec.result, "ms": rec.ms}))
+                for c, rec in await run_tool_calls(turn, calls, {t.name for t in tools}):
                     tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result}
                     messages.append(tm)
                     added.append(tm)

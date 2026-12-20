@@ -21,7 +21,7 @@ import aiohttp
 
 from ..audio import resample
 from ..keys import key
-from .base import Turn, TurnEvent
+from .base import Turn, TurnEvent, run_tool_calls
 from .chain import LAST_ROUND_NOTE, OUT_OF_STEPS
 
 # All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
@@ -224,21 +224,21 @@ class Session:
                         await t.emit(TurnEvent("reply_text", {"delta": OUT_OF_STEPS}))
                     return
                 for c in calls:
-                    if t.cancelled.is_set():
-                        return
                     try:
-                        args = json.loads(c["args"]) if isinstance(c["args"], str) else c["args"]
+                        c["args"] = json.loads(c["args"]) if isinstance(c["args"], str) else c["args"]
                     except json.JSONDecodeError:
-                        args = {}
-                    await t.emit(TurnEvent("tool_call", {"id": c["id"], "name": c["name"], "args": args}))
-                    rec = await t.tools.call(c["name"], args, t.tool_ctx, allowed=self.allowed)
-                    await t.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"], "result": rec.result,
-                                                           "ms": rec.ms}))
+                        c["args"] = {}
+                if t.cancelled.is_set():
+                    return
+                for c, rec in await run_tool_calls(t, calls, self.allowed):
+                    args = c["args"]
                     self.added.append({"role": "assistant", "text": "", "tool_calls": [
                         {"id": c["id"], "name": c["name"], "args": args}]})
                     self.added.append({"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result})
                     await self.send({"type": "conversation.item.create", "item": {
                         "type": "function_call_output", "call_id": c["id"], "output": json.dumps(rec.result)}})
+                if t.cancelled.is_set():
+                    return
                 await self._response(last=self.rounds >= MAX_ROUNDS - 1)   # as the chain: MAX_ROUNDS responses
 
 

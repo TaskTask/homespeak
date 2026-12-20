@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
-from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet
+from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolCallRecord, ToolContext, ToolSet
 
 EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "tool_result", "reply_text",
                "reply_audio", "reply_done", "error", "llm_request", "llm_response"}
@@ -49,6 +49,39 @@ class Brain(Protocol):
 
     async def run_turn(self, turn: Turn) -> list[dict[str, Any]]:
         """Run one exchange; return the neutral messages it added (for follow-up history)."""
+
+
+def call_batches(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """One round's tool calls in the order asked, grouped so that a run of read-only tools is one batch (run at
+    once) and every other call is a batch of its own (run alone, after what came before it)."""
+    out: list[list[dict[str, Any]]] = []
+    for c in calls:
+        if c["name"] in READ_ONLY_TOOLS and out and out[-1][-1]["name"] in READ_ONLY_TOOLS:
+            out[-1].append(c)
+        else:
+            out.append([c])
+    return out
+
+
+async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]],
+                         allowed: set[str] | None) -> list[tuple[dict[str, Any], ToolCallRecord]]:
+    """Run one round's tool calls (#57): read-only runs at once, the rest one at a time in order, each through the
+    tool set (so the allowed list, safe mode and confirmations apply to every call). Results come back in the
+    order asked, whatever finished first, so the history and what the model sees are the same as run in turn.
+    Stops before the next batch once the turn is cancelled."""
+    done: list[tuple[dict[str, Any], ToolCallRecord]] = []
+    for batch in call_batches(calls):
+        if turn.cancelled.is_set():
+            break
+        for c in batch:
+            await turn.emit(TurnEvent("tool_call", {"id": c["id"], "name": c["name"], "args": c["args"]}))
+        recs = await asyncio.gather(*(turn.tools.call(c["name"], c["args"], turn.tool_ctx, allowed=allowed)
+                                      for c in batch))
+        for c, rec in zip(batch, recs):
+            await turn.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"], "result": rec.result,
+                                                      "ms": rec.ms}))
+            done.append((c, rec))
+    return done
 
 
 _LEAD = re.compile(r"^\s*(?:answer|reply|response)\s*:\s*", re.I)
