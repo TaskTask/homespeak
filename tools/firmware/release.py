@@ -32,6 +32,9 @@ from cryptography.hazmat.primitives.serialization import (Encoding, NoEncryption
 # The release key's public half (raw, base64). Homespeak has the same one in src/homespeak/core/firmware.py.
 RELEASE_KEY = "kqRKiBMxXEjGFAt0MQU/hrrvJYFEv8IgKfnEjv2IaUU="
 VARIANTS = ("std", "p2only")
+# Boards built from esphome/ (the homespeak component): their images carry no NSBOARD marker, and the device says
+# `<board>-<version>` while the image holds only the version. As COMPONENT_BOARDS in src/homespeak/core/firmware.py.
+COMPONENT_BOARDS = ("satellite1", "voice-pe", "voice-pe-8mb")
 
 
 def image_entry(path: Path) -> dict:
@@ -44,13 +47,13 @@ def image_entry(path: Path) -> dict:
     data = path.read_bytes()
     entry = {"board": board, "variant": variant, "version": version, "file": path.name, "size": len(data),
              "sha256": hashlib.sha256(data).hexdigest()}
-    if board != "satellite1":
+    if board not in COMPONENT_BOARDS:
         marker = f"NSBOARD={board};".encode()
         if marker not in data:
             raise SystemExit(f"{path.name}: no {marker.decode()} marker in the image")
         entry["app_rollback"] = b"NSAPPROLLBACK=1;" in data
-    # The Satellite1 says `satellite1-<version>` (homespeak.cpp adds the model); the image holds the version.
-    embedded = version.removeprefix("satellite1-") if board == "satellite1" else version
+    # An ESPHome board says `<board>-<version>` (homespeak.cpp adds the board); the image holds the version.
+    embedded = version.removeprefix(board + "-") if board in COMPONENT_BOARDS else version
     if embedded.encode() not in data:
         raise SystemExit(f"{path.name}: the image does not contain its version {embedded!r}")
     return entry

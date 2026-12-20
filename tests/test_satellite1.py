@@ -58,5 +58,6 @@ def test_the_yaml_pins_the_certificate_and_never_configures_the_device_id():
     pin = re.search(r'homespeak_pin:\s*"?([0-9a-f]{64})"?', text)
     assert pin, "the full 64-hex pin is built in"
     init = (COMP / "__init__.py").read_text()
-    assert 'BOARDS = {"satellite1": "satellite1-"}' in init     # the ID's prefix comes from the board
+    # the ID's prefix comes from the board (both Voice PE flash sizes are voice-pe-)
+    assert 'BOARDS = {"satellite1": "satellite1-", "voice-pe": "voice-pe-", "voice-pe-8mb": "voice-pe-"}' in init
     assert "device_id" not in init.lower().replace("device_id_from_mac", "")

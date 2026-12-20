@@ -5,6 +5,8 @@ audio HAT) into a Homespeak voice device: it pairs on the Devices page like the 
 wss:// with the server's certificate pin built in, and does wake words, turns, replies, timers, the wake chime and
 sleep sounds through its own speaker. Not tried on the hardware yet (see [Status](#status)).
 
+The Home Assistant Voice PE is built the same way from the same component: [README-voice-pe.md](README-voice-pe.md).
+
 How it is put together (path B of the Satellite1 research, #49): FutureProofHomes' own ESPHome config,
 pinned to a release, drives the hardware (and flashes the XMOS firmware on first boot); their Home Assistant voice
 assistant is taken out; and our ESPHome component, `components/homespeak`, speaks Homespeak's protocol

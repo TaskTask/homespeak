@@ -29,6 +29,7 @@ decided while building it: [docs/decisions.md](docs/decisions.md). Contributing 
 | [docs/speakers.md](docs/speakers.md) | Who is talking: enrolling a voice (in person), checking, tuning, deleting; never for security |
 | [docs/phase0.md](docs/phase0.md) | How the voice side was tried before the voice board (laptop client, spoken runs) |
 | [esphome/README.md](esphome/README.md) | Built, not yet on the hardware: the FutureProofHomes Satellite1 as a voice device (build, flash, pairing, LEDs, buttons) |
+| [esphome/README-voice-pe.md](esphome/README-voice-pe.md) | Built, not yet on the hardware: the Home Assistant Voice PE as a voice device, the same way (#29) |
 
 ## What runs
 
@@ -109,6 +110,9 @@ Dec 17 2026:
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); not yet flashed or tried on the hardware
+- The Home Assistant Voice PE as a voice device (#29, [esphome/README-voice-pe.md](esphome/README-voice-pe.md),
+  [plan](docs/plans/voice-pe.md)): Nabu Casa's config pinned to 26.11.0 with our component, 16 MB and 8 MB builds in
+  CI beside the Satellite1; not yet flashed or tried on the hardware (added Dec 20 2026)
 - A short "didn't catch that" cue when a wake-word turn gets an empty reply (#70, added Dec 20 2026)
 - The model re-running an earlier turn's tool call on an unrelated request (#71, added Dec 20 2026)
 
@@ -156,7 +160,7 @@ build order for people, permissions, events and content types: [docs/roadmap.md]
 | "Send that to my phone": an answer, a route (opens in Maps), a recipe or a list as a phone notification | **Live** since Dec 16 2026 (`send_to_phone`, D35); whose phone by speaker recognition: deployed (D37), waiting for an enrollment |
 | Speaker recognition: who is talking picks whose phone, car or "my ..." something is (never security; the convenience-grade gate for calendars is built, D64, and mail will use it, D44, D45) | **Deployed, inert** Dec 16 2026 (`sha-925f51e`, `voice/speakers/`, D37, nightstand-voice #14) until someone enrolls |
 | "Send that to the Rivian": a route's destination to the car's navigation | **Deployed in dry run** Dec 16 2026 (`send_to_car`, `sha-2ea59b8`, D36, nightstand-voice #32) and staying there: the Home Assistant path is retired (D42); the path we control (the maker's API per car, D49) is in [docs/roadmap.md](docs/roadmap.md#send-to), and nothing goes to a car without the owner's say |
-| ESPHome voice devices (Voice PE and the like) on our backend | Maybe, later (nightstand-voice #25) |
+| ESPHome voice devices (Voice PE and the like) on our backend | The Voice PE: built, not yet on the hardware (#29, [esphome/README-voice-pe.md](esphome/README-voice-pe.md)) |
 | 3D-printable enclosures, desktop and wall-mount | Alongside the boards; designs live with the firmware (nightstand-screen) |
 
 ## Layout
@@ -180,7 +184,7 @@ evals/            the evals' house (evals/house), cases, HA snapshot and fixture
 deploy/           Dockerfile, compose.yaml
 brand/            the icon (SVG sources; build.sh makes the PNGs, favicon.ico and the web page's copies)
 clients/macos/    the macOS menu bar app (Swift; .github/workflows/macos.yml)
-esphome/          the Satellite1 firmware: FutureProofHomes' config plus our homespeak component (.github/workflows/satellite1.yml)
+esphome/          the Satellite1 and Voice PE firmware: the vendors' configs plus our homespeak component (.github/workflows/satellite1.yml)
 tools/            laptop_client.py, tts_latency.py
 ```
 

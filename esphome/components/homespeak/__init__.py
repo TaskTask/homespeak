@@ -42,7 +42,7 @@ SayPairingCodeAction = homespeak_ns.class_("SayPairingCodeAction", automation.Ac
 
 # The device ID's prefix comes from the board and is never configurable (docs/adding-a-device.md, "The device ID"):
 # the ID is the prefix and the last six hex digits of the Wi-Fi MAC, as the screens' "nightstand-d1b804".
-BOARDS = {"satellite1": "satellite1-"}
+BOARDS = {"satellite1": "satellite1-", "voice-pe": "voice-pe-", "voice-pe-8mb": "voice-pe-"}
 
 ASSETS_DIR = Path(__file__).parent / "assets"
 

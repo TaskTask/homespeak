@@ -35,8 +35,10 @@ RELEASE_KEY = "kqRKiBMxXEjGFAt0MQU/hrrvJYFEv8IgKfnEjv2IaUU="
 # Where releases come from, and the boards each may publish images for.
 SOURCES: dict[str, frozenset[str]] = {
     "rgregg/nightstand-screen": frozenset({"sunton-4.3", "crowpanel-7", "waveshare-7b"}),
-    "TaskTask/homespeak": frozenset({"satellite1"}),
+    "TaskTask/homespeak": frozenset({"satellite1", "voice-pe", "voice-pe-8mb"}),
 }
+# Boards running the homespeak ESPHome component, whose `fw` is `<board>-<version>` (homespeak.cpp adds the board).
+COMPONENT_BOARDS = ("satellite1", "voice-pe", "voice-pe-8mb")
 CHANNEL = "main"                 # every build on main is offered (the plan's open question 3, its recommended answer)
 VARIANTS = ("std", "p2only")
 TAG_PREFIX = "firmware-"
@@ -98,10 +100,11 @@ class Running:
 def parse_fw(fw: str, board: str = "") -> Running:
     """`fw` as the firmware says it: nightstand-screen's `git describe --tags --long --dirty --always` plus
     `+p2only` or `+<test>` (scripts/git_version.py), e.g. `9a567cc`, `v0.2-14-g9a567cc-dirty+p2only`; the
-    Satellite1's `satellite1-<version>` (`satellite1-dev` for a local build)."""
+    ESPHome boards' `<board>-<version>`, e.g. `satellite1-1a2b3c4`, `voice-pe-dev` for a local build."""
     s = (fw or "").strip()
-    if board == "satellite1" or s.startswith("satellite1-"):
-        s = s.removeprefix("satellite1-")
+    board = board if board in COMPONENT_BOARDS else board_from_fw(s)
+    if board:
+        s = s.removeprefix(board + "-")
     base, _, suffix = s.partition("+")
     suffixes = [x for x in suffix.split("+") if x]
     variant = "p2only" if "p2only" in suffixes else "std"
@@ -114,7 +117,12 @@ def parse_fw(fw: str, board: str = "") -> Running:
 
 
 def board_from_fw(fw: str) -> str:
-    return "satellite1" if (fw or "").startswith("satellite1-") else ""
+    """The ESPHome board a `fw` names (the longest match: `voice-pe-8mb-...` is not `voice-pe`), else ""."""
+    fw = fw or ""
+    for board in sorted(COMPONENT_BOARDS, key=len, reverse=True):
+        if fw.startswith(board + "-"):
+            return board
+    return ""
 
 
 class FirmwareFeed:

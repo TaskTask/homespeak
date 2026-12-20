@@ -17,7 +17,11 @@ function ago(ts) {
 
 // Hardware that says which model it is in its pair hello (docs/protocol.md, Pairing): its name, and whether it shows
 // the code or says it through its speaker.
-const MODELS = { satellite1: { noun: "Satellite1", says: true } };
+const MODELS = {
+  satellite1: { noun: "Satellite1", says: true },
+  "voice-pe": { noun: "Voice PE", says: true },
+  "voice-pe-8mb": { noun: "Voice PE", says: true },
+};
 
 // What a pairing device is, in words: a nightstand has both a voice and a screen.
 function kindNoun(kind, model) {
