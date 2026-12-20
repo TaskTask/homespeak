@@ -92,3 +92,9 @@ def test_the_satellite1_boosts_its_mic_with_the_limiter_not_gain_factor():
     hs = conf["homespeak"]
     assert hs["mic_gain"] == 4
     assert "gain_factor" not in hs["microphone"]
+
+
+def test_the_satellite1_keeps_wifi_out_of_modem_sleep():
+    """ESPHome's ESP32 default (LIGHT) holds traffic to the next beacon: replies stalled past the play-out buffer."""
+    conf = yaml.safe_load((ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text().replace("!", ""))
+    assert str(conf["wifi"]["power_save_mode"]).lower() == "none"

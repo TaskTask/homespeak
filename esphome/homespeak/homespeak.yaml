@@ -291,7 +291,12 @@ improv_ble:
     - lambda: id(improv_ble_in_progress) = false;
     - script.execute: control_leds
 
+# No modem sleep. ESPHome's ESP32 default is LIGHT: the radio wakes only for each beacon (about 102 ms with the
+# IoTDevices DTIM of 1), so a ping took p50 75 ms and p90 107 ms at -43 dBm (2026-12-20, against 5 ms on a screen
+# with sleep off), and a lost packet in a reply waits several beacons for its retry: longer than the play-out
+# buffer. The Satellite1 is mains powered. The boot log's Wi-Fi block should say "Power Save: NONE".
 wifi:
+  power_save_mode: none
   on_disconnect:
     - ble.enable:
   on_connect:
