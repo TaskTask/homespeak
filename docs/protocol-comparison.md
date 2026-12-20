@@ -57,7 +57,7 @@ compared in constant time). JSON text frames `{"t": ...}`, unknown types ignored
 arbitration, timers and alarms the device rings itself, sleep sounds (`.nsnd` ADPCM, fetched with a hash), and the
 screen's messages (on `/v1/screen`, or on the device link with `caps.display`). Spoken today by the laptop client
 (`voice-laptop`, on the Surface with the ReSpeaker as a USB mic), the macOS app, and the screen; the XIAO firmware
-is planned in [nightstand-screen's design doc](https://github.com/rgregg/nightstand-screen/blob/main/docs/voice-assistant-design.md).
+is planned in [homespeak-hardware's design doc](https://github.com/TaskTask/homespeak-hardware/blob/main/docs/voice-assistant-design.md).
 
 ## Comparison
 
@@ -251,7 +251,7 @@ second look is the firmware, not the wire format.
 - [seime/openhab-esphome](https://github.com/seime/openhab-esphome) (`DeviceAudioManager.java` handles
   `VoiceAssistantRequest`: a non-HA client of ESPHome voice exists).
 - Ours: [protocol.md](protocol.md), the server and clients at 5c01df2, and the
-  [design doc](https://github.com/rgregg/nightstand-screen/blob/main/docs/voice-assistant-design.md) (firmware plan,
+  [design doc](https://github.com/TaskTask/homespeak-hardware/blob/main/docs/voice-assistant-design.md) (firmware plan,
   OTA, open question 8).
 
 Not checked: latency of ESPHome's URL path vs API streaming on real hardware; whether ESPHome's `esp_websocket_client`

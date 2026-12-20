@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Photos sealed for a screen's SD card (nightstand-screen docs/plans/2026-12-18-sd-cache.md, section 5). A card is
+"""Photos sealed for a screen's SD card (homespeak-hardware docs/plans/2026-12-18-sd-cache.md, section 5). A card is
 easy to pull out and read in any laptop, so a photo goes onto it only as AES-256-GCM ciphertext under a key that is
 the screen's own: made here, kept in the data directory, sent to the screen on each link up (`cacheKey`), held only
 in the screen's RAM. A lost card then shows nothing, and deleting the screen's key (or the screen) makes its card
