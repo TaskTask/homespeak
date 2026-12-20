@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Homespeak's web page. Plain modules, no build step. Every URL is relative (ingress later: plan 2.9).
 import { mountDeviceEditor, mountDevicesList } from "./devices.js";
-import { buttonLabel, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";
+import { buttonLabel, earcon, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";
 import { PREVIEW_MAX_TEXT, previewError, previewLabel, previewProblem, previewTts, sampleText } from "./voicepreview.js";
 import { renderPeople } from "./people.js";
 import { mountAddIntegration, mountIntegration, renderIntegrations } from "./integrations.js";
@@ -226,6 +226,7 @@ function onEvent(ev, me, it) {
   else if (ev.t === "delta") it.text += ev.text;
   else if (ev.t === "who") me.who_line = whoText(ev);
   else if (ev.t === "tool") it.notes.push({ name: ev.name, args: ev.args });
+  else if (ev.t === "wait") { it.waiting = true; if (talk.speak) earcon(); }      // a slow tool (#59)
   else if (ev.t === "tool_result") {
     const n = [...it.notes].reverse().find((x) => x.name === ev.name && x.ok === undefined) || {};
     Object.assign(n, { ok: ev.ok, refused: ev.refused, confirm: ev.needs_confirmation });
@@ -248,7 +249,8 @@ function bubble(m) {
   return h("div", { class: "msg agent" + (m.pending ? " pending" : "") },
     h("div", { class: "who" }, m.agent, playBtn),
     notes.length ? h("ul", { class: "notes" }, notes) : null,
-    m.text ? h("p", {}, m.text) : m.pending ? h("p", { class: "dots", "aria-label": "Thinking" }, h("span"), h("span"), h("span")) : null,
+    m.text ? h("p", {}, m.text) : m.pending && m.waiting ? h("p", { class: "muted" }, "One moment…")
+      : m.pending ? h("p", { class: "dots", "aria-label": "Thinking" }, h("span"), h("span"), h("span")) : null,
     m.ended && !m.text ? h("p", { class: "muted" }, "Conversation ended.") : null,
     m.error ? h("p", { class: "signin-err" }, m.error) : null);
 }

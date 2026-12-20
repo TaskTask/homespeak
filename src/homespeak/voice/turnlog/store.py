@@ -100,8 +100,10 @@ class Recorder:
                     break
             if ev.data.get("name") == "ha_control":
                 self.mark("first_ha_done", ev.t)
+        elif k == "tool_wait":
+            self.mark("tool_wait", ev.t)
         elif k == "reply_audio":
-            self.mark("first_audio", ev.t)
+            self.mark("filler_audio" if ev.data.get("filler") else "first_audio", ev.t)
             if len(self.spk) < 16000 * 2 * 60:
                 self.spk += ev.audio
         elif k == "reply_done":

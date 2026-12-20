@@ -18,6 +18,7 @@ import time
 from typing import Any
 
 import aiohttp
+import numpy as np
 
 from ..audio import resample
 from ..keys import key
@@ -31,6 +32,20 @@ VENDORS = {
 }
 RATE = 24000
 MAX_ROUNDS = 5
+
+
+def earcon(rate: int = 16000) -> bytes:
+    """A soft two-note cue (about 0.3 s, quiet) played while a slow tool runs (#59): the realtime model speaks for
+    itself, so there is no voice of ours to say "one moment" in. 16 kHz mono PCM, like the rest of reply_audio."""
+    out = []
+    for f, ms in ((660, 120), (880, 160)):
+        t = np.arange(int(rate * ms / 1000)) / rate
+        env = np.minimum(1, np.minimum(t, t[::-1]) / 0.02)          # 20 ms fade in and out, no clicks
+        out.append(np.sin(2 * np.pi * f * t) * env * 3000)
+    return np.concatenate(out).astype("<i2").tobytes()
+
+
+EARCON = earcon()
 
 
 class RealtimeError(RuntimeError):
@@ -230,7 +245,11 @@ class Session:
                         c["args"] = {}
                 if t.cancelled.is_set():
                     return
-                for c, rec in await run_tool_calls(t, calls, self.allowed):
+                async def cue() -> None:
+                    if not self.text_mode and t.speak:
+                        await t.emit(TurnEvent("reply_audio", {"filler": True}, audio=EARCON))
+
+                for c, rec in await run_tool_calls(t, calls, self.allowed, on_slow=cue):
                     args = c["args"]
                     self.added.append({"role": "assistant", "text": "", "tool_calls": [
                         {"id": c["id"], "name": c["name"], "args": args}]})
