@@ -123,6 +123,23 @@ class Catalog:
                     return r
         return None
 
+    def stt_keyterms(self) -> list[str]:
+        """Words to bias speech-to-text toward, so "play ocean noise" isn't heard as "Flair Russian Noyes": each
+        sound's display name and its spoken names of two or more words ("ocean noise", "white noise"). One-word
+        names ("sea", "static", "fan") stay out: biasing every turn toward them would mishear ordinary words."""
+        out: list[str] = []
+        seen: set[str] = set()
+        for s in self.sounds.values():
+            for n in (s.display, *s.names):
+                k = normalize(n)
+                if not k or k in seen or k in GENERIC or k.startswith("the "):
+                    continue
+                if n != s.display and len(k.split()) < 2:
+                    continue
+                seen.add(k)
+                out.append(n)
+        return out
+
     def is_generic(self, spoken: str | None) -> bool:
         return normalize(spoken or "") in GENERIC
 

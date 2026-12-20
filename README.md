@@ -80,7 +80,7 @@ devices, entities, calendars) is config, kept on the server and out of this repo
 | **Briefing** | "good morning", "brief me" | Weather and the first event, only when asked. |
 | **Music** | "play Norah Jones on the kitchen speaker", "pause the music", "move the music here" | Home Assistant speakers listed in entities.yaml, through Music Assistant. |
 | **Good night** | "good night" | The routine in voice.yaml: lights off, shades closed, the usual sleep sound; it can only turn off, close and lock. |
-| **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. |
+| **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. Speech to text is biased toward the sounds' names so "ocean noise" isn't misheard (D97): **not live**. |
 | **Recipes and instructions on the screen** | "show me a recipe for chili", then "close" | A recipe card (ingredients, steps) or a long answer stays on the paired screen until closed. |
 | **Ending the conversation** | "stop listening", "never mind", "that's all" | Ends at once, silently, matched by the server before the model. |
 | **Follow-up** | just say the next thing within 5 s | The mic closes by 10 s after a reply unless words were heard. |

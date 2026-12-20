@@ -923,7 +923,7 @@ async def build(cfg: Config) -> Server:
     services.speakers.warm()          # loads the model only if someone is enrolled
     turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio")
     toolset = build_toolset(catalog)
-    brains = BrainCache(cfg)
+    brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
     timers.start()
     services.reminders.start()
