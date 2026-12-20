@@ -415,6 +415,44 @@ async def test_relay_carries_frames_both_ways_and_replays_hello(tmp_path, monkey
         await runner.cleanup()
 
 
+async def test_relay_replays_the_card_state_the_screen_sent_before_it_was_up(tmp_path, monkeypatch):
+    """The screen sends its cacheState right after its hello, before the relay has connected; the relay keeps the
+    last one and sends it after the hello, so the screens process learns the card is there (the spare,
+    2026-12-20), also after it restarts."""
+    port = _free_port()
+    monkeypatch.setenv("HOMESPEAK_SCREENS_PORT", str(port))
+    eng, bus = engine(tmp_path, sample(protocol="2"))
+    seen = []
+    real = eng.p2_message
+
+    async def spy(name, data):
+        seen.append(p2.decode(data)[0][0])
+        await real(name, data)
+
+    eng.p2_message = spy
+    runner = await Control(eng, token="tok").start(connect_mqtt=False, connect_ha=False)
+
+    async def send(data):
+        pass
+
+    relay = ScreenRelay("voice_dev", send, token=lambda: "tok")
+    try:
+        await relay.from_screen(hello())
+        await relay.from_screen(p2.cbor([p2.CACHE_STATE, 1, 0, 61103, []]))   # before the relay is up
+        await asyncio.wait_for(relay.connected.wait(), 3)
+        for _ in range(100):
+            if p2.CACHE_STATE in seen:
+                break
+            await asyncio.sleep(0.02)
+        assert seen[:2] == [p2.HELLO, p2.CACHE_STATE]
+        # a new link from the screen: its old card state is not replayed
+        await relay.from_screen(hello())
+        assert relay.card_state is None
+    finally:
+        await relay.close()
+        await runner.cleanup()
+
+
 async def test_relay_needs_the_control_token(tmp_path, monkeypatch):
     port = _free_port()
     monkeypatch.setenv("HOMESPEAK_SCREENS_PORT", str(port))
