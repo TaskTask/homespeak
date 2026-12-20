@@ -45,6 +45,7 @@ RETRY_S = 600.0                  # after a failed poll
 COMPARE_RETRY_S = 3600.0         # a failed "how far behind" lookup is tried again after this
 API = "https://api.github.com"
 MAX_MANIFEST = 64 * 1024
+MAX_BODY = 8 * 1024 * 1024       # a compare lists files too: about 1 MB for 30 commits
 RELEASES_PAGE = 30
 
 _HASH = re.compile(r"[0-9a-f]{7,40}")
@@ -186,7 +187,13 @@ class FirmwareFeed:
                    "X-GitHub-Api-Version": "2022-11-28"}
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30), headers=headers) as s:
             async with s.get(url) as r:
-                return r.status, await r.content.read(4 * 1024 * 1024)
+                # read() of a stream returns what has arrived so far, so read to the end (or the limit)
+                body = bytearray()
+                async for chunk in r.content.iter_chunked(64 * 1024):
+                    body += chunk
+                    if len(body) > MAX_BODY:
+                        raise FirmwareError(f"more than {MAX_BODY} bytes from {url.split('?')[0]}")
+                return r.status, bytes(body)
 
     async def _get_json(self, url: str) -> Any:
         status, body = await self._get(url)

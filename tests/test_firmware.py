@@ -295,3 +295,17 @@ async def test_firmware_is_remembered_without_the_page_open(tmp_path, monkeypatc
     monkeypatch.setattr(core, "screens_status", screens)
     await core.note_firmware()
     assert FirmwareFeed(tmp_path / "fw").last_seen("satellite1-d1b804")["fw"] == "satellite1-5e6f7a8"
+
+
+async def test_the_real_fetch_reads_the_whole_body(tmp_path, aiohttp_server):
+    """A compare is about 1 MB; one read() of the stream gives only what has arrived (the bug the live check hit)."""
+    from aiohttp import web
+    big = b"x" * (2 * 1024 * 1024 + 17)
+    app = web.Application()
+    app.router.add_get("/big", lambda r: web.Response(body=big))
+    app.router.add_get("/huge", lambda r: web.Response(body=b"y" * (fwmod.MAX_BODY + 1)))
+    srv = await aiohttp_server(app)
+    feed = FirmwareFeed(tmp_path)
+    assert await feed._get(str(srv.make_url("/big"))) == (200, big)
+    with pytest.raises(FirmwareError, match="more than"):
+        await feed._get(str(srv.make_url("/huge")))
