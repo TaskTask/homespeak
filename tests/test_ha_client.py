@@ -159,6 +159,10 @@ async def test_client_check_assist_list_and_track(aiohttp_server):
     assert c.state("light.other") is None
     await c.track({"light.lamp_left", "light.other"})
     assert c.state("light.other")["state"] == "off"
+    c.watch({"light.lamp_left"})
+    assert c.state("light.other") is None
+    await c.track({"light.lamp_left"}, {"light"})                  # a whole domain just watched (a screen's weather)
+    assert c.state("light.other")["state"] == "off"
     res = await c.check()
     assert res["ok"] and res["entities"] == 2 and "latitude" not in str(res)
     assert await c.assist_exposed() == {"light.lamp_left"}

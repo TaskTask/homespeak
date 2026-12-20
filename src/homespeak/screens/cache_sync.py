@@ -189,7 +189,9 @@ class CardSync:
         photos = self.engine.photos
         if photos is None or not photos.ready():
             return None
-        return self.sets.for_screen(name, str(doc.get("board") or ""), photos.selection_note())
+        from ..photos.frames import card_encoding
+        board = str(doc.get("board") or "")
+        return self.sets.for_screen(name, board, f"{photos.selection_note()}-{card_encoding(board)}")
 
     def _start(self, name: str) -> None:
         task = self.tasks.get(name)

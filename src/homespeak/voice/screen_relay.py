@@ -8,7 +8,10 @@ process's control API (`ws://127.0.0.1:<screens port>/p2?name=<screen>`, the sha
 answers back to the screen. The relay opens on the screen's first binary frame and closes with the screen's link.
 
 The screen says `hello` only when its own link comes up, so the relay keeps the last one and sends it again each
-time it reconnects: a restarted screens process picks the screen up without the screen noticing. While the
+time it reconnects: a restarted screens process picks the screen up without the screen noticing. The same goes for
+the screen's last `cacheState` (its SD card), which it sends right after the hello, before the relay is up, and
+otherwise only when its card or plan changes: without it the screens process never learns the card is there
+(the spare, 2026-12-20). While the
 screens process is down, frames from the screen are dropped and voice goes on as before (the isolation rule);
 the screen's 60 s fallback to 1.0 is for its own link, not this one.
 """
@@ -26,6 +29,7 @@ from .control import read_token
 log = logging.getLogger("homespeak.voice")
 
 HELLO = 32
+CACHE_STATE = 41
 BACKOFF_S = (0.5, 1.0, 2.0, 5.0, 10.0)
 REFUSED_S = 60.0  # the screens process said no (no such screen, wrong token): ask again only now and then
 
@@ -55,9 +59,14 @@ async def show_picture(screen: str, jpeg: bytes, caption: str, timeout_s: int) -
         return False
 
 
+def _kind_is(data: bytes, kind: int) -> bool:
+    """A CBOR array whose first item is the uint `kind` (24 to 255: two bytes, 0x18 and the value)."""
+    return len(data) >= 3 and 0x80 <= data[0] <= 0x97 and data[1] == 0x18 and data[2] == kind
+
+
 def is_hello(data: bytes) -> bool:
     """`[32, ...]`: a CBOR array whose first item is the uint 32 (two bytes: 0x18 0x20)."""
-    return len(data) >= 3 and 0x80 <= data[0] <= 0x97 and data[1] == 0x18 and data[2] == HELLO
+    return _kind_is(data, HELLO)
 
 
 class ScreenRelay:
@@ -68,6 +77,7 @@ class ScreenRelay:
         self.url = url or screens_url(name)
         self.token = token
         self.hello: bytes | None = None
+        self.card_state: bytes | None = None   # the screen's last cacheState, sent again after the hello
         self.ws: aiohttp.ClientWebSocketResponse | None = None
         self.connected = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -80,6 +90,9 @@ class ScreenRelay:
     async def from_screen(self, data: bytes) -> None:
         if is_hello(data):
             self.hello = bytes(data)
+            self.card_state = None   # a new link: the screen sends its card state next
+        elif _kind_is(data, CACHE_STATE):
+            self.card_state = bytes(data)
         self.start()
         ws = self.ws
         if ws is None or ws.closed:
@@ -111,6 +124,8 @@ class ScreenRelay:
                         tries = 0
                         if self.hello is not None:
                             await ws.send_bytes(self.hello)
+                            if self.card_state is not None:
+                                await ws.send_bytes(self.card_state)
                         self.connected.set()
                         log.info("screen %s: protocol 2 relay up", self.name)
                         async for m in ws:
