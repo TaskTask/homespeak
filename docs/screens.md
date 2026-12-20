@@ -72,6 +72,10 @@ size), up to 3 in 4 of each batch from around today's date in earlier years (`se
 the date taken, D77); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
 
 - A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
+- A swipe across the photo (nightstand-screen b989e83 and later: `buttonPress2 screensaver,swipe,next|prev`, on
+  protocol 2 a tap message) shows the next photo (right to left) or the one before (left to right) at once and stays on
+  the photos; that photo then gets its full `every`. Back goes through the last 20 shown since the page opened
+  (memory only); forward goes back up them before a new photo. A tap still leaves, on lift.
 - A voice reply covers the photo; the screen holds the next swap until it is gone. The doorbell and a pop-up
   picture cover it as they cover the clock; the photos come back after a pop-up picture.
 - Outside `hours` it is the clock. With no photos to be had (no album chosen, no key, albums with no photos, a

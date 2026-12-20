@@ -70,6 +70,7 @@ PHOTO_PAGE = "__photos"
 PHOTO_ACK_TIMEOUT_S = 30.0  # the screen acks a photo once it is on the panel (after its transition, or a voice turn)
 PHOTO_RETRY_S = 60.0        # nothing to show (outside the hours, no photo, the source down): look again after this
 PHOTO_CHECK_S = 30.0        # between photos, how often the hours (and the rest of _photo_ok) are checked again
+PHOTO_HISTORY = 20          # photos a swipe right can go back through, per screen, in memory only
 
 _P2_POPUP = {"light": (p2.P_LIGHT, "popupLight"), "shutter": (p2.P_SHUTTER, "popupShutter")}
 
@@ -137,6 +138,12 @@ class ScreenEngine:
         self.photos: Any = None             # photos.service.Photos, made in load() unless a test set one
         self._photo_tasks: dict[str, asyncio.Task[Any]] = {}
         self._photo_shown: dict[str, tuple[Any, Any]] = {}  # screen -> (photos, frame or CardRef) on it now, in memory only
+        # The photos shown since the page opened (oldest first) and which one is up, for a swipe back; a swipe
+        # waits in _photo_swipes (+1 next, -1 back) and wakes the loop, which alone sends frames.
+        self._photo_hist: dict[str, list[Any]] = {}
+        self._photo_pos: dict[str, int] = {}
+        self._photo_swipes: dict[str, int] = {}
+        self._photo_wake: dict[str, asyncio.Event] = {}
         self.cards: Any = None              # cache_sync.CardSync: SD card photo sets, made in load()
 
     def now(self) -> datetime:
@@ -634,6 +641,9 @@ class ScreenEngine:
             if page_by_id(doc, target):
                 await self.show(name, target)
             return
+        if action == "swipe":
+            self._photo_swipe(name, value)
+            return
         if action == "bExit":
             if live.get("page") == PICTURE_PAGE:
                 await self._picture_back(name)
@@ -798,6 +808,50 @@ class ScreenEngine:
         if task is not None and not task.done() and task is not asyncio.current_task():
             task.cancel()
         self._photo_shown.pop(name, None)
+        self._photo_hist.pop(name, None)
+        self._photo_pos.pop(name, None)
+        self._photo_swipes.pop(name, None)
+
+    def _photo_swipe(self, name: str, way: str) -> None:
+        """A swipe across the photo page (the screen sends `screensaver`, `swipe`, `next` or `prev`): the loop shows
+        the next or the previous photo now, and the one it shows then gets its full `every`. Off the photo page,
+        nothing."""
+        if (self.live.get(name) or {}).get("page") != PHOTO_PAGE or way not in ("next", "prev"):
+            return
+        self._photo_swipes[name] = 1 if way == "next" else -1
+        self._photo_wake.setdefault(name, asyncio.Event()).set()
+
+    async def _next_shot(self, name: str, doc: dict[str, Any], step: int) -> Any:
+        """The shot to show for a step (+1: on, by the timer or a swipe left; -1: a swipe right). Forward walks
+        back up the history first, then a new photo (the card's, else the source's); back is the history only,
+        None at its start."""
+        hist = self._photo_hist.setdefault(name, [])
+        pos = self._photo_pos.get(name, len(hist) - 1)
+        if step < 0:
+            if pos <= 0:
+                return None
+            self._photo_pos[name] = pos - 1
+            return hist[pos - 1]
+        if pos < len(hist) - 1:
+            self._photo_pos[name] = pos + 1
+            return hist[pos + 1]
+        shot = self.cards.pick(name) if self.cards is not None else None
+        if shot is not None:
+            shot = await self.cards.describe(name, shot)
+        else:
+            shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
+        if shot is not None:
+            self._remember_shot(name, shot)
+        return shot
+
+    def _remember_shot(self, name: str, shot: Any, replace: bool = False) -> None:
+        hist = self._photo_hist.setdefault(name, [])
+        if replace and hist:
+            hist[self._photo_pos.get(name, len(hist) - 1)] = shot
+            return
+        hist.append(shot)
+        del hist[:-PHOTO_HISTORY]
+        self._photo_pos[name] = len(hist) - 1
 
     async def _photo_loop(self, name: str, wait: float) -> None:
         """While the screen idles on the clock or the photos: the next photo every `every` seconds, inside the
@@ -823,28 +877,37 @@ class ScreenEngine:
                         return
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
-                shot = self.cards.pick(name) if self.cards is not None else None
-                if shot is not None:
-                    shot = await self.cards.describe(name, shot)
-                else:
-                    shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
+                step = self._photo_swipes.pop(name, 1)
+                shot = await self._next_shot(name, doc, step)
                 if (self.live.get(name) or {}).get("page") not in ("screensaver", PHOTO_PAGE):
                     return
-                if shot is None:
+                if shot is None and step < 0:
+                    shot = False   # a swipe back past the first photo: it stays, with its full time again
+                elif shot is None:
                     if not self._saver_on(name, doc):
                         continue   # the top of the loop takes the screen back to its pages
                     await asyncio.sleep(PHOTO_RETRY_S)
                     continue
-                if not await self._photo_send(name, doc, shot) and self._photo_missed(name, shot):
+                if shot is not False and not await self._photo_send(name, doc, shot) \
+                        and self._photo_missed(name, shot):
                     # Not on the screen's card after all: this time over Wi-Fi, as before the card.
                     live_shot = await self.photos.next(str(doc.get("board") or ""), local_now(doc, self.now()).date())
                     if live_shot is not None:
+                        self._remember_shot(name, live_shot, replace=True)
                         await self._photo_send(name, doc, live_shot)
                 # Wait for the next photo, but not past the end of the hours (or anything else that ends them):
-                # the loop's top then puts the clock back.
+                # the loop's top then puts the clock back. A swipe ends the wait at once.
+                wake = self._photo_wake.setdefault(name, asyncio.Event())
+                if name not in self._photo_swipes:
+                    wake.clear()
                 due = time.monotonic() + self._every(doc)
                 while (left := due - time.monotonic()) > 0 and self._photo_tasks.get(name) is me:
-                    await asyncio.sleep(min(left, PHOTO_CHECK_S))
+                    try:
+                        await asyncio.wait_for(wake.wait(), min(left, PHOTO_CHECK_S))
+                    except asyncio.TimeoutError:
+                        pass
+                    if name in self._photo_swipes:
+                        break
                     doc = self.docs.get(name)
                     if not doc or not self._photo_ok(name, doc):
                         break
