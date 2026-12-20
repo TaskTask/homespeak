@@ -180,6 +180,24 @@ def _merge_voices(vendor: str, live: list[dict[str, str]] | None,
     return out
 
 
+def _tell_apart(voices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Voices with the same name (a Voice Library voice saved under the name of a built-in one: two "River - Relaxed,
+    Neutral, Informative" in the picker, Dec 19) get "(library)" after all but one: the built-in voice keeps its
+    name (else the first), the rest are "(library)", "(library 2)", ..."""
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for v in voices:
+        by_name.setdefault(v["name"].casefold(), []).append(v)
+    for same in by_name.values():
+        if len(same) < 2:
+            continue
+        keep = next((v for v in same if v.get("category") == "premade"), same[0])
+        for n, v in enumerate((v for v in same if v is not keep), start=1):
+            v["name"] = f"{v['name']} (library{'' if n == 1 else f' {n}'})"
+    for v in voices:
+        v.pop("category", None)
+    return voices
+
+
 class TTSVoiceCatalog:
     """In-memory cached catalog of friendly TTS voices & models for ElevenLabs and Fish Audio."""
 
@@ -281,9 +299,9 @@ class TTSVoiceCatalog:
             saved = v.get("settings") if isinstance(v.get("settings"), dict) else {}
             settings = {k: saved[k] for k in ("stability", "similarity_boost", "style")
                         if isinstance(saved.get(k), (int, float))}
-            voices.append({"id": vid, "name": name, "note": note,
+            voices.append({"id": vid, "name": name, "note": note, "category": str(v.get("category") or ""),
                            **({"about": about} if about else {}), **({"settings": settings} if settings else {})})
-        return voices
+        return _tell_apart(voices)
 
     async def _fetch_fish(self, api_key: str, configured_ids: list[str]) -> list[dict[str, str]]:
         timeout = aiohttp.ClientTimeout(total=self.timeout_s)
