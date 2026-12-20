@@ -603,3 +603,59 @@ async def test_openai_chat_llm_sends_tool_choice(aiohttp_server, toolset):
         async for _ in llm.stream("S", [{"role": "user", "text": "hi"}], tools, **({"tool_choice": tc} if tc else {})):
             pass
     assert "tool_choice" not in bodies[0] and bodies[1]["tool_choice"] == "none"
+
+
+def test_call_batches_group_only_runs_of_reads():
+    from homespeak.voice.brains.base import call_batches
+    names = ["get_weather", "get_calendar_events", "ha_control", "ha_state", "ha_list", "set_timer", "get_time"]
+    calls = [{"id": str(i), "name": n, "args": {}} for i, n in enumerate(names)]
+    assert [[c["name"] for c in b] for b in call_batches(calls)] == [
+        ["get_weather", "get_calendar_events"], ["ha_control"], ["ha_state", "ha_list"], ["set_timer"], ["get_time"]]
+    # nothing that changes the house, asks for a yes or goes through safe mode is ever batched
+    from homespeak.voice.tools.base import READ_ONLY_TOOLS
+    assert not READ_ONLY_TOOLS & {"ha_control", "good_night", "set_timer", "set_reminder", "play_music",
+                                  "send_to_phone", "send_to_car", "play_sound", "add_to_shopping_list"}
+
+
+async def test_chain_runs_read_only_tools_at_once(ctx):
+    """#57: reads asked in one round run together; an action waits for them and runs alone; results keep the
+    order asked."""
+    from homespeak.voice.tools.base import Tool, ToolSet
+    log = []
+
+    def slow(name, delay):
+        async def h(args, c):
+            log.append(("start", name))
+            await asyncio.sleep(delay)
+            log.append(("end", name))
+            return {"name": name}
+        return Tool(name, name, {"type": "object", "properties": {}}, h)
+
+    ts = ToolSet()
+    for t in (slow("get_weather", 0.2), slow("get_travel_time", 0.2), slow("ha_control", 0.01),
+              slow("get_time", 0)):
+        ts.add(t)
+    llm = ScriptedLLM([[tool("get_weather", {}, "a"), tool("get_travel_time", {}, "b"), tool("ha_control", {}, "c"),
+                        tool("get_time", {}, "d"), DONE], [text("OK."), DONE]])
+    brain = ChainBrain("test", "S", llm, None, FakeTTS())
+    t0 = asyncio.get_running_loop().time()
+    events, added = await run_text_turn(brain, ts, ctx, "weather, drive, lamp, time")
+    assert log[:2] == [("start", "get_weather"), ("start", "get_travel_time")]       # both started at once
+    assert log.index(("start", "ha_control")) > log.index(("end", "get_weather"))   # the action waits for both
+    assert log.index(("start", "get_time")) > log.index(("end", "ha_control"))
+    assert asyncio.get_running_loop().time() - t0 < 0.35       # not 0.2 + 0.2 one after the other
+    assert [m["id"] for m in added if m["role"] == "tool"] == ["a", "b", "c", "d"]
+    assert [m["id"] for m in llm.requests[1]["messages"] if m["role"] == "tool"] == ["a", "b", "c", "d"]
+    results = [e.data["id"] for e in events if e.kind == "tool_result"]
+    assert results == ["a", "b", "c", "d"]
+
+
+async def test_parallel_web_search_still_blocks_the_action_after_it(toolset, ctx, services):
+    """The taint rule keeps working: a web search and an action asked in one round, the action is refused."""
+    llm = ScriptedLLM([[tool("web_search", {"query": "weather"}, "a"), tool("get_time", {}, "b"),
+                        tool("ha_control", {"target": "my lamp", "action": "turn_off"}, "c"), DONE],
+                       [text("Done."), DONE]])
+    brain = ChainBrain("test", "S", llm, None, FakeTTS())
+    _, added = await run_text_turn(brain, toolset, ctx, "search and turn off my lamp")
+    assert services.ha.calls == []
+    assert "web search" in next(m for m in added if m.get("id") == "c")["result"]["error"]

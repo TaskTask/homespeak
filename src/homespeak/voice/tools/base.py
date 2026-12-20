@@ -122,6 +122,14 @@ UNTRUSTED_TOOLS = {"web_search", "get_calendar_events", "play_music", "whats_pla
                    "get_travel_time"}
 
 
+# Tools that only read (the house, the calendar, the web, the clock): when the model asks for several in one round,
+# a run of them goes at once (brains/base.py run_tool_calls, #57). Anything that changes something, asks for a yes or
+# goes through ha/safety.py is left out, so it runs alone and in the order asked. What these do write is the
+# exchange's own bookkeeping (the untrusted mark, a gated calendar's mark, the route "send that" sends).
+READ_ONLY_TOOLS = {"ha_state", "ha_list", "get_weather", "get_calendar_events", "get_travel_time", "web_search",
+                   "get_briefing", "whats_playing", "read_shopping_list", "list_reminders", "list_timers", "get_time"}
+
+
 def sanitize_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop web search, calendar and music results from history kept for follow-ups: the reply already summarised them,
     and untrusted text must not ride along into later exchanges."""
