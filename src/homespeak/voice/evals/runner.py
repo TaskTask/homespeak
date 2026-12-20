@@ -100,32 +100,37 @@ class CachingLLM:
         self.mode = mode
         self.hits = 0
 
-    def _key(self, system: str, messages: list[dict[str, Any]], tools, stable: bool = True) -> str:
-        blob = json.dumps({"m": self.model, "s": system, "msgs": _stable_ids(messages) if stable else messages,
-                           "t": [t.for_openai_chat() for t in tools]}, sort_keys=True)
+    def _key(self, system: str, messages: list[dict[str, Any]], tools, stable: bool = True,
+             tool_choice: str | None = None) -> str:
+        d = {"m": self.model, "s": system, "msgs": _stable_ids(messages) if stable else messages,
+             "t": [t.for_openai_chat() for t in tools]}
+        if tool_choice:     # only when set, so every key recorded before it existed still matches
+            d["tc"] = tool_choice
+        blob = json.dumps(d, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()[:24]
 
-    def _cached(self, system, messages, tools) -> list[dict[str, Any]] | None:
+    def _cached(self, system, messages, tools, tool_choice=None) -> list[dict[str, Any]] | None:
         # entries recorded before the ids were made stable are still read (raw key)
         for stable in (True, False):
-            p = self.dir / f"{self._key(system, messages, tools, stable)}.json"
+            p = self.dir / f"{self._key(system, messages, tools, stable, tool_choice)}.json"
             if p.exists():
                 return json.loads(p.read_text())
         return None
 
-    async def stream(self, system, messages, tools) -> AsyncIterator[LLMEvent]:
+    async def stream(self, system, messages, tools, tool_choice=None) -> AsyncIterator[LLMEvent]:
+        extra = {"tool_choice": tool_choice} if tool_choice else {}
         if self.mode == "live":
-            async for ev in self.inner.stream(system, messages, tools):
+            async for ev in self.inner.stream(system, messages, tools, **extra):
                 yield ev
             return
-        key = self._key(system, messages, tools)
+        key = self._key(system, messages, tools, tool_choice=tool_choice)
         async with self._locks.setdefault(f"{self.dir}/{key}", asyncio.Lock()):
-            got = self._cached(system, messages, tools)
+            got = self._cached(system, messages, tools, tool_choice)
             if got is None:
                 if self.mode == "replay" or self.inner is None:
                     raise LLMError("not in the replay cache")
                 rec: list[LLMEvent] = []
-                async for ev in self.inner.stream(system, messages, tools):   # streamed, so latency is real
+                async for ev in self.inner.stream(system, messages, tools, **extra):   # streamed, so latency is real
                     rec.append(ev)
                     yield ev
                 self.dir.mkdir(parents=True, exist_ok=True)

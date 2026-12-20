@@ -105,3 +105,65 @@ async def test_realtime_audio_mode(aiohttp_server, toolset, ctx, services):
     audio_out = b"".join(e.audio for e in events if e.kind == "reply_audio")
     assert len(audio_out) == 1600 * 2               # 2400 samples at 24 kHz -> 1600 at 16 kHz
     assert ctx.conversation.user_text == "turn off my lamp"
+
+
+def looping_realtime(log, obey_tool_choice=True):
+    """A server whose model asks for a tool on every response, unless told tool_choice none (and obeys)."""
+    async def handler(req):
+        ws = web.WebSocketResponse()
+        await ws.prepare(req)
+        n = 0
+        async for m in ws:
+            ev = json.loads(m.data)
+            if ev["type"] != "response.create":
+                continue
+            log.append(ev)
+            n += 1
+            if obey_tool_choice and (ev.get("response") or {}).get("tool_choice") == "none":
+                await ws.send_json({"type": "response.output_text.delta", "delta": "The lamp is on; that's all I got."})
+            else:
+                await ws.send_json({"type": "response.function_call_arguments.done", "call_id": f"c{n}",
+                                    "name": "ha_state", "arguments": json.dumps({"target": "my lamp"})})
+            await ws.send_json({"type": "response.done", "response": {"status": "completed"}})
+        return ws
+    app = web.Application()
+    app.router.add_get("/v1/realtime", handler)
+    return app
+
+
+async def _looping_turn(aiohttp_server, toolset, ctx, obey):
+    log = []
+    srv = await aiohttp_server(looping_realtime(log, obey))
+    b = RealtimeBrain("rt", "SYSTEM", "openrouter", "text-model",
+                      url=str(srv.make_url("/v1/realtime")).replace("http", "ws"), api_key="k")
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit,
+                          text="check everything", context="[Now: x]"))
+    return log, events
+
+
+async def test_realtime_last_round_answers_instead_of_failing(aiohttp_server, toolset, ctx, services):
+    """#56: past the round limit the realtime brain asks once more with tools off and speaks that, not an error."""
+    from homespeak.voice.brains.realtime import LAST_ROUND_NOTE, MAX_ROUNDS
+    services.ha.set_state("light.lamp_left", "on")
+    log, events = await _looping_turn(aiohttp_server, toolset, ctx, obey=True)
+    assert len(log) == MAX_ROUNDS
+    assert all("response" not in ev for ev in log[:-1])
+    last = log[-1]["response"]
+    assert last["tool_choice"] == "none"
+    assert last["instructions"].startswith("SYSTEM") and "[Now: x]" in last["instructions"]
+    assert last["instructions"].endswith(LAST_ROUND_NOTE)
+    assert sum(e.kind == "tool_call" for e in events) == MAX_ROUNDS - 1
+    assert events[-1].kind == "reply_done" and events[-1].data["text"] == "The lamp is on; that's all I got."
+
+
+async def test_realtime_last_round_ignored_says_a_line(aiohttp_server, toolset, ctx, services):
+    from homespeak.voice.brains.realtime import MAX_ROUNDS, OUT_OF_STEPS
+    log, events = await _looping_turn(aiohttp_server, toolset, ctx, obey=False)
+    assert len(log) == MAX_ROUNDS
+    assert sum(e.kind == "tool_call" for e in events) == MAX_ROUNDS - 1     # the last one never ran
+    assert events[-1].data["text"] == OUT_OF_STEPS
