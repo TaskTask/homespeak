@@ -59,6 +59,8 @@ class Mixer {
   void add_speech(const uint8_t *le_pcm, size_t samples);
   void clear_speech();
   double speech_pending_s();
+  // How much reply speech it can hold, in seconds (0 if the buffer couldn't be allocated).
+  double speech_capacity_s() const { return static_cast<double>(this->speech_cap_) / this->rate_; }
 
   // ---- cues: played once, in order, after a gap; not cleared by stop_playback
   void add_cue(Pcm pcm, float gain, size_t gap_samples = 0);

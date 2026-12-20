@@ -109,7 +109,10 @@ Dec 17 2026:
   Ryan's approval are not (added Dec 20 2026)
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
-  ring); not yet flashed or tried on the hardware
+  ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech
+  to text misheard its quiet audio), its health (Wi-Fi signal and access point, last restart, uptime, memory) in its
+  hello and on the Devices page, and reply audio sent up to 2 s ahead so a short Wi-Fi stall doesn't break it up
+  (**not live**)
 - A short "didn't catch that" cue when a wake-word turn gets an empty reply (#70, added Dec 20 2026)
 - The model re-running an earlier turn's tool call on an unrelated request (#71, added Dec 20 2026)
 

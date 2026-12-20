@@ -212,6 +212,10 @@ async def test_a_satellite1_pairs_and_connects_with_the_firmwares_own_hellos(sta
         assert welcome["t"] == "welcome" and welcome["proto"]["major"] == 1
         assert {"follow_up_s", "duck_db", "min_wake_score", "wake_sound"} <= set(welcome["config"])
         assert welcome["timers"] == []
+        # its health (hello diag) reaches the status core's Devices page reads
+        st = stack.srv.status()["devices"][hw]
+        assert st["diag"]["rssi"] == -61 and st["diag"]["reset"] == "software" and "at" in st["diag"]
+        assert stack.srv.hub.satellites[hw].lead_s == 2.0
 
 
 def test_parse_hello_model():
