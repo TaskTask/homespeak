@@ -37,6 +37,23 @@ Every imported screen is written disabled. A password in `panel_devices.yaml` is
 An NSPanel-only card (`cardMedia` and the rest) fails that panel with the panel's name in the message.
 A background other than `ha-dark` or `black` is saved as `ha-dark` and warned about.
 
+How the list pages are drawn, per screen (protocol 2 firmware whose hello caps say `layout`; other screens ignore
+both, and a screen on 1.0 never gets them):
+
+```yaml
+density: comfortable    # or compact. The home, grid and entities tiles: comfortable is the 4.3"'s physical tile
+                        # size on every panel, compact fits more. Grids reflow to as many columns as fit, and a long
+                        # entities list goes to two columns on a wide screen.
+home_layout: classic    # or split. The home page (a grid page with no prev/next buttons): classic is the clock and
+                        # date over one row of up to 4 tiles; split puts the clock, the date and up to 4 sensors
+                        # (text items) as chips on the left and up to 6 buttons as tiles on the right.
+```
+
+They go to the screen as screen keys 5 (density, 0 comfortable, 1 compact) and 6 (home layout, 0 classic, 1 split)
+ahead of its first page after each `hello`, and again when a save changes them. A split home of more than 6 items
+(up to 4 chips and 6 tiles) is sent as a `cardGrid`, not a `cardGrid2`, since the firmware takes only a `cardGrid` as
+its home page.
+
 A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute`, or whose icon is
 `mdi:microphone-off` or `mdi:microphone`, is a mute action. On the device it calls the voice engine's
 `POST /screen-mute` for `paired_voice` (the same bit as protocol 1.1 `mute.set`).

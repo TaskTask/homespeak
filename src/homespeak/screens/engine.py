@@ -112,6 +112,10 @@ class P2Link:
         for s in [s for s in self.unacked if s <= seq]:
             del self.unacked[s]
 
+    def has_cap(self, cap: str) -> bool:
+        """The screen's hello caps (`photo+layout+...`) name `cap`."""
+        return len(self.hello) >= 7 and cap in str(self.hello[6]).split("+")
+
 
 class ScreenEngine:
     def __init__(self, root: Path, ha: Any | None = None, bus: Any | None = None,
@@ -143,6 +147,7 @@ class ScreenEngine:
         self._photo_hist: dict[str, list[Any]] = {}
         self._photo_pos: dict[str, int] = {}
         self._photo_swipes: dict[str, int] = {}
+        self._photo_hist_gen: dict[str, int] = {}   # Photos.generation the history was made under
         self._photo_wake: dict[str, asyncio.Event] = {}
         self.cards: Any = None              # cache_sync.CardSync: SD card photo sets, made in load()
 
@@ -339,7 +344,7 @@ class ScreenEngine:
             weather = self._photo_weather_entity(doc)
             return Frame(PHOTO_PAGE, "photo", base.messages, {weather} if weather else set(), base.protocol)
         frame = render(doc, page_id, self.state_of, self.now(), unit_system=self.unit_system(),
-                       domain=self.domain_entities, series=self.series)
+                       domain=self.domain_entities, series=self.series, split_home=self._split_home(name, doc))
         if self._series_wanted:
             try:
                 asyncio.get_running_loop()
@@ -597,7 +602,7 @@ class ScreenEngine:
             await self._photo_publish(name, doc, link, frame, force)
             return
         if link is not None:
-            await self._p2_frame(link, frame.messages, force)
+            await self._p2_frame(link, frame.messages, force, doc)
             return
         topic = wire.command_topic(doc["topic"])
         # Skip a repeat of the same payload so a state that did not change does not rebuild the page.
@@ -720,9 +725,20 @@ class ScreenEngine:
     def _photo_capable(self, name: str) -> bool:
         """Protocol 2 firmware whose hello names the `photo` page; older firmware keeps the clock."""
         link = self._p2(name)
-        if link is None or len(link.hello) < 7:
-            return False
-        return "photo" in str(link.hello[6]).split("+")
+        return link is not None and link.has_cap("photo")
+
+    def _split_home(self, name: str, doc: dict[str, Any]) -> bool:
+        """`home_layout: split`, on protocol 2 firmware that takes it (hello caps `layout`)."""
+        link = self._p2(name)
+        return doc.get("home_layout") == "split" and link is not None and link.has_cap("layout")
+
+    def _p2_layout(self, link: P2Link, doc: dict[str, Any]) -> list[bytes]:
+        """Screen keys 5 (density) and 6 (home layout) from the screen's file, to firmware whose hello caps say
+        `layout`, ahead of the page so it is built at them. Sent once after each hello (Screen.hello() forgets what
+        was sent), and again when a save changes them (reload() forces every page, which forgets them too)."""
+        if not link.has_cap("layout"):
+            return []
+        return link.screen.layout(doc.get("density") or "comfortable", doc.get("home_layout") or "classic")
 
     def _photo_hours(self, doc: dict[str, Any], settings: dict[str, Any]) -> bool:
         local = local_now(doc, self.now())
@@ -825,6 +841,11 @@ class ScreenEngine:
         """The shot to show for a step (+1: on, by the timer or a swipe left; -1: a swipe right). Forward walks
         back up the history first, then a new photo (the card's, else the source's); back is the history only,
         None at its start."""
+        gen = getattr(self.photos, "generation", 0)
+        if self._photo_hist_gen.get(name) != gen:
+            # The albums (or the source) changed: photos from the old choice must not come back by a swipe
+            self._photo_hist[name], self._photo_pos[name] = [], -1
+            self._photo_hist_gen[name] = gen
         hist = self._photo_hist.setdefault(name, [])
         pos = self._photo_pos.get(name, len(hist) - 1)
         if step < 0:
@@ -1003,7 +1024,7 @@ class ScreenEngine:
         if link.window_full(time.monotonic()):
             link.dirty = True
             return
-        out: list[bytes] = []
+        out = self._p2_layout(link, doc)
         for m in frame.messages:
             if m.split("~", 1)[0] in ("time", "date", "dimmode", "timeout"):
                 out += link.screen.feed(m)
@@ -1182,14 +1203,16 @@ class ScreenEngine:
         if self.cards is not None:
             await self.cards.on_hello(name, link)
 
-    async def _p2_frame(self, link: P2Link, messages: list[str], force: bool) -> None:
+    async def _p2_frame(self, link: P2Link, messages: list[str], force: bool,
+                        doc: dict[str, Any] | None = None) -> None:
         if force:
             link.screen.shown = None
             link.screen.settings = {}
         if link.window_full(time.monotonic()):
             link.dirty = True  # sent, merged, on the next ack: the screen sees the newest value of each field
             return
-        await link.send(link.screen.feed_frame(messages))
+        layout = self._p2_layout(link, doc) if doc is not None else []
+        await link.send(layout + link.screen.feed_frame(messages))
 
     async def _p2_refresh(self, name: str) -> None:
         doc = self.docs[name]

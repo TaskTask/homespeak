@@ -14,7 +14,7 @@ from aiohttp import web
 from homespeak.cli import main
 from homespeak.core.auth import Sessions
 from homespeak.core.secretstore import Secrets
-from homespeak.core.store import Store
+from homespeak.core.store import Store, StoreError
 from homespeak.core.web import Core
 from homespeak.importer import import_voice
 from homespeak.screens.engine import MemoryBus, ScreenEngine
@@ -162,6 +162,54 @@ def test_a_save_refuses_a_page_with_another_types_fields_but_a_file_on_disk_stil
     changed["pages"][0]["camera"] = "camera.front"
     with pytest.raises(ScreenError, match="data page, which has no camera"):
         validate("voice_dev", changed, strict=True)
+
+
+def test_density_and_home_layout_default_and_refuse_other_values():
+    doc = validate("voice_dev", sample())
+    assert doc["density"] == "comfortable" and doc["home_layout"] == "classic"
+    doc = validate("voice_dev", {**sample(), "density": "compact", "home_layout": "split"})
+    assert doc["density"] == "compact" and doc["home_layout"] == "split"
+    assert yaml.safe_load(dump_screen(doc))["home_layout"] == "split"
+    with pytest.raises(ScreenError, match="density must be comfortable or compact"):
+        validate("voice_dev", {**sample(), "density": "cozy"})
+    with pytest.raises(ScreenError, match="home_layout must be classic or split"):
+        validate("voice_dev", {**sample(), "home_layout": "left"})
+
+
+def test_screen_settings_take_density_and_home_layout(tmp_path):
+    cfg = tmp_path / "config"
+    import_voice(HOUSE, cfg, env=LIVE_ENV)
+    write_screen(cfg, sample())
+    store = Store(cfg)
+    store.save_screen_settings("voice_dev", {"density": "compact", "home_layout": "split"}, "test")
+    saved = yaml.safe_load((cfg / "screens" / "voice_dev.yaml").read_text())
+    assert saved["density"] == "compact" and saved["home_layout"] == "split"
+    with pytest.raises(StoreError, match="home_layout must be classic or split"):
+        store.save_screen_settings("voice_dev", {"home_layout": "sideways"}, "test")
+    with pytest.raises(StoreError, match="unknown setting"):
+        store.save_screen_settings("voice_dev", {"layout": "split"}, "test")
+
+
+def _home_only(n_tiles, n_sensors, home_layout="split", protocol="2"):
+    """A screen whose only page is its home: a grid with no prev/next buttons."""
+    items = ([{"entity": f"light.l{i}"} for i in range(n_tiles)]
+             + [{"entity": f"sensor.s{i}"} for i in range(n_sensors)])
+    return {**sample(protocol=protocol), "home_layout": home_layout,
+            "pages": [{"id": "home", "type": "grid", "title": "Home", "items": items}]}
+
+
+def test_a_split_home_of_up_to_6_tiles_and_4_sensors_stays_a_cardgrid():
+    def card(doc, **kw):
+        return render(validate("voice_dev", doc), "home", lambda _e: None, WHEN, **kw).wire_page
+
+    assert card(_home_only(6, 4)) == "cardGrid"     # the firmware takes only a cardGrid as its home page
+    assert card(_home_only(6, 4), split_home=False) == "cardGrid2"   # firmware without `layout`: as before
+    for tiles, sensors in ((7, 0), (3, 5)):          # more than the split home holds: an ordinary grid
+        assert card(_home_only(tiles, sensors)) == "cardGrid2"
+    assert card(_home_only(6, 4, "classic")) == "cardGrid2"
+    carousel = _home_only(6, 4)                      # a page with prev/next buttons is never the home page
+    carousel["pages"].append({"id": "more", "type": "grid", "title": "More", "items": [{"entity": "light.x"}]})
+    assert card(carousel) == "cardGrid2"
 
 
 # ---------------------------------------------------------------- engine

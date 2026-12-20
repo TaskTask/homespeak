@@ -555,6 +555,19 @@ async def test_a_swipe_shows_the_next_or_the_previous_photo_and_restarts_the_min
     await stop_engine(eng)
 
 
+async def test_a_new_album_choice_empties_the_swipe_history(tmp_path):
+    """Photos from albums no longer chosen never come back by a swipe back or the history walk."""
+    eng, link, src = await photo_screen(tmp_path, after=0)
+    eng._photo_hist["voice_dev"], eng._photo_pos["voice_dev"] = ["old-1", "old-2"], 1
+    eng._photo_hist_gen["voice_dev"] = eng.photos.generation
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) == "old-1"
+    eng.photos._gen += 1                                  # as Photos.load does for a new album choice
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) is None
+    shot = await eng._next_shot("voice_dev", eng.docs["voice_dev"], 1)
+    assert shot is not None and eng._photo_hist["voice_dev"] == [shot]
+    await stop_engine(eng)
+
+
 def test_the_history_keeps_the_last_twenty():
     from homespeak.screens.engine import PHOTO_HISTORY, ScreenEngine
     eng = ScreenEngine.__new__(ScreenEngine)
