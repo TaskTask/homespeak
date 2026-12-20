@@ -109,6 +109,8 @@ Dec 17 2026:
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); not yet flashed or tried on the hardware
+- A short "didn't catch that" cue when a wake-word turn gets an empty reply (#70, added Dec 20 2026)
+- The model re-running an earlier turn's tool call on an unrelated request (#71, added Dec 20 2026)
 
 The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
 and its issue links redirect): [voice-assistant issues](https://github.com/TaskTask/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).
