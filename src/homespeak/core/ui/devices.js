@@ -148,6 +148,36 @@ export function deviceStatus(dev) {
   return { cls: "off", text: "Offline" };
 }
 
+// The device's firmware against the newest release for its board (core/firmware.py), in words; null when there
+// is nothing to say. Read-only: updating from Homespeak is step 3 of docs/plans/firmware-updates.md.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function shortDate(iso) {
+  const d = new Date(iso || "");
+  return Number.isNaN(d.getTime()) ? "" : `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+export function firmwareText(fw) {
+  if (!fw || !fw.running || fw.state === "unknown") return null;
+  const newest = fw.newest ? `${fw.newest.version}${shortDate(fw.newest.built_at) ? ` (${shortDate(fw.newest.built_at)})` : ""}` : "";
+  const seen = !fw.live && fw.seen_at ? ` (last seen ${shortDate(new Date(fw.seen_at * 1000).toISOString())})` : "";
+  const running = `${fw.running}${seen}`;
+  switch (fw.state) {
+    case "up_to_date":
+      return { cls: "ok", text: `${running} · up to date`, update: false };
+    case "update_available": {
+      const behind = fw.behind ? `, ${fw.behind} commit${fw.behind === 1 ? "" : "s"} newer`
+        : fw.behind_builds ? `, ${fw.behind_builds} release${fw.behind_builds === 1 ? "" : "s"} newer` : "";
+      return { cls: "attn", text: `${running} · newer firmware: ${newest}${behind}`, update: true };
+    }
+    case "local_build":
+      return { cls: "", text: `${running} · not a release build; the newest release is ${newest}`, update: false };
+    case "no_release":
+      return { cls: "", text: `${running} · no release for this board yet`, update: false };
+    default:
+      return { cls: "", text: running, update: false };
+  }
+}
+
 export function whatItDoes(dev) {
   if (dev.voice.enabled && dev.display.enabled) return "Voice and screen";
   if (dev.voice.enabled) return "Voice";
@@ -377,7 +407,8 @@ export async function mountDevicesList({ h, api, toast, ask, main, navigate }) {
     .map((dev) => {
       const st = deviceStatus(dev);
       const sub = [dev.area, whatItDoes(dev),
-        dev.voice.enabled ? `answers as ${agentLabel(dev.voice.effective_agent || data.default_agent)}` : ""].filter(Boolean);
+        dev.voice.enabled ? `answers as ${agentLabel(dev.voice.effective_agent || data.default_agent)}` : "",
+        firmwareText(dev.firmware)?.update ? "newer firmware available" : ""].filter(Boolean);
       return h(
         "a",
         {
@@ -1220,6 +1251,11 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ? [(dev.display.live_protocol || dev.display.protocol) === "2" ? "Homespeak link" : "MQTT",
            dev.display.firmware ? `firmware ${dev.display.firmware}` : "", dev.display.page ? `showing ${dev.display.page}` : ""].filter(Boolean).join(" · ")
         : "Not connected"));
+    }
+    const fwText = firmwareText(dev.firmware);
+    if (fwText) {
+      facts.append(h("dt", {}, "Firmware"), h("dd", {}, fwText.text,
+        fwText.update ? h("div", { class: "hint" }, "Updating from Homespeak isn't built yet; it will be off for each device until you turn it on.") : null));
     }
     const histBox = h("div", {}, h("p", { class: "muted" }, "Loading history…"));
     let histLoaded = false;

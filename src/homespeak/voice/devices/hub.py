@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 import uuid
 from collections import deque
@@ -44,6 +45,13 @@ NO_WORDS_S = 4.0             # stop sending audio after this long without a word
 ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
 ALERT_REOPEN_S = 0.5         # an alert turn the device cancelled while timers still ring opens again after this
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
+_IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+
+
+def _image_id(value: Any) -> str:
+    """A hello's `board` or `variant` (1.3), e.g. `satellite1`, `std`: 1-32 of `a-z 0-9 . _ -`, else nothing."""
+    v = value.strip().lower() if isinstance(value, str) else ""
+    return v if _IMAGE_ID.fullmatch(v) else ""
 
 
 class Link:
@@ -60,6 +68,8 @@ class Satellite:
     cfg: DeviceConfig
     link: Any
     fw: str = ""
+    board: str = ""              # hello `board`/`variant` (1.3): what the firmware image is for
+    variant: str = ""
     mute: bool = False           # the device's own mute (its switch), from hello / mute
     screen_mute: bool = False    # muted from its screen (mute.set); kept by the hub across reconnects
     turn_no: int = 0
@@ -309,6 +319,7 @@ class Hub:
                             sat.name)
             sat.helloed = True
             sat.fw = str(m.get("fw", ""))
+            sat.board, sat.variant = _image_id(m.get("board")), _image_id(m.get("variant"))
             sat.mute = bool(m.get("mute"))
             caps = m.get("caps") or {}
             sat.wake_words = list(caps.get("wake_words") or [])

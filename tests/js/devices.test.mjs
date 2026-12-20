@@ -28,3 +28,21 @@ test("what it does and who answers, in plain words", () => {
   assert.equal(agentLabel("rocky"), "Rocky");
   assert.equal(agentLabel(""), "");
 });
+
+test("firmware against the newest release, in words", async () => {
+  const { firmwareText } = await import("../../src/homespeak/core/ui/devices.js");
+  const newest = { version: "1a2b3c4", built_at: "2026-12-19T20:00:00Z" };
+  assert.equal(firmwareText(null), null);
+  assert.equal(firmwareText({ state: "unknown", running: "" }), null);
+  assert.deepEqual(firmwareText({ state: "up_to_date", running: "1a2b3c4", live: true }),
+    { cls: "ok", text: "1a2b3c4 · up to date", update: false });
+  const up = firmwareText({ state: "update_available", running: "9a567cc", live: true, newest, behind: 12 });
+  assert.equal(up.text, "9a567cc · newer firmware: 1a2b3c4 (Dec 19), 12 commits newer");
+  assert.ok(up.update);
+  assert.equal(firmwareText({ state: "update_available", running: "9a567cc", live: true, newest, behind_builds: 1 }).text,
+    "9a567cc · newer firmware: 1a2b3c4 (Dec 19), 1 release newer");
+  assert.equal(firmwareText({ state: "local_build", running: "satellite1-dev", live: true, newest }).text,
+    "satellite1-dev · not a release build; the newest release is 1a2b3c4 (Dec 19)");
+  assert.equal(firmwareText({ state: "up_to_date", running: "1a2b3c4", live: false, seen_at: Date.UTC(2026, 11, 18) / 1000 }).text,
+    "1a2b3c4 (last seen Dec 18) · up to date");
+});

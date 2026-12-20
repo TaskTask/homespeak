@@ -91,6 +91,11 @@ class Satellite {
   Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
 
   void set_fw(std::string fw) { this->fw_ = std::move(fw); }
+  // What the firmware image is for, sent in hello (protocol 1.3) so Homespeak can tell a newer build for it.
+  void set_board(std::string board, std::string variant = "std") {
+    this->board_ = std::move(board);
+    this->variant_ = std::move(variant);
+  }
   void set_wake_words(std::vector<std::string> w) { this->wake_words_ = std::move(w); }
   void set_aec(bool aec) { this->aec_ = aec; }
 
@@ -156,6 +161,8 @@ class Satellite {
   Mixer &mixer_;
   const Assets &assets_;
   std::string fw_ = "satellite1-dev";
+  std::string board_;
+  std::string variant_ = "std";
   std::vector<std::string> wake_words_;
   bool aec_ = false;
 

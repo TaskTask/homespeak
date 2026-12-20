@@ -7,9 +7,9 @@ name: Satellite1 firmware
 on:
   push:
     branches: [main]
-    paths: ["esphome/**", ".github/workflows/satellite1.yml"]
+    paths: ["esphome/**", "tools/firmware/**", ".github/workflows/satellite1.yml"]
   pull_request:
-    paths: ["esphome/**", ".github/workflows/satellite1.yml"]
+    paths: ["esphome/**", "tools/firmware/**", ".github/workflows/satellite1.yml"]
   workflow_dispatch:
 
 permissions:
@@ -43,15 +43,77 @@ jobs:
           echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
       - name: Validate the config
         run: esphome config satellite1.yaml > /dev/null
+      # The version the device reports (`satellite1-<commit>` in hello), and the one the release manifest names.
       - name: Build
-        run: esphome compile satellite1.yaml
+        run: |
+          FW_VERSION="$(git rev-parse --short=7 HEAD)"
+          echo "FW_VERSION=$FW_VERSION" >> "$GITHUB_ENV"
+          esphome -s homespeak_fw_version "$FW_VERSION" compile satellite1.yaml
       - name: Collect the firmware
         run: |
           mkdir -p "$RUNNER_TEMP/fw"
           cp .esphome/build/satellite1/build/firmware.factory.bin .esphome/build/satellite1/build/firmware.ota.bin "$RUNNER_TEMP/fw/"
           ls -l "$RUNNER_TEMP/fw"
+          # The image the release feed offers (tools/firmware/release.py reads the sidecar).
+          mkdir -p "$RUNNER_TEMP/release"
+          cp .esphome/build/satellite1/build/firmware.ota.bin "$RUNNER_TEMP/release/satellite1-std.bin"
+          printf '{"board": "satellite1", "variant": "std", "version": "satellite1-%s"}\n' "$FW_VERSION" \
+            > "$RUNNER_TEMP/release/satellite1-std.bin.json"
       - uses: actions/upload-artifact@v4
         with:
           name: satellite1-homespeak-firmware
           path: ${{ runner.temp }}/fw/
           if-no-files-found: error
+      # The release job's manifest with a throwaway key, so every run shows it would work; the real key is only
+      # used by the release job, on main.
+      - name: Check the release manifest
+        run: |
+          pip install "cryptography>=42"
+          cp -r "$RUNNER_TEMP/release" "$RUNNER_TEMP/release-check"
+          python ../tools/firmware/release.py "$RUNNER_TEMP/release-check" --source "$GITHUB_REPOSITORY" \
+            --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA" --test-key
+          cat "$RUNNER_TEMP/release-check/manifest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satellite1-release-image
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  # Every build on main is published as a GitHub Release with a signed manifest (docs/plans/firmware-updates.md):
+  # Homespeak polls these and shows the Devices page which devices are behind. The signing key is only the
+  # FIRMWARE_SIGNING_KEY secret. Old firmware releases beyond the newest 10 are deleted with their tags.
+  release:
+    needs: firmware
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: {group: satellite1-release, cancel-in-progress: false}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: satellite1-release-image
+          path: ${{ runner.temp }}/release
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "cryptography>=42"
+      - name: Manifest, signed
+        env:
+          FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+        run: |
+          python tools/firmware/release.py "$RUNNER_TEMP/release" --source "$GITHUB_REPOSITORY" --channel main \
+            --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="firmware-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Satellite1 firmware ${GITHUB_SHA::7} (build $GITHUB_RUN_NUMBER)" \
+            --notes "Built by CI from ${GITHUB_SHA}. Homespeak reads manifest.json (signed: manifest.json.sig)." \
+            "$RUNNER_TEMP"/release/manifest.json "$RUNNER_TEMP"/release/manifest.json.sig "$RUNNER_TEMP"/release/*.bin
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("firmware-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
