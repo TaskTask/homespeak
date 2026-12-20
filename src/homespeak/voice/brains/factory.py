@@ -11,7 +11,34 @@ from .chain import ChainBrain
 from .llm import make_llm
 
 
-def make_stt(cfg: dict[str, Any] | None) -> STT | None:
+# ElevenLabs' realtime limits on a keyterms list (changelog, Nov 23 2026): 50 terms and 1,000 characters in all.
+MAX_KEYTERMS = 50
+MAX_KEYTERM_CHARS = 1000
+
+
+def merge_keyterms(configured: list[str] | None, extra: list[str] | None) -> list[str]:
+    """voice.yaml's keyterms first, then the extra ones (the sleep sounds' names), each once (case-insensitive),
+    cut to what the realtime API accepts so the session never fails over a long list."""
+    out: list[str] = []
+    seen: set[str] = set()
+    chars = 0
+    for k in [*(configured or []), *(extra or [])]:
+        k = str(k).strip()
+        if not k or k.lower() in seen:
+            continue
+        if len(out) >= MAX_KEYTERMS:
+            break
+        if chars + len(k) > MAX_KEYTERM_CHARS:
+            continue
+        seen.add(k.lower())
+        chars += len(k)
+        out.append(k)
+    return out
+
+
+def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None) -> STT | None:
+    """`extra_keyterms`: words every live session should catch (the sleep sounds' names); `sound_keyterms: false`
+    in the stt block leaves them out, keeping only the block's own `keyterms`."""
     if not cfg:
         return None
     from ..speech import elevenlabs
@@ -21,7 +48,9 @@ def make_stt(cfg: dict[str, Any] | None) -> STT | None:
     if cfg.get("mode") == "batch":
         return elevenlabs.ScribeBatchSTT(model=model)
     return elevenlabs.ScribeRealtimeSTT(model=model, silence_s=float(cfg.get("silence_s", 0.5)),
-                                        keyterms=cfg.get("keyterms"))
+                                        keyterms=merge_keyterms(cfg.get("keyterms"),
+                                                                None if cfg.get("sound_keyterms") is False
+                                                                else extra_keyterms))
 
 
 def make_tts(cfg: dict[str, Any] | None) -> TTS | None:
@@ -41,10 +70,10 @@ def make_tts(cfg: dict[str, Any] | None) -> TTS | None:
                                     tags=bool(cfg.get("tags")))
 
 
-def make_brain(name: str, cfg: dict[str, Any], system_prompt: str) -> Brain:
+def make_brain(name: str, cfg: dict[str, Any], system_prompt: str, keyterms: list[str] | None = None) -> Brain:
     kind = cfg.get("kind")
     if kind in ("chain", "text"):
-        return ChainBrain(name, system_prompt, make_llm(cfg["llm"]), make_stt(cfg.get("stt")),
+        return ChainBrain(name, system_prompt, make_llm(cfg["llm"]), make_stt(cfg.get("stt"), keyterms),
                           make_tts(cfg.get("tts")))
     if kind == "realtime":
         from .realtime import make_realtime
@@ -56,15 +85,17 @@ class BrainCache:
     """Brains made on first use. A name is a brain from voice.yaml ("chain-haiku": the default agent's) or
     "agent/brain" ("rocky/chain-haiku": that brain with the agent's prompt and voice, #27)."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, keyterms: list[str] | None = None):
         self.cfg = cfg
+        self.keyterms = keyterms or []      # for every brain's speech-to-text: the sleep sounds' names
         self._made: dict[str, Brain] = {}
 
     def __call__(self, name: str) -> Brain:
         if name not in self._made:
             agent, _, brain = name.rpartition("/")
             a = self.cfg.agent(agent or None)
-            self._made[name] = make_brain(brain, a.brain_cfg(self.cfg.brains[brain]), self.cfg.prompt_for(a.name))
+            self._made[name] = make_brain(brain, a.brain_cfg(self.cfg.brains[brain]), self.cfg.prompt_for(a.name),
+                                          self.keyterms)
         return self._made[name]
 
     def clear(self) -> None:

@@ -80,7 +80,7 @@ devices, entities, calendars) is config, kept on the server and out of this repo
 | **Briefing** | "good morning", "brief me" | Weather and the first event, only when asked. |
 | **Music** | "play Norah Jones on the kitchen speaker", "pause the music", "move the music here" | Home Assistant speakers listed in entities.yaml, through Music Assistant. |
 | **Good night** | "good night" | The routine in voice.yaml: lights off, shades closed, the usual sleep sound; it can only turn off, close and lock. |
-| **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. |
+| **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. Speech to text is biased toward the sounds' names so "ocean noise" isn't misheard (D97): **not live**. |
 | **Recipes and instructions on the screen** | "show me a recipe for chili", then "close" | A recipe card (ingredients, steps) or a long answer stays on the paired screen until closed. |
 | **Ending the conversation** | "stop listening", "never mind", "that's all" | Ends at once, silently, matched by the server before the model. |
 | **Follow-up** | just say the next thing within 5 s | The mic closes by 10 s after a reply unless words were heard. |
@@ -109,6 +109,8 @@ Dec 17 2026:
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); not yet flashed or tried on the hardware
+- A short "didn't catch that" cue when a wake-word turn gets an empty reply (#70, added Dec 20 2026)
+- The model re-running an earlier turn's tool call on an unrelated request (#71, added Dec 20 2026)
 
 The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
 and its issue links redirect): [voice-assistant issues](https://github.com/TaskTask/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).

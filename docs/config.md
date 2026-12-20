@@ -76,6 +76,12 @@ devices:
   has it (#45); the Mac app (`voice-mac`, push to talk) and the web page's Talk don't yet. When it plays and when it
   doesn't (false wakes, muted, a ringing timer): [protocol.md](protocol.md#the-wake-sound).
 
+**Speech to text** (a chain brain's `stt:` block in voice.yaml): `keyterms:` is a list of words to bias Scribe
+toward (names, places). Every live session also gets the sleep sounds' names from sounds.yaml (each display name and
+its spoken names of two or more words: "ocean noise", "white noise"; D97), after the block's own keyterms, the whole
+list cut to ElevenLabs' realtime limit of 50 terms and 1,000 characters. `sound_keyterms: false` leaves the sounds'
+names out. ElevenLabs bills keyterm prompting as a premium on the audio transcribed while a list is set.
+
 **Travel times** (`travel:` in voice.yaml, nightstand-voice #30; every key optional):
 
 ```yaml
