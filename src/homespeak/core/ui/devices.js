@@ -148,6 +148,41 @@ export function deviceStatus(dev) {
   return { cls: "off", text: "Offline" };
 }
 
+// The device's health from its hello (`diag`, voice protocol 1.3: the Satellite1), in words; null when it sent none.
+// Said as it was when the device last connected.
+function kib(n) {
+  return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} kB`;
+}
+function duration(s) {
+  if (s < 90) return `${s} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  if (s < 172800) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  return `${Math.round(s / 86400)} days`;
+}
+const RESETS = {
+  power_on: "power on", software: "restarted by its firmware", panic: "crashed", task_watchdog: "watchdog",
+  interrupt_watchdog: "watchdog", watchdog: "watchdog", brownout: "power dipped (brownout)", external: "reset pin",
+};
+export function healthText(d) {
+  if (!d || typeof d !== "object" || !Object.keys(d).some((k) => k !== "at")) return null;
+  const parts = [];
+  if (Number.isFinite(d.rssi)) {
+    const q = d.rssi >= -60 ? "good" : d.rssi >= -70 ? "fair" : "weak";
+    const ap = [d.bssid ? `access point ${d.bssid}` : "", d.channel ? `channel ${d.channel}` : ""].filter(Boolean).join(", ");
+    parts.push(`Wi-Fi ${d.rssi} dBm (${q})${ap ? `, ${ap}` : ""}`);
+  }
+  if (Number.isFinite(d.uptime_s)) parts.push(`up ${duration(d.uptime_s)}`);
+  if (d.reset) parts.push(`last start: ${RESETS[d.reset] || d.reset.replace(/_/g, " ")}`);
+  if (Number.isFinite(d.wifi_drops) && d.wifi_drops > 0) parts.push(`Wi-Fi lost ${d.wifi_drops}× since it started`);
+  if (Number.isFinite(d.links) && d.links > 1) parts.push(`reconnected to Homespeak ${d.links - 1}×`);
+  if (Number.isFinite(d.heap_free)) {
+    parts.push(`memory ${kib(d.heap_free)} free${Number.isFinite(d.heap_min) ? ` (lowest ${kib(d.heap_min)})` : ""}` +
+      (Number.isFinite(d.psram_free) ? `, PSRAM ${kib(d.psram_free)}` : ""));
+  }
+  const weak = (Number.isFinite(d.rssi) && d.rssi < -70) || ["panic", "task_watchdog", "interrupt_watchdog", "watchdog", "brownout"].includes(d.reset);
+  return { cls: weak ? "attn" : "", text: parts.join(" · ") };
+}
+
 // The device's firmware against the newest release for its board (core/firmware.py), in words; null when there
 // is nothing to say. Read-only: updating from Homespeak is step 3 of docs/plans/firmware-updates.md.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1251,6 +1286,11 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ? [(dev.display.live_protocol || dev.display.protocol) === "2" ? "Homespeak link" : "MQTT",
            dev.display.firmware ? `firmware ${dev.display.firmware}` : "", dev.display.page ? `showing ${dev.display.page}` : ""].filter(Boolean).join(" · ")
         : "Not connected"));
+    }
+    const health = dev.voice.enabled && dev.voice.connected ? healthText(dev.voice.diag) : null;
+    if (health) {
+      facts.append(h("dt", {}, "Health"), h("dd", { class: health.cls }, health.text,
+        h("div", { class: "hint" }, "As the device said when it last connected.")));
     }
     const fwText = firmwareText(dev.firmware);
     if (fwText) {

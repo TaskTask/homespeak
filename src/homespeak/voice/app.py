@@ -209,6 +209,7 @@ class Server:
                                 "fw": getattr(self.hub.satellites.get(n), "fw", "") or "",
                                 "board": getattr(self.hub.satellites.get(n), "board", "") or "",
                                 "variant": getattr(self.hub.satellites.get(n), "variant", "") or "",
+                                "diag": dict(getattr(self.hub.satellites.get(n), "diag", None) or {}),
                                 "busy": n in self.busy()} for n, d in self.cfg.devices.items()},
                 "screens": sorted(self.hub.screens), "ha": bool(self.services.ha.connected),
                 "ha_version": str(getattr(self.ha_client, "version", "") or ""),

@@ -3,11 +3,15 @@
 #include "homespeak.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
+#include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_mac.h>
+#include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #include <lwip/ip_addr.h>
 #include <mdns.h>
 
@@ -68,10 +72,13 @@ void HomespeakComponent::setup() {
       return;
     const size_t n = data.size() / 2;
     std::lock_guard<std::mutex> g(this->mic_lock_);
-    for (size_t i = 0; i < n; i++) {
-      int16_t v;
-      std::memcpy(&v, data.data() + 2 * i, 2);
-      this->mic_buf_.push_back(v);
+    int16_t chunk[160];
+    for (size_t i = 0; i < n;) {
+      const size_t k = std::min(n - i, sizeof(chunk) / sizeof(chunk[0]));
+      std::memcpy(chunk, data.data() + 2 * i, 2 * k);
+      this->mic_gain_.process(chunk, k);  // the boost for speech to text, limited so loud speech doesn't clip
+      this->mic_buf_.insert(this->mic_buf_.end(), chunk, chunk + k);
+      i += k;
     }
     while (this->mic_buf_.size() > kMicCap)
       this->mic_buf_.pop_front();
@@ -90,10 +97,12 @@ void HomespeakComponent::dump_config() {
                 "  Model: %s, firmware %s\n"
                 "  Server: %s\n"
                 "  Certificate pin: %s\n"
+                "  Mic gain: x%.1f (limited at -1 dBFS)\n"
                 "  Paired: %s",
                 this->hw_.c_str(), this->model_.c_str(), this->fw_.c_str(),
                 this->server_.empty() ? "found over mDNS" : this->server_.c_str(),
-                ::hs_core::short_pin_display(this->pin_).c_str(), YESNO(!this->token_.empty()));
+                ::hs_core::short_pin_display(this->pin_).c_str(), this->mic_gain_.gain(),
+                YESNO(!this->token_.empty()));
 }
 
 // ------------------------------------------------------------------------------------------------------- the loop
@@ -122,6 +131,7 @@ void HomespeakComponent::loop() {
   if (!network::is_connected()) {
     if (this->phase_ != Phase::WAIT_NETWORK) {
       ESP_LOGW(TAG, "Wi-Fi is down");
+      this->wifi_drops_++;
       if (this->phase_ == Phase::CONNECTED)
         this->sat_.link_down(now);
       this->link_.close();
@@ -534,6 +544,7 @@ void HomespeakComponent::set_mic(bool on) {
   {
     std::lock_guard<std::mutex> g(this->mic_lock_);
     this->mic_buf_.clear();
+    this->mic_gain_.reset();  // each turn starts at the full boost
   }
   this->mic_on_.store(on);
   if (on) {
@@ -541,6 +552,58 @@ void HomespeakComponent::set_mic(bool on) {
   } else {
     this->mic_source_->stop();
   }
+}
+
+static const char *reset_name(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:
+      return "power_on";
+    case ESP_RST_EXT:
+      return "external";
+    case ESP_RST_SW:
+      return "software";
+    case ESP_RST_PANIC:
+      return "panic";
+    case ESP_RST_INT_WDT:
+      return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT:
+      return "task_watchdog";
+    case ESP_RST_WDT:
+      return "watchdog";
+    case ESP_RST_DEEPSLEEP:
+      return "deep_sleep";
+    case ESP_RST_BROWNOUT:
+      return "brownout";
+    case ESP_RST_SDIO:
+      return "sdio";
+    default:
+      return "unknown";
+  }
+}
+
+bool HomespeakComponent::diag(::hs_core::DeviceDiag &out) {
+  wifi_ap_record_t ap{};
+  if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+    out.rssi = ap.rssi;
+    char b[18];
+    std::snprintf(b, sizeof(b), "%02x:%02x:%02x:%02x:%02x:%02x", ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3],
+                  ap.bssid[4], ap.bssid[5]);
+    out.bssid = b;
+    out.channel = ap.primary;
+  }
+  out.reset = reset_name(esp_reset_reason());
+  out.uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+  out.heap_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  out.heap_min = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  out.psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  out.wifi_drops = this->wifi_drops_;
+  ESP_LOGI(TAG, "Health: Wi-Fi %d dBm on %s (channel %d), last reset %s, up %u s, heap %u (min %u), PSRAM %u, "
+           "Wi-Fi drops %u",
+           out.rssi.value_or(0), out.bssid.empty() ? "?" : out.bssid.c_str(), out.channel, out.reset.c_str(),
+           static_cast<unsigned>(out.uptime_s), static_cast<unsigned>(out.heap_free),
+           static_cast<unsigned>(out.heap_min), static_cast<unsigned>(out.psram_free),
+           static_cast<unsigned>(out.wifi_drops));
+  return true;
 }
 
 void HomespeakComponent::log(int level, const std::string &msg) {

@@ -4,9 +4,10 @@
 // Host tests for the homespeak component's portable core (esphome/components/homespeak: everything but
 // homespeak.* and ws_link.*, which need ESP-IDF): the wire format,
 // pairing, SHA-256, the ADPCM decoder (the golden vector of tests/test_sounds.py), the mixer and the protocol state
-// machine against a fake link. Built and run by esphome/tests/run.sh (CI: the satellite1 workflow).
+// machine against a fake link, and the mic gain's limiter. Built and run by esphome/tests/run.sh (CI: the satellite1 workflow).
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "micgain.h"
 #include "mixer.h"
 #include "pairing.h"
 #include "satellite.h"
@@ -358,6 +360,84 @@ static void test_sounds() {
   CHECK_EQ(assets.decode("wake_soft").size(), 800u);
 }
 
+// -------------------------------------------------------------------------------------------------- mic gain
+static std::vector<int16_t> sine(double dbfs, double hz, double seconds) {
+  std::vector<int16_t> x(static_cast<size_t>(seconds * 16000));
+  const double a = 32767.0 * std::pow(10.0, dbfs / 20.0);
+  for (size_t i = 0; i < x.size(); i++)
+    x[i] = static_cast<int16_t>(std::lrint(a * std::sin(2 * M_PI * hz * i / 16000.0)));
+  return x;
+}
+
+static int peak(const std::vector<int16_t> &x, size_t from = 0) {
+  int p = 0;
+  for (size_t i = from; i < x.size(); i++)
+    p = std::max(p, std::abs(static_cast<int>(x[i])));
+  return p;
+}
+
+static void test_micgain() {
+  const int ceiling = static_cast<int>(32767.0 * std::pow(10.0, -1.0 / 20.0));  // -1 dBFS
+  // quiet speech (the room's misheard turns peak at -33 to -54 dBFS): boosted x4 (+12 dB), untouched otherwise
+  {
+    MicGain g(4.0f);
+    auto x = sine(-33.0, 440, 0.5);
+    const int in = peak(x);
+    g.process(x.data(), x.size());
+    CHECK(std::abs(peak(x) - 4 * in) <= 2);
+    CHECK_EQ(g.current(), 4.0f);
+  }
+  // the loud turn (-8 dBFS): x4 would be +4 dBFS; ESPHome's gain_factor would clip it, the limiter holds it under
+  // the ceiling, and still loud (within 1 dB of it)
+  {
+    auto x = sine(-8.0, 300, 1.0);
+    size_t would_clip = 0;
+    for (int16_t v : x)
+      would_clip += std::abs(4 * static_cast<int>(v)) > 32767;
+    CHECK(would_clip > 1000);
+    MicGain g(4.0f);
+    g.process(x.data(), x.size());
+    CHECK(peak(x) <= ceiling);
+    CHECK(peak(x, 1600) >= static_cast<int>(ceiling * 0.89));
+    size_t at_full_scale = 0;
+    for (int16_t v : x)
+      at_full_scale += v == 32767 || v == -32768;
+    CHECK_EQ(at_full_scale, 0u);
+    CHECK(g.current() < 4.0f);
+    // then quiet again: the boost comes back within half a second
+    auto q = sine(-40.0, 440, 0.5);
+    g.process(q.data(), q.size());
+    CHECK(g.current() > 3.9f);
+  }
+  // full scale in, in chunks of any size: never past the ceiling, no wrap-around
+  {
+    MicGain g(16.0f);
+    std::vector<int16_t> x(4000);
+    for (size_t i = 0; i < x.size(); i++)
+      x[i] = (i / 7) % 2 ? 32767 : -32768;
+    for (size_t i = 0; i < x.size(); i += 37)
+      g.process(x.data() + i, std::min<size_t>(37, x.size() - i));
+    CHECK(peak(x) <= ceiling);
+  }
+  // gain 1: the audio as it came; a gain outside 1..16 is clamped; reset starts the next turn at the full boost
+  {
+    MicGain g(1.0f);
+    auto x = sine(-3.0, 200, 0.1);
+    auto y = x;
+    g.process(y.data(), y.size());
+    CHECK(x == y);
+    MicGain lo(0.2f), hi(100.0f);
+    CHECK_EQ(lo.gain(), 1.0f);
+    CHECK_EQ(hi.gain(), 16.0f);
+    MicGain r(4.0f);
+    auto l = sine(-6.0, 300, 0.2);
+    r.process(l.data(), l.size());
+    CHECK(r.current() < 4.0f);
+    r.reset();
+    CHECK_EQ(r.current(), 4.0f);
+  }
+}
+
 static void test_mixer() {
   Mixer m(16000, 1);
   int16_t out[320];
@@ -697,11 +777,57 @@ static void check_fixture(const char *name, const std::string &got) {
   CHECK_EQ(read_file(path), got);
 }
 
+// A board that reports its health (homespeak.cpp's diag), fixed values.
+struct DiagIO : FakeIO {
+  bool diag(DeviceDiag &out) override {
+    out.rssi = -61;
+    out.bssid = "02:00:00:00:00:01";
+    out.channel = 36;
+    out.reset = "software";
+    out.uptime_s = 42;
+    out.heap_free = 61000;
+    out.heap_min = 48000;
+    out.psram_free = 4200000;
+    out.wifi_drops = 1;
+    return true;
+  }
+};
+
+static void test_hello_diag() {
+  Assets assets;
+  Mixer mixer(16000, 4);
+  {
+    FakeIO io;  // no health from the board: no diag
+    Satellite sat(io, mixer, assets);
+    sat.link_up(1000);
+    auto h = io.last("hello");
+    CHECK(h["diag"].isNull());
+    CHECK_EQ(h["caps"]["playout_s"].as<double>(), 4.0);  // the reply audio it can hold
+  }
+  DiagIO io;
+  Satellite sat(io, mixer, assets);
+  sat.link_up(1000);
+  auto h = io.last("hello");
+  CHECK_EQ(h["diag"]["rssi"].as<int>(), -61);
+  CHECK_EQ(std::string(h["diag"]["bssid"] | ""), std::string("02:00:00:00:00:01"));
+  CHECK_EQ(h["diag"]["channel"].as<int>(), 36);
+  CHECK_EQ(std::string(h["diag"]["reset"] | ""), std::string("software"));
+  CHECK_EQ(h["diag"]["uptime_s"].as<int>(), 42);
+  CHECK_EQ(h["diag"]["heap_free"].as<int>(), 61000);
+  CHECK_EQ(h["diag"]["heap_min"].as<int>(), 48000);
+  CHECK_EQ(h["diag"]["psram_free"].as<int>(), 4200000);
+  CHECK_EQ(h["diag"]["wifi_drops"].as<int>(), 1);
+  CHECK_EQ(h["diag"]["links"].as<int>(), 1);
+  sat.link_down(1010);
+  sat.link_up(1020);
+  CHECK_EQ(io.last("hello")["diag"]["links"].as<int>(), 2);  // a reconnect: the link came up twice since boot
+}
+
 static void test_fixtures() {
   check_fixture("pair_hello.json", pair_hello("satellite1-a1b2c3", "satellite1-dev", "satellite1"));
   Assets assets;
-  Mixer mixer(16000, 1);
-  FakeIO io;
+  Mixer mixer(16000, 4);  // the board's 4 s of reply speech (playout_s)
+  DiagIO io;
   Satellite sat(io, mixer, assets);
   sat.set_fw("satellite1-dev");
   sat.set_board("satellite1");
@@ -716,8 +842,10 @@ int main() {
   test_pairing();
   test_sha256();
   test_sounds();
+  test_micgain();
   test_mixer();
   test_satellite();
+  test_hello_diag();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

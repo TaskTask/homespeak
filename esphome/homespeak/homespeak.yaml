@@ -34,6 +34,10 @@ homespeak:
   microphone:
     microphone: sat1_mics
     channels: 0
+  # Channel 0 comes out of the XMOS quiet (speech peaking at -33 to -54 dBFS in the room, Dec 20), and speech to
+  # text mishears it. x4 (+12 dB) with the component's limiter, not ESPHome's gain_factor: gain_factor clips, and a
+  # loud turn (-8 dBFS) would pass full scale by 4 dB at x4. The limiter turns that word down instead (micgain.h).
+  mic_gain: 4
   speaker: homespeak_resampling_speaker
   wake_words: [hey_jarvis, okay_nabu]
   # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch.

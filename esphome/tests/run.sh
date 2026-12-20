@@ -19,5 +19,5 @@ fi
 mkdir -p "$here/fixtures"
 if [ "${1:-}" = "--write-fixtures" ]; then export HS_WRITE_FIXTURES=1; fi
 "${CXX:-g++}" -std=gnu++20 -DHS_FIXTURES="\"$here/fixtures\"" -O1 -g -Wall -Wextra -Werror -Wno-maybe-uninitialized -fsanitize=address,undefined -fno-sanitize-recover \
-  -isystem "$cache" -I "$comp" "$here/test_core.cpp" "$comp"/{wire,pairing,sha256,sounds,mixer,satellite}.cpp -o "$cache/test_core"
+  -isystem "$cache" -I "$comp" "$here/test_core.cpp" "$comp"/{wire,pairing,sha256,sounds,mixer,satellite,micgain}.cpp -o "$cache/test_core"
 "$cache/test_core"
