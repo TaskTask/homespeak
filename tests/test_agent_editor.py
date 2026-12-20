@@ -79,6 +79,8 @@ async def test_tts_voice_catalog_fetches_caches_and_resolves_providers(aiohttp_s
             "voices": [
                 {"voice_id": "21m00Tcm4TlvDq8ikWAM", "name": "Rachel", "labels": {"accent": "American", "description": "calm"}},
                 {"voice_id": "v_custom_1", "name": "Bela", "labels": {"description": "bright"}},
+                {"voice_id": "HgBYlib", "name": "River - Relaxed", "category": "professional"},
+                {"voice_id": "SAz9pre", "name": "River - Relaxed", "category": "premade"},
             ]
         })
 
@@ -116,6 +118,9 @@ async def test_tts_voice_catalog_fetches_caches_and_resolves_providers(aiohttp_s
     el_ids = {v["id"]: v["label"] for v in res["vendors"]["elevenlabs"]["voices"]}
     fish_ids = {v["id"]: v["label"] for v in res["vendors"]["fish"]["voices"]}
     assert "Bela" in el_ids["v_custom_1"]
+    # two voices with one name: the built-in one keeps it, the library one says so
+    el_names = {v["id"]: v["name"] for v in res["vendors"]["elevenlabs"]["voices"]}
+    assert el_names["SAz9pre"] == "River - Relaxed" and el_names["HgBYlib"] == "River - Relaxed (library)"
     assert "Rocky Eridian" in fish_ids["6dd07916890445e59c5f019ad0fc7879"]
     assert "Storyteller" in fish_ids["fish_pop_1"]
     assert "el-secret-key" not in str(res) and "fish-secret-key" not in str(res)
@@ -247,3 +252,12 @@ def test_ui_agent_editor_copy_and_es_module_syntax():
         proc = subprocess.run([node, "--check", "--input-type=module"], input=f.read_text(encoding="utf-8"),
                               text=True, capture_output=True)
         assert proc.returncode == 0, f"{f.name} syntax error:\n{proc.stderr}"
+
+
+def test_same_named_voices_are_told_apart():
+    from homespeak.core.voices import _tell_apart
+    vs = _tell_apart([{"id": "a", "name": "River", "category": "generated"},
+                      {"id": "b", "name": "river", "category": "professional"},
+                      {"id": "c", "name": "Mark", "category": "premade"}])
+    assert [v["name"] for v in vs] == ["River", "river (library)", "Mark"]
+    assert all("category" not in v for v in vs)
