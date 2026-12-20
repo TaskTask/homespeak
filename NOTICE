@@ -34,7 +34,8 @@ SOFTWARE.
 ---
 
 Homespeak includes the browser preview assets under src/homespeak/core/ui/preview/
-built from nightstand-screen (https://github.com/rgregg/nightstand-screen, commit e84f0e4):
+built from homespeak-hardware (https://github.com/TaskTask/homespeak-hardware, then rgregg/nightstand-screen,
+commit e84f0e4):
 
 MIT License
 

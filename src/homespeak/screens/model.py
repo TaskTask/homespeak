@@ -370,7 +370,7 @@ _SUBSET: set[str] = set()
 
 
 def subset_icons() -> set[str]:
-    """The MDI names in the CrowPanel 7.0's subset font (mdi_subset_crowpanel.txt, vendored from nightstand-screen)."""
+    """The MDI names in the CrowPanel 7.0's subset font (mdi_subset_crowpanel.txt, vendored from homespeak-hardware)."""
     if not _SUBSET:
         from importlib.resources import files
         for line in files(__package__).joinpath("mdi_subset_crowpanel.txt").read_text().splitlines():

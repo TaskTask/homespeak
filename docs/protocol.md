@@ -331,7 +331,7 @@ doesn't clear it), but not across a server restart. The answer is `mute` with `s
 device muted by its own switch muted).
 
 **Held replies.** The screen decides which replies to keep up after the turn (instructions: one that doesn't fit on
-it, or a list of steps; nightstand-screen `core/voice_state.*`) and says `reading{on: true}` while it holds one (or
+it, or a list of steps; homespeak-hardware `core/voice_state.*`) and says `reading{on: true}` while it holds one (or
 is about to: the turn's final reply is one), `reading{on: false}` when it goes (closed, timed out, replaced), and
 again after a reconnect. While it is `reading`, "close", "close it/that/this", "done", "I'm done", "all done",
 "I'm finished", "dismiss that" (and filler: "okay, I'm done, thanks") end the conversation without asking the
@@ -354,7 +354,7 @@ state (a screen clears the words when a turn opens).
 
 ### The screen firmware: 1.0 and TLS
 
-In [nightstand-screen](https://github.com/rgregg/nightstand-screen) (`src/board/voice_link.cpp`, links2004
+In [homespeak-hardware](https://github.com/TaskTask/homespeak-hardware) (`src/board/voice_link.cpp`, links2004
 WebSockets on arduino-esp32, `core/panel_config.cpp`, `core/voice_state.cpp`):
 
 1. **wss:// URLs.** The settings page's "Voice server" takes `wss://host[:port]` (default port 8766) or

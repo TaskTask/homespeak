@@ -1,4 +1,4 @@
-# Material Design Icons: name and code point (hex), one per line, from nightstand-screen assets/mdi.ttf
+# Material Design Icons: name and code point (hex), one per line, from homespeak-hardware assets/mdi.ttf
 # (Pictogrammers Free License: the icons are Apache 2.0, the font OFL; https://pictogrammers.com).
 # Regenerate with fontTools: TTFont('mdi.ttf').getBestCmap(), name and cp for each entry.
 vector-square f0001

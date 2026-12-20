@@ -58,7 +58,7 @@ def quiet_aiohttp_bad_requests() -> None:
 PING_S = 10.0
 DEAD_S = 30.0
 # A screen's replies can wait behind a doorbell frame on a weak Wi-Fi link (voice_dev: about 20 s for 40 KB), and the
-# screen itself calls its link dead after 45 s of silence (nightstand-screen core/link_liveness.h): longer here.
+# screen itself calls its link dead after 45 s of silence (homespeak-hardware core/link_liveness.h): longer here.
 SCREEN_DEAD_S = 60.0
 
 
