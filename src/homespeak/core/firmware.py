@@ -34,8 +34,14 @@ log = logging.getLogger(__name__)
 RELEASE_KEY = "kqRKiBMxXEjGFAt0MQU/hrrvJYFEv8IgKfnEjv2IaUU="
 # Where releases come from, and the boards each may publish images for.
 SOURCES: dict[str, frozenset[str]] = {
-    "rgregg/nightstand-screen": frozenset({"sunton-4.3", "crowpanel-7", "waveshare-7b"}),
+    "TaskTask/homespeak-hardware": frozenset({"sunton-4.3", "crowpanel-7", "waveshare-7b"}),
     "TaskTask/homespeak": frozenset({"satellite1"}),
+}
+# A source's earlier names: its releases from before a move say the old name (signed then, so they can't be
+# re-signed), and GitHub redirects the old name to the new one. TaskTask/homespeak-hardware was
+# rgregg/nightstand-screen until 2026-12-20.
+FORMER_NAMES: dict[str, frozenset[str]] = {
+    "TaskTask/homespeak-hardware": frozenset({"rgregg/nightstand-screen"}),
 }
 CHANNEL = "main"                 # every build on main is offered (the plan's open question 3, its recommended answer)
 VARIANTS = ("std", "p2only")
@@ -59,8 +65,8 @@ class FirmwareError(Exception):
 
 
 def verify_manifest(data: bytes, sig: str, source: str, key: str = RELEASE_KEY) -> dict[str, Any]:
-    """The manifest if its signature is the release key's, it says it is from `source`, and its images are boards
-    `source` may build; raises FirmwareError otherwise."""
+    """The manifest if its signature is the release key's, it says it is from `source` (or one of its FORMER_NAMES),
+    and its images are boards `source` may build; raises FirmwareError otherwise."""
     try:
         Ed25519PublicKey.from_public_bytes(base64.b64decode(key)).verify(base64.b64decode(sig.strip()), data)
     except (InvalidSignature, ValueError) as e:
@@ -71,7 +77,7 @@ def verify_manifest(data: bytes, sig: str, source: str, key: str = RELEASE_KEY) 
         raise FirmwareError("manifest is not JSON") from e
     if not isinstance(m, dict) or m.get("schema") != 1:
         raise FirmwareError("unknown manifest schema")
-    if m.get("source") != source:
+    if m.get("source") != source and m.get("source") not in FORMER_NAMES.get(source, frozenset()):
         raise FirmwareError(f"manifest says it is from {m.get('source')!r}, not {source}")
     allowed = SOURCES.get(source, frozenset())
     images = m.get("images")
@@ -96,7 +102,7 @@ class Running:
 
 
 def parse_fw(fw: str, board: str = "") -> Running:
-    """`fw` as the firmware says it: nightstand-screen's `git describe --tags --long --dirty --always` plus
+    """`fw` as the firmware says it: homespeak-hardware's `git describe --tags --long --dirty --always` plus
     `+p2only` or `+<test>` (scripts/git_version.py), e.g. `9a567cc`, `v0.2-14-g9a567cc-dirty+p2only`; the
     Satellite1's `satellite1-<version>` (`satellite1-dev` for a local build)."""
     s = (fw or "").strip()
@@ -160,6 +166,9 @@ class FirmwareFeed:
                 self.checked_at = float(doc.get("checked_at") or 0)
                 # a manifest kept from before is checked again: the file is only a cache
                 for source, rels in list(self.releases.items()):
+                    if source not in self.sources:       # a source no longer polled, or one that moved
+                        del self.releases[source]
+                        continue
                     for rid, rel in list(rels.items()):
                         try:
                             verify_manifest(base64.b64decode(rel["raw"]), rel["sig"], source, self.key)

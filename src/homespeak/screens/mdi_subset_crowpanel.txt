@@ -1,4 +1,4 @@
-# Vendored from rgregg/nightstand-screen assets/mdi_subset.txt (MIT, commit 17e4117): the icons in the CrowPanel 7.0's
+# Vendored from TaskTask/homespeak-hardware assets/mdi_subset.txt (MIT, commit 17e4117): the icons in the CrowPanel 7.0's
 # subset font (env crowpanel-7, a 4 MB board). Homespeak refuses a save of a crowpanel-7 screen that names another
 # icon (screens/model.py), because the board would draw nothing for it. Refresh when that file changes.
 #

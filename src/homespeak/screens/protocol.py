@@ -3,7 +3,7 @@
 """Protocol 1.0 on the wire: tilde-separated commands to a custom-firmware screen, and the comma-separated
 events it sends back.
 
-Field order follows the MIT firmware (nightstand-screen `src/core/page_model` and `protocol`): this module
+Field order follows the MIT firmware (homespeak-hardware `src/core/page_model` and `protocol`): this module
 only builds and reads those strings. Protocol 2 (`p2.py`) is the second driver behind `driver_for`; a screen
 is never driven by both at once. Nothing here speaks Nextion or Tasmota.
 """
@@ -28,7 +28,7 @@ COLOR_TEXT = 65535
 BG_DARK = 6371
 BG_BLACK = 0
 
-# nightstand-screen src/core/icons.cpp: a private-use character U+E000+index is drawn as MDI
+# homespeak-hardware src/core/icons.cpp: a private-use character U+E000+index is drawn as MDI
 # U+F0001+index, and only U+E000..U+FDCF counts as an icon (page_model.cpp). The code points below
 # are the MDI font shipped with that firmware's preview; the character we send is the private-use one.
 _MDI = {

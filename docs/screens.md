@@ -8,19 +8,19 @@ once the screen says hello there, and on 1.0 until then ([screen-protocol-2.md](
 
 ## Clean-room provenance
 
-The wire format was written from the MIT firmware in `rgregg/nightstand-screen` (`src/core/page_model`, the
+The wire format was written from the MIT firmware in `TaskTask/homespeak-hardware` (`src/core/page_model`, the
 protocol comments, and the UI's tap strings) and from Homespeak's own plan docs. No source from
 `rgregg/nspanel-lovelace-ui` was copied, translated, or included: not the Python backend, and not the
 add-on's JS, CSS or HTML.
 
-The preview under `src/homespeak/core/ui/preview/` is the MIT build of nightstand-screen `tools/web`
+The preview under `src/homespeak/core/ui/preview/` is the MIT build of homespeak-hardware `tools/web`
 (commit `86410ec`, recorded in `build-info.json`), so it draws the firmware's Homespeak theme (amber accent,
-teal-tinted surfaces, the wordmark font; nightstand-screen `docs/design-system.md`). The icon font and Roboto are
+teal-tinted surfaces, the wordmark font; homespeak-hardware `docs/design-system.md`). The icon font and Roboto are
 Apache 2.0 and the wordmark's Nunito letters are OFL 1.1; their license files are next to the fonts.
 
-To refresh it after a firmware look change: in nightstand-screen, `tools/web/build.sh`, then copy
+To refresh it after a firmware look change: in homespeak-hardware, `tools/web/build.sh`, then copy
 `tools/web/dist/*` over `src/homespeak/core/ui/preview/`. `tests/js/preview.test.mjs` checks the copy draws the
-theme (the theme came in nightstand-screen `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
+theme (the theme came in homespeak-hardware `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
 drawing cannot start, the same command list is shown as text.
 
 ## What a screen file holds
@@ -89,7 +89,7 @@ size), up to 3 in 4 of each batch from around today's date in earlier years (`se
 the date taken, D77); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
 
 - A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
-- A swipe across the photo (nightstand-screen b989e83 and later: `buttonPress2 screensaver,swipe,next|prev`, on
+- A swipe across the photo (homespeak-hardware b989e83 and later: `buttonPress2 screensaver,swipe,next|prev`, on
   protocol 2 a tap message) shows the next photo (right to left) or the one before (left to right) at once and stays on
   the photos; that photo then gets its full `every`. Back goes through the last 20 shown since the page opened
   (memory only); forward goes back up them before a new photo. A tap still leaves, on lift.
@@ -112,7 +112,7 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
 
 ### Screens with an SD card
 
-A screen whose firmware says `cache` in its hello caps (the spare 4.3", nightstand-screen
+A screen whose firmware says `cache` in its hello caps (the spare 4.3", homespeak-hardware
 `docs/plans/2026-12-18-sd-cache.md`) keeps its photos on its own SD card, so a photo no longer travels over Wi-Fi at
 the moment it is due (Ryan's answers, 2026-12-18):
 
@@ -152,11 +152,11 @@ brightness slider.
 Limits, on purpose:
 
 - Any `mdi:` name in the firmware's full icon font (7,447, `screens/mdi_codepoints.txt`, taken from
-  nightstand-screen `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
+  homespeak-hardware `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
   drawn as raw text. A 4 MB board (the CrowPanel) has a subset font and draws nothing for an icon outside it.
 - A hidden page (opened from another page's `navigate.<id>` tile) gets a left button back up to the home page,
   with `up_icon` (the add-on's `navItem1` icon, imported) or an up arrow, and no right button. A hidden dashboard
-  (`data`) page also gets no page dots; nightstand-screen draws its button as a back tile in the header (it
+  (`data`) page also gets no page dots; homespeak-hardware draws its button as a back tile in the header (it
   draws none on the carousel's dashboard pages, which are swiped).
 - A binary sensor reads as Home Assistant shows it: Open/Closed, Detected/Clear, Wet/Dry and so on by its device
   class, with that class's icon unless the item names one.
@@ -180,7 +180,7 @@ Limits, on purpose:
   `7d`). They are fetched when a page first needs them and again every 5 minutes (a failed fetch after a minute),
   and the page is redrawn when they arrive; until then a tile's line is its current value held flat.
 - A `crowpanel-7` screen (4 MB flash, a subset icon font) may only name icons in that font: a save refuses another
-  one (`screens/mdi_subset_crowpanel.txt`, vendored from nightstand-screen `assets/mdi_subset.txt`).
+  one (`screens/mdi_subset_crowpanel.txt`, vendored from homespeak-hardware `assets/mdi_subset.txt`).
 - Sensor numbers are shown as Home Assistant shows them: to the sensor's display precision (its own setting in
   Home Assistant, or the integration's suggestion), so `65.138 °F` is `65 °F`. The screen process reads the
   precisions with `config/entity_registry/list_for_display` when it connects, and again after a registry change;

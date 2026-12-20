@@ -12,7 +12,7 @@ real one.
 
     python tools/firmware/release.py DIR --source TaskTask/homespeak --channel main --build 12 --commit <sha>
 
-nightstand-screen keeps a copy (scripts/fw_release.py); keep the two the same.
+homespeak-hardware keeps a copy (scripts/fw_release.py); keep the two the same.
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TaskTask LLC
 // SPDX-License-Identifier: MIT
 // The Screen Designer's live preview (src/homespeak/core/ui/preview/): the firmware's own UI built for the browser
-// (nightstand-screen tools/web). It must be a build with the firmware's Homespeak theme (nightstand-screen b6f7bce,
+// (homespeak-hardware tools/web). It must be a build with the firmware's Homespeak theme (homespeak-hardware b6f7bce,
 // src/ui/theme.cpp): surfaces tinted teal from the add-on's background, off-white text, and the wordmark font.
 // An older build draws neutral grey tiles and pure white text. Run: node --test tests/js/
 import assert from "node:assert/strict";
@@ -40,6 +40,7 @@ test("the preview ships the wordmark font and records its build", () => {
   assert.ok(existsSync(new URL("fonts/brand_wordmark.ttf", PREVIEW)));
   assert.ok(existsSync(new URL("fonts/LICENSE-nunito.txt", PREVIEW)));
   const info = JSON.parse(readFileSync(new URL("build-info.json", PREVIEW), "utf8"));
-  assert.equal(info.repository, "rgregg/nightstand-screen");
+  // TaskTask/homespeak-hardware was rgregg/nightstand-screen until 2026-12-20; a build from before says that name
+  assert.ok(["TaskTask/homespeak-hardware", "rgregg/nightstand-screen"].includes(info.repository), info.repository);
   assert.equal(info.dirty, false);
 });

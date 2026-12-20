@@ -818,7 +818,7 @@ class Hub:
                 await sat.send(msg("thinking"))
                 if ev.data.get("text"):
                     # Nothing heard (noise opened a follow-up window): no empty `heard`, which the screen
-                    # (nightstand-screen d6f051a) took as a follow-up's first words and dropped the answer for
+                    # (homespeak-hardware d6f051a) took as a follow-up's first words and dropped the answer for
                     await self.to_screen(sat.name, "heard", text=ev.data["text"], final=True)
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""

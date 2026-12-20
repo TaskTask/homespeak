@@ -26,7 +26,8 @@ _spec.loader.exec_module(release)
 KEY = Ed25519PrivateKey.generate()
 PUB = base64.b64encode(KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
 PEM = KEY.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
-SCREEN = "rgregg/nightstand-screen"
+SCREEN = "TaskTask/homespeak-hardware"
+SCREEN_BEFORE = "rgregg/nightstand-screen"     # its name until 2026-12-20
 SAT = "TaskTask/homespeak"
 
 
@@ -107,6 +108,25 @@ def test_verify_refuses_forgeries():
     raw2, sig2 = _signed(_manifest(SAT, 3, "c" * 40, [("sunton-4.3", "std", "ccccccc")]))
     with pytest.raises(FirmwareError, match="may not publish"):           # a repo may only build its own boards
         verify_manifest(raw2, sig2.decode(), SAT, key=PUB)
+
+
+def test_verify_takes_a_release_from_before_the_repo_moved():
+    raw, sig = _signed(_manifest(SCREEN_BEFORE, 4, "c" * 40, [("sunton-4.3", "std", "ccccccc")]))
+    assert verify_manifest(raw, sig.decode(), SCREEN, key=PUB)["build"] == 4      # fetched via the new name
+    with pytest.raises(FirmwareError, match="not TaskTask/homespeak"):             # the old name is only SCREEN's
+        verify_manifest(raw, sig.decode(), SAT, key=PUB)
+    with pytest.raises(FirmwareError, match="may not publish"):                    # and buys no other boards
+        raw2, sig2 = _signed(_manifest(SCREEN_BEFORE, 4, "c" * 40, [("satellite1", "std", "satellite1-ccccccc")]))
+        verify_manifest(raw2, sig2.decode(), SCREEN, key=PUB)
+
+
+def test_cache_drops_a_source_no_longer_polled(tmp_path):
+    raw, sig = _signed(_manifest(SCREEN_BEFORE, 4, "c" * 40, [("sunton-4.3", "std", "ccccccc")]))
+    rel = {"raw": base64.b64encode(raw).decode(), "sig": sig.decode(), "manifest": json.loads(raw), "urls": {},
+           "tag": "firmware-4-1"}
+    (tmp_path / "feed.json").write_text(json.dumps({"releases": {SCREEN_BEFORE: {"1": rel}, SCREEN: {"1": rel}}}))
+    feed = FirmwareFeed(tmp_path, key=PUB)
+    assert set(feed.releases) == {SCREEN} and set(feed.releases[SCREEN]) == {"1"}
 
 
 @pytest.mark.parametrize("fw,board,commit,variant,rel", [

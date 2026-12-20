@@ -4,7 +4,7 @@
 
 The model passes the recipe as structured fields and says a short spoken summary; it never has to read lists or
 markup aloud. The hub sends the cleaned-up recipe to the paired screen (`recipe`, docs/protocol.md), which holds it
-until it is closed (nightstand-screen). normalize_recipe() makes that robust to a model that doesn't follow the
+until it is closed (homespeak-hardware). normalize_recipe() makes that robust to a model that doesn't follow the
 schema exactly: a list given as one string, items with their own bullets or numbers, markdown, "Step 3:", an
 ingredient as {amount, name}, fractions the screen's font can't draw.
 """

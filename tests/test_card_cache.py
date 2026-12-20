@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""The SD card photo cache (nightstand-screen docs/plans/2026-12-18-sd-cache.md): sealing, a screen's set on disk,
+"""The SD card photo cache (homespeak-hardware docs/plans/2026-12-18-sd-cache.md): sealing, a screen's set on disk,
 the sync over protocol 2 (plan, lacking, 4 KB chunks one at a time, acks) and photos shown from the card with the
 live path as the fallback. The screen is simulated here; every picture is drawn by Pillow at test time."""
 import asyncio
