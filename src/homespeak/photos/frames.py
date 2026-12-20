@@ -20,6 +20,12 @@ BUDGET = {"sunton-4.3": 48 * 1024, "crowpanel-7": 48 * 1024, "waveshare-7b": 56 
 BAND_PX = 120          # at 480 px high; scaled for taller boards
 BAND_ALPHA = 0.55
 QUALITIES = (80, 72, 64, 56, 48, 42, 36, 30)
+# Frames for a screen's SD card (photos/sets.py) come over slowly, ahead of time, so they are made for quality, not
+# for the Wi-Fi: the panel's size at quality 88, smaller only if a picture would pass CARD_MAX_BYTES. The firmware
+# holds a card item of up to 256 KB sealed (homespeak-hardware core/card_cache.h kMaxItemBytes, its PSRAM read
+# buffer); the seal adds 32 bytes. Ryan, 2026-12-20: "they can come over slowly".
+CARD_QUALITIES = (88, 84, 80, 72, 64)
+CARD_MAX_BYTES = 200 * 1024
 PAIR_GAP = 4           # px of black between two photos side by side
 PAIR_FOCUS_Y = 0.42    # where a tall photo is cropped around, from the top: faces sit a little above the middle
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -100,16 +106,16 @@ def pairs_well(board: str, width: int, height: int) -> bool:
     return (height > width * 1.1) if w >= h else (width > height * 1.1)
 
 
-def _finish(frame, h: int, limit: int, band: bool) -> bytes | None:
+def _finish(frame, h: int, limit: int, band: bool, qualities: tuple[int, ...] = QUALITIES) -> bytes | None:
     from PIL import ImageFilter
     frame = frame.filter(ImageFilter.UnsharpMask(radius=1.2, percent=40, threshold=2))
     if band:
         frame = _band(frame, h)
     # Quality first; a very busy picture (leaves, gravel) is then smoothed a little at a time, which costs less
     # than the blocks a lower quality would show.
-    for blur, qualities in ((0.0, QUALITIES), (0.8, (50, 40, 30)), (1.4, (45, 35)), (2.2, (40, 30))):
+    for blur, steps in ((0.0, qualities), (0.8, (50, 40, 30)), (1.4, (45, 35)), (2.2, (40, 30))):
         img = frame.filter(ImageFilter.GaussianBlur(blur)) if blur else frame
-        for quality in qualities:
+        for quality in steps:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=quality, progressive=False, optimize=True, subsampling="4:2:0")
             out = buf.getvalue()
@@ -118,18 +124,21 @@ def _finish(frame, h: int, limit: int, band: bool) -> bytes | None:
     return None
 
 
-def encode(data: bytes, board: str, max_bytes: int | None = None, band: bool = True) -> bytes | None:
+def encode(data: bytes, board: str, max_bytes: int | None = None, band: bool = True,
+           card: bool = False) -> bytes | None:
     """The frame for `board`, or None when even smoothed and at quality 30 it is over the budget (or the picture
-    won't open)."""
+    won't open). `card`: for the screen's SD card (CARD_QUALITIES within CARD_MAX_BYTES)."""
     w, h = board_size(board)
     img = _open(data, w, h)
     if img is None:
         return None
+    if card:
+        return _finish(_fill(img, w, h), h, max_bytes or CARD_MAX_BYTES, band, CARD_QUALITIES)
     return _finish(_fill(img, w, h), h, max_bytes or budget(board), band)
 
 
 def encode_pair(first: bytes, second: bytes, board: str, max_bytes: int | None = None,
-                band: bool = True) -> bytes | None:
+                band: bool = True, card: bool = False) -> bytes | None:
     """Two photos in one frame for `board`: side by side on a landscape screen (stacked on a portrait one), each
     covering its half, `first` on the left (top), with a thin black gap. Same budget as one photo."""
     from PIL import Image
@@ -146,6 +155,8 @@ def encode_pair(first: bytes, second: bytes, board: str, max_bytes: int | None =
         half = (h - PAIR_GAP) // 2
         frame.paste(_cover(a, w, half), (0, 0))
         frame.paste(_cover(b, w, h - PAIR_GAP - half), (0, half + PAIR_GAP))
+    if card:
+        return _finish(frame, h, max_bytes or CARD_MAX_BYTES, band, CARD_QUALITIES)
     return _finish(frame, h, max_bytes or budget(board), band)
 
 

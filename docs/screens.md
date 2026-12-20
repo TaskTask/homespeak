@@ -95,8 +95,9 @@ A screen whose firmware says `cache` in its hello caps (the spare 4.3", nightsta
 `docs/plans/2026-12-18-sd-cache.md`) keeps its photos on its own SD card, so a photo no longer travels over Wi-Fi at
 the moment it is due (Ryan's answers, 2026-12-18):
 
-- **The set.** About 300 frames per screen (`photos/sets.py`), made by the same picking and encoding as the live
-  photos, each sealed with AES-256-GCM under the screen's own key (`photos/seal.py`). The key is made here, kept in
+- **The set.** About 300 frames per screen (`photos/sets.py`), made by the same picking as the live photos but
+  for quality, not the Wi-Fi: the panel's size at JPEG quality 88 (lower only past `CARD_MAX_BYTES`, 200 KB; the
+  firmware takes a card item of up to 256 KB), typically 60 to 190 KB against 48 KB live (2026-12-20). Each is sealed with AES-256-GCM under the screen's own key (`photos/seal.py`). The key is made here, kept in
   `data/photos-cache/card/<screen>/key` (0600 in a 0700 folder), sent to the screen on every link up (`cacheKey`)
   and held only in the screen's RAM: a card pulled out of the screen shows nothing. The set's index keeps item ids,
   sizes and the source's photo ids only; dates and places stay in memory and are asked of the source again after a

@@ -67,6 +67,21 @@ def test_a_busy_photo_keeps_its_detail_within_the_budget():
     assert all(b <= 60 * 1024 - 2048 for b in frames.BUDGET.values())
 
 
+def test_card_frames_are_made_for_quality_not_for_the_wifi():
+    """Frames for the SD card come over slowly: the panel's size at quality 88, within CARD_MAX_BYTES (under the
+    firmware's 256 KB card item), not squeezed to the live budget (Ryan, 2026-12-20)."""
+    from homespeak.photos import frames
+    for board in sorted(BOARD_SIZE):
+        data = drawn_jpeg(3, 1440, 1080, detail=True)
+        card, live = encode(data, board, card=True), encode(data, board)
+        assert len(live) <= budget(board) < len(card) <= frames.CARD_MAX_BYTES
+        assert _size(card) == BOARD_SIZE[board] and not _is_progressive_jpeg(card)
+        pair = encode_pair(drawn_jpeg(1, 1080, 1440, detail=True), drawn_jpeg(2, 1080, 1440, detail=True), board,
+                           card=True)
+        assert budget(board) < len(pair) <= frames.CARD_MAX_BYTES
+    assert frames.CARD_MAX_BYTES + 64 <= 256 * 1024 and frames.CARD_QUALITIES[0] >= 85
+
+
 def test_a_picture_that_cannot_reach_the_budget_is_skipped():
     assert encode(drawn_jpeg(1, 1440, 1080, detail=True), "sunton-4.3", max_bytes=2000) is None
     assert encode(b"not a picture", "sunton-4.3") is None
@@ -610,6 +625,16 @@ def test_the_caption_of_a_pair():
     assert caption([a, b], now) == ("Jun 1 2019 · May 2 2021", "")                    # a place only when shared
     assert caption([a, replace(b, place=a.place, taken=datetime(2019, 6, 1, 18))], now) == ("Jun 1 2019", a.place)
     assert caption([replace(a, taken=None), b], now) == ("May 2 2021", "")
+
+
+async def test_the_card_gets_its_own_frames(tmp_path):
+    from homespeak.photos import frames
+    ph, _src = _photos(tmp_path, source=FakeSource(n=4, portrait_every=0))
+    card = await ph.next("sunton-4.3", card=True)
+    assert card is not None and len(card.jpeg) <= frames.CARD_MAX_BYTES
+    live = await ph.frame(card.photos[0], "sunton-4.3")
+    assert live is not None and live != card.jpeg     # cached apart: a live frame never stands in for a card one
+    assert await ph.frame(card.photos[0], "sunton-4.3", card=True) == card.jpeg
 
 
 async def test_portraits_go_two_to_a_frame_and_landscapes_alone(tmp_path):

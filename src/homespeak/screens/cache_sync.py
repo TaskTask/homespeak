@@ -267,7 +267,7 @@ class CardSync:
                     continue
                 if not cset.full() and time.monotonic() - last_build >= BUILD_GAP_S and not self._busy(name):
                     last_build = time.monotonic()
-                    shot = await self.engine.photos.next(cset.board)
+                    shot = await self.engine.photos.next(cset.board, card=True)   # card quality, not the live budget
                     if shot is not None and isinstance(shot.jpeg, (bytes, bytearray)):
                         cset.add(shot.photos, bytes(shot.jpeg))
                         self.stats["built"] += 1
