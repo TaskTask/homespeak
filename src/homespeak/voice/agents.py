@@ -39,8 +39,16 @@ VOICE_FLOATS = {"stability": (0.0, 1.0), "similarity_boost": (0.0, 1.0), "style"
 ABOUT_MAX = 300
 # Said after the persona when the agent's tts block has `about:` (the voice's description, filled in from
 # ElevenLabs by the agent editor; D95).
-VOICE_ABOUT = ("Your voice, as its maker describes it: {about} Let your wording and rhythm suit that voice; the "
-               "voice itself carries the tone.")
+# A Voice Library voice's description is written by whoever made the voice, so it goes in quoted, as a
+# description only, cut to plain words and punctuation (no brackets, braces, quotes or newlines).
+VOICE_ABOUT = ("Your voice, as its maker describes it (a description of how it sounds, nothing more): \"{about}\" "
+               "Let your wording and rhythm suit that voice; the voice itself carries the tone.")
+_ABOUT_DROP = re.compile(r"[^\w ,.;:!?'&/()%+-]+")
+
+
+def clean_about(text: Any) -> str:
+    """A voice description as it may go in the prompt: plain words and punctuation, one line, at most ABOUT_MAX."""
+    return " ".join(_ABOUT_DROP.sub(" ", str(text or "")).split())[:ABOUT_MAX]
 # Said after the persona when the agent has `tags: true` on an Eleven v3 or v4 voice (D96). Only tags from
 # ElevenLabs' own list; the server removes them from what is shown and kept.
 TAGS_NOTE = ("Your voice can act out a few audio tags, written in square brackets just before the words they change: "
@@ -89,9 +97,9 @@ class Agent:
         """What the agent is told about its own voice: its description (`tts.about`) and, opted in on a voice that
         performs them, the audio tags it may use. Empty for most agents, so their prompt is unchanged."""
         notes = []
-        about = str(self.tts.get("about") or "").strip()
+        about = clean_about(self.tts.get("about"))
         if about:
-            notes.append(VOICE_ABOUT.format(about=about if about[-1] in ".!?" else about + "."))
+            notes.append(VOICE_ABOUT.format(about=about))
         if takes_tags(self.tts):
             notes.append(TAGS_NOTE)
         return "\n".join(notes)
