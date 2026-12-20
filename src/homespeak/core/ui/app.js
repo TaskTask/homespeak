@@ -3,7 +3,8 @@
 // Homespeak's web page. Plain modules, no build step. Every URL is relative (ingress later: plan 2.9).
 import { mountDeviceEditor, mountDevicesList } from "./devices.js";
 import { buttonLabel, earcon, hush, playWav, recordPhrase, startVoice, statusText, unlockAudio, whoText } from "./voice.js";
-import { PREVIEW_MAX_TEXT, previewError, previewLabel, previewProblem, previewTts, sampleText } from "./voicepreview.js";
+import { ELEVEN_KEYS, PREVIEW_MAX_TEXT, aboutForVoice, elevenSettings, previewError, previewLabel, previewProblem, previewTts,
+  sampleText, takesTags } from "./voicepreview.js";
 import { renderPeople } from "./people.js";
 import { mountAddIntegration, mountIntegration, renderIntegrations } from "./integrations.js";
 import { installCombos } from "./combo.js";
@@ -424,6 +425,48 @@ function agentForm(a, options, ttsCatalog) {
   const voiceWrap = h("div", {}, h("label", {}, "Voice"), voiceSelect);
   const ttsModelWrap = h("div", {}, h("label", {}, "Voice model"), ttsModelSelect);
   const voiceHint = h("p", { class: "hint" }, "");
+  // ---- ElevenLabs delivery (D95, D96): how the voice sounds (told to the agent), its settings, audio tags
+  const aboutInput = h("textarea", { rows: 2, maxlength: 300, "aria-label": "How this voice sounds",
+    placeholder: "Filled in from ElevenLabs when you pick a voice" });
+  aboutInput.value = tts.about || "";
+  const voiceNum = (k, label) => h("input", { type: "number", min: "0", max: "1", step: "0.05", value: tts[k] ?? "",
+    "aria-label": label });
+  const stabilityInput = voiceNum("stability", "Stability");
+  const similarityInput = voiceNum("similarity_boost", "Similarity");
+  const styleInput = voiceNum("style", "Style");
+  const tagsInput = h("input", { type: "checkbox", checked: !!tts.tags });
+  const styleWrap = h("div", {}, h("label", {}, "Style"), styleInput);
+  const tagsNote = h("span", { class: "hint" }, "");
+  const elevenWrap = h("div", { class: "eleven-delivery", hidden: true },
+    h("label", {}, "How this voice sounds ", h("span", { class: "tag" }, "told to the agent")), aboutInput,
+    h("div", { class: "row" },
+      h("div", {}, h("label", {}, "Stability"), stabilityInput),
+      h("div", {}, h("label", {}, "Similarity"), similarityInput),
+      styleWrap),
+    h("p", { class: "hint" }, "Blank uses the voice's own saved setting. Eleven v4 uses stability and similarity only; lower stability is more expressive."),
+    h("label", { class: "check" }, tagsInput, "Audio tags: the agent may add [laughs], [sighs], [whispers]… now and then. ", tagsNote));
+  const ttsModelNow = () => (ttsModelSelect.value === CUSTOM ? customTtsModelInput.value.trim() : ttsModelSelect.value);
+  const elevenVoice = (id) => (catalog.vendors?.elevenlabs?.voices || []).find((v) => v.id === id) || {};
+  let lastAbout = elevenVoice(tts.voice).about || "";
+  const elevenNow = () => elevenSettings({ about: aboutInput.value, stability: stabilityInput.value,
+    similarity: similarityInput.value, style: styleInput.value, tags: tagsInput.checked, model: ttsModelNow() });
+  function syncEleven() {
+    elevenWrap.hidden = vendorSelect.value !== "elevenlabs";
+    const model = ttsModelNow();
+    styleWrap.hidden = model.startsWith("eleven_v4");
+    tagsInput.disabled = !takesTags(model);
+    tagsNote.textContent = takesTags(model) ? "Never shown on screens or kept in the history." : "Needs an Eleven v3 or v4 voice model.";
+    const saved = elevenVoice(selectedVoiceId).settings || {};
+    stabilityInput.placeholder = saved.stability ?? "voice's own";
+    similarityInput.placeholder = saved.similarity_boost ?? "voice's own";
+    styleInput.placeholder = saved.style ?? "voice's own";
+  }
+  function pickedElevenVoice() {
+    const about = elevenVoice(selectedVoiceId).about || "";
+    aboutInput.value = aboutForVoice(aboutInput.value, lastAbout, about);
+    lastAbout = about;
+    syncEleven();
+  }
 
   let selectedVoiceId = tts.voice || "";
   let selectedTtsModel = tts.model || "";
@@ -482,6 +525,7 @@ function agentForm(a, options, ttsCatalog) {
       selectedTtsModel = ttsModelSelect.value;
     }
     customTtsModelWrap.hidden = ttsModelSelect.value !== CUSTOM;
+    syncEleven();
   }
 
   vendorSelect.addEventListener("change", () => {
@@ -508,6 +552,7 @@ function agentForm(a, options, ttsCatalog) {
     }
     customVoiceWrap.hidden = !voiceIsCustom;
     if (voiceIsCustom) customVoiceInput.focus();
+    pickedElevenVoice();
   });
   customVoiceInput.addEventListener("input", () => { selectedVoiceId = customVoiceInput.value.trim(); });
   ttsModelSelect.addEventListener("change", () => {
@@ -519,17 +564,25 @@ function agentForm(a, options, ttsCatalog) {
     }
     customTtsModelWrap.hidden = !ttsModelIsCustom;
     if (ttsModelIsCustom) customTtsModelInput.focus();
+    syncEleven();
   });
-  customTtsModelInput.addEventListener("input", () => { selectedTtsModel = customTtsModelInput.value.trim(); });
+  customTtsModelInput.addEventListener("input", () => { selectedTtsModel = customTtsModelInput.value.trim(); syncEleven(); });
 
   // ---- Voice preview (D66): the voice as the form has it now, saved or not, says a short sample
   const extra = Object.fromEntries(Object.entries(tts).filter(([k]) => !["vendor", "voice", "model"].includes(k)));
-  const currentTts = () => previewTts({
-    vendor: vendorSelect.value,
-    voice: voiceSelect.value === CUSTOM ? customVoiceInput.value : voiceSelect.value,
-    model: ttsModelSelect.value === CUSTOM ? customTtsModelInput.value : ttsModelSelect.value,
-    extra, savedVendor: initialVendor,
-  });
+  const currentTts = () => {
+    const t = previewTts({
+      vendor: vendorSelect.value,
+      voice: voiceSelect.value === CUSTOM ? customVoiceInput.value : voiceSelect.value,
+      model: ttsModelSelect.value === CUSTOM ? customTtsModelInput.value : ttsModelSelect.value,
+      extra, savedVendor: initialVendor,
+    });
+    if (t.vendor === "elevenlabs") {          // the form's own delivery settings, as they are now
+      const { about, tags, ...nums } = elevenNow();
+      Object.assign(t, nums);
+    }
+    return t;
+  };
   const sampleInput = h("input", { value: sampleText(a.name, humanName.value || s.human_name), maxlength: PREVIEW_MAX_TEXT,
     "aria-label": "Sample to speak", autocomplete: "off" });
   let sampleEdited = false, signedInWho = "";
@@ -625,6 +678,8 @@ function agentForm(a, options, ttsCatalog) {
         const ttsModelVal = ttsModelSelect.value === CUSTOM ? customTtsModelInput.value.trim() : ttsModelSelect.value;
         const keepExtra = vendorVal === initialVendor ? extra : {};
         ttsVal = { ...keepExtra, vendor: vendorVal, voice: voiceVal, model: ttsModelVal };
+        for (const k of ELEVEN_KEYS) delete ttsVal[k];
+        if (vendorVal === "elevenlabs") Object.assign(ttsVal, elevenNow());
       }
       const linesVal = {};
       for (const [k, inp] of Object.entries(lineInputs)) {
@@ -699,6 +754,7 @@ function agentForm(a, options, ttsCatalog) {
         h("a", { href: "#settings/integrations/add/voice" }, "Add a voice provider"), "."),
       customVoiceWrap,
       customTtsModelWrap,
+      elevenWrap,
       voiceHint,
       previewWrap,
       h("h3", {}, "Static lines ", h("span", { class: "tag" }, "optional")),

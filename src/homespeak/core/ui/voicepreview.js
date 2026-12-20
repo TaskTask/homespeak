@@ -51,3 +51,34 @@ export function previewError(status, error) {
   if (status === 502) return `The speech provider couldn't say it${why ? `: ${why}` : "."}`;
   return why || `The preview failed (${status}).`;
 }
+
+// ElevenLabs delivery keys an agent's voice block may carry (D95, D96), all set from the editor's own fields.
+export const ELEVEN_KEYS = ["about", "stability", "similarity_boost", "style", "tags"];
+
+// Eleven v3 and v4 perform audio tags; other models would say them aloud.
+export function takesTags(model) {
+  const m = String(model || "");
+  return m.startsWith("eleven_v3") || m.startsWith("eleven_v4");
+}
+
+// The editor's ElevenLabs fields as voice-block keys: a blank number is the voice's own saved setting (left out),
+// tags only on a model that performs them, `about` with its spaces tidied.
+export function elevenSettings({ about = "", stability = "", similarity = "", style = "", tags = false, model = "" }) {
+  const out = {};
+  const text = String(about || "").split(/\s+/).filter(Boolean).join(" ");
+  if (text) out.about = text;
+  for (const [k, v] of [["stability", stability], ["similarity_boost", similarity], ["style", style]]) {
+    if (String(v ?? "").trim() === "") continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) out[k] = n;
+  }
+  if (tags && takesTags(model)) out.tags = true;
+  return out;
+}
+
+// What the agent is told about a newly picked voice: its ElevenLabs description, unless the field holds text of
+// the person's own (anything but the last voice's description).
+export function aboutForVoice(current, lastAbout, picked) {
+  const now = String(current || "").trim();
+  return !now || now === String(lastAbout || "").trim() ? String(picked || "") : String(current);
+}
