@@ -9,6 +9,11 @@ globals:
   # The "Timer tick" LED effect reads seconds_left and total_seconds of this; homespeak fills it.
   - id: !extend first_active_timer
     type: homespeak::LedTimer
+  # Whether microWakeWord has been started (at the end of start-up, below).
+  - id: homespeak_wake_words_started
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 # Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), mixed by the component at 16 kHz
 # mono, goes into the board's mixer as a third input beside their announcement and media inputs. The DAC sends the
@@ -403,15 +408,18 @@ ota:
 
 # Start-up: their init ended when Home Assistant connected, and only then started the wake words. Here it ends once
 # Homespeak has been tried (voice_kit has already updated the XMOS by then: it holds the other components' setup
-# until it is done). Their own 10-minute timeout still ends it.
+# until it is done). The wake words start then too, tracked on their own: their 10-minute timeout can end the init
+# first (no Wi-Fi for that long), and the wake words must still start when Homespeak is tried later.
 interval:
   - interval: 1s
     then:
       - if:
           condition:
-            lambda: return id(init_in_progress) && id(hs).started();
+            lambda: return !id(homespeak_wake_words_started) && id(hs).started();
           then:
-            - lambda: id(init_in_progress) = false;
+            - lambda: |-
+                id(homespeak_wake_words_started) = true;
+                id(init_in_progress) = false;
             - script.execute: apply_wake_word_sensitivity
             - micro_wake_word.start:
             - script.execute: control_leds
