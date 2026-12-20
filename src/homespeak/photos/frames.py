@@ -41,9 +41,9 @@ def budget(board: str) -> int:
 
 def card_encoding(board: str) -> str:
     """How a screen's SD card frames are made, in short: part of its card set's identity (photos/sets.py), so a
-    set made another way (the blurry 20 KB frames before 2026-12-20) empties and fills again rather than
+    set made another way (the 20 KB, then 48 KB live-budget frames before 2026-12-20) empties and fills again rather than
     showing its old frames until the nightly turnover replaces them."""
-    return f"b{budget(board)}"
+    return f"q{CARD_QUALITIES[0]}-{CARD_MAX_BYTES}"
 
 
 def _fill(img, w: int, h: int):
