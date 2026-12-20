@@ -75,6 +75,49 @@ async def test_chain_brain_tool_then_reply(toolset, ctx, services):
     assert added[0]["text"] == "turn off my lamp"      # history keeps the words, not the context
 
 
+async def test_chain_last_round_answers_without_tools(toolset, ctx, services):
+    """#56: a request still asking for tools at the last round gets one more call with tools off, and its words
+    are spoken."""
+    from homespeak.voice.brains.chain import LAST_ROUND_NOTE, MAX_ROUNDS
+    services.ha.set_state("light.lamp_left", "on")
+    reads = [[tool("ha_state", {"target": "my lamp"}, id=f"c{i}"), DONE] for i in range(MAX_ROUNDS - 1)]
+    llm = ScriptedLLM(reads + [[text("Your lamp is on; I couldn't check the rest."), DONE]])
+    tts = FakeTTS()
+    brain = ChainBrain("test", "SYSTEM", llm, None, tts)
+    events, added = await run_text_turn(brain, toolset, ctx, "check everything")
+    assert len(llm.requests) == MAX_ROUNDS
+    assert all(r["tool_choice"] is None and r["system"] == "SYSTEM" for r in llm.requests[:-1])
+    last = llm.requests[-1]
+    assert last["tool_choice"] == "none" and last["system"].endswith(LAST_ROUND_NOTE)
+    assert "ha_state" in last["tools"]          # listed (the history has tool calls), just not callable
+    assert tts.spoken == ["Your lamp is on; I couldn't check the rest."]
+    assert events[-1].data["text"] == "Your lamp is on; I couldn't check the rest."
+    assert added[-1]["role"] == "assistant" and added[-1]["tool_calls"] == []
+
+
+async def test_chain_last_round_still_calling_tools_speaks_a_line(toolset, ctx, services):
+    """#56: if the vendor ignores tool_choice and calls a tool anyway, nothing runs and a fixed line is spoken."""
+    from homespeak.voice.brains.chain import MAX_ROUNDS, OUT_OF_STEPS
+    llm = ScriptedLLM([[tool("ha_state", {"target": "my lamp"}, id=f"c{i}"), DONE] for i in range(MAX_ROUNDS - 1)]
+                      + [[tool("ha_control", {"target": "my lamp", "action": "turn_off"}, id="late"), DONE]])
+    tts = FakeTTS()
+    brain = ChainBrain("test", "SYSTEM", llm, None, tts)
+    events, added = await run_text_turn(brain, toolset, ctx, "check everything")
+    assert services.ha.calls == []                      # the late ha_control never ran
+    assert sum(e.kind == "tool_call" for e in events) == MAX_ROUNDS - 1
+    assert tts.spoken == [OUT_OF_STEPS]
+    assert events[-1].data["text"] == OUT_OF_STEPS
+    assert added[-1] == {"role": "assistant", "text": OUT_OF_STEPS, "tool_calls": []}
+
+
+async def test_chain_without_tools_has_no_last_round_note(ctx):
+    from homespeak.voice.tools.base import ToolSet
+    llm = ScriptedLLM([[text("Hi."), DONE]])
+    brain = ChainBrain("test", "SYSTEM", llm, None, FakeTTS())
+    await run_text_turn(brain, ToolSet(), ctx, "hello")
+    assert llm.requests[0]["tool_choice"] is None
+
+
 async def test_chain_brain_from_audio(toolset, ctx):
     llm = ScriptedLLM([[text("Hello."), DONE]])
     brain = ChainBrain("test", "S", llm, FakeSTT("hi there"), FakeTTS())
@@ -535,3 +578,28 @@ def test_min_wake_score_config(tmp_path):
         else:
             with pytest.raises(ConfigError):
                 load_config(p, env={})
+
+
+async def test_openai_chat_llm_sends_tool_choice(aiohttp_server, toolset):
+    """#56: the last round's tool_choice reaches the request body (and is left out otherwise)."""
+    from aiohttp import web
+
+    from homespeak.voice.brains.llm import OpenAIChatLLM
+    bodies = []
+
+    async def chat(req):
+        bodies.append(await req.json())
+        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await resp.prepare(req)
+        await resp.write(b'data: {"choices": [{"delta": {"content": "Hi."}}]}\n\ndata: [DONE]\n\n')
+        return resp
+
+    app = web.Application()
+    app.router.add_post("/api/v1/chat/completions", chat)
+    srv = await aiohttp_server(app)
+    llm = OpenAIChatLLM("m", api_key="k", base_url=str(srv.make_url("/api/v1")))
+    tools = list(toolset.tools.values())[:1]
+    for tc in (None, "none"):
+        async for _ in llm.stream("S", [{"role": "user", "text": "hi"}], tools, **({"tool_choice": tc} if tc else {})):
+            pass
+    assert "tool_choice" not in bodies[0] and bodies[1]["tool_choice"] == "none"

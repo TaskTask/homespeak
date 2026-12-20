@@ -36,7 +36,9 @@ class LLMEvent:
 class LLM(Protocol):
     model: str
 
-    def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> AsyncIterator[LLMEvent]: ...
+    # tool_choice="none": the tools are listed but the model must answer in words (the chain's last round)
+    def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool],
+               tool_choice: str | None = None) -> AsyncIterator[LLMEvent]: ...
 
 
 class LLMError(RuntimeError):
@@ -78,7 +80,8 @@ class OpenAIChatLLM:
         self.extra = extra or {}
         self._session = session
 
-    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> AsyncIterator[LLMEvent]:
+    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool],
+                     tool_choice: str | None = None) -> AsyncIterator[LLMEvent]:
         if not self.api_key:
             raise LLMError("no API key for the LLM")
         body: dict[str, Any] = {
@@ -88,6 +91,8 @@ class OpenAIChatLLM:
         }
         if tools:
             body["tools"] = [t.for_openai_chat() for t in tools]
+            if tool_choice:
+                body["tool_choice"] = tool_choice
         if self.effort and "openrouter" in self.base_url:
             body["reasoning"] = {"effort": self.effort} if self.effort != "none" else {"enabled": False}
         if "openrouter" in self.base_url:
@@ -168,13 +173,16 @@ class AnthropicLLM:
         self.effort = effort
         self.client = anthropic.AsyncAnthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"))
 
-    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> AsyncIterator[LLMEvent]:
+    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool],
+                     tool_choice: str | None = None) -> AsyncIterator[LLMEvent]:
         tool_defs = [t.for_anthropic() for t in tools]
         if tool_defs:
             tool_defs[-1] = {**tool_defs[-1], "cache_control": {"type": "ephemeral"}}
         kwargs: dict[str, Any] = {}
         if self.effort:
             kwargs["output_config"] = {"effort": self.effort}
+        if tool_choice and tool_defs:
+            kwargs["tool_choice"] = {"type": tool_choice}
         async with self.client.messages.stream(
             model=self.model, max_tokens=self.max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
@@ -199,9 +207,10 @@ class ScriptedLLM:
         self.model = model
         self.requests: list[dict[str, Any]] = []
 
-    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> AsyncIterator[LLMEvent]:
+    async def stream(self, system: str, messages: list[dict[str, Any]], tools: list[Tool],
+                     tool_choice: str | None = None) -> AsyncIterator[LLMEvent]:
         self.requests.append({"system": system, "messages": json.loads(json.dumps(messages)),
-                              "tools": [t.name for t in tools]})
+                              "tools": [t.name for t in tools], "tool_choice": tool_choice})
         if not self.responses:
             raise LLMError("scripted LLM ran out of responses")
         for ev in self.responses.pop(0):

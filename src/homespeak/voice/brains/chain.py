@@ -12,6 +12,12 @@ from .base import LeadStrip, Turn, TurnEvent, split_sentences
 from .llm import LLM
 
 MAX_ROUNDS = 5
+# The last round runs with tools off and this note on the system prompt, so a request that needs more steps than
+# MAX_ROUNDS still ends with something spoken (#56): what was found, and what wasn't done.
+LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can run now. Answer the user from what "
+                   "the tools returned so far, and say briefly what you could not finish.]")
+# Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
+OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
 
 
 class ChainBrain:
@@ -63,14 +69,20 @@ class ChainBrain:
         speaker = asyncio.create_task(self._speak(turn, speech_q)) if (turn.speak and self.tts) else None
         reply_parts: list[str] = []
         try:
-            for _ in range(MAX_ROUNDS):
+            for rnd in range(MAX_ROUNDS):
                 if turn.cancelled.is_set():
                     break
-                await turn.emit(TurnEvent("llm_request", {"model": self.llm.model, "messages": len(messages)}))
+                last = rnd == MAX_ROUNDS - 1 and bool(tools)
+                await turn.emit(TurnEvent("llm_request", {"model": self.llm.model, "messages": len(messages),
+                                                          **({"last_round": True} if last else {})}))
                 buf, round_text, calls, usage = "", "", [], {}
                 lead = LeadStrip()
                 prompt = turn.system_prompt if turn.system_prompt is not None else self.system_prompt
-                async for ev in self.llm.stream(prompt, messages, tools):
+                # the tools stay in the request (a history holding tool calls needs them) but none may be called
+                extra: dict[str, Any] = {"tool_choice": "none"} if last else {}
+                if last:
+                    prompt = f"{prompt}\n\n{LAST_ROUND_NOTE}"
+                async for ev in self.llm.stream(prompt, messages, tools, **extra):
                     if turn.cancelled.is_set():
                         break
                     if ev.kind == "text":
@@ -94,6 +106,12 @@ class ChainBrain:
                     await turn.emit(TurnEvent("reply_text", {"delta": rest}))
                 if buf.strip():
                     await speech_q.put(buf.strip())
+                if last and calls:
+                    calls = []      # a vendor that ignored tool_choice: nothing runs past the last round
+                if last and not round_text.strip() and not turn.cancelled.is_set():
+                    round_text = OUT_OF_STEPS
+                    await turn.emit(TurnEvent("reply_text", {"delta": round_text}))
+                    await speech_q.put(round_text)
                 await turn.emit(TurnEvent("llm_response", {"text": round_text, "tool_calls": calls,
                                                            "usage": usage}))
                 if round_text:

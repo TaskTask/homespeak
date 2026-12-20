@@ -22,6 +22,7 @@ import aiohttp
 from ..audio import resample
 from ..keys import key
 from .base import Turn, TurnEvent
+from .chain import LAST_ROUND_NOTE, OUT_OF_STEPS
 
 # All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
 # can be added later with `url:` and `key:` in voice.yaml; none is configured or tested.
@@ -141,9 +142,16 @@ class Session:
         user = {"role": "user", "text": self.heard}
         return [user, *self.added, {"role": "assistant", "text": "".join(self.reply).strip(), "tool_calls": []}]
 
-    async def _response(self) -> None:
-        await self.turn.emit(TurnEvent("llm_request", {"model": self.b.model}))
-        await self.send({"type": "response.create"})
+    async def _response(self, last: bool = False) -> None:
+        """Ask for the next response. last: tools are off and the model is told it has no steps left, so it
+        must answer in words (#56); its instructions are the session's plus that note."""
+        await self.turn.emit(TurnEvent("llm_request", {"model": self.b.model, **({"last_round": True} if last else {})}))
+        if not last:
+            await self.send({"type": "response.create"})
+            return
+        instructions = self.b.session_config(self.turn, self.text_mode)["instructions"]
+        await self.send({"type": "response.create", "response": {
+            "tool_choice": "none", "instructions": f"{instructions}\n\n{LAST_ROUND_NOTE}"}})
 
     async def _pump_audio(self) -> None:
         async for frame in self.turn.audio_in:
@@ -208,9 +216,13 @@ class Session:
                     return
                 calls, self.pending_calls = self.pending_calls, []
                 self.rounds += 1
-                if self.rounds > MAX_ROUNDS:
-                    await self.send({"type": "response.cancel"})
-                    raise RealtimeError(f"more than {MAX_ROUNDS} tool rounds")
+                if self.rounds >= MAX_ROUNDS:
+                    # the last response was asked with tools off and still called one: run nothing more, and
+                    # say so ourselves (text only; this path has no speech of its own)
+                    if not "".join(self.reply).strip():
+                        self.reply.append(OUT_OF_STEPS)
+                        await t.emit(TurnEvent("reply_text", {"delta": OUT_OF_STEPS}))
+                    return
                 for c in calls:
                     if t.cancelled.is_set():
                         return
@@ -227,7 +239,7 @@ class Session:
                     self.added.append({"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result})
                     await self.send({"type": "conversation.item.create", "item": {
                         "type": "function_call_output", "call_id": c["id"], "output": json.dumps(rec.result)}})
-                await self._response()
+                await self._response(last=self.rounds >= MAX_ROUNDS - 1)   # as the chain: MAX_ROUNDS responses
 
 
 def make_realtime(name: str, cfg: dict[str, Any], system_prompt: str, text_only: bool = False) -> RealtimeBrain:
