@@ -1,0 +1,10 @@
+45a46
+> #include "mockups.h"
+305a307,313
+>     return true;
+>   }
+>   if (line.rfind("@mock ", 0) == 0) {
+>     ui_render_now(g_ms);
+>     step(5);
+>     mock_scene(line.substr(6));
+>     step(5);
