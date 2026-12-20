@@ -292,4 +292,21 @@ when the device has a paired screen, and the `view`-based endings next to `close
 
 ## Build pieces (issues)
 
-Filled in when the issues are opened.
+Opened 2026-12-20; none started until Ryan answers the decisions above. Voice parts carry `voice-assistant`.
+
+| Issue | Piece | Where |
+|---|---|---|
+| [#87](https://github.com/TaskTask/homespeak/issues/87) | The full-screen timer view, chips that open it (not cancel), the CrowPanel's icons. Extends #8 | Firmware |
+| [#88](https://github.com/TaskTask/homespeak/issues/88) | The ringing view for timers and alarms, lit in a dark room; `timer.snooze` and `timer.extend` from the screen | Firmware, screen link |
+| [#89](https://github.com/TaskTask/homespeak/issues/89) | "How much time is left?" brings the view up: `show`, `hide`, `view{on}`, the close words | Voice server |
+| [#90](https://github.com/TaskTask/homespeak/issues/90) | Add time to a timer: `extend_timer`, "add a minute" while it rings | Voice server |
+| [#91](https://github.com/TaskTask/homespeak/issues/91) | One takeover at a time with the priorities; the chip band on every page | Firmware |
+| [#92](https://github.com/TaskTask/homespeak/issues/92) | Text alerts: `POST /api/events` with `kind: alert`, `notice`, the alert card and chip | Core, voice server, firmware |
+| [#93](https://github.com/TaskTask/homespeak/issues/93) | The doorbell as a built-in takeover, dark on a nightstand at night | Screen engine, events |
+| [#94](https://github.com/TaskTask/homespeak/issues/94) | The timer view as the idle screen instead of the photos; the next alarm on the clock | Screen engine, firmware |
+| [#95](https://github.com/TaskTask/homespeak/issues/95) | The LED ring on the Satellite1 and the Voice PE | ESPHome devices |
+| [#96](https://github.com/TaskTask/homespeak/issues/96) | Publish Homespeak's timers and alarms to HA as a timer list | HA integration |
+| [#97](https://github.com/TaskTask/homespeak/issues/97) | The NSPanel's side, in the GPL add-on fork | rgregg/nspanel-lovelace-ui |
+
+A suggested order: #87, #91 and #88 (the screen's half), then #89 and #90 (voice), then #92 and #93 (events),
+then #94, #95, #96 and #97.
