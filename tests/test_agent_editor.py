@@ -247,3 +247,18 @@ def test_ui_agent_editor_copy_and_es_module_syntax():
         proc = subprocess.run([node, "--check", "--input-type=module"], input=f.read_text(encoding="utf-8"),
                               text=True, capture_output=True)
         assert proc.returncode == 0, f"{f.name} syntax error:\n{proc.stderr}"
+
+
+async def test_tts_voice_catalog_names_the_voice_library_voices_without_a_key():
+    """Shared Voice Library voices aren't in the account's /v1/voices until added, so the built-in list names them."""
+    cat = TTSVoiceCatalog(Secrets(Path("/nonexistent/secrets.yaml"), env={}))
+    res = await cat.options({})
+    by_id = {v["id"]: v for v in res["vendors"]["elevenlabs"]["voices"]}
+    for vid, name in {"1FmDfZG0Nx2dCk793S1a": "Megan", "UgBBYS2sOqTuMpoF3BR0": "Mark",
+                      "xGUHhh2nTjMT9ipYdJSa": "Hope", "emSmWzY0c0xtx5IFMCVv": "Sarah (youthful)",
+                      "HgBYFjTEiFvl1rnxVvgz": "River (library)", "cBTYF7NiJbR8Bvmdeuse": "Mike",
+                      "FGr8QGkaG37Ub1YI8tEG": "Mike Mills"}.items():
+        assert by_id[vid]["name"] == name and vid not in by_id[vid]["label"]
+    # a saved agent voice keeps its place at the top, named
+    res2 = await cat.options({"elevenlabs": {"HgBYFjTEiFvl1rnxVvgz": "default"}})
+    assert res2["vendors"]["elevenlabs"]["voices"][0]["name"] == "River (library)"

@@ -73,6 +73,15 @@ KNOWN_VOICES: dict[str, list[dict[str, str]]] = {
         {"id": "nPczCjzI2devNBz1zQrb", "name": "Brian", "note": "deep, resonant"},
         {"id": "cgSgspJ2msm6clMCkdW9", "name": "Jessica", "note": "expressive"},
         {"id": "iP95p4xoKVk53GoZ742B", "name": "Chris", "note": "casual"},
+        # Voice Library (shared) voices, listed so they show by name even before they are added to the
+        # account's My Voices (the live /v1/voices listing only has the account's own).
+        {"id": "1FmDfZG0Nx2dCk793S1a", "name": "Megan", "note": "female, American, warm, trusted"},
+        {"id": "UgBBYS2sOqTuMpoF3BR0", "name": "Mark", "note": "male, American, natural, conversational"},
+        {"id": "xGUHhh2nTjMT9ipYdJSa", "name": "Hope", "note": "female, Californian, nonchalant host"},
+        {"id": "emSmWzY0c0xtx5IFMCVv", "name": "Sarah (youthful)", "note": "neutral, American, fun, youthful"},
+        {"id": "HgBYFjTEiFvl1rnxVvgz", "name": "River (library)", "note": "neutral, American, relaxed"},
+        {"id": "cBTYF7NiJbR8Bvmdeuse", "name": "Mike", "note": "male, American, casual explainer"},
+        {"id": "FGr8QGkaG37Ub1YI8tEG", "name": "Mike Mills", "note": "male, American, eLearning"},
     ],
     "fish": [
         {"id": "6dd07916890445e59c5f019ad0fc7879", "name": "Rocky (Eridian)", "note": "Project Hail Mary voice"},
