@@ -28,7 +28,7 @@ decided while building it: [docs/decisions.md](docs/decisions.md). Contributing 
 | [docs/design/content-types.md](docs/design/content-types.md) | Plan: typed results (route, place, recipe, list, event, photo), how screens render them, what each send-to target accepts |
 | [docs/speakers.md](docs/speakers.md) | Who is talking: enrolling a voice (in person), checking, tuning, deleting; never for security |
 | [docs/phase0.md](docs/phase0.md) | How the voice side was tried before the voice board (laptop client, spoken runs) |
-| [esphome/README.md](esphome/README.md) | Built, not yet on the hardware: the FutureProofHomes Satellite1 as a voice device (build, flash, pairing, LEDs, buttons) |
+| [esphome/README.md](esphome/README.md) | The FutureProofHomes Satellite1 as a voice device (build, flash, pairing, LEDs, buttons), on Ryan's dev kit since Dec 20 2026 |
 
 ## What runs
 
@@ -89,7 +89,7 @@ devices, entities, calendars) is config, kept on the server and out of this repo
 | **How replies sound** | (every spoken reply on the standard brain); Agents page > Voice model: Eleven v4 Turbo, Eleven v4; Agents page > Voice (ElevenLabs): "How this voice sounds", Stability, Similarity, Style, "Audio tags" | A reply is spoken in a few longer requests rather than one per sentence: the first sentence at once, then what the model wrote while it played, each with the words around it (ElevenLabs `previous_text` and `next_text`) so the intonation runs on, fetched ahead of playback and sent in whole frames (no more short silences padded into the middle of words). Measured with `tools/tts_gaps.py`: first audio 369 to 304 ms on Flash v2.5, 383 to 276 ms on v4 Turbo (D93). Eleven v4 Turbo (real time, audio tags) and Eleven v4 (best quality, not real time) are in the voice model list; Turbo v2.5 is marked deprecated (D94). Picking an ElevenLabs voice fills in its own description, which the agent is told after its persona; stability, similarity and style can be set per agent (blank: the voice's own saved settings, which ElevenLabs uses when none is sent; setting one sends the voice's saved values for the rest, and Eleven v4 takes stability and similarity only; D95). With "Audio tags" on an Eleven v3 or v4 model, the agent may add one tag like [laughs] or [sighs] to a reply now and then; tags are performed by the voice and taken out of what screens show, the history and the turn log, and out of what any other voice says (D96). Live since Dec 20 2026 (`sha-93d559e`): the default agent (Rachel) is on Eleven v4 Turbo, and a two-request reply from the server took 279 ms, then 186 ms, to first audio; the others stay on Flash. **Not heard in the room**. |
 | **Mute from the screen** | the Mute tile on a paired screen | `mute.set` (protocol 1.1). |
 | **Private links (TLS)** | (how everything connects) | wss:// and https:// on 8766 with the server's own certificate pinned on each client; plain ws:// is off (since Dec 14 2026: 8765 serves only /healthz, sounds and the certificate). The web page on 8780 uses the same certificate. |
-| **Clients** | the laptop client (`voice-laptop`), the Mac menu bar app ([clients/macos](clients/macos/README.md)) | Stand-ins for the voice board; each its own device with its own token. The Satellite1 firmware ([esphome](esphome/README.md)) is built, not yet tried on the hardware (Planned). |
+| **Clients** | the laptop client (`voice-laptop`), the Mac menu bar app ([clients/macos](clients/macos/README.md)) | Stand-ins for the voice board; each its own device with its own token. The Satellite1 ([esphome](esphome/README.md)) has been paired and used in the room on Ryan's dev kit since Dec 20 2026: wake word, turns and replies. Its fixes for quiet mic audio and broken-up replies (the mic boosted x4 with a limiter, reply audio sent up to 1.5 s ahead, Wi-Fi modem sleep off) and its health in the hello are merged, but **not live** (not flashed or deployed) and **not tried in the room** (Planned). |
 
 The realtime brains (gemini-live, gpt-live, eleven-rt) are built but OpenRouter refuses them for this account.
 
@@ -111,8 +111,9 @@ Dec 17 2026:
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech
   to text misheard its quiet audio), its health (Wi-Fi signal and access point, last restart, uptime, memory) in its
-  hello and on the Devices page, and reply audio sent up to 2 s ahead so a short Wi-Fi stall doesn't break it up
-  (**not live**)
+  hello and on the Devices page, reply audio sent up to 1.5 s ahead so a short Wi-Fi stall doesn't break it up
+  (kept within the 96 frames the device's link queues), and Wi-Fi modem sleep off (it held every packet to the
+  next beacon, about 100 ms) (**not live**, **not tried in the room**)
 - A short "didn't catch that" cue when a wake-word turn gets an empty reply (#70, added Dec 20 2026)
 - The model re-running an earlier turn's tool call on an unrelated request (#71, added Dec 20 2026)
 
