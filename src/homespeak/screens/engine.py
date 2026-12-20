@@ -111,6 +111,10 @@ class P2Link:
         for s in [s for s in self.unacked if s <= seq]:
             del self.unacked[s]
 
+    def has_cap(self, cap: str) -> bool:
+        """The screen's hello caps (`photo+layout+...`) name `cap`."""
+        return len(self.hello) >= 7 and cap in str(self.hello[6]).split("+")
+
 
 class ScreenEngine:
     def __init__(self, root: Path, ha: Any | None = None, bus: Any | None = None,
@@ -211,7 +215,7 @@ class ScreenEngine:
 
     async def reload(self) -> dict[str, Any]:
         self.load()
-        self._sync_watch()
+        await self._track_watch()
         for name, link in list(self.p2links.items()):
             doc = self.docs.get(name)
             wants = bool(doc and doc["enabled"] and doc["protocol"] == wire.PROTOCOL_2)
@@ -229,6 +233,9 @@ class ScreenEngine:
                 page = "screensaver"
             if page == "screensaver" and not self._saver_on(name, doc):
                 page = ""
+            if live.get("idle") and page and page not in ("screensaver", PHOTO_PAGE, PICTURE_PAGE) \
+                    and not _is_doorbell(doc, page) and self._saver_on(name, doc):
+                page = "screensaver"
             if page and page not in ("screensaver", PHOTO_PAGE) and page_by_id(doc, page) is None:
                 page = ""
             if not page:
@@ -279,8 +286,10 @@ class ScreenEngine:
         elif event.kind == "sleepReached":
             await self._sleep(name)
         elif event.kind == "pageOpenDetail":
+            live["idle"] = False
             await self._detail(name, event.page, event.entity)
         elif event.kind == "buttonPress2":
+            live["idle"] = False
             await self._press(name, event.entity, event.action, event.value)
         elif event.kind == "frameAck":
             live["acked"] = event.seq
@@ -303,6 +312,8 @@ class ScreenEngine:
             live["doorbell_from"] = previous
         if _is_doorbell(doc, previous) and previous != page_id:
             live["doorbell_from"] = ""
+        if page_id != previous:
+            live["idle"] = False  # a new page starts the screen's own sleep timer again
         live["page"] = page_id
         live.pop("detail", None)  # a page closes the popup
         await self._publish_frame(doc, frame, force=force)
@@ -325,7 +336,7 @@ class ScreenEngine:
             weather = self._photo_weather_entity(doc)
             return Frame(PHOTO_PAGE, "photo", base.messages, {weather} if weather else set(), base.protocol)
         frame = render(doc, page_id, self.state_of, self.now(), unit_system=self.unit_system(),
-                       domain=self.domain_entities, series=self.series)
+                       domain=self.domain_entities, series=self.series, split_home=self._split_home(name, doc))
         if self._series_wanted:
             try:
                 asyncio.get_running_loop()
@@ -557,6 +568,19 @@ class ScreenEngine:
             else:
                 watch(entities)
 
+    async def _track_watch(self) -> None:
+        """_sync_watch, and the current state of anything newly watched (a page's new entity, the weather for photos
+        just turned on); without it that shows blank until it next changes in Home Assistant."""
+        track = getattr(self.ha, "track", None)
+        if not callable(track):
+            self._sync_watch()
+            return
+        entities, domains = self._watched()
+        try:
+            await track(entities, domains)
+        except Exception as e:  # noqa: BLE001 - the watch is set; states fill in as they change
+            log.warning("states for newly watched entities: %s", e)
+
     def _by_topic(self, panel: str) -> str | None:
         for name, doc in self.docs.items():
             if doc["topic"] == panel:
@@ -570,7 +594,7 @@ class ScreenEngine:
             await self._photo_publish(name, doc, link, frame, force)
             return
         if link is not None:
-            await self._p2_frame(link, frame.messages, force)
+            await self._p2_frame(link, frame.messages, force, doc)
             return
         topic = wire.command_topic(doc["topic"])
         # Skip a repeat of the same payload so a state that did not change does not rebuild the page.
@@ -668,6 +692,11 @@ class ScreenEngine:
             if not doc["enabled"] or not live.get("online") or not page_id:
                 continue
             try:
+                if await self._resume_saver(name, doc):
+                    continue
+            except (ScreenError, KeyError) as e:
+                log.warning("screensaver %s: %s", name, e)
+            try:
                 frame = self._render(name, doc, page_id)
             except KeyError:
                 continue
@@ -685,9 +714,20 @@ class ScreenEngine:
     def _photo_capable(self, name: str) -> bool:
         """Protocol 2 firmware whose hello names the `photo` page; older firmware keeps the clock."""
         link = self._p2(name)
-        if link is None or len(link.hello) < 7:
-            return False
-        return "photo" in str(link.hello[6]).split("+")
+        return link is not None and link.has_cap("photo")
+
+    def _split_home(self, name: str, doc: dict[str, Any]) -> bool:
+        """`home_layout: split`, on protocol 2 firmware that takes it (hello caps `layout`)."""
+        link = self._p2(name)
+        return doc.get("home_layout") == "split" and link is not None and link.has_cap("layout")
+
+    def _p2_layout(self, link: P2Link, doc: dict[str, Any]) -> list[bytes]:
+        """Screen keys 5 (density) and 6 (home layout) from the screen's file, to firmware whose hello caps say
+        `layout`, ahead of the page so it is built at them. Sent once after each hello (Screen.hello() forgets what
+        was sent), and again when a save changes them (reload() forces every page, which forgets them too)."""
+        if not link.has_cap("layout"):
+            return []
+        return link.screen.layout(doc.get("density") or "comfortable", doc.get("home_layout") or "classic")
 
     def _photo_hours(self, doc: dict[str, Any], settings: dict[str, Any]) -> bool:
         local = local_now(doc, self.now())
@@ -915,7 +955,7 @@ class ScreenEngine:
         if link.window_full(time.monotonic()):
             link.dirty = True
             return
-        out: list[bytes] = []
+        out = self._p2_layout(link, doc)
         for m in frame.messages:
             if m.split("~", 1)[0] in ("time", "date", "dimmode", "timeout"):
                 out += link.screen.feed(m)
@@ -1002,11 +1042,13 @@ class ScreenEngine:
             link.unacked.clear()
             await link.send(scr.resync())
         elif kind == p2.TAP and len(msg) >= 4 and msg[1] == scr.page_id:
+            live["idle"] = False
             entity = self._p2_entity(scr, msg[2])
             if entity:
                 value = msg[4] if len(msg) > 4 and isinstance(msg[4], str) else ""
                 await self._press(name, entity, str(msg[3]), value)
         elif kind == p2.OPEN and len(msg) >= 3 and msg[1] == scr.page_id and isinstance(msg[2], int):
+            live["idle"] = False
             entity, item = scr.ents.get(msg[2], ("", ""))
             popup = _P2_POPUP.get(item)
             if entity and popup:
@@ -1039,6 +1081,21 @@ class ScreenEngine:
         target = "screensaver" if self._saver_on(name, doc) else wake_page(doc)
         if target and target != current:
             await self.show(name, target)
+        # The screen sends its sleep once per page or touch. Left on a page here (the screensaver off, or photos not
+        # to be had yet), it is idle until touched: the screensaver takes over if it comes on meanwhile (_resume_saver).
+        self.live.setdefault(name, {})["idle"] = True
+
+    async def _resume_saver(self, name: str, doc: dict[str, Any]) -> bool:
+        """An idle screen left on a page by `_sleep` goes to the screensaver once it is on: turned on in its settings,
+        or photos to be had again. Without this it stays on the page until someone touches it, since the screen
+        does not send its sleep again (2026-12-20, the spare after Photos was turned on)."""
+        live = self.live.get(name) or {}
+        current = str(live.get("page") or "")
+        if (not live.get("idle") or not live.get("online") or current in ("", "screensaver", PICTURE_PAGE, PHOTO_PAGE)
+                or _is_doorbell(doc, current) or not self._saver_on(name, doc)):
+            return False
+        await self.show(name, "screensaver")
+        return True
 
     @staticmethod
     def _p2_entity(scr: p2.Screen, target: Any) -> str:
@@ -1077,14 +1134,16 @@ class ScreenEngine:
         if self.cards is not None:
             await self.cards.on_hello(name, link)
 
-    async def _p2_frame(self, link: P2Link, messages: list[str], force: bool) -> None:
+    async def _p2_frame(self, link: P2Link, messages: list[str], force: bool,
+                        doc: dict[str, Any] | None = None) -> None:
         if force:
             link.screen.shown = None
             link.screen.settings = {}
         if link.window_full(time.monotonic()):
             link.dirty = True  # sent, merged, on the next ack: the screen sees the newest value of each field
             return
-        await link.send(link.screen.feed_frame(messages))
+        layout = self._p2_layout(link, doc) if doc is not None else []
+        await link.send(layout + link.screen.feed_frame(messages))
 
     async def _p2_refresh(self, name: str) -> None:
         doc = self.docs[name]

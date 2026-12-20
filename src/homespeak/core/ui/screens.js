@@ -125,6 +125,8 @@ export function blankScreenDoc(name, pairedVoice = "", board = "sunton-4.3") {
     sleep_brightness: 10,
     screen_brightness: 100,
     background: "ha-dark",
+    density: "comfortable",
+    home_layout: "classic",
     default_page: "home",
     board: BOARD_IDS.includes(board) ? board : "sunton-4.3",
     host: "",

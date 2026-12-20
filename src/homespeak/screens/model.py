@@ -24,6 +24,11 @@ CLOCK_HMS = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d:[0-5]\d$")
 PAGE_TYPES = ("grid", "entities", "thermo", "data", "doorbell")
 DATA_LAYOUTS = ("full", "top-bottom", "columns", "columns-60", "grid")
 POPUPS = ("always", "never", "quietHours")
+# How big the home, grid and entities tiles are drawn (comfortable: the 4.3"'s physical size; compact fits more), and
+# the home page's layout (classic: the clock over a row of buttons; split: the clock and sensors left, tiles right).
+# Protocol 2 screen keys 5 and 6, to firmware whose hello caps say `layout` (docs/screens.md).
+DENSITIES = ("comfortable", "compact")
+HOME_LAYOUTS = ("classic", "split")
 SECTION_TYPES = ("stats", "status", "gauge", "trend", "alerts")
 # The fields each page type keeps, besides id, type, title, hidden and up_icon. A save (`strict`) refuses a page
 # that carries another type's fields, e.g. items left on a thermostat page after its type was changed.
@@ -340,6 +345,12 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     background = str(doc.get("background") or "ha-dark")
     if background not in ("ha-dark", "black"):
         raise ScreenError("background must be ha-dark or black")
+    density = str(doc.get("density") or "comfortable")
+    if density not in DENSITIES:
+        raise ScreenError("density must be comfortable or compact")
+    home_layout = str(doc.get("home_layout") or "classic")
+    if home_layout not in HOME_LAYOUTS:
+        raise ScreenError("home_layout must be classic or split")
     # `rotation:` from before 2026-12-18 is ignored and dropped on the next save: nothing ever sent it to a screen
     # and the firmware has no rotation (docs/ux/2026-12-18-ux-pass.md).
     return {
@@ -354,6 +365,8 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
         "sleep_brightness": _brightness(doc.get("sleep_brightness", 10), "sleep_brightness"),
         "screen_brightness": _brightness(doc.get("screen_brightness", 100), "screen_brightness"),
         "background": background,
+        "density": density,
+        "home_layout": home_layout,
         "default_page": default,
         "board": board,
         "host": str(doc.get("host") or ""),
