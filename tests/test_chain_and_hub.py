@@ -929,3 +929,27 @@ async def test_wake_word_only_listens_again(cfg, services, toolset):
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert len(stt.got) == 2 and len(stt.got[1]) == 5        # the second listen read on from the same audio
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("What time is it?")
+
+
+async def test_held_wake_audio_never_reaches_a_later_turn(hub_factory):
+    """A wake's held audio is dropped when the device mutes, and a new wake never starts with an old wake's audio
+    (security review of #82)."""
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 200})
+    hub.satellite_audio(sat, 0, numbered_frame(1))
+    await hub.satellite_message(sat, {"t": "mute", "state": True})
+    assert sat.pending is None
+    await hub.satellite_message(sat, {"t": "mute", "state": False})
+    await asyncio.sleep(0.06)                        # the old window closes: no turn (the wake went with the mute)
+    assert sat.turn is None
+    sat.pending = [numbered_frame(7)]                # whatever was left over
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 200})
+    assert sat.pending == []                         # a fresh wake starts fresh
+    await asyncio.sleep(0.06)
+    assert sat.turn is not None and sat.pending is None
+    await hub.cancel_turn(sat)
+    sat.pending = [numbered_frame(8)]
+    at = await hub.start_turn(sat, tap=True)         # a tap's turn never takes held wake audio
+    assert at.wake_pcm == b"" and sat.pending is None
+    await hub.cancel_turn(sat)

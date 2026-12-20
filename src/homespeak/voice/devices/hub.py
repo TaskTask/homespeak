@@ -463,10 +463,14 @@ class Hub:
                 log.info("%s: wake %r at score %.3f rejected: %s", sat.name, str(m.get("word") or "")[:40], score, why)
                 await sat.send(msg("turn_reject", reason="other_device"))
                 return
+            if preroll and (sat.pending is None or sat.name not in self._wakes):
+                # a new wake's audio; a second wake inside the same window keeps the first one's (the device
+                # sends no second pre-roll), but nothing left from an earlier wake is ever carried over
+                sat.pending, sat.pending_pre = [], pre_ms // 20
+            elif not preroll:
+                sat.pending = None
             self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now,
                                      **({"pre_ms": pre_ms} if preroll else {})}
-            if preroll and sat.pending is None:
-                sat.pending, sat.pending_pre = [], pre_ms // 20
             if self._arbiter is None or self._arbiter.done():
                 self._arbiter = asyncio.create_task(self._arbitrate())
         elif t == "mute":
@@ -617,6 +621,8 @@ class Hub:
 
     async def start_turn(self, sat: Satellite, tap: bool = False, wake: dict[str, Any] | None = None,
                          alert: bool = False) -> ActiveTurn | None:
+        # a wake's held audio belongs to this turn or to none: never kept for a later one
+        pending, sat.pending = sat.pending, None
         if sat.muted or sat.turn:
             return None
         sat.turn_no = sat.turn_no % 255 + 1          # 1..255; 0 is for announcements
@@ -630,11 +636,10 @@ class Hub:
             at.task = asyncio.create_task(self._run_alert(at))
             return at
         self.last_room = sat.cfg.room
-        pending, sat.pending = sat.pending, None
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
         await sat.send(msg("listening"))
         await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
-        if pending is not None and wake and "pre_ms" in wake:
+        if pending is not None and not tap and wake and "pre_ms" in wake:
             # the wake's audio so far: the wake word is kept for who is talking and cut from what the STT hears,
             # all but its last PREROLL_MARGIN_FRAMES (a request said straight after it keeps its first word)
             at.preroll = True
@@ -1392,6 +1397,8 @@ class Hub:
 
     async def _mute_changed(self, sat: Satellite) -> None:
         if sat.muted:
+            sat.pending = None          # a wake's held audio is dropped, not kept for after the mute
+            self._wakes.pop(sat.name, None)     # and a wake still waiting for the window opens nothing
             await self._end_turn(sat, "muted")
         await self.to_screen(sat.name, "mute", **self.mute_fields(sat))
         if not sat.muted:
