@@ -181,7 +181,7 @@ async def test_feed_keeps_only_verified_releases_and_says_where_devices_stand(tm
     assert st["state"] == "up_to_date"
     assert (await feed.describe("sunton-4.3", "1a2b3c4+p2only"))["state"] == "up_to_date"
     assert (await feed.describe("sunton-4.3", "v0.1-3-g1a2b3c4"))["state"] == "up_to_date"   # same commit
-    gh.compare["9a567cc..." + "1a2b3c4" + "0" * 33] = {"status": "behind", "ahead_by": 12}
+    gh.compare["9a567cc..." + "1a2b3c4" + "0" * 33] = {"status": "ahead", "ahead_by": 12}
     st = await feed.describe("sunton-4.3", "9a567cc")
     assert st["state"] == "update_available" and st["behind"] is None       # the page doesn't wait on GitHub
     await feed.settle()
@@ -195,6 +195,12 @@ async def test_feed_keeps_only_verified_releases_and_says_where_devices_stand(tm
     st = await feed.describe("sunton-4.3", "7777777")                         # GitHub can't place it
     assert st["state"] == "update_available" and st["behind"] is None
     assert (await feed.describe("sunton-4.3", "9a567cc-dirty"))["state"] == "local_build"
+    # newer than the release (GitHub: the release is behind it), or a branch build: not offered as an update
+    for commit, status in (("abcdef0", "behind"), ("bcdef01", "diverged")):
+        gh.compare[commit + "..." + "1a2b3c4" + "0" * 33] = {"status": status, "ahead_by": 2, "behind_by": 5}
+        await feed.describe("sunton-4.3", commit)
+        await feed.settle()
+        assert (await feed.describe("sunton-4.3", commit))["state"] == "local_build"
     assert (await feed.describe("waveshare-7b", "9a567cc"))["state"] == "no_release"
     assert (await feed.describe("", "9a567cc"))["state"] == "unknown"
     assert (await feed.describe("", "satellite1-dev"))["state"] == "local_build"   # board from the fw prefix
@@ -246,7 +252,7 @@ async def test_the_devices_page_gets_each_devices_firmware(tmp_path, gh):
     from homespeak.core.web import Core
     feed = FirmwareFeed(tmp_path / "fw", fetch=gh.fetch, key=PUB)
     await feed.refresh()
-    gh.compare["9a567cc..." + "1a2b3c4" + "0" * 33] = {"status": "behind", "ahead_by": 3}
+    gh.compare["9a567cc..." + "1a2b3c4" + "0" * 33] = {"status": "ahead", "ahead_by": 3}
     await feed.describe("sunton-4.3", "9a567cc")
     await feed.settle()
     secrets = Secrets(tmp_path / "secrets.yaml", env={"ADMIN_PASSWORD": "pw"})
@@ -265,3 +271,27 @@ async def test_the_devices_page_gets_each_devices_firmware(tmp_path, gh):
     # a core made without a feed has nothing to say and never polls
     bare = Core(Store(tmp_path / "config"), secrets, Sessions(tmp_path / "key", lambda: "pw"))
     assert (await bare._with_firmware(screen))["firmware"]["state"] == "no_release"
+
+
+async def test_firmware_is_remembered_without_the_page_open(tmp_path, monkeypatch):
+    from homespeak.core.auth import Sessions
+    from homespeak.core.secretstore import Secrets
+    from homespeak.core.store import Store
+    from homespeak.core.web import Core
+    feed = FirmwareFeed(tmp_path / "fw")
+    core = Core(Store(tmp_path / "config"), Secrets(tmp_path / "s.yaml", env={}),
+                Sessions(tmp_path / "key", lambda: "pw"), firmware=feed)
+    row = {"id": "satellite1-d1b804", "voice": {"enabled": True, "id": "satellite1-d1b804"},
+           "display": {"enabled": False}}
+    monkeypatch.setattr(core.store, "logical_devices", lambda: [row])
+
+    async def voice():
+        return {"devices": {"satellite1-d1b804": {"connected": True, "fw": "satellite1-5e6f7a8", "board": "satellite1",
+                                                  "variant": "std"}}}
+
+    async def screens():
+        return None
+    monkeypatch.setattr(core, "voice_status", voice)
+    monkeypatch.setattr(core, "screens_status", screens)
+    await core.note_firmware()
+    assert FirmwareFeed(tmp_path / "fw").last_seen("satellite1-d1b804")["fw"] == "satellite1-5e6f7a8"

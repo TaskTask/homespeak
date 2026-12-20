@@ -828,6 +828,16 @@ class Core:
         """The device's firmware against the newest release for its board (core/firmware.py), read-only. A screen's
         own firmware wins (it says its board); else the voice link's. Remembered per device, so an offline device
         still shows what it last ran."""
+        fw, board, variant = self._note_firmware(dev)
+        seen_at = None
+        if not fw and (rec := self.firmware.last_seen(dev["id"])):
+            fw, board, variant, seen_at = rec.get("fw") or "", rec.get("board") or "", rec.get("variant") or "", rec.get("at")
+        info = await self.firmware.describe(board, fw, variant)
+        # Updating from here is step 3 of docs/plans/firmware-updates.md; until then, and by default after, it is off.
+        return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "updates": "off"}}
+
+    def _note_firmware(self, dev: dict[str, Any]) -> tuple[str, str, str]:
+        """The firmware a live device reports (fw, board, variant), remembered; ("", "", "") when it says none."""
         voice, display = dev["voice"], dev["display"]
         fw = board = variant = ""
         if display.get("enabled") and display.get("firmware"):
@@ -835,14 +845,27 @@ class Core:
             board = display.get("reported_board") or display.get("board") or ""
         elif voice.get("enabled") and voice.get("fw"):
             fw, board, variant = voice["fw"], voice.get("board") or "", voice.get("variant") or ""
-        seen_at = None
         if fw:
-            self.firmware.note_seen(dev["id"], fw, board, variant or parse_fw(fw, board).variant)
-        elif (rec := self.firmware.last_seen(dev["id"])):
-            fw, board, variant, seen_at = rec.get("fw") or "", rec.get("board") or "", rec.get("variant") or "", rec.get("at")
-        info = await self.firmware.describe(board, fw, variant)
-        # Updating from here is step 3 of docs/plans/firmware-updates.md; until then, and by default after, it is off.
-        return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "updates": "off"}}
+            variant = variant or parse_fw(fw, board).variant
+            self.firmware.note_seen(dev["id"], fw, board, variant)
+        return fw, board, variant
+
+    async def note_firmware(self) -> None:
+        """Remember what every connected device runs, whether or not anyone has the Devices page open."""
+        voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
+        for row in self.store.logical_devices():
+            self._note_firmware(self._enrich_device(row, voice_st, screens_st))
+
+    async def track_firmware(self, stop: asyncio.Event, every_s: float = 60.0) -> None:
+        while not stop.is_set():
+            try:
+                await self.note_firmware()
+            except Exception as e:  # noqa: BLE001 - an engine down or a bad file: try again next minute
+                log.debug("firmware: tracking devices failed: %s", e)
+            try:
+                await asyncio.wait_for(stop.wait(), every_s)
+            except asyncio.TimeoutError:
+                pass
 
     async def firmware_status(self, req: web.Request) -> web.Response:
         return web.json_response({"ok": True, **self.firmware.status()})
@@ -1692,9 +1715,11 @@ async def serve(stop: asyncio.Event | None = None) -> None:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):
             pass
-    poller = asyncio.create_task(core.firmware.run(stop))   # the firmware releases, hourly (core/firmware.py)
+    # the firmware releases, hourly, and what each device runs, every minute (core/firmware.py)
+    pollers = [asyncio.create_task(core.firmware.run(stop)), asyncio.create_task(core.track_firmware(stop))]
     try:
         await stop.wait()
     finally:
-        poller.cancel()
+        for t in pollers:
+            t.cancel()
         await runner.cleanup()

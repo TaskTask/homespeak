@@ -222,7 +222,8 @@ build offered, and updates off per device (D88).
   it with its commit as the version (`satellite1-<commit>`; a local build is still `satellite1-dev`). The `ota`
   field (trial, confirmed, rolled back) waits for step 4.
 - **The check.** `core/firmware.py` polls the releases hourly, keeps only verified manifests (`data/firmware/
-  feed.json`, checked again on load), remembers each device's last-seen firmware (`devices.json`), and answers
+  feed.json`, checked again on load), remembers what each connected device runs, checked every minute whether or
+  not the page is open (`devices.json`), and answers
   up to date / newer firmware (with commits behind, from GitHub's compare) / not a release build / no release for
   the board. The Devices page shows it under Hardware, and the list says "newer firmware available".
 - **Differences from the design above:** the public key is in the code, not `firmware/keys.yaml` (it is the

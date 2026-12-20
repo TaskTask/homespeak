@@ -301,6 +301,7 @@ class FirmwareFeed:
             await asyncio.gather(*pending, return_exceptions=True)
 
     async def _compare(self, key: str, source: str, base: str, head: str) -> None:
+        """`behind` is the compare's `ahead_by`: how many commits the release has that the device's build lacks."""
         try:
             doc = await self._get_json(f"{API}/repos/{source}/compare/{base}...{head}")
             out = {"status": str(doc.get("status") or ""), "behind": int(doc.get("ahead_by") or 0),
@@ -338,11 +339,14 @@ class FirmwareFeed:
             # a release we know: count releases, and commits when GitHub has them
             out["behind_builds"] = sum(1 for im in self._images(board, variant) if im["build"] > known[-1]["build"])
         cmp = self._behind(newest["source"], run.commit, newest["commit"]) if _HASH.fullmatch(run.commit) else None
+        # GitHub's compare of base (the device's commit) ... head (the release): `ahead` means the release has
+        # commits the device lacks (ahead_by of them), `behind` that the device is newer than the release, and
+        # `diverged` a build from a branch.
         if cmp and cmp["status"] == "identical":
             return {**out, "state": "up_to_date"}
-        if cmp and cmp["status"] == "ahead":          # the device runs something newer than the newest release
+        if cmp and cmp["status"] in ("behind", "diverged"):
             return {**out, "state": "local_build"}
-        out["behind"] = cmp["behind"] if cmp and cmp["status"] == "behind" else None
+        out["behind"] = cmp["behind"] if cmp and cmp["status"] == "ahead" else None
         return {**out, "state": "update_available"}
 
     # ------------------------------------------------------------------ devices
