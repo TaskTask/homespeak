@@ -90,6 +90,18 @@ def _entity_now(raw: Any) -> str:
         return now if ENTITY_ID.match(now) else text
     return text
 
+
+def _firmware_blocks(text: str | None) -> dict[str, Any]:
+    """Each device's `firmware:` block in devices.yaml text ({} for none, or text that doesn't parse)."""
+    try:
+        doc = yaml.safe_load(text or "") or {}
+    except yaml.YAMLError:
+        return {}
+    devs = doc.get("devices") if isinstance(doc, dict) else None
+    if not isinstance(devs, dict):
+        return {}
+    return {str(k): v.get("firmware") for k, v in devs.items() if isinstance(v, dict) and v.get("firmware")}
+
 class StoreError(ValueError):
     pass
 
@@ -1310,4 +1322,9 @@ class Store:
             raise StoreError("people are changed on the web page only, signed in")
         if not people and "photos.yaml" in after:
             raise StoreError("the photo server is changed on the web page only, signed in")
+        if not people and str(DEVICES_FILE) in after and \
+                _firmware_blocks(after[str(DEVICES_FILE)]) != _firmware_blocks(self._read(DEVICES_FILE)):
+            # Updates on or off and the lock are set signed in only (D98): an older devices.yaml put back by a token
+            # must not unlock a device or turn its updates on.
+            raise StoreError("a device's firmware settings are changed on the web page only, signed in")
         return self.commit(after, who, f"restore {e['when']} ({e['what']})")

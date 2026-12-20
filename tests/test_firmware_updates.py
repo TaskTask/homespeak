@@ -274,3 +274,19 @@ def test_the_store_keeps_update_settings(tmp_path):
     st.set_device_firmware("voice-left", "ryan", updates=True)
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
     assert row["firmware_settings"] == {"updates": True, "locked": True}
+
+
+def test_a_token_restore_cannot_unlock_a_device_or_turn_updates_on(tmp_path):
+    import shutil
+    from homespeak.core.store import Store, StoreError
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    first = st.set_device_firmware("voice-left", "ryan", updates=True)   # on, not yet locked
+    st.set_device_firmware("voice-left", "ryan", locked=True)
+    with pytest.raises(StoreError, match="firmware settings"):
+        st.restore(first["id"], "api:agent", people=False)
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": True, "locked": True}
+    st.restore(first["id"], "ryan")   # signed in: allowed
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": True, "locked": False}
