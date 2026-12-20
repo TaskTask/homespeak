@@ -233,7 +233,7 @@ class Photos:
         """Two photos side by side in one frame (cached as the pair), or None, and then the first goes alone."""
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board)
+        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board, max_bytes=budget(board))
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1
@@ -256,7 +256,7 @@ class Photos:
     async def frame(self, photo: Photo, board: str) -> bytes | None:
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, photo.id, board)
+        key = FrameCache.key(self.source.name, photo.id, board, max_bytes=budget(board))
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1

@@ -48,6 +48,25 @@ def test_every_frame_fits_its_board_and_budget_even_for_busy_pictures(board):
         assert out[:2] == b"\xff\xd8" and not _is_progressive_jpeg(out)
 
 
+def test_a_busy_photo_keeps_its_detail_within_the_budget():
+    """The spare's photos were all blurry (2026-12-20): at 20 KB a busy 800x480 frame fell through every quality
+    step into the smoothing ones. Within the budget now it keeps nearly all its edges; every budget also stays
+    under the firmware's 60 KB frame buffer."""
+    from PIL import Image, ImageFilter, ImageStat
+    from homespeak.photos import frames
+
+    def edges(img):
+        return ImageStat.Stat(img.convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
+
+    data = drawn_jpeg(3, 1440, 1080, detail=True)
+    ref = frames._band(frames._fill(frames._open(data, 800, 480), 800, 480), 480)
+    with Image.open(io.BytesIO(encode(data, "sunton-4.3"))) as sent:
+        assert edges(sent) >= 0.8 * edges(ref)
+    with Image.open(io.BytesIO(encode(data, "sunton-4.3", max_bytes=20 * 1024))) as old:
+        assert edges(old) < edges(ref)               # the old budget: smoothed (what the spare showed)
+    assert all(b <= 60 * 1024 - 2048 for b in frames.BUDGET.values())
+
+
 def test_a_picture_that_cannot_reach_the_budget_is_skipped():
     assert encode(drawn_jpeg(1, 1440, 1080, detail=True), "sunton-4.3", max_bytes=2000) is None
     assert encode(b"not a picture", "sunton-4.3") is None
@@ -73,9 +92,19 @@ def test_portrait_is_shown_whole_on_a_dark_fill():
 
 def test_taken_label():
     now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
-    assert taken_label(datetime(2019, 6, 3, 10, 0), now) == "June 2019"
-    assert taken_label(datetime(2026, 6, 14, 10, 0), now) == "14 June 2026"
+    assert taken_label(datetime(2019, 6, 3, 10, 0), now) == "Jun 3 2019"      # the full day, however old
+    assert taken_label(datetime(2026, 12, 12, 23, 0), now) == "Dec 12 2026"
     assert taken_label(None, now) == ""
+
+
+def test_the_day_taken_is_the_local_one_and_never_the_upload():
+    from homespeak.photos.immich import to_photo
+    exif = {"dateTimeOriginal": "2026-12-13T04:30:00.000Z"}             # 8:30 pm on the 12th in Seattle, in UTC
+    local = "2026-12-12T20:30:00.000Z"                                   # Immich's local clock, marked Z
+    assert to_photo({"id": "a", "exifInfo": exif, "localDateTime": local}).taken == datetime(2026, 12, 12, 20, 30)
+    assert to_photo({"id": "a", "exifInfo": exif}).taken.day == 13      # no local clock: the EXIF moment
+    # No EXIF date: Immich's dates are the file's (an upload, a copy), so no date at all
+    assert to_photo({"id": "b", "exifInfo": {}, "localDateTime": local, "fileCreatedAt": local}).taken is None
 
 
 def test_hours_across_midnight():
@@ -108,6 +137,8 @@ def test_cache_is_private_capped_and_expires(tmp_path):
     assert cache.get("k3") is None                                # older than a week
     assert cache.clear() == 1 and cache.stats()["frames"] == 0
     assert FrameCache.key("immich", "a", "sunton-4.3") != FrameCache.key("immich", "a", "waveshare-7b")
+    assert FrameCache.key("immich", "a", "sunton-4.3", max_bytes=20480) != FrameCache.key("immich", "a", "sunton-4.3",
+                                                                                          max_bytes=49152)
 
 
 # ---------------------------------------------------------------- config
@@ -362,7 +393,7 @@ async def test_idle_screen_goes_from_the_clock_to_photos_and_a_tap_wakes_it(tmp_
     place = caption(shown, eng.now())[1]
     assert (place in values.values()) == bool(place)
     frame = b"".join(m[4] for m in msgs if m[0] == p2.FRAME)
-    assert len(frame) <= 20 * 1024 and frame[:2] == b"\xff\xd8"
+    assert len(frame) <= budget("sunton-4.3") and frame[:2] == b"\xff\xd8"
     # a tap anywhere (bExit) goes to the screen's pages and stops the photos
     scr = eng.p2links["voice_dev"].screen
     await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "bExit", "1"]))
@@ -575,10 +606,10 @@ def test_the_caption_of_a_pair():
     now = datetime(2026, 12, 18)
     a = Photo("a", datetime(2019, 6, 1), "Testville, Nowhere")
     b = Photo("b", datetime(2021, 5, 2), "Elsewhere, Nowhere")
-    assert caption([a], now) == ("June 2019", "Testville, Nowhere")
-    assert caption([a, b], now) == ("June 2019 · May 2021", "")                       # a place only when shared
-    assert caption([a, replace(b, place=a.place, taken=datetime(2019, 6, 9))], now) == ("June 2019", a.place)
-    assert caption([replace(a, taken=None), b], now) == ("May 2021", "")
+    assert caption([a], now) == ("Jun 1 2019", "Testville, Nowhere")
+    assert caption([a, b], now) == ("Jun 1 2019 · May 2 2021", "")                    # a place only when shared
+    assert caption([a, replace(b, place=a.place, taken=datetime(2019, 6, 1, 18))], now) == ("Jun 1 2019", a.place)
+    assert caption([replace(a, taken=None), b], now) == ("May 2 2021", "")
 
 
 async def test_portraits_go_two_to_a_frame_and_landscapes_alone(tmp_path):

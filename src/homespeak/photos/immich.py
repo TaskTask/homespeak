@@ -33,13 +33,21 @@ def check_url(url: str) -> str:
 
 
 def _taken(exif: dict[str, Any], asset: dict[str, Any]) -> datetime | None:
-    for value in (exif.get("dateTimeOriginal"), asset.get("localDateTime"), asset.get("fileCreatedAt")):
+    """The day it was taken, as the camera's clock read where it was taken, or None when the photo says nothing (no
+    EXIF date). Immich's `localDateTime` is that local clock (marked Z, but not UTC), and it is the one to read the
+    day from: `dateTimeOriginal` is the same moment in UTC, a day out for an evening photo west of Greenwich. Without
+    an EXIF date Immich fills `localDateTime` from the file (the upload, a copy), so it is not used then; nor is
+    `fileCreatedAt`."""
+    if not exif.get("dateTimeOriginal"):
+        return None
+    for value, local in ((asset.get("localDateTime"), True), (exif.get("dateTimeOriginal"), False)):
         if not value:
             continue
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         except ValueError:
             continue
+        return when.replace(tzinfo=None) if local else when
     return None
 
 
