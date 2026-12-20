@@ -213,6 +213,102 @@ export function firmwareText(fw) {
   }
 }
 
+// A firmware update in words (core/firmware_updates.py job states).
+export function jobText(job) {
+  if (!job) return "";
+  const v = job.version;
+  switch (job.state) {
+    case "waiting": return `Waiting to update to ${v}${job.blocker ? `: ${job.blocker}` : ""}`;
+    case "offered": return `Offered ${v} to the device…`;
+    case "downloading": return `Downloading ${v}: ${job.pct || 0}%`;
+    case "restarting": return `${v} written and checked; restarting`;
+    case "trial": return `Running ${v} on trial: it confirms after a minute healthy`;
+    case "confirmed": return `Updated to ${v}`;
+    case "rolled_back": return `${v} didn't confirm, so it went back to ${job.from || "the old version"}`;
+    case "expired": return `The update to ${v} expired: ${job.note || "approve it again"}`;
+    case "cancelled": return `The update to ${v} was stopped${job.note ? `: ${job.note}` : ""}`;
+    case "failed": return `The update to ${v} failed: ${job.note || "unknown"}`;
+    default: return "";
+  }
+}
+const JOB_ACTIVE = ["waiting", "offered", "downloading", "restarting", "trial"];
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The Firmware fact: where it stands, the device's update settings, and (when it can) the Update button. Updates are
+// off per device until turned on; every update is approved here by someone signed in, and a locked device needs its
+// name typed each time.
+function firmwareBox({ h, api, toast, ask, dev }) {
+  const box = h("div", {});
+  let fw = dev.firmware;
+  let settings = { ...(dev.firmware_settings || { updates: false, locked: false }) };
+  let timer = null;
+  const name = dev.id;
+  const refresh = async () => {
+    try {
+      const res = await api("GET", `api/devices/${encodeURIComponent(name)}`);
+      fw = res.device.firmware;
+      settings = { ...(res.device.firmware_settings || settings) };
+      draw();
+    } catch { /* keep what we had */ }
+  };
+  const saveSettings = async (change) => {
+    try {
+      await api("PUT", "api/firmware/settings", { device: name, ...change });
+      settings = { ...settings, ...change };
+      toast(change.locked !== undefined ? (change.locked ? `${name} is locked.` : `${name} is unlocked.`)
+        : (change.updates ? `Updates from Homespeak are on for ${name}.` : `Updates from Homespeak are off for ${name}.`));
+    } catch (e) { toast(e.message || String(e)); }
+    draw();
+  };
+  const update = async () => {
+    const v = fw.newest.version;
+    const items = [`From ${fw.running} to ${v}.`, "It waits for a quiet moment: no voice turn, doorbell, timer or sleep sound.",
+      "The device checks the release's signature and the image before it restarts, and goes back to the old version if the new one doesn't confirm."];
+    let confirm = "";
+    if (settings.locked) {
+      const got = await ask({ title: `${name} is locked`, text: `Type its name to update it this one time.`, items,
+        label: "Device name", pattern: `^${escapeRe(name)}$`, hint: `Type ${name} exactly.`, ok: "Update it", danger: true });
+      if (got !== name) return;
+      confirm = got;
+    } else if (!await ask({ title: `Update ${dev.name || name}?`, items, ok: "Update" })) {
+      return;
+    }
+    try {
+      await api("POST", "api/firmware/update", { device: name, version: v, confirm });
+      toast(`Update to ${v} approved.`);
+    } catch (e) { toast(e.message || String(e)); }
+    refresh();
+  };
+  const stop = async (job) => {
+    try { await api("POST", `api/firmware/jobs/${encodeURIComponent(job.id)}/cancel`, {}); } catch (e) { toast(e.message || String(e)); }
+    refresh();
+  };
+  function draw() {
+    const t = firmwareText(fw);
+    const job = fw?.job;
+    const active = job && JOB_ACTIVE.includes(job.state);
+    const canUpdate = t?.update && settings.updates && fw.live && !active;
+    box.replaceChildren(
+      h("div", {}, t ? t.text : ""),
+      job ? h("div", { class: active ? "" : "hint", role: "status" }, jobText(job),
+        active && ["waiting", "offered", "downloading"].includes(job.state)
+          ? [" ", h("button", { type: "button", class: "linkish", onclick: () => stop(job) }, "Stop")] : null) : null,
+      canUpdate ? h("div", {}, h("button", { type: "button", class: "primary", onclick: update }, `Update to ${fw.newest.version}`)) : null,
+      t?.update && !settings.updates ? h("div", { class: "hint" }, "Updates from Homespeak are off for this device.") : null,
+      h("div", { class: "fw-settings" },
+        toggleSwitch({ h, checked: settings.updates, label: "Updates from Homespeak", id: `fw-updates-${name}`,
+          onchange: (e) => saveSettings({ updates: e.target.checked }) }),
+        toggleSwitch({ h, checked: settings.locked, label: "Locked (type its name to update)", id: `fw-locked-${name}`,
+          onchange: (e) => saveSettings({ locked: e.target.checked }) })),
+    );
+    clearTimeout(timer);
+    if (active && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 3000);
+  }
+  draw();
+  return box;
+}
+
 export function whatItDoes(dev) {
   if (dev.voice.enabled && dev.display.enabled) return "Voice and screen";
   if (dev.voice.enabled) return "Voice";
@@ -1312,8 +1408,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
     }
     const fwText = firmwareText(dev.firmware);
     if (fwText) {
-      facts.append(h("dt", {}, "Firmware"), h("dd", {}, fwText.text,
-        fwText.update ? h("div", { class: "hint" }, "Updating from Homespeak isn't built yet; it will be off for each device until you turn it on.") : null));
+      facts.append(h("dt", {}, "Firmware"), h("dd", {}, firmwareBox({ h, api, toast, ask, dev })));
     }
     const histBox = h("div", {}, h("p", { class: "muted" }, "Loading history…"));
     let histLoaded = false;

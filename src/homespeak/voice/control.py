@@ -9,6 +9,7 @@ revokes paired devices' tokens (pairing.py). Nothing here is reachable from the 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import logging
@@ -492,7 +493,32 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
         return web.json_response({"ok": True, "online": online, "source": source, "entities": rows})
 
+    async def firmware_offer(req: web.Request) -> web.Response:
+        """Core asks for an update offer (core/firmware_updates.py): checked here again for a busy device."""
+        from pathlib import Path
+        from .firmware import FirmwareOfferError, blocker
+        b = await req.json()
+        kind, device = str(b.get("kind") or ""), str(b.get("device") or "")
+        why = blocker(server.hub, kind, device, server.services.now())
+        if why:
+            return web.json_response({"ok": False, "busy": why}, status=409)
+        try:
+            o = await server.firmware.offer(
+                kind, device, Path(str(b.get("path") or "")), str(b.get("sha256") or ""), int(b.get("size") or 0),
+                str(b.get("version") or ""), str(b.get("board") or ""), str(b.get("variant") or ""),
+                base64.b64decode(str(b.get("manifest") or "")), str(b.get("sig") or ""))
+        except (FirmwareOfferError, ValueError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        return web.json_response({"ok": True, "offer": o.public()})
+
+    async def firmware_cancel(req: web.Request) -> web.Response:
+        b = await req.json()
+        return web.json_response({"ok": await server.firmware.cancel(str(b.get("id") or ""),
+                                                                     str(b.get("why") or "cancelled"))})
+
     app = web.Application(middlewares=[guard], client_max_size=2 << 20)
+    app.router.add_post("/firmware/offer", firmware_offer)
+    app.router.add_post("/firmware/cancel", firmware_cancel)
     app.router.add_post("/reload", reload)
     app.router.add_post("/restart", restart)
     app.router.add_get("/status", status)

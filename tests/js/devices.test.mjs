@@ -62,3 +62,14 @@ test("the device's health from its hello, in words", async () => {
   assert.equal(bad.text, "Wi-Fi -74 dBm (weak) · up 40 s · last start: power dipped (brownout) · " +
     "Wi-Fi lost 2× since it started · reconnected to Homespeak 2×");
 });
+
+test("a firmware update in words", async () => {
+  const { jobText } = await import("../../src/homespeak/core/ui/devices.js");
+  assert.equal(jobText(null), "");
+  assert.equal(jobText({ state: "waiting", version: "1a2b3c4", blocker: "a sleep sound is playing" }),
+    "Waiting to update to 1a2b3c4: a sleep sound is playing");
+  assert.equal(jobText({ state: "downloading", version: "1a2b3c4", pct: 40 }), "Downloading 1a2b3c4: 40%");
+  assert.equal(jobText({ state: "rolled_back", version: "1a2b3c4", from: "9a567cc" }),
+    "1a2b3c4 didn't confirm, so it went back to 9a567cc");
+  assert.equal(jobText({ state: "confirmed", version: "1a2b3c4" }), "Updated to 1a2b3c4");
+});

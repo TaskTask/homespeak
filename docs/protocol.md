@@ -374,6 +374,33 @@ WebSockets on arduino-esp32, `core/panel_config.cpp`, `core/voice_state.cpp`):
    every connect, reads `proto` in the server's `hello`, and stops the link (no reconnect until rebooted) if the
    major isn't 1.
 
+### Firmware updates
+
+(1.3; optional, so a device that doesn't know these messages ignores them.) Homespeak offers an update on the
+device's own link, one device at a time, and only after Ryan approves it on the Devices page
+([firmware-updates.md](plans/firmware-updates.md)). The same messages go to a screen on `/v1/screen` and to a
+satellite on `/v1/device`.
+
+Server → device:
+
+| t | Fields | Meaning |
+|---|---|---|
+| `fw.offer` | `id`, `version`, `path` (`/v1/firmware/<id>.bin`), `size`, `sha256`, `board`, `variant`, `manifest` (the release's manifest, base64 of its exact bytes), `sig` (its Ed25519 signature, base64) | Update to this image. The device checks `sig` against the release key built into its firmware, finds its own `board` and `variant` in the manifest, and requires `version`, `size` and `sha256` to be that image's. A screen also requires the manifest's `build` to be above the last one it wrote, so an older signed release can't be replayed. It then GETs `path` from the link's own host and port, over TLS with the pinned certificate and its own token. Homespeak serves it only over TLS, only to the device the offer went to, and only while the offer stands (15 minutes). Before making the image bootable the device checks its sha256 (and a screen its board marker), then restarts into it on trial. |
+| `fw.cancel` | `id` | Stop that download (a voice turn or the doorbell started, or Ryan pressed Stop). Whatever was written is left unbootable. |
+
+Device → server:
+
+| t | Fields | Meaning |
+|---|---|---|
+| `fw.progress` | `id`, `pct` 0–100 | Download progress, about every 10 %. |
+| `fw.result` | `id`, `ok`, `error`? | `ok: true`: the image is written and checked, and the device restarts into it within a few seconds. `ok: false`: refused or failed, with the reason (bad signature, another board, busy, not confirmed yet, an older release, ...). |
+| `fw.state` | `fw`, `ota` (`valid`, `pending`, `new`, `usb`, `unknown`), `rolled_back_from`? | What runs and whether it is still on trial. Sent when the link comes up and when the running image is confirmed. `rolled_back_from`: the version that failed to confirm, after a rollback. Homespeak uses it to mark the update confirmed or rolled back. |
+
+Homespeak only accepts `fw.progress` and `fw.result` from the device the offer went to. While an offer stands it
+cancels the offer when a turn starts on that device (a screen counts its satellite's turns). It doesn't offer at
+all during a turn, within 60 s after one, while a timer rings, within 15 minutes of a timer or alarm, while a
+sleep sound plays, or while the doorbell is up.
+
 ## .nsnd sleep-sound files
 
 64-byte header, then IMA ADPCM. All little-endian.

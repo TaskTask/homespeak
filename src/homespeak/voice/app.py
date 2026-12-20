@@ -78,6 +78,10 @@ class Server:
         self._refusals: dict[tuple[str, str], float] = {}
         self._reload_lock = asyncio.Lock()
         self.reloaded_at: float | None = None
+        from .firmware import FirmwareRelay
+        self.firmware = FirmwareRelay(self._firmware_send)
+        if hub is not None:
+            hub.firmware = self.firmware
         self._sessions = None
         self.webchat = None               # webchat.WebChat: the page's chat with the agents (build() sets it)
         self.screen_relay = ScreenRelay   # protocol 2 frames to the screens process (tests swap it)
@@ -215,7 +219,41 @@ class Server:
                 "ha_version": str(getattr(self.ha_client, "version", "") or ""),
                 "entities": len(self.services.exposure.entities), "entity_error": self.entity_error,
                 "tls_pin": self.tls_pin, "uptime_s": round(time.time() - self.started),
+                "firmware": self.firmware_status(),
                 "reloaded_at": self.reloaded_at}
+
+    async def _firmware_send(self, kind: str, name: str, m: dict[str, Any]) -> bool:
+        link = self.hub.screens.get(name) if kind == "screen" else self.hub.satellites.get(name)
+        if link is None:
+            return False
+        t = m.pop("t")
+        return bool(await link.send(protocol.msg(t, **m)))
+
+    def firmware_status(self) -> dict[str, Any]:
+        """For core (core/firmware_updates.py): the offers, what each device said of its firmware, and why each
+        connected device couldn't take an update now."""
+        from .firmware import blocker
+        try:
+            now = self.services.now()
+            blockers = {**{f"voice {n}": blocker(self.hub, "voice", n, now) for n in self.hub.satellites},
+                        **{f"screen {n}": blocker(self.hub, "screen", n, now) for n in self.hub.screens}}
+        except AttributeError:       # a partial server (tests): no devices to say anything about
+            blockers = {}
+        return {**self.firmware.status(), "blockers": blockers}
+
+    async def firmware_file(self, req: web.Request) -> web.StreamResponse:
+        """`/v1/firmware/<offer>.bin`: the image of an offer, to the device it was offered to (its own token), over
+        TLS only, while the offer stands (voice/firmware.py)."""
+        o = self.firmware.for_download(req.match_info["oid"])
+        if o is None:
+            raise web.HTTPNotFound()
+        if not req.secure:
+            return self._refuse(req, "firmware", o.device, 403, "firmware over https only")
+        if self.auth.identify(o.device, req.headers.get("Authorization"), req.remote or "") is None:
+            return self._refuse(req, "firmware", o.device, 401, "bad device token")
+        log.info("firmware: %s %s downloading %s", o.kind, o.device, o.version)
+        return web.FileResponse(o.path, headers={"Content-Type": "application/octet-stream",
+                                                 "Content-Length": str(o.size)})
 
     def _refuse(self, req: web.Request, kind: str, name: str, status: int, reason: str) -> web.Response:
         """Refuse a websocket upgrade: one log line per device and reason per minute (devices retry every few
@@ -793,6 +831,7 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
         app.router.add_get("/v1/screen", self.screen_ws)
         app.router.add_get("/v1/pair", self.pair_ws)
         app.router.add_get("/sounds/{sid}.nsnd", self.sound_file)
+        app.router.add_get("/v1/firmware/{oid}.bin", self.firmware_file)
         app.router.add_get("/healthz", self.health)
         app.router.add_get("/tls/cert.pem", self.tls_cert)
         app.router.add_get("/api/turns", self.api_turns)

@@ -44,7 +44,11 @@ HOMESPEAK_TAG=latest                 # or sha-<short> to pin an image
 Core reaches out to GitHub once an hour, without a login, to read the firmware releases
 (`api.github.com/repos/<repo>/releases` and the release files on `github.com`; [plans/firmware-updates.md](plans/firmware-updates.md)).
 It keeps what it found in `data/firmware/` (`feed.json`, and `devices.json`: the firmware each device last ran). If
-the host can't reach GitHub, the Devices page simply says nothing new about firmware.
+the host can't reach GitHub, the Devices page simply says nothing new about firmware. When someone approves an update
+on the Devices page, core downloads that one image into `data/firmware/images/` (the last 5 are kept) and the
+update's progress goes to `data/firmware/jobs.json`. The device fetches the image from the voice engine's own port
+(8766, `/v1/firmware/<offer>.bin`, TLS only), so no new port or firewall rule is needed. Updates are off for every
+device until turned on in its Firmware box.
 
 The voice settings themselves (agents, devices, entities, calendars) are not environment: they are the config
 directory, edited on the web page ([config.md](config.md)).

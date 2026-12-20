@@ -28,6 +28,7 @@ from ..screens.engine import screens_port
 from ..voice.auth import hash_token, parse_tokens
 from ..voice.control import control_port, read_token
 from .firmware import FirmwareFeed, parse_fw
+from .firmware_updates import FirmwareUpdates, UpdateRefused
 from .auth import COOKIE, Sessions, client_of, set_session_cookie
 from .oidc import ERROR_MESSAGES, OIDCClient, OIDCConfig, OIDCError, clear_txn_cookie, safe_next, set_txn_cookie
 from .integrations_api import IntegrationsAPI
@@ -52,7 +53,9 @@ OPEN = (
 # An API token can't read or change secrets (or mint itself more tokens), and can't talk to the agents: house control
 # from the page is for a signed-in person (decisions.md D26). Nor can it pair devices or see or revoke their tokens:
 # letting a device in is for a signed-in person too, whatever the token's scope.
-TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing")
+# /api/firmware/: turning updates on, the lock, approving and stopping an update are for a person signed in on the
+# page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
+TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -150,6 +153,8 @@ class Core:
         self.store = store
         # in memory and never polling unless given one (make_core gives the real one, in data/firmware)
         self.firmware = firmware if firmware is not None else FirmwareFeed(None)
+        self.updates = FirmwareUpdates(self.firmware.root, self.firmware, self._control_for_updates,
+                                       self.voice_status, self.screens_status)
         self.secrets = secrets
         self.sessions = sessions
         self.oidc = oidc if oidc is not None else OIDCClient(OIDCConfig())
@@ -835,8 +840,62 @@ class Core:
         if not fw and (rec := self.firmware.last_seen(dev["id"])):
             fw, board, variant, seen_at = rec.get("fw") or "", rec.get("board") or "", rec.get("variant") or "", rec.get("at")
         info = await self.firmware.describe(board, fw, variant)
-        # Updating from here is step 3 of docs/plans/firmware-updates.md; until then, and by default after, it is off.
-        return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "updates": "off"}}
+        voice, display = dev["voice"], dev["display"]
+        # the link an update goes over: the screen's own (its firmware has the board) or the voice device's
+        if display.get("enabled") and display.get("screen_id") and (display.get("firmware") or not voice.get("fw")):
+            link = {"kind": "screen", "name": display["screen_id"]}
+        elif voice.get("enabled") and voice.get("id"):
+            link = {"kind": "voice", "name": voice["id"]}
+        else:
+            link = {}
+        settings = dev.get("firmware_settings") or {"updates": False, "locked": False}
+        return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "link": link,
+                                    "updates": "on" if settings.get("updates") else "off",
+                                    "job": self.updates.public(self.updates.for_device(dev["id"]))}}
+
+    async def _control_for_updates(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any] | None:
+        status, res = await self._control_json(method, path, body, 30)
+        return res if status != 503 else None
+
+    def _people_only(self, req: web.Request) -> str:
+        """Firmware updates: a person signed in on the page, never an API token (TOKEN_DENIED covers the paths too)."""
+        who = str(req.get("user") or "")
+        if not who or who.startswith("api:"):
+            raise web.HTTPForbidden(text="only someone signed in on the page can do that")
+        return who
+
+    async def firmware_settings(self, req: web.Request) -> web.Response:
+        """PUT {device, updates?, locked?}: turn updates from Homespeak on or off for a device, or lock it."""
+        who = self._people_only(req)
+        b = await _json_object(req)
+        device = str(b.get("device") or "")
+        self._device_or_404(device)
+        updates = b.get("updates") if isinstance(b.get("updates"), bool) else None
+        locked = b.get("locked") if isinstance(b.get("locked"), bool) else None
+        entry = self.store.set_device_firmware(device, who, updates=updates, locked=locked)
+        log.info("firmware settings for %s by %s: updates %s, locked %s", device, who, updates, locked)
+        return web.json_response({"ok": True, "saved": entry})
+
+    async def firmware_update(self, req: web.Request) -> web.Response:
+        """POST {device, version, confirm?}: Ryan's approval of one update, now (core/firmware_updates.py)."""
+        who = self._people_only(req)
+        b = await _json_object(req)
+        row = self._device_or_404(str(b.get("device") or ""))
+        voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
+        dev = await self._with_firmware(self._enrich_device(row, voice_st, screens_st))
+        try:
+            job = await self.updates.approve(dev, str(b.get("version") or ""), who, str(b.get("confirm") or ""))
+        except UpdateRefused as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=409)
+        return web.json_response({"ok": True, "job": self.updates.public(job)})
+
+    async def firmware_cancel(self, req: web.Request) -> web.Response:
+        who = self._people_only(req)
+        try:
+            job = await self.updates.cancel(req.match_info["jid"], who)
+        except UpdateRefused as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=409)
+        return web.json_response({"ok": True, "job": self.updates.public(job)})
 
     def _note_firmware(self, dev: dict[str, Any]) -> tuple[str, str, str]:
         """The firmware a live device reports (fw, board, variant), remembered; ("", "", "") when it says none."""
@@ -870,7 +929,8 @@ class Core:
                 pass
 
     async def firmware_status(self, req: web.Request) -> web.Response:
-        return web.json_response({"ok": True, **self.firmware.status()})
+        return web.json_response({"ok": True, **self.firmware.status(),
+                                  "job": self.updates.public(self.updates.active())})
 
     async def firmware_check(self, req: web.Request) -> web.Response:
         """Check now: poll the releases (at most once a minute; the poller does it hourly anyway)."""
@@ -1622,6 +1682,9 @@ class Core:
         r.add_put("/api/default-agent", self.default_agent)
         r.add_get("/api/firmware", self.firmware_status)
         r.add_post("/api/firmware/check", self.firmware_check)
+        r.add_put("/api/firmware/settings", self.firmware_settings)
+        r.add_post("/api/firmware/update", self.firmware_update)
+        r.add_post("/api/firmware/jobs/{jid}/cancel", self.firmware_cancel)
         r.add_get("/api/pairing", self.pairing)
         r.add_post("/api/pairing/{rid}/approve", self.pairing_approve)
         r.add_post("/api/pairing/{rid}/reject", self.pairing_reject)
@@ -1718,7 +1781,8 @@ async def serve(stop: asyncio.Event | None = None) -> None:
         except (NotImplementedError, RuntimeError):
             pass
     # the firmware releases, hourly, and what each device runs, every minute (core/firmware.py)
-    pollers = [asyncio.create_task(core.firmware.run(stop)), asyncio.create_task(core.track_firmware(stop))]
+    pollers = [asyncio.create_task(core.firmware.run(stop)), asyncio.create_task(core.track_firmware(stop)),
+               asyncio.create_task(core.updates.run(stop))]    # firmware updates Ryan approved, one at a time
     try:
         await stop.wait()
     finally:

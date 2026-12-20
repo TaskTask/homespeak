@@ -1,0 +1,276 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+"""Firmware updates from the Devices page (docs/plans/firmware-updates.md step 3): the voice engine's offer relay
+(voice/firmware.py) and core's one-at-a-time jobs with Ryan's approval (core/firmware_updates.py)."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from homespeak.core.firmware_updates import FirmwareUpdates, UpdateRefused
+from homespeak.core.web import TOKEN_DENIED
+from homespeak.voice.firmware import FirmwareOfferError, FirmwareRelay, blocker
+
+IMAGE = b"\xe9NSBOARD=sunton-4.3;NSAPPROLLBACK=1;1a2b3c4" + bytes(1000)
+SHA = hashlib.sha256(IMAGE).hexdigest()
+
+
+class Clock:
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+# ------------------------------------------------------------------ the voice engine's relay
+async def test_offer_sends_the_signed_manifest_and_tracks_the_device(tmp_path):
+    sent = []
+
+    async def send(kind, name, m):
+        sent.append((kind, name, m))
+        return name == "nightstand-d1b804"
+    clock = Clock()
+    relay = FirmwareRelay(send, clock=clock)
+    img = tmp_path / "x.bin"
+    img.write_bytes(IMAGE)
+    with pytest.raises(FirmwareOfferError, match="sha256"):
+        await relay.offer("screen", "nightstand-d1b804", img, "0" * 64, len(IMAGE), "1a2b3c4", "sunton-4.3", "std",
+                          b"{}", "c2ln")
+    with pytest.raises(FirmwareOfferError, match="isn't connected"):
+        await relay.offer("screen", "other", img, SHA, len(IMAGE), "1a2b3c4", "sunton-4.3", "std", b"{}", "c2ln")
+    o = await relay.offer("screen", "nightstand-d1b804", img, SHA, len(IMAGE), "1a2b3c4", "sunton-4.3", "std",
+                          b'{"schema":1}', "c2ln")
+    kind, name, m = sent[-1]
+    assert m["t"] == "fw.offer" and m["path"] == f"/v1/firmware/{o.id}.bin" and m["sha256"] == SHA
+    assert base64.b64decode(m["manifest"]) == b'{"schema":1}' and m["sig"] == "c2ln"
+    with pytest.raises(FirmwareOfferError, match="already"):
+        await relay.offer("screen", "nightstand-d1b804", img, SHA, len(IMAGE), "1a2b3c4", "sunton-4.3", "std", b"{}", "c2ln")
+    assert relay.for_download(o.id) is o and relay.for_download("../etc/passwd") is None
+
+    assert relay.on_message("screen", "nightstand-d1b804", {"t": "fw.progress", "id": o.id, "pct": 40})
+    assert o.state == "downloading" and o.pct == 40
+    relay.on_message("screen", "someone-else", {"t": "fw.result", "id": o.id, "ok": False, "error": "x"})
+    assert o.state == "downloading"                       # another device can't speak for this offer
+    relay.on_message("screen", "nightstand-d1b804", {"t": "fw.result", "id": o.id, "ok": True})
+    assert o.state == "written" and relay.for_download(o.id) is None
+    relay.on_message("screen", "nightstand-d1b804", {"t": "fw.state", "fw": "1a2b3c4", "ota": "pending"})
+    assert relay.states["screen nightstand-d1b804"]["ota"] == "pending"
+    assert not relay.on_message("screen", "nightstand-d1b804", {"t": "tap_listen"})
+
+
+async def test_an_offer_expires_and_a_turn_cancels_it(tmp_path):
+    sent = []
+
+    async def send(kind, name, m):
+        sent.append(m)
+        return True
+    clock = Clock()
+    relay = FirmwareRelay(send, clock=clock)
+    img = tmp_path / "x.bin"
+    img.write_bytes(IMAGE)
+    o = await relay.offer("voice", "satellite1-d1b804", img, SHA, len(IMAGE), "satellite1-1a2b3c4", "satellite1",
+                          "std", b"{}", "c2ln")
+    clock.t += 16 * 60
+    assert relay.for_download(o.id) is None
+    clock.t -= 16 * 60
+    await relay.turn_started("satellite1-d1b804")
+    assert o.state == "cancelled" and sent[-1] == {"t": "fw.cancel", "id": o.id}
+    s = await relay.offer("screen", "nightstand-d1b804", img, SHA, len(IMAGE), "1a2b3c4", "sunton-4.3", "std", b"{}", "c")
+    await relay.turn_started("voice_dev", screen="nightstand-d1b804")       # the screen's satellite: its screen stops
+    assert s.state == "cancelled"
+
+
+def _hub(turn=None, ringing=(), running=(), playing=False, screen_sat="voice_dev"):
+    sat = SimpleNamespace(turn=turn)
+    timers = SimpleNamespace(ringing=lambda d: list(ringing), running=lambda d: list(running))
+    sounds = SimpleNamespace(dev=lambda d: SimpleNamespace(playing=playing))
+    return SimpleNamespace(satellites={"voice_dev": sat}, screens={"nightstand-d1b804": SimpleNamespace(satellite=screen_sat)},
+                           services=SimpleNamespace(timers=timers, sounds=sounds), turn_ended_at={})
+
+
+def test_blocker_says_why_a_device_must_wait():
+    now = 10_000.0
+    assert blocker(_hub(), "screen", "nightstand-d1b804", now) == ""
+    assert blocker(_hub(), "screen", "gone", now) == "not connected"
+    assert "turn" in blocker(_hub(turn=object()), "screen", "nightstand-d1b804", now)
+    assert "ringing" in blocker(_hub(ringing=[1]), "voice", "voice_dev", now)
+    assert "15 minutes" in blocker(_hub(running=[SimpleNamespace(ends_at=now + 600)]), "voice", "voice_dev", now)
+    assert blocker(_hub(running=[SimpleNamespace(ends_at=now + 3600)]), "voice", "voice_dev", now) == ""
+    assert "sleep sound" in blocker(_hub(playing=True), "screen", "nightstand-d1b804", now)
+    assert blocker(_hub(screen_sat=None, playing=True), "screen", "nightstand-d1b804", now) == ""   # no satellite
+
+
+# ------------------------------------------------------------------ core's jobs
+class FakeFeed:
+    def __init__(self, root: Path):
+        self.root = root
+        self.image = {"board": "sunton-4.3", "variant": "std", "version": "1a2b3c4", "sha256": SHA,
+                      "size": len(IMAGE), "app_rollback": True, "manifest_raw": "e30=", "sig": "c2ln", "url": "u"}
+
+    def _images(self, board, variant):
+        return [self.image] if (board, variant) == ("sunton-4.3", "std") else []
+
+    async def fetch_image(self, image):
+        p = self.root / "img.bin"
+        p.write_bytes(IMAGE)
+        return p
+
+
+class Engines:
+    """The voice and screen engines as core sees them."""
+
+    def __init__(self):
+        self.blocker = ""
+        self.offers: dict = {}
+        self.states: dict = {}
+        self.screen = {"name": "nightstand-d1b804", "online": True, "firmware": "9a567cc", "doorbell": False}
+        self.doorbell_at = None
+        self.calls: list = []
+
+    async def control(self, method, path, body):
+        self.calls.append((path, body))
+        if path == "/firmware/offer":
+            if self.blocker:
+                return {"ok": False, "busy": self.blocker}
+            self.offers["o1"] = {"id": "o1", "state": "offered", "pct": 0, "updated": 1000.0}
+            return {"ok": True, "offer": self.offers["o1"]}
+        if path == "/firmware/cancel":
+            self.offers[body["id"]]["state"] = "cancelled"
+            return {"ok": True}
+        return None
+
+    async def voice(self):
+        return {"devices": {}, "firmware": {"offers": self.offers, "states": self.states,
+                                            "blockers": {"screen nightstand-d1b804": self.blocker}}}
+
+    async def screens(self):
+        return {"screens": [self.screen], "doorbell_at": self.doorbell_at}
+
+
+def _dev(updates=True, locked=False, state="update_available", live=True):
+    return {"id": "nightstand-d1b804", "firmware_settings": {"updates": updates, "locked": locked},
+            "firmware": {"state": state, "live": live, "board": "sunton-4.3", "variant": "std", "running": "9a567cc",
+                         "newest": {"version": "1a2b3c4"}, "link": {"kind": "screen", "name": "nightstand-d1b804"}}}
+
+
+@pytest.fixture
+def jobs(tmp_path):
+    eng = Engines()
+    clock = Clock()
+    u = FirmwareUpdates(tmp_path, FakeFeed(tmp_path), eng.control, eng.voice, eng.screens, clock=clock)
+    return u, eng, clock
+
+
+async def test_only_ryan_and_only_by_the_rules(jobs):
+    u, eng, clock = jobs
+    with pytest.raises(UpdateRefused, match="signed in"):
+        await u.approve(_dev(), "1a2b3c4", "api:agent")
+    with pytest.raises(UpdateRefused, match="off"):
+        await u.approve(_dev(updates=False), "1a2b3c4", "ryan")
+    with pytest.raises(UpdateRefused, match="locked: type its name"):
+        await u.approve(_dev(locked=True), "1a2b3c4", "ryan", typed="nightstand")
+    with pytest.raises(UpdateRefused, match="newest"):
+        await u.approve(_dev(), "0000000", "ryan")
+    with pytest.raises(UpdateRefused, match="no newer"):
+        await u.approve(_dev(state="up_to_date"), "1a2b3c4", "ryan")
+    job = await u.approve(_dev(locked=True), "1a2b3c4", "ryan", typed="nightstand-d1b804")
+    assert job["state"] == "waiting" and job["locked"] and job["approved_by"] == "ryan"
+    other = {**_dev(), "id": "voice-office"}
+    with pytest.raises(UpdateRefused, match="one device at a time"):
+        await u.approve(other, "1a2b3c4", "ryan")
+    assert eng.calls == []                     # nothing offered before the next tick
+
+
+def test_api_tokens_never_reach_the_update_paths():
+    for p in ("/api/firmware/update", "/api/firmware/settings", "/api/firmware/jobs/x/cancel", "/api/firmware/check"):
+        assert p.startswith(TOKEN_DENIED)
+    assert not "/api/firmware".startswith(TOKEN_DENIED)
+
+
+async def test_a_job_waits_for_quiet_then_follows_the_device_to_confirmed(jobs, tmp_path):
+    u, eng, clock = jobs
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    eng.blocker = "a sleep sound is playing"
+    await u.tick()
+    assert job["state"] == "waiting" and job["blocker"] == "a sleep sound is playing"
+    eng.blocker = ""
+    eng.doorbell_at = clock.t - 30
+    await u.tick()
+    assert job["state"] == "waiting" and "doorbell" in job["blocker"]
+    eng.doorbell_at = None
+    await u.tick()
+    assert job["state"] == "offered" and eng.calls[-1][1]["manifest"] == "e30=" and eng.calls[-1][1]["sha256"] == SHA
+    eng.offers["o1"].update(state="downloading", pct=55)
+    await u.tick()
+    assert job["state"] == "downloading" and job["pct"] == 55
+    eng.offers["o1"]["state"] = "written"
+    await u.tick()
+    assert job["state"] == "restarting"
+    eng.screen.update(online=True, firmware="1a2b3c4")
+    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending"}
+    await u.tick()
+    assert job["state"] == "trial"
+    eng.states["screen nightstand-d1b804"]["ota"] = "valid"
+    await u.tick()
+    assert job["state"] == "confirmed" and u.active() is None
+    saved = json.loads((tmp_path / "jobs.json").read_text())
+    assert saved[-1]["state"] == "confirmed" and [e["state"] for e in saved[-1]["log"]][:2] == ["waiting", "offered"]
+
+
+async def test_a_doorbell_stops_a_download_and_a_rollback_is_seen(jobs):
+    u, eng, clock = jobs
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    await u.tick()
+    eng.offers["o1"]["state"] = "downloading"
+    eng.screen["doorbell"] = True
+    await u.tick()
+    assert job["state"] == "cancelled" and eng.calls[-1][0] == "/firmware/cancel"
+
+    eng.screen["doorbell"] = False
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    eng.offers.clear()
+    await u.tick()
+    eng.offers["o1"]["state"] = "written"
+    await u.tick()
+    eng.screen["firmware"] = "1a2b3c4"
+    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending"}
+    await u.tick()
+    assert job["state"] == "trial"
+    eng.screen["firmware"] = "9a567cc"
+    eng.states["screen nightstand-d1b804"] = {"fw": "9a567cc", "ota": "valid", "rolled_back_from": "1a2b3c4"}
+    await u.tick()
+    assert job["state"] == "rolled_back"
+
+
+async def test_waiting_expires_and_can_be_stopped(jobs):
+    u, eng, clock = jobs
+    eng.blocker = "a voice turn is under way"
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    clock.t += 31 * 60
+    await u.tick()
+    assert job["state"] == "expired"
+    clock.t += 1
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    await u.cancel(job["id"], "ryan")
+    assert job["state"] == "cancelled"
+    with pytest.raises(UpdateRefused):
+        await u.cancel(job["id"], "ryan")
+
+
+def test_the_store_keeps_update_settings(tmp_path):
+    import shutil
+    from homespeak.core.store import Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": False, "locked": False}
+    st.set_device_firmware("voice-left", "ryan", locked=True)
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": True, "locked": True}
