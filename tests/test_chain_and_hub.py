@@ -327,6 +327,97 @@ async def test_arbitration_picks_highest_score(hub_factory):
     await hub.cancel_turn(right)
 
 
+async def test_late_wake_from_another_device_loses(hub_factory):
+    """#83, Dec 20: a laptop's wake came 368 ms after a Satellite1's, after the window, and both answered."""
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 1000
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.satellite_message(left, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.08)                      # the 30 ms window has closed: left's turn is open
+    assert "turn_start" in ll.types()
+    await hub.cancel_turn(left)                    # even once that turn is over, the late wake is the same words
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.08)
+    assert "turn_start" not in rl.types() and rl.text[-1] == {"t": "turn_reject", "reason": "other_device"}
+    assert right.turn is None
+
+
+async def test_wake_after_late_window_opens_a_turn(hub_factory):
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 50
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-right").room = "office"          # not busy: another room
+    await hub.satellite_message(left, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.12)
+    await hub.satellite_message(right, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.08)
+    assert "turn_start" in rl.types() and left.turn is not None
+    await hub.cancel_turn(left)
+    await hub.cancel_turn(right)
+
+
+async def test_busy_room_rejects_other_devices_wakes(hub_factory):
+    """While one device in a room is in a turn (here its follow-up could hear the other's reply), the other
+    device's wake opens nothing; in another room it does; push-to-talk always does."""
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 0
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.start_turn(left)
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.08)
+    assert right.turn is None and rl.text[-1] == {"t": "turn_reject", "reason": "other_device"}
+    await hub.satellite_message(right, {"t": "wake", "word": "push_to_talk", "score": 1})
+    await asyncio.sleep(0.08)
+    assert right.turn is not None
+    await hub.cancel_turn(right)
+    hub.cfg.device("voice-right").room = "office"
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.08)
+    assert right.turn is not None
+    await hub.cancel_turn(left)
+    await hub.cancel_turn(right)
+
+
+async def test_wake_priority_beats_score(hub_factory):
+    """The owner, Dec 20: the Satellite1 answers when the laptop hears the wake too. Scores from different wake
+    engines don't compare (microWakeWord always reports 0.9), so wake_priority comes first."""
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-left").wake_priority = 1
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await hub.satellite_message(left, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.08)
+    assert "turn_start" in ll.types() and "turn_reject" in rl.types()
+    await hub.cancel_turn(left)
+
+
+async def test_winner_waits_for_a_preferred_device_in_its_room(hub_factory):
+    """The laptop's wake wins the window alone, but the Satellite1 (higher priority, same room, idle) is given
+    priority_wait_ms to wake too; it does and takes the turn. If it never wakes the laptop answers."""
+    hub = hub_factory([])
+    hub.cfg.turns.priority_wait_ms = 100
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-left").wake_priority = 1
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.06)                      # after the 30 ms window, inside the wait
+    assert right.turn is None
+    await hub.satellite_message(left, {"t": "wake", "score": 0.9})
+    await asyncio.sleep(0.12)
+    assert left.turn is not None and right.turn is None and "turn_reject" in rl.types()
+    await hub.cancel_turn(left)
+    hub._last_win = None
+    await asyncio.sleep(0.01)
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.2)
+    assert right.turn is not None
+    await hub.cancel_turn(right)
+
+
 async def test_screen_controls(hub_factory, services, device_send):
     hub = hub_factory([])
     sat, link = await connect(hub)

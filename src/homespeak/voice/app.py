@@ -182,6 +182,7 @@ class Server:
                 dev.agent = new.agents.devices.get(name)
                 if name in new.devices:
                     dev.wake_sound = new.devices[name].wake_sound
+                    dev.wake_priority = new.devices[name].wake_priority
             self.cfg.night = new.night
             entities = await self.reload_entities(new)
             # who is who (people.yaml or phones: people:, saved on the People page): the services share this object

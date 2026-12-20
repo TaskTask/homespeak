@@ -656,6 +656,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       id: dev.voice.id || dev.id,
       agent: dev.voice.agent || "",
       wake_sound: { ...wakeOpts.default, ...(dev.voice.wake_sound || {}) },
+      wake_priority: Number(dev.voice.wake_priority) || 0,
     },
     display: {
       enabled: !!dev.display.enabled,
@@ -717,7 +718,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       area: draft.area.trim(),
       note: draft.note.trim(),
       voice: draft.voice.enabled
-        ? { enabled: true, id: draft.voice.id.trim() || dev.id, agent: draft.voice.agent, wake_sound: { ...draft.voice.wake_sound } }
+        ? { enabled: true, id: draft.voice.id.trim() || dev.id, agent: draft.voice.agent, wake_sound: { ...draft.voice.wake_sound }, wake_priority: draft.voice.wake_priority }
         : { enabled: false },
       display: draft.display.enabled
         ? {
@@ -934,6 +935,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       ),
       help("Who answers on this device: their voice and personality. A change applies from the next question."),
       renderWakeSound(),
+      renderWakePriority(),
       h(
         "details",
         { class: "advanced-box" },
@@ -953,6 +955,24 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         }),
         help("Only for a device set up by hand with a typed-in token: the name it connects with. A paired device uses its device ID and never needs this."),
       ),
+    );
+  }
+
+  // Which device answers when several hear the same wake word (wake_priority in devices.yaml, #83).
+  function renderWakePriority() {
+    const p = draft.voice.wake_priority;
+    const choice = p > 0 ? "1" : p < 0 ? "-1" : "0";
+    return h(
+      "div",
+      {},
+      h("label", { for: "wake-priority" }, "When other devices hear it too"),
+      h("div", { class: "field-narrow" },
+        h("select",
+          { id: "wake-priority", onchange: (e) => { draft.voice.wake_priority = Number(e.target.value); markDirty(); } },
+          h("option", { value: "1", selected: choice === "1" }, "This device answers"),
+          h("option", { value: "0", selected: choice === "0" }, "The one that heard it best answers"),
+          h("option", { value: "-1", selected: choice === "-1" }, "Let the others answer"))),
+      help("If two devices hear the same wake word, only one answers. Pick “This device answers” for the room's main speaker."),
     );
   }
 
