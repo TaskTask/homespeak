@@ -277,6 +277,8 @@ class WebChat:
                 await send({"t": "delta", "text": d.get("delta", "")})
             elif k == "tool_call":
                 await send({"t": "tool", "name": d.get("name"), "args": d.get("args") or {}})
+            elif k == "tool_wait":
+                await send({"t": "wait"})         # a slow tool: the page says so and plays the earcon (#59)
             elif k == "tool_result":
                 r = d.get("result") or {}
                 out: dict[str, Any] = {"t": "tool_result", "name": d.get("name"), "ok": not r.get("error")}

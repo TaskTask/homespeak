@@ -18,6 +18,14 @@ LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can 
                    "the tools returned so far, and say briefly what you could not finish.]")
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
+# Said in the agent's voice when a tool round is slow and the model said nothing before it (#59). Spoken only: it
+# is not part of the reply's text or the history.
+FILLER = "One moment."
+
+
+class Filler(str):
+    """A speech queue item that is the slow-tool filler: its audio is marked so the turn log keeps first_audio
+    for the answer."""
 
 
 class ChainBrain:
@@ -121,7 +129,11 @@ class ChainBrain:
                 added.append(assistant)
                 if not calls:
                     break
-                for c, rec in await run_tool_calls(turn, calls, {t.name for t in tools}):
+                async def filler(said=bool(round_text.strip())) -> None:
+                    if speaker is not None and not said:      # nothing said before the tools: say we're on it
+                        await speech_q.put(Filler(FILLER))
+
+                for c, rec in await run_tool_calls(turn, calls, {t.name for t in tools}, on_slow=filler):
                     tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result}
                     messages.append(tm)
                     added.append(tm)
@@ -142,7 +154,8 @@ class ChainBrain:
             s = await q.get()
             if s is None:
                 return
-            async for pcm in self.tts.synthesize(s):
+            data = {"filler": True} if isinstance(s, Filler) else {}
+            async for pcm in self.tts.synthesize(str(s)):
                 if turn.cancelled.is_set():
                     return
-                await turn.emit(TurnEvent("reply_audio", audio=pcm))
+                await turn.emit(TurnEvent("reply_audio", data, audio=pcm))

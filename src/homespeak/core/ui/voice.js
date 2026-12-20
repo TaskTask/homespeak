@@ -246,6 +246,24 @@ export async function playWav(bytes) {
   });
 }
 
+// The slow-tool cue (#59): two soft notes, as the nightstands play on the realtime brain. Never over the reply: the
+// page speaks the reply only once it is done.
+export function earcon() {
+  const ac = unlockAudio();
+  if (!ac) return;
+  let t = ac.currentTime;
+  for (const [f, d] of [[660, 0.12], [880, 0.16]]) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.02);
+    g.gain.linearRampToValueAtTime(0, t + d);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t); o.stop(t + d);
+    t += d;
+  }
+}
+
 export function hush() {
   if (playingSrc) { const s = playingSrc; playingSrc = null; try { s.stop(); } catch { /* already stopped */ } }
 }

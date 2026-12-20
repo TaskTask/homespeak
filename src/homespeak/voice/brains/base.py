@@ -11,8 +11,12 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolCallRecord, ToolContext, ToolSet
 
-EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "tool_result", "reply_text",
+EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "tool_result", "tool_wait", "reply_text",
                "reply_audio", "reply_done", "error", "llm_request", "llm_response"}
+
+# A tool round still running after this long gets one cue that something is happening (#59): a spoken filler on
+# the chain brain, a soft earcon on the realtime one, a line and the earcon on the web page. Once per exchange.
+SLOW_TOOL_S = 1.0
 
 
 @dataclass
@@ -37,6 +41,7 @@ class Turn:
     system_prompt: str | None = None                 # optional per-turn override (e.g. matched speaker name)
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     speak: bool = True                               # False: skip TTS (text-only evals)
+    waited: bool = False                             # the slow-tool cue was given this exchange (#59)
 
     @property
     def conversation(self) -> Conversation:
@@ -63,20 +68,33 @@ def call_batches(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return out
 
 
-async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]],
-                         allowed: set[str] | None) -> list[tuple[dict[str, Any], ToolCallRecord]]:
+async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]], allowed: set[str] | None,
+                         on_slow: Callable[[], Awaitable[None]] | None = None,
+                         ) -> list[tuple[dict[str, Any], ToolCallRecord]]:
     """Run one round's tool calls (#57): read-only runs at once, the rest one at a time in order, each through the
     tool set (so the allowed list, safe mode and confirmations apply to every call). Results come back in the
     order asked, whatever finished first, so the history and what the model sees are the same as run in turn.
-    Stops before the next batch once the turn is cancelled."""
+    Stops before the next batch once the turn is cancelled. A batch still running after SLOW_TOOL_S emits
+    tool_wait and calls on_slow, once per exchange (#59); the tools are never held up for it."""
     done: list[tuple[dict[str, Any], ToolCallRecord]] = []
     for batch in call_batches(calls):
         if turn.cancelled.is_set():
             break
         for c in batch:
             await turn.emit(TurnEvent("tool_call", {"id": c["id"], "name": c["name"], "args": c["args"]}))
-        recs = await asyncio.gather(*(turn.tools.call(c["name"], c["args"], turn.tool_ctx, allowed=allowed)
-                                      for c in batch))
+        task = asyncio.ensure_future(asyncio.gather(*(turn.tools.call(c["name"], c["args"], turn.tool_ctx,
+                                                                      allowed=allowed) for c in batch)))
+        if not turn.waited:
+            done_in_time, _ = await asyncio.wait({task}, timeout=SLOW_TOOL_S)
+            if not done_in_time and not turn.cancelled.is_set():
+                turn.waited = True
+                await turn.emit(TurnEvent("tool_wait", {"names": [c["name"] for c in batch]}))
+                if on_slow is not None:
+                    try:
+                        await on_slow()
+                    except Exception:  # noqa: BLE001 - a cue that fails must not lose the tools' results
+                        pass
+        recs = await task
         for c, rec in zip(batch, recs):
             await turn.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"], "result": rec.result,
                                                       "ms": rec.ms}))

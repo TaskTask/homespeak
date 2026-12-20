@@ -659,3 +659,60 @@ async def test_parallel_web_search_still_blocks_the_action_after_it(toolset, ctx
     _, added = await run_text_turn(brain, toolset, ctx, "search and turn off my lamp")
     assert services.ha.calls == []
     assert "web search" in next(m for m in added if m.get("id") == "c")["result"]["error"]
+
+
+def slow_toolset(delay=0.2, names=("get_weather",)):
+    from homespeak.voice.tools.base import Tool, ToolSet
+
+    def mk(name):
+        async def h(args, c):
+            await asyncio.sleep(delay)
+            return {"ok": name}
+        return Tool(name, name, {"type": "object", "properties": {}}, h)
+    ts = ToolSet()
+    for n in names:
+        ts.add(mk(n))
+    return ts
+
+
+async def test_slow_tool_gets_a_spoken_filler_once(ctx, monkeypatch):
+    """#59: a slow tool round with nothing said first gets "One moment." in the agent's voice, once per exchange,
+    queued before the answer (never over it) and kept out of the reply and the history."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.chain import FILLER
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.05)
+    llm = ScriptedLLM([[tool("get_weather", {}, "a"), DONE], [tool("get_weather", {}, "b"), DONE],
+                       [text("Rain tonight."), DONE]])
+    tts = FakeTTS()
+    brain = ChainBrain("test", "S", llm, None, tts)
+    events, added = await run_text_turn(brain, slow_toolset(), ctx, "will it rain?")
+    assert tts.spoken == [FILLER, "Rain tonight."]
+    assert [e.kind for e in events].count("tool_wait") == 1
+    audio = [e for e in events if e.kind == "reply_audio"]
+    assert audio[0].data == {"filler": True} and audio[-1].data == {}
+    assert events[-1].data["text"] == "Rain tonight."
+    assert FILLER not in " ".join(m.get("text") or "" for m in added)
+
+
+async def test_no_filler_when_the_model_spoke_or_the_tool_is_quick(ctx, monkeypatch):
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.05)
+    llm = ScriptedLLM([[text("Let me check."), tool("get_weather", {}, "a"), DONE], [text("Rain."), DONE]])
+    tts = FakeTTS()
+    events, _ = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(), ctx, "rain?")
+    assert tts.spoken == ["Let me check.", "Rain."]
+    assert "tool_wait" in [e.kind for e in events]            # still logged
+    llm = ScriptedLLM([[tool("get_weather", {}, "a"), DONE], [text("Rain."), DONE]])
+    tts = FakeTTS()
+    ctx.conversation.turn_index += 1
+    events, _ = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(0.0), ctx, "rain?")
+    assert tts.spoken == ["Rain."] and "tool_wait" not in [e.kind for e in events]
+
+
+async def test_filler_audio_is_not_first_audio_in_the_turn_log():
+    from homespeak.voice.turnlog.store import Recorder, TurnRecord
+    r = Recorder(TurnRecord(id="x", started_at=0, device="d", room="r", brain="b"))
+    r.event(TurnEvent("tool_wait", {"names": ["get_weather"]}, t=1.0))
+    r.event(TurnEvent("reply_audio", {"filler": True}, audio=b"\0\0", t=1.1))
+    r.event(TurnEvent("reply_audio", {}, audio=b"\0\0", t=2.0))
+    assert r.marks["filler_audio"] == 1.1 and r.marks["first_audio"] == 2.0 and r.marks["tool_wait"] == 1.0

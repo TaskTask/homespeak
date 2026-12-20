@@ -68,6 +68,19 @@ async def test_typed_message_runs_the_turn_and_logs_it_as_web(make_chat, service
     assert chat.tts.spoken == []                      # text only: speech is asked for separately
 
 
+async def test_a_slow_tool_tells_the_page_to_wait(make_chat, services, monkeypatch):
+    """#59: the page gets "wait" while a slow tool runs (it shows "One moment…" and plays the earcon)."""
+    from homespeak.voice.brains import base as brain_base
+    from test_realtime import slow_down
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.01)
+    chat = make_chat([[tool("ha_control", {"target": "left lamp", "action": "turn_off"}), DONE], [text("Off."), DONE]])
+    slow_down(monkeypatch, chat.hub.toolset)
+    out = Sink()
+    await chat.run(out, user="admin", agent=None, conversation="c1", text="turn off the lamp")
+    assert out.kinds() == ["heard", "tool", "wait", "tool_result", "delta", "done"]
+    assert chat.tts.spoken == []                      # the page speaks for itself; no filler in the reply
+
+
 async def test_safe_mode_refusal_reaches_the_page(make_chat, services):
     chat = make_chat([[tool("ha_control", {"target": "garage door", "action": "open"}), DONE],
                       [text("I can't open that."), DONE]])

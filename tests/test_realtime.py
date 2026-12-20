@@ -167,3 +167,58 @@ async def test_realtime_last_round_ignored_says_a_line(aiohttp_server, toolset, 
     assert len(log) == MAX_ROUNDS
     assert sum(e.kind == "tool_call" for e in events) == MAX_ROUNDS - 1     # the last one never ran
     assert events[-1].data["text"] == OUT_OF_STEPS
+
+
+def slow_down(monkeypatch, toolset, name="ha_control", delay=0.1):
+    import asyncio
+    t = toolset.tools[name]
+    fast = t.handler
+
+    async def slow(args, ctx):
+        await asyncio.sleep(delay)
+        return await fast(args, ctx)
+    monkeypatch.setattr(t, "handler", slow)
+
+
+async def test_realtime_slow_tool_plays_the_earcon(aiohttp_server, toolset, ctx, services, monkeypatch):
+    """#59: the realtime model speaks for itself, so a slow tool gets a short earcon, before the answer's audio."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.realtime import EARCON
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.01)
+    slow_down(monkeypatch, toolset)
+    log = []
+    srv = await aiohttp_server(fake_realtime(log))
+    b = RealtimeBrain("rt", "S", "openrouter", "audio-model", url=str(srv.make_url("/v1/realtime")).replace("http", "ws"),
+                      api_key="k")
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    async def audio():
+        for _ in range(20):
+            yield b"\0" * 640
+
+    await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=audio()))
+    audio_ev = [e for e in events if e.kind == "reply_audio"]
+    assert audio_ev[0].data == {"filler": True} and audio_ev[0].audio == EARCON
+    assert len(audio_ev) == 2 and audio_ev[1].data == {}
+    assert 0.2 < len(EARCON) / 2 / 16000 < 0.4
+
+
+async def test_realtime_text_mode_has_no_earcon(aiohttp_server, toolset, ctx, services, monkeypatch):
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.01)
+    slow_down(monkeypatch, toolset)
+    log = []
+    srv = await aiohttp_server(fake_realtime(log))
+    b = RealtimeBrain("rt", "S", "openrouter", "text-model", url=str(srv.make_url("/v1/realtime")).replace("http", "ws"),
+                      api_key="k")
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="turn off my lamp"))
+    assert "tool_wait" in [e.kind for e in events]
+    assert not any(e.kind == "reply_audio" and e.data.get("filler") for e in events)
