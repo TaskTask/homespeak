@@ -292,6 +292,18 @@ async def test_a_screen_that_links_never_gets_an_alert_closed_meanwhile(hub):
     assert {"t": "notice", **b.notice()} not in got[closed_at:]     # never sent again after its close
 
 
+async def test_a_voice_device_with_its_own_display_gets_alerts(hub):
+    h = hub()
+    sat, link = await connect(h)
+    sat.display = True       # caps.display: it shows its own UI (its screen is itself in devices.yaml)
+    h.cfg.devices["voice-left"].screen = "voice-left"
+    a = ev()
+    await h.events.add(a)
+    assert {"t": "notice", **a.notice()} in link.text
+    await h.satellite_message(sat, {"t": "notice.ack", "id": a.id})
+    assert h.events.active() == [] and {"t": "notice.close", "id": a.id} in link.text
+
+
 # ------------------------------------------------------------------ the whole way: core's /api/events
 async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, services, toolset):
     from pathlib import Path

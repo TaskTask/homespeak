@@ -163,6 +163,7 @@ class Satellite:
     last_seen: float = field(default_factory=time.monotonic)
     wake_words: list[str] = field(default_factory=list)
     display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
+    notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
@@ -198,6 +199,7 @@ class Screen:
     link: Any
     secure: bool = False
     reading: bool = False       # it holds a long reply (instructions) on screen: "close" / "done" close it
+    notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
 
     async def send(self, m: str) -> bool:
         try:
@@ -324,15 +326,37 @@ class Hub:
             return []
         return [e for e in reversed(self.events.active()) if self.event_for_screen(e, scr)]
 
+    def displays(self) -> dict[str, Any]:
+        """Where alerts go: every linked screen, and every linked voice device that shows its own UI
+        (caps.display; its screen is itself)."""
+        out: dict[str, Any] = dict(self.screens)
+        for n, sat in self.satellites.items():
+            if sat.display and n not in out:
+                out[n] = sat
+        return out
+
     @staticmethod
-    async def _send_notice(scr: Screen, m: str) -> bool:
+    async def _send_notice(link: Any, m: str) -> bool:
         """The store delivers under its lock (so a close never overtakes its notice): a screen that doesn't take a
-        message within 2 s is skipped (it gets what is up again when it relinks), so it can't hold up the rest."""
-        try:
-            return await asyncio.wait_for(scr.send(m), NOTICE_SEND_S)
-        except asyncio.TimeoutError:
-            log.warning("alert: screen %s didn't take a message in %.0f s; skipped", scr.name, NOTICE_SEND_S)
+        message within 2 s is skipped from then on until it links again (it gets what is up then), so a stalled
+        link holds the lock at most 2 s once."""
+        if link.notice_stalled:
             return False
+        try:
+            return await asyncio.wait_for(link.send(m), NOTICE_SEND_S)
+        except asyncio.TimeoutError:
+            link.notice_stalled = True
+            log.warning("alert: %s didn't take a message in %.0f s; skipped until it links again", link.name,
+                        NOTICE_SEND_S)
+            return False
+
+    async def _replay_notices(self, name: str, link: Any) -> None:
+        """What is up for this display, as it links: under the store's lock, in order with the alerts' changes, so
+        one closed meanwhile is never sent again."""
+        async with self.events.lock:
+            for ev in self.events.active():
+                if self.event_for_screen(ev, name) and not await self._send_notice(link, msg("notice", **ev.notice())):
+                    return   # stalled: it gets them all when it links again
 
     def known_screens(self) -> list[str]:
         """Every screen devices.yaml knows (paired or display-only), and any linked now."""
@@ -344,18 +368,18 @@ class Hub:
             await self._events_closed([replaced])
         sent: list[str] = []
         failed: list[str] = []
-        for scr in list(self.screens.values()):
-            if self.event_for_screen(ev, scr.name):
-                (sent if await self._send_notice(scr, msg("notice", **ev.notice())) else failed).append(scr.name)
+        for name, link in list(self.displays().items()):
+            if self.event_for_screen(ev, name):
+                (sent if await self._send_notice(link, msg("notice", **ev.notice())) else failed).append(name)
         log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
                  f"; not taken by {', '.join(failed)}" if failed else "")
         return {"delivered": sent, "failed": failed}
 
     async def _events_closed(self, gone: list[Event]) -> None:
         for ev in gone:
-            for scr in list(self.screens.values()):
-                if self.event_for_screen(ev, scr.name):
-                    await self._send_notice(scr, msg("notice.close", id=ev.id))
+            for name, link in list(self.displays().items()):
+                if self.event_for_screen(ev, name):
+                    await self._send_notice(link, msg("notice.close", id=ev.id))
 
     async def events_watch(self) -> None:
         """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""
@@ -561,6 +585,7 @@ class Hub:
                 await scr.send(self.sounds_msg(sat.name))
             if sat.display:
                 await sat.send(self.sounds_msg(sat.name))
+                await self._replay_notices(sat.name, sat)
             await self._maybe_alert(sat)
             self.services.reminders.poke()
         elif t == "wake":
@@ -612,6 +637,8 @@ class Hub:
             self.services.sounds.device_fetched(sat.name, m)
         elif t == "sound.dropped":
             self.services.sounds.device_dropped(sat.name, m)
+        elif t == "notice.ack" and m.get("id"):
+            await self.events.close([str(m["id"])], "acked", by=sat.name)   # Got it on its own display
         elif t == "timer.rang":
             if m.get("id"):
                 await self.services.timers.rang(str(m["id"]))
@@ -1733,10 +1760,7 @@ class Hub:
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
         async with self._rings_lock:  # in order with the broadcasts
             await scr.send(msg("rings", list=self.rings_payload()))
-        async with self.events.lock:   # in order with the alerts' changes: a closed one is never sent again
-            for ev in self.events.active():
-                if self.event_for_screen(ev, name):
-                    await self._send_notice(scr, msg("notice", **ev.notice()))
+        await self._replay_notices(name, scr)
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:

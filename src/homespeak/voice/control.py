@@ -258,7 +258,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         # delivered: the linked screens that took it; queued: known screens offline now (they get it when they
         # link, while it is up); failed: linked but didn't take it in time (they get it when they relink)
         return web.json_response({"ok": True, "id": ev.id, "delivered": shown.get("delivered", []),
-                                  "queued": [n for n in targets if n not in hub.screens],
+                                  "queued": [n for n in targets if n not in hub.displays()],
                                   "failed": shown.get("failed", [])}, status=202)
 
     async def events_get(req: web.Request) -> web.Response:

@@ -365,7 +365,9 @@ every screen it was shown on).
 alert up on the screens its `to` names (device IDs from the hardware, the paired voice device's ID, or areas; none:
 every screen). "Got it", "OK" or "dismiss the alert" said to a voice device while an urgent or normal alert is up on
 its screen acknowledges the newest, by the server without the model (`dismiss_alert`); with a ring on that device,
-"stop" and "OK" stop the ring first. The alert's text never reaches the model.
+"stop" and "OK" stop the ring first. The alert's text never reaches the model. A voice device that shows its own UI (`caps.display`) gets
+`notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there. A screen that doesn't take
+an alert message within 2 s is skipped until it links again (it gets what is up then).
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:
 while muted, its wakes are ignored, no turn opens (taps and alert turns included) and its mic audio is dropped; a
