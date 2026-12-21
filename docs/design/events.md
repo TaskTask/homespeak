@@ -21,8 +21,11 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
   screen shows it, expiry, `DELETE`, or a newer one with the same `dedupe`.
 - The source line is Homespeak's: the payload's `source_label`, then "via" and the token's name. Title and text
   are shown as they are and never reach a model.
-- Not yet: the rules below (every alert goes where its `to` says), quiet hours and night (#93 and the night
-  rules), sounds, 1.0 screens (the picture pop-up path), voice devices without a screen.
+- The doorbell at night (#93, D105): a screen of a `quiet: always` device stays dark and gets an info alert as the
+  morning's chip (`dedupe` `doorbell-night:<screen>`), posted by the screen engine; other screens show the doorbell.
+  The device setting is devices.yaml's, the night voice.yaml's `night:`, ahead of the rules below.
+- Not yet: the rules below (every alert goes where its `to` says), quiet hours for alerts (the night rules), sounds,
+  1.0 screens (the picture pop-up path), voice devices without a screen, the doorbell as an event of its own.
 
 From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`):
 

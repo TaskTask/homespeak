@@ -99,9 +99,23 @@ class Control:
         except aiohttp.ClientError as e:
             log.warning("voice mute for %s: %s", satellite, e)
 
+    async def _post_event(self, event: dict[str, Any]) -> None:
+        """Put an event up through the voice engine (its POST /events). A voice engine that is down is logged."""
+        url = f"http://127.0.0.1:{control_port()}/events"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.post(url, json={"via": "", "event": event},
+                                        headers={"Authorization": f"Bearer {read_token()}"}) as resp:
+                    if resp.status >= 400:
+                        log.warning("event to the voice engine: %s %s", resp.status, (await resp.text())[:200])
+        except aiohttp.ClientError as e:
+            log.warning("event to the voice engine: %s", e)
+
     async def start(self, connect_mqtt: bool | None = None, connect_ha: bool | None = None) -> _Runner:
         if self.engine.voice_mute is None:
             self.engine.voice_mute = self._voice_mute
+        if self.engine.post_event is None:
+            self.engine.post_event = self._post_event
         app = web.Application(middlewares=[self._guard])
         app.router.add_get("/status", self.status)
         app.router.add_post("/reload", self.reload)

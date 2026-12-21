@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -125,6 +125,10 @@ class ScreenEngine:
         self.bus = bus if bus is not None else MemoryBus()
         self._now = now or (lambda: datetime.now(timezone.utc))
         self.voice_mute = voice_mute
+        # Puts an event up through the voice engine (POST /events on its control API; service.Control sets it):
+        # the doorbell's morning chip on a nightstand (#93). None: no chip.
+        self.post_event: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
+        self.house: dict[str, Any] = _house(self.root)
         self.docs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}
         self.actions: list[dict[str, Any]] = []
@@ -156,6 +160,7 @@ class ScreenEngine:
 
     def load(self) -> None:
         self.docs = load_dir(self.root)
+        self.house = _house(self.root)
         if self.photos is None:
             from ..paths import data_dir
             from ..photos.service import Photos
@@ -481,10 +486,45 @@ class ScreenEngine:
                     continue
                 if page["popup"] == "never":
                     continue
+                if self.quiet_now(name, doc):
+                    # A nightstand at night (`quiet: always` in devices.yaml, voice.yaml's night:) stays dark and
+                    # keeps a chip for the morning (D105); other screens show the doorbell as by day.
+                    log.info("%s doorbell at night on a quiet device: a chip for the morning", name)
+                    await self._doorbell_chip(name, doc, page)
+                    continue
                 if page["popup"] == "quietHours" and in_quiet_hours(page, local_now(doc, self.now())):
                     log.info("%s doorbell during quiet hours; leaving the screen as it is", name)
                     continue
                 await self.show(name, page["id"], force=True)
+
+    def quiet_now(self, name: str, doc: dict[str, Any]) -> bool:
+        """Is it night and is this screen (or the voice device it is paired with) set never to break quiet?"""
+        quiet = self.house["quiet"]
+        if name not in quiet and str(doc.get("paired_voice") or "") not in quiet:
+            return False
+        local = local_now(doc, self.now())
+        return in_hours(local.hour * 60 + local.minute, *self.house["night"])
+
+    async def _doorbell_chip(self, name: str, doc: dict[str, Any], page: dict[str, Any]) -> None:
+        """An info alert to this screen alone: a chip that doesn't light the room, up until the morning is well
+        under way (the night's end and 4 hours). Rings in one night are one chip, with the last ring's time."""
+        if self.post_event is None:
+            return
+        local = local_now(doc, self.now())
+        end_h, end_m = (int(x) for x in self.house["night"][1].split(":"))
+        until = local.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+        if until <= local:
+            until += timedelta(days=1)
+        at = local.strftime("%I:%M %p").lstrip("0")
+        title = str(page.get("title") or "Doorbell")
+        try:
+            await self.post_event({
+                "severity": "info", "title": f"{title} rang {at}", "text": f"The doorbell rang at {at}.",
+                "icon": "mdi:doorbell", "category": "doorbell", "source_label": "Doorbell",
+                "to": {"screens": [name]}, "dedupe": f"doorbell-night:{name}",
+                "expires_at": (until + timedelta(hours=4)).isoformat()})
+        except Exception as e:      # the voice engine down: the ring is only logged
+            log.warning("doorbell chip for %s: %s", name, e)
 
     async def on_ha(self, entity: str, previous: str | None, current: str | None) -> None:
         """A Home Assistant state change: ring a doorbell on the rising edge, then refresh a page that shows it."""
@@ -1312,6 +1352,37 @@ class ScreenEngine:
             log.warning("doorbell camera frame is %d bytes; the panel drops anything over 60KB", len(raw))
             return None
         return fitted
+
+
+def _house(root: Path) -> dict[str, Any]:
+    """What the screens take from the voice config: the night (voice.yaml `night:`, 21:00 to 07:00 when unset) and
+    the devices set never to break quiet (`quiet: always` in devices.yaml: a nightstand), with their screens."""
+    import yaml
+
+    from ..voice.config import DEVICES_FILE, VOICE_FILE
+
+    def read(path: Path) -> dict[str, Any]:
+        try:
+            data = yaml.safe_load(path.read_text()) if path.exists() else {}
+        except (OSError, yaml.YAMLError) as e:
+            log.warning("screens: %s: %s", path.name, e)
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    night = read(Path(root) / VOICE_FILE).get("night") or {}
+    start, end = str(night.get("start") or "21:00"), str(night.get("end") or "07:00")
+    try:
+        in_hours(0, start, end)
+    except (ValueError, IndexError):
+        log.warning("screens: voice.yaml night: %s to %s isn't HH:MM; using 21:00 to 07:00", start, end)
+        start, end = "21:00", "07:00"
+    quiet: set[str] = set()
+    for dev_name, dev in (read(Path(root) / DEVICES_FILE).get("devices") or {}).items():
+        if isinstance(dev, dict) and str(dev.get("quiet") or "").strip().lower() == "always":
+            quiet.add(str(dev_name))
+            if dev.get("screen"):
+                quiet.add(str(dev["screen"]))
+    return {"night": (start, end), "quiet": quiet}
 
 
 def in_hours(minute: int, start: str, end: str) -> bool:

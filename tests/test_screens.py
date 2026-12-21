@@ -258,6 +258,55 @@ async def test_taps_call_home_assistant_and_the_doorbell_respects_quiet_hours(tm
     assert eng.live["voice_dev"]["page"] == "home"
 
 
+async def test_a_nightstand_stays_dark_for_the_doorbell_at_night_and_keeps_a_chip_for_the_morning(tmp_path):
+    """D105 (#93): `quiet: always` (devices.yaml) at night (voice.yaml night:): no doorbell page, an info chip on
+    that screen alone; by day, and on other screens at night, the doorbell shows as before."""
+    from homespeak.events import parse_event
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '22:30', end: '06:30' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"},
+        "kitchen": {"capabilities": ["display"]}}}))
+    doc = sample()
+    doc["pages"][2]["popup"] = "always"
+    write_screen(tmp_path, {**doc, "topic": "kitchen", "paired_voice": ""}, name="kitchen")
+    eng, bus = engine(tmp_path, doc, now=NIGHT)          # 23:30 UTC, the screens' time zone
+    posted = []
+
+    async def post(ev):
+        posted.append(ev)
+    eng.post_event = post
+    for n in ("voice_dev", "kitchen"):
+        await eng.on_result(n, "event,startup,55,eu,device=sunton,fw=1")
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] != "door"            # the nightstand stays as it was
+    assert eng.live["kitchen"]["page"] == "door"                          # the kitchen shows it
+    assert len(posted) == 1
+    ev = parse_event(posted[0], "", NIGHT.timestamp())
+    assert ev.severity == "info" and ev.to == ["voice_dev"] and ev.title == "Door rang 11:30 PM"
+    assert ev.expires_at == datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc).timestamp()   # 06:30 + 4 h
+    assert ev.dedupe == "doorbell-night:voice_dev" and ev.source == "Doorbell"
+    # by day the nightstand shows it as before
+    eng._now = lambda: WHEN
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] == "door" and len(posted) == 1
+    # a test ring is deliberate: it shows at night too
+    eng._now = lambda: NIGHT
+    await eng.on_result("voice_dev", "event,buttonPress2,bExit,bExit")
+    await eng.ring("voice_dev")
+    assert eng.live["voice_dev"]["page"] == "door"
+
+
+def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
+    from homespeak.screens.engine import _house
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "quiet": set()}
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 'late', end: '07:00' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "screen-left": {"capabilities": ["display"], "quiet": "always"}, "voice-mac": {"quiet": "silent"}}}))
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "quiet": {"screen-left"}}
+
+
 async def test_navigation_opens_the_thermostat(tmp_path):
     eng, bus = engine(tmp_path, sample())
     await eng.on_result("voice_dev", "event,startup,55,eu,device=sunton,fw=1")
