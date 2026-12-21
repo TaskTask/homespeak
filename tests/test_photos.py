@@ -493,6 +493,90 @@ async def test_a_reconnect_on_the_photo_page_sends_the_photo_again(tmp_path):
     await stop_engine(eng)
 
 
+def frames_sent(link):
+    """Each photo frame sent, whole, in order."""
+    out, parts = [], {}
+    for m in link.msgs():
+        if m[0] == p2.FRAME:
+            parts.setdefault(m[1], []).append(m[4])
+            if m[2] == m[3] - 1:
+                out.append(b"".join(parts.pop(m[1])))
+    return out
+
+
+async def wait_for_frames(link, n):
+    for _ in range(300):
+        if len(frames_sent(link)) >= n:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{len(frames_sent(link))} frames, wanted {n}")
+
+
+async def test_a_swipe_shows_the_next_or_the_previous_photo_and_restarts_the_minute(tmp_path):
+    """Swipe left: the next photo now; swipe right: the one before, from the history; at its start, nothing.
+    Each photo a swipe shows gets its full minute, and a swipe never leaves the page (2026-12-20)."""
+    eng, link, src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    scr = eng.p2links["voice_dev"].screen
+    swipe = lambda way: eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "swipe", way]))
+    await eng.show("voice_dev", "screensaver")
+    await wait_for_frames(link, 1)
+    first = frames_sent(link)[0]
+    await swipe("next")
+    await wait_for_frames(link, 2)                        # at once, not a minute later
+    second = frames_sent(link)[1]
+    assert second != first and eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    await swipe("prev")
+    await wait_for_frames(link, 3)
+    assert frames_sent(link)[2] == first                  # the same photo again, from the history
+    fetched = src.images
+    await swipe("prev")                                   # nothing before the first
+    await asyncio.sleep(0.2)
+    assert len(frames_sent(link)) == 3
+    await swipe("next")
+    await wait_for_frames(link, 4)
+    assert frames_sent(link)[3] == second and src.images == fetched   # forward through the history, no new fetch
+    await swipe("next")
+    await wait_for_frames(link, 5)
+    assert frames_sent(link)[4] not in (first, second)    # then a new one
+    task = eng._photo_tasks["voice_dev"]
+    await asyncio.sleep(0.2)
+    assert len(frames_sent(link)) == 5 and not task.done()   # waiting its full minute
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    await swipe("bogus")
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "bExit", "1"]))
+    assert eng.live["voice_dev"]["page"] == "home"        # a tap still leaves
+    await swipe("next")                                   # off the photo page: nothing
+    await asyncio.sleep(0.1)
+    assert len(frames_sent(link)) == 5
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
+async def test_a_new_album_choice_empties_the_swipe_history(tmp_path):
+    """Photos from albums no longer chosen never come back by a swipe back or the history walk."""
+    eng, link, src = await photo_screen(tmp_path, after=0)
+    eng._photo_hist["voice_dev"], eng._photo_pos["voice_dev"] = ["old-1", "old-2"], 1
+    eng._photo_hist_gen["voice_dev"] = eng.photos.generation
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) == "old-1"
+    eng.photos._gen += 1                                  # as Photos.load does for a new album choice
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) is None
+    shot = await eng._next_shot("voice_dev", eng.docs["voice_dev"], 1)
+    assert shot is not None and eng._photo_hist["voice_dev"] == [shot]
+    await stop_engine(eng)
+
+
+def test_the_history_keeps_the_last_twenty():
+    from homespeak.screens.engine import PHOTO_HISTORY, ScreenEngine
+    eng = ScreenEngine.__new__(ScreenEngine)
+    eng._photo_hist, eng._photo_pos = {}, {}
+    for i in range(PHOTO_HISTORY + 5):
+        eng._remember_shot("s", i)
+    assert eng._photo_hist["s"] == list(range(5, PHOTO_HISTORY + 5)) and eng._photo_pos["s"] == PHOTO_HISTORY - 1
+
+
 def test_screen_settings_validate():
     from homespeak.screens.model import ScreenError, validate
     doc = validate("voice_dev", photo_doc(hours={"start": "08:00", "end": "21:30"}, overlay=["time", "place"]))
