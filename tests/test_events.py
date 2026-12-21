@@ -304,6 +304,19 @@ async def test_a_voice_device_with_its_own_display_gets_alerts(hub):
     assert h.events.active() == [] and {"t": "notice.close", "id": a.id} in link.text
 
 
+async def test_a_display_only_screen_gets_alerts_for_its_area_and_counts_as_queued(hub):
+    h = hub()
+    h.cfg.screens["panel-office"] = ""               # devices.yaml: capabilities [display], area Office
+    h.cfg.screen_areas = {"panel-office": "Office"}
+    assert "panel-office" in h.known_screens()
+    link = FakeLink()
+    await h.screen_connected("panel-office", link)
+    office, bedroom = ev(to={"screens": ["office"]}), ev(to={"screens": ["Bedroom"]})
+    await h.events.add(office)
+    await h.events.add(bedroom)
+    assert [m["id"] for m in notices(link)] == [office.id]
+
+
 # ------------------------------------------------------------------ the whole way: core's /api/events
 async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, services, toolset):
     from pathlib import Path

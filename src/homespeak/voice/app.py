@@ -176,6 +176,7 @@ class Server:
                     self.cfg.screens[scr] = sat
                 elif not self.cfg.screens[scr] and sat:
                     self.cfg.screens[scr] = sat
+            self.cfg.screen_areas = dict(new.screen_areas)   # only where alerts go by area: safe to apply now
             self.cfg.agents = new.agents
             self.cfg.brains, self.cfg.brain, self.cfg.fallback_brain = new.brains, new.brain, new.fallback_brain
             for name, dev in self.cfg.devices.items():

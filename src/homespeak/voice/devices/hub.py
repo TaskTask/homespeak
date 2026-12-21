@@ -306,6 +306,9 @@ class Hub:
     # ------------------------------------------------------------------ alerts (events/, protocol 1.5 `notice`)
     def _screen_area(self, name: str) -> str:
         """A screen's area: its own device's room, else the room of the voice device it is paired with."""
+        own = (getattr(self.cfg, "screen_areas", None) or {}).get(name)
+        if own:
+            return own.strip().lower()
         for d in (self.cfg.device(name), self.cfg.device(self.cfg.screens.get(name) or "")):
             if d is not None and d.room:
                 return d.room.strip().lower()
@@ -360,7 +363,8 @@ class Hub:
 
     def known_screens(self) -> list[str]:
         """Every screen devices.yaml knows (paired or display-only), and any linked now."""
-        return sorted({d.screen for d in self.cfg.devices.values() if d.screen} | set(self.screens))
+        return sorted({d.screen for d in self.cfg.devices.values() if d.screen}
+                      | {s for s in self.cfg.screens if s} | set(self.screens))
 
     async def _event_shown(self, ev: Event, replaced: Event | None) -> dict[str, list[str]]:
         """Called by the store under its lock. Returns which linked screens took it and which didn't."""
