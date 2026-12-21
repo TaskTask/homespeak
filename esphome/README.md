@@ -70,7 +70,8 @@ device says `fw: satellite1-<commit>` and `board: satellite1` in its hello (prot
 - **The trial.** The new image boots unconfirmed: the component turns on the bootloader's rollback itself
   (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). It confirms the image after 60 s connected to Homespeak, and rolls it
   back at 5 minutes if that hasn't happened. A crash before then also rolls back. `fw.state` tells Homespeak which
-  happened.
+  happened. ESPHome's safe_mode is told to wait 6 minutes and not to count a clean restart as a good boot, so it
+  never confirms an image that can't reach Homespeak.
 - **Older bootloaders.** A Satellite1 whose bootloader was built without rollback needs one USB flash of a build
   with this component first.
 

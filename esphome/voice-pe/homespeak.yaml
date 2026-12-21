@@ -432,3 +432,12 @@ api:
 # 15 minutes after a boot, so nobody on the network can take the device over later. Restart it to adopt it.
 provisioning:
   timeout: 15min
+
+# A new image from Homespeak is confirmed by the homespeak component once it has been connected to Homespeak for 60 s,
+# and rolled back at 5 minutes otherwise (esphome/README.md, "Updates from Homespeak"). safe_mode, there whenever
+# ota: has a platform, would confirm any image after a minute up or at a clean restart, even one that can't reach
+# Homespeak (which then can't be updated again but by USB). So it waits past that deadline and doesn't count a
+# restart as a good boot.
+safe_mode:
+  boot_is_good_after: 6min
+  boot_is_good_on_shutdown: false
