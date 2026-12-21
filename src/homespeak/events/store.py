@@ -28,6 +28,7 @@ class EventStore:
         self.now = now
         self._active: dict[str, Event] = {}
         self._closed: deque[Event] = deque(maxlen=HISTORY_MAX)   # this run's closed ones (the file has older)
+        self._pruned_at = now()
         self._lock = asyncio.Lock()
         # the hub: show a new event (and take down the one it replaced), take down closed ones
         self.on_shown: Callable[[Event, Event | None], Awaitable[None]] | None = None
@@ -52,7 +53,9 @@ class EventStore:
             seen[rec.get("id", "")] = rec
         for e in [*self._closed, *self._active.values()]:
             seen[e.id] = e.as_dict()
-        return sorted(seen.values(), key=lambda r: r.get("created_at", 0), reverse=True)[:limit]
+        cutoff = self.now() - KEEP_S
+        kept = [r for r in seen.values() if float(r.get("created_at") or 0) >= cutoff]
+        return sorted(kept, key=lambda r: r.get("created_at", 0), reverse=True)[:limit]
 
     # ------------------------------------------------------------------ changes
     async def add(self, ev: Event) -> Event | None:
@@ -66,8 +69,10 @@ class EventStore:
                 self._write(old)
             self._active[ev.id] = ev
             self._write(ev)
-        if self.on_shown:
-            await self.on_shown(ev, old)
+            # delivered under the lock, so a close or a replacement can't reach a screen before this notice
+            # (the callbacks never call back into the store)
+            if self.on_shown:
+                await self.on_shown(ev, old)
         return old
 
     async def close(self, ids: list[str], why: str, by: str = "") -> list[Event]:
@@ -79,15 +84,20 @@ class EventStore:
                 e.acked_by = by if why == "acked" else ""
                 self._closed.append(e)
                 self._write(e)
-        if gone and self.on_closed:
-            await self.on_closed(gone)
+            if gone and self.on_closed:
+                await self.on_closed(gone)
         return gone
 
     async def close_dedupe(self, key: str) -> list[Event]:
         return await self.close([e.id for e in self._active.values() if key and e.dedupe == key], "deleted")
 
     async def expire(self) -> list[Event]:
+        """The hub calls this at least every 30 s: takes down what expired, and once an hour drops the file's
+        records older than 7 days (so it doesn't grow while the engine runs for weeks)."""
         t = self.now()
+        if t - self._pruned_at >= 3600:
+            self._pruned_at = t
+            self._prune(self._read())
         return await self.close([e.id for e in self._active.values() if e.expires_at <= t], "expired")
 
     # ------------------------------------------------------------------ the file
@@ -134,7 +144,12 @@ class EventStore:
                 except TypeError:
                     continue
                 self._active[ev.id] = ev
-        cutoff = t - KEEP_S
+        self._prune(recs)
+
+    def _prune(self, recs: list[dict[str, Any]]) -> None:
+        if self.path is None or not recs:
+            return
+        cutoff = self.now() - KEEP_S
         kept = [r for r in recs if float(r.get("created_at") or 0) >= cutoff]
         if len(kept) == len(recs):
             return

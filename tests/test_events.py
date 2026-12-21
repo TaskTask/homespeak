@@ -112,6 +112,39 @@ async def test_an_alert_up_survives_a_restart(tmp_path):
     assert old.active() == [] and p.read_text() == ""   # a week later: pruned
 
 
+async def test_seven_days_while_running(tmp_path):
+    t = {"now": NOW}
+    p = tmp_path / "events.jsonl"
+    store = EventStore(p, now=lambda: t["now"])
+    old = ev()
+    await store.add(old)
+    await store.close([old.id], "acked", by="nightstand-left")
+    t["now"] += 8 * 24 * 3600
+    assert store.history() == []                   # filtered at once
+    new = ev(title="Garage open")
+    await store.add(new)
+    await store.expire()                          # the hourly prune: the file drops the old records
+    assert old.id not in p.read_text() and new.id in p.read_text()
+
+
+async def test_a_slow_screen_never_gets_a_notice_after_its_close():
+    store = EventStore(None, now=lambda: NOW)
+    sent: list[tuple[str, str]] = []
+
+    async def on_shown(e, old):
+        if old is not None:
+            sent.append(("close", old.id))
+        await asyncio.sleep(0.05 if e.title == "first" else 0)   # the first delivery is slow
+        sent.append(("notice", e.id))
+
+    async def on_closed(gone):
+        sent.extend(("close", e.id) for e in gone)
+    store.on_shown, store.on_closed = on_shown, on_closed
+    a, b = ev(title="first", dedupe="k"), ev(title="second", dedupe="k")
+    await asyncio.gather(store.add(a), store.add(b))
+    assert sent == [("notice", a.id), ("close", a.id), ("notice", b.id)]
+
+
 # ------------------------------------------------------------------ delivery
 @pytest.fixture
 def hub(cfg, services, toolset):

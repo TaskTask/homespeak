@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 # Text alerts on screens (#92, docs/ux/2026-12-20-screen-builtins.md section 3): "got it", "OK" or "dismiss the
 # alert" while one is up on the device's screen acknowledge it, by the server without asking the model. The alert's
 # own text never reaches the model.
