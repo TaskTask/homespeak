@@ -165,7 +165,7 @@ class TimerStore:
     async def extend(self, timer_id: str, seconds: float) -> Timer | None:
         """Add time to a timer (+1 min). A running one ends later (same id); a ringing one stops and runs again
         for `seconds` as a new timer with the same name (a new id, as a snooze, so a device that rang the old id
-        stops). Alarms aren't extended: they snooze. Returns the timer now running, or None."""
+        stops). An alarm isn't extended (it has snooze): None. Returns the timer now running, or None."""
         t = self.get(timer_id)
         if t is None or t.kind != "timer" or not 1 <= seconds <= 3600:
             return None

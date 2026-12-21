@@ -339,7 +339,7 @@ The screen never carries audio. Server → screen:
 | `level` | `db` (mic level, ~10 Hz while listening) |
 | `heard` | `text`, `final`. Never sent empty: when nothing is heard (noise opened a follow-up window) the screen gets no `heard` at all, so the answer it shows stays |
 | `reply` | `text`, `final`. A final `reply` with empty text only after words were heard (the model acted and said nothing); none when nothing was heard |
-| `timers` | `list[...]` as above, in the order they were set (a screen never re-sorts them; the device link's list is soonest first) |
+| `timers` | `list[...]` as above, in the order they were set (a screen never re-sorts them; the device link's `timers` is in the same order) |
 | `rings` | `list[{id,kind,name,label,clock,duration_s,ends_at,device,room}]`: every timer and alarm ringing in the house, on every screen (a screen with no voice too), sent on connect and whenever it changes. A screen shows another device's ring so it can be stopped from there (`timer.stop{ids}`; D104) |
 | `sounds` | `catalog[{id,display,icon,offline}]`, `default`, `last` |
 | `sound` | `playing`, `sound`, `volume`, `ends_at` |
@@ -353,7 +353,7 @@ Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `ta
 (stop every ringing timer of its device), `timer.stop{ids}` (stop those rings, whichever device they are on: any
 screen, even one with no voice, can stop any ring in the house), `timer.snooze` (as the device's), `timer.extend{id,
 s?}` (+1 min: add `s` seconds, default 60, to one of its device's timers; a ringing one stops and runs again as a new
-timer with the same name and a new id; alarms snooze instead), `reading{on}`, `mute.set{state}` (1.1).
+timer with the same name and a new id; an alarm isn't extended: it has `timer.snooze`), `reading{on}`, `mute.set{state}` (1.1).
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:
 while muted, its wakes are ignored, no turn opens (taps and alert turns included) and its mic audio is dropped; a

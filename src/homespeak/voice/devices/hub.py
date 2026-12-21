@@ -258,6 +258,7 @@ class Hub:
         self.barge_in = barge_in
         self.satellites: dict[str, Satellite] = {}
         self.screens: dict[str, Screen] = {}
+        self._rings_lock = asyncio.Lock()
         self._rings_sent: list[dict[str, Any]] = []  # the last `rings` list sent to every screen (each also gets it on connect)
         self._screen_mute: dict[str, bool] = {}   # satellite -> muted from its screen (survives a reconnect)
         self.convs: dict[str, DeviceConversation] = {}
@@ -365,12 +366,15 @@ class Hub:
         return out
 
     async def _rings_changed(self) -> None:
-        rings = self.rings_payload()
-        if rings == self._rings_sent:
-            return
-        self._rings_sent = rings
-        for scr in list(self.screens.values()):
-            await scr.send(msg("rings", list=rings))
+        # One at a time, the list taken inside the lock: a later change never goes out before an earlier one, and
+        # the last list sent is the store's latest.
+        async with self._rings_lock:
+            rings = self.rings_payload()
+            if rings == self._rings_sent:
+                return
+            self._rings_sent = rings
+            for scr in list(self.screens.values()):
+                await scr.send(msg("rings", list=rings))
 
     async def _extend(self, device: str, m: dict[str, Any]) -> None:
         """+1 min: add `s` seconds (default 60) to one of this device's timers; a ringing one runs again."""
@@ -1631,7 +1635,8 @@ class Hub:
             d = self.services.sounds.dev(sat_name)
             await scr.send(msg("sound", playing=d.playing, sound=d.sound, volume=d.volume, ends_at=d.ends_at))
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
-        await scr.send(msg("rings", list=self.rings_payload()))
+        async with self._rings_lock:  # in order with the broadcasts
+            await scr.send(msg("rings", list=self.rings_payload()))
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:
