@@ -25,6 +25,17 @@ def is_stop_phrase(text: str) -> bool:
     return any(x in STOP_WORDS for x in w) and all(x in STOP_WORDS or x in FILLER for x in w)
 
 
+RING_NOUNS = {"timer", "timers", "alarm", "alert", "ringing", "beeping"}
+
+
+def stops_a_ring_elsewhere(text: str) -> bool:
+    """A stop phrase that names the ring ("stop the timer", "turn off the alarm"): with nothing ringing on this
+    device it stops a ring on another device in the house (D104). A bare "stop" or "OK" doesn't: that ends the
+    conversation here as before."""
+    w = re.sub(r"[^a-z' ]+", " ", text.lower()).split()
+    return is_stop_phrase(text) and any(x in RING_NOUNS for x in w)
+
+
 SNOOZE = re.compile(r"\bsnooze\b|\b(five|5|nine|9|ten|10) more minutes\b")
 
 

@@ -178,6 +178,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `sound.dropped` | `ids[]` | (1.2) The device let go of these downloaded sounds to make room for another; the server fetches one again before playing it. |
 | `timer.rang` | `id` | The device started ringing a timer (from `ends_at`). The server marks it ringing if it hasn't already. |
 | `timer.stop` | `ids[]`? | The talk button stopped the ring. The server drops those ringing timers (all ringing ones if no `ids`). Re-sent after `welcome` if it happened while offline. |
+| `timer.extend` | `id`, `s`? | +1 min on a button: as the screen's `timer.extend` below. |
 | `timer.snooze` | | A snooze button (the Mac app): as saying "snooze". Ringing alarms stop and come back in 9 minutes with the same name (a new id); ringing timers just stop. |
 
 ## Server → device
@@ -223,7 +224,10 @@ rang leaves the list):
 - **The talk button** (Enter on the laptop) while ringing: `timer.stop`, instead of starting a turn.
 - **The Mac app**: its hotkey, a click on its icon or its talk button while ringing (`timer.stop`), Stop next to a
   ringing timer (`timer.stop{ids}`), or Snooze (`timer.snooze`).
-- **The screen**: `timer.cancel{id}` or `timer.stop`.
+- **The screen**: `timer.cancel{id}` or `timer.stop`, and any screen in the house with `timer.stop{ids}` (from its `rings`).
+- **Another voice device**: "stop the timer" (a stop phrase that names the ring: timer, alarm, ringing) said there stops
+  the rings on other devices when nothing rings on its own, by the server without asking the model
+  (`stops_a_ring_elsewhere`, logged as `stop_timer_alert`). A bare "stop" or "OK" still only ends the conversation there.
 - **A tool**: `cancel_timer` (by label, by original duration, or all) and `stop_timer_alert`.
 
 The alert sound: three two-tone notes (1.2 s), then 2.8 s of quiet, repeating, distinct from the turn sounds.
@@ -337,7 +341,8 @@ The screen never carries audio. Server → screen:
 | `level` | `db` (mic level, ~10 Hz while listening) |
 | `heard` | `text`, `final`. Never sent empty: when nothing is heard (noise opened a follow-up window) the screen gets no `heard` at all, so the answer it shows stays |
 | `reply` | `text`, `final`. A final `reply` with empty text only after words were heard (the model acted and said nothing); none when nothing was heard |
-| `timers` | `list[...]` as above |
+| `timers` | `list[...]` as above, in the order they were set (a screen never re-sorts them; the device link's `timers` is in the same order) |
+| `rings` | `list[{id,kind,name,label,clock,duration_s,ends_at,device,room}]`: every timer and alarm ringing in the house, on every screen (a screen with no voice too), sent on connect and whenever it changes. A screen shows another device's ring so it can be stopped from there (`timer.stop{ids}`; D104) |
 | `sounds` | `catalog[{id,display,icon,offline}]`, `default`, `last` |
 | `sound` | `playing`, `sound`, `volume`, `ends_at` |
 | `refused` | `reason` (`safe_mode`), `text`: the server refused a request (unlocking, opening the garage); show `text` as it is, whatever the reply says |
@@ -347,7 +352,10 @@ The screen never carries audio. Server → screen:
 
 Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `tap_listen`, `cancel`, `sound.toggle`, `sound.play{sound}`, `sound.stop`,
 `sound.volume{level}`, `sound.minutes{n}` (n = null clears the sleep timer), `timer.cancel{id}`, `timer.stop`
-(stop every ringing timer), `reading{on}`, `mute.set{state}` (1.1).
+(stop every ringing timer of its device), `timer.stop{ids}` (stop those rings, whichever device they are on: any
+screen, even one with no voice, can stop any ring in the house), `timer.snooze` (as the device's), `timer.extend{id,
+s?}` (+1 min: add `s` seconds, default 60, to one of its device's timers; a ringing one, or one whose time is up, stops and runs again as a new
+timer with the same name and a new id; an alarm isn't extended: it has `timer.snooze`), `reading{on}`, `mute.set{state}` (1.1).
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:
 while muted, its wakes are ignored, no turn opens (taps and alert turns included) and its mic audio is dropped; a

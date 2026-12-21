@@ -30,7 +30,7 @@ from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
-from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase
+from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
 from ..tools.timer_tools import snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
@@ -258,6 +258,8 @@ class Hub:
         self.barge_in = barge_in
         self.satellites: dict[str, Satellite] = {}
         self.screens: dict[str, Screen] = {}
+        self._rings_lock = asyncio.Lock()
+        self._rings_sent: list[dict[str, Any]] = []  # the last `rings` list sent to every screen (each also gets it on connect)
         self._screen_mute: dict[str, bool] = {}   # satellite -> muted from its screen (survives a reconnect)
         self.convs: dict[str, DeviceConversation] = {}
         self._wakes: dict[str, dict[str, Any]] = {}
@@ -349,7 +351,41 @@ class Hub:
                 log.warning("config push failed: %s", e)
 
     def timers_payload(self, device: str) -> list[dict[str, Any]]:
-        return [t.public() for t in self.services.timers.list(device)]
+        # in the order they were set: a screen never re-sorts them (by time left or ringing)
+        return [t.public() for t in self.services.timers.list(device, order="set")]
+
+    def rings_payload(self) -> list[dict[str, Any]]:
+        """Every ringing timer and alarm in the house, for every screen: any screen can stop any ring (D104)."""
+        out = []
+        for t in self.services.timers.list(order="set"):
+            if t.ringing:
+                d = self._dev(t.device)
+                out.append({"id": t.id, "kind": t.kind, "name": t.name, "label": t.label, "clock": t.clock,
+                            "duration_s": t.duration_s, "ends_at": t.ends_at, "device": t.device,
+                            "room": (d.room if d else "") or ""})
+        return out
+
+    async def _rings_changed(self) -> None:
+        # One at a time, the list taken inside the lock: a later change never goes out before an earlier one, and
+        # the last list sent is the store's latest.
+        async with self._rings_lock:
+            rings = self.rings_payload()
+            if rings == self._rings_sent:
+                return
+            self._rings_sent = rings
+            for scr in list(self.screens.values()):
+                await scr.send(msg("rings", list=rings))
+
+    async def _extend(self, device: str, m: dict[str, Any]) -> None:
+        """+1 min: add `s` seconds (default 60) to one of this device's timers; a ringing one runs again."""
+        t = self.services.timers.get(str(m.get("id") or ""))
+        if t is None or t.device != device:
+            return
+        try:
+            secs = float(m.get("s") or 60)
+        except (TypeError, ValueError):
+            return
+        await self.services.timers.extend(t.id, secs)
 
     def _ring_event(self, device: str) -> asyncio.Event:
         return self._ring_events.setdefault(device, asyncio.Event())
@@ -361,6 +397,7 @@ class Hub:
         if sat:
             await sat.send(msg("timers", list=lst))
         await self.to_screen(device, "timers", list=lst)
+        await self._rings_changed()
 
     async def _timer_rang(self, t) -> None:
         sat = self.satellites.get(t.device)
@@ -522,6 +559,8 @@ class Hub:
         elif t == "timer.snooze":
             # a snooze button: ringing alarms come back in 9 minutes; a ringing timer just stops
             await snooze(self.services.timers, sat.name)
+        elif t == "timer.extend":
+            await self._extend(sat.name, m)
         elif t == "ping":
             await sat.send(msg("pong"))
         elif t == "pong":
@@ -1166,13 +1205,23 @@ class Hub:
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
                 ringing = self.services.timers.ringing(sat.name) if text else []
+                # nothing rings here but "stop the timer" was said: stop the house's rings elsewhere (D104)
+                elsewhere = (self.services.timers.ringing()
+                             if text and not ringing and stops_a_ring_elsewhere(text) else [])
                 snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
                 ends = ending(text) if text else None
                 enroll = dc.conv.enroll if sp is not None else None
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
-                if ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
+                if elsewhere:
+                    cancel.set()
+                    at.closing = True
+                    name, result = "stop_timer_alert", {"ok": True, "stopped": [
+                        t.name for t in await self.services.timers.dismiss_ids([t.id for t in elsewhere])]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
                     # "stop" / "OK" / "snooze" while something rings: handle it here, without asking the model, and
                     # end the conversation. "snooze" with only a timer ringing stops it (a timer can't come back)
                     cancel.set()
@@ -1596,6 +1645,8 @@ class Hub:
             d = self.services.sounds.dev(sat_name)
             await scr.send(msg("sound", playing=d.playing, sound=d.sound, volume=d.volume, ends_at=d.ends_at))
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
+        async with self._rings_lock:  # in order with the broadcasts
+            await scr.send(msg("rings", list=self.rings_payload()))
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:
@@ -1625,6 +1676,10 @@ class Hub:
             # The screen's mute button (protocol 1.1): mutes its satellite from the server side, whatever the
             # device's own switch says; kept while the device reconnects.
             await self.apply_screen_mute(scr.satellite, bool(m.get("state")))
+            return
+        if t == "timer.stop" and m.get("ids"):
+            # Stop on any screen stops those rings whatever device they are on (D104), even a display-only screen
+            await self.services.timers.dismiss_ids([str(i) for i in m["ids"]])
             return
         if sat is None:
             await scr.send(msg("satellite", online=False))
@@ -1657,5 +1712,9 @@ class Hub:
                 await self.services.timers.cancel(str(m.get("id")))
             elif t == "timer.stop":
                 await self.services.timers.dismiss(sat.name)
+            elif t == "timer.snooze":
+                await snooze(self.services.timers, sat.name)
+            elif t == "timer.extend":
+                await self._extend(sat.name, m)
         except Exception as e:  # noqa: BLE001
             await scr.send(msg("error", message=str(e)))
