@@ -21,6 +21,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include "micgain.h"
 #include "mixer.h"
 #include "pairing.h"
 #include "satellite.h"
@@ -53,6 +54,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void set_server(const std::string &s) { this->server_ = s; }
   void set_firmware_version(const std::string &v) { this->fw_ = v; }
   void set_aec(bool aec) { this->aec_ = aec; }
+  void set_mic_gain(float gain) { this->mic_gain_.set_gain(gain); }
   void add_wake_word(const std::string &w) { this->wake_words_.push_back(w); }
   void set_microphone_source(microphone::MicrophoneSource *m) { this->mic_source_ = m; }
   void set_speaker(speaker::Speaker *s) { this->speaker_ = s; }
@@ -82,6 +84,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void generate_sound(const std::string &id) override;
   void set_mic(bool on) override;
   void log(int level, const std::string &msg) override;
+  bool diag(::hs_core::DeviceDiag &out) override;
 
  protected:
   enum class Phase : uint8_t {
@@ -170,6 +173,8 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   // mic samples from the mic task, read by the main loop
   std::mutex mic_lock_;
   std::deque<int16_t> mic_buf_;
+  ::hs_core::MicGain mic_gain_;  // under mic_lock_
+  uint32_t wifi_drops_ = 0;
   std::atomic<bool> mic_on_{false};
 
   // the worker task

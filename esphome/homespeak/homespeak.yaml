@@ -34,6 +34,10 @@ homespeak:
   microphone:
     microphone: sat1_mics
     channels: 0
+  # Channel 0 comes out of the XMOS quiet (speech peaking at -33 to -54 dBFS in the room, Dec 20), and speech to
+  # text mishears it. x4 (+12 dB) with the component's limiter, not ESPHome's gain_factor: gain_factor clips, and a
+  # loud turn (-8 dBFS) would pass full scale by 4 dB at x4. The limiter turns that word down instead (micgain.h).
+  mic_gain: 4
   speaker: homespeak_resampling_speaker
   wake_words: [hey_jarvis, okay_nabu]
   # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch.
@@ -287,7 +291,12 @@ improv_ble:
     - lambda: id(improv_ble_in_progress) = false;
     - script.execute: control_leds
 
+# No modem sleep. ESPHome's ESP32 default is LIGHT: the radio wakes only for each beacon (about 102 ms with the
+# IoTDevices DTIM of 1), so a ping took p50 75 ms and p90 107 ms at -43 dBm (2026-12-20, against 5 ms on a screen
+# with sleep off), and a lost packet in a reply waits several beacons for its retry: longer than the play-out
+# buffer. The Satellite1 is mains powered. The boot log's Wi-Fi block should say "Power Save: NONE".
 wifi:
+  power_save_mode: none
   on_disconnect:
     - ble.enable:
   on_connect:

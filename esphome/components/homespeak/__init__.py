@@ -28,6 +28,7 @@ CONF_FIRMWARE_VERSION = "firmware_version"
 CONF_WAKE_WORDS = "wake_words"
 CONF_MUTED = "muted"
 CONF_AEC = "aec"
+CONF_MIC_GAIN = "mic_gain"
 CONF_ON_STATE_CHANGE = "on_state_change"
 CONF_ASSETS_ID = "assets_id"
 CONF_WORD = "word"
@@ -89,6 +90,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_MUTED): cv.returning_lambda,
         # Report echo cancellation only once it has passed the bench test (esphome/README.md, Decisions).
         cv.Optional(CONF_AEC, default=False): cv.boolean,
+        # The boost on the turn's mic audio, with a limiter just under full scale (micgain.h), so quiet speech reaches
+        # speech to text loud enough and a loud word is turned down rather than clipped. 1: none.
+        cv.Optional(CONF_MIC_GAIN, default=1.0): cv.float_range(min=1.0, max=16.0),
         cv.Optional(CONF_ON_STATE_CHANGE): automation.validate_automation(
             {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StateChangeTrigger)}
         ),
@@ -135,6 +139,7 @@ async def to_code(config):
     cg.add(var.set_server(config[CONF_SERVER]))
     cg.add(var.set_firmware_version(config[CONF_FIRMWARE_VERSION]))
     cg.add(var.set_aec(config[CONF_AEC]))
+    cg.add(var.set_mic_gain(config[CONF_MIC_GAIN]))
     for w in config[CONF_WAKE_WORDS]:
         cg.add(var.add_wake_word(w))
 
