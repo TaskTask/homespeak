@@ -1318,6 +1318,32 @@ async def test_wake_sound_saves_per_device_and_reaches_the_voice_engine(device_a
     assert r.status == 200 and (await r.read())[:4] == b"RIFF"
 
 
+# ---------------------------------------------------------------- which device answers a shared wake (#83)
+async def test_wake_priority_saves_per_device_and_reaches_the_voice_engine(device_api):
+    c = device_api
+    headers = await _signin(c)
+    detail = await (await c.get("/api/devices/voice-mac", headers=headers)).json()
+    assert detail["device"]["voice"]["wake_priority"] == 0
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"voice": {"enabled": True, "wake_priority": 1}})
+    assert r.status == 200, await r.text()
+    assert yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]["wake_priority"] == 1
+    assert load_home(c.cfg, env=ENV).devices["voice-mac"].wake_priority == 1
+    got = (await (await c.get("/api/devices/voice-mac", headers=headers)).json())["device"]["voice"]
+    assert got["wake_priority"] == 1
+    # a save that doesn't mention it keeps it; 0 writes nothing
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"note": "desk"})
+    assert yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]["wake_priority"] == 1
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"voice": {"enabled": True, "wake_priority": 0}})
+    assert r.status == 200
+    assert "wake_priority" not in yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]
+    before = (c.cfg / "devices.yaml").read_text()
+    for bad in (12, "high", 1.5, True):
+        r = await c.put("/api/devices/voice-mac", headers=headers,
+                        json={"voice": {"enabled": True, "wake_priority": bad}})
+        assert r.status == 422 and "wake_priority" in (await r.json())["error"], bad
+    assert (c.cfg / "devices.yaml").read_text() == before
+
+
 # ---------------------------------------------------------------- Settings > Household: night hours
 async def test_night_hours_save_only_the_night_line_of_voice_yaml(device_api):
     c = device_api

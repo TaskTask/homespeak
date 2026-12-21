@@ -244,6 +244,7 @@ class Hub:
         self._wakes: dict[str, dict[str, Any]] = {}
         self._arbiter: asyncio.Task | None = None
         self.last_room: str | None = None
+        self._last_win: tuple[str, float] | None = None    # the device whose wake last opened a turn, and when
         self.turn_done = asyncio.Event()     # tests: set whenever a turn ends
         self._ring_events: dict[str, asyncio.Event] = {}
         self._announced: dict[str, set[str]] = {}    # device -> ringing timer ids an alert turn has already named
@@ -442,8 +443,15 @@ class Hub:
                 log.info("%s: wake %r at score %.3f is below min_wake_score %.2f; ignored",
                          sat.name, str(m.get("word") or "")[:40], score, floor)
                 return
-            self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"),
-                                     "rx": time.monotonic()}
+            now = time.monotonic()
+            ptt = str(m.get("word") or "") == "push_to_talk"     # a button press is meant: never another's words
+            why = None if ptt else self._wake_loses(sat, now)
+            if why:
+                log.info("%s: wake %r at score %.3f rejected: %s", sat.name, str(m.get("word") or "")[:40], score, why)
+                await sat.send(msg("turn_reject", reason="other_device"))
+                return
+            self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now,
+                                     **({"pre_ms": m["pre_ms"]} if "pre_ms" in m else {})}
             if self._arbiter is None or self._arbiter.done():
                 self._arbiter = asyncio.create_task(self._arbitrate())
         elif t == "mute":
@@ -507,15 +515,66 @@ class Hub:
                 at.exchange_cancel.set()      # barge-in: someone spoke over the reply for 200 ms
 
     # ------------------------------------------------------------------ arbitration and turns
+    def _dev(self, name: str) -> DeviceConfig | None:
+        sat = self.satellites.get(name)
+        return self.cfg.device(name) or (sat.cfg if sat else None)
+
+    def _room(self, name: str) -> str:
+        d = self._dev(name)
+        return (d.room or "").strip().lower() if d else ""
+
+    def _priority(self, name: str) -> int:
+        d = self._dev(name)
+        return d.wake_priority if d else 0
+
+    def _wake_loses(self, sat: Satellite, now: float) -> str | None:
+        """Why a device's wake can't open a turn though the device itself is free (#83), or None.
+        - Late: another device's wake opened a turn less than late_wake_ms ago. It is the same words, heard late
+          (a slower wake engine or link), anywhere in the house.
+        - Busy room: another device in the same room is in a turn (follow-up and alert turns too). The person is
+          talking to that one, and this device may be hearing its reply."""
+        late = self.cfg.turns.late_wake_ms / 1000
+        w = self._last_win
+        if late > 0 and w and w[0] != sat.name and now - w[1] < late:
+            return f"{w[0]} opened a turn for a wake {int((now - w[1]) * 1000)} ms earlier"
+        room = self._room(sat.name)
+        if room:
+            for other in self.satellites.values():
+                if other is not sat and other.turn is not None and self._room(other.name) == room:
+                    return f"{other.name} in the same room is in a turn"
+        return None
+
+    def _rank(self, wakes: dict[str, dict[str, Any]]) -> list[str]:
+        """A push-to-talk press first (someone chose that device), then the highest wake_priority, then the highest
+        score, then the room used last."""
+        last = (self.last_room or "").strip().lower()
+        return [n for n, _ in sorted(wakes.items(), key=lambda kv: (
+            0 if kv[1].get("word") == "push_to_talk" else 1,
+            -self._priority(kv[0]), -kv[1]["score"], 0 if last and self._room(kv[0]) == last else 1))]
+
+    def _preferred_idle(self, winner: str, woke: set[str]) -> bool:
+        """An idle, unmuted device in the winner's room with a higher wake_priority that hasn't woken (yet)."""
+        room, prio = self._room(winner), self._priority(winner)
+        return bool(room) and any(
+            n not in woke and o.helloed and not o.muted and o.turn is None and self._room(n) == room
+            and self._priority(n) > prio for n, o in self.satellites.items())
+
     async def _arbitrate(self) -> None:
         await asyncio.sleep(self.cfg.turns.arbitration_ms / 1000)
+        top = self._rank(self._wakes)[0] if self._wakes else None
+        # only a winner that holds its audio (it sent pre_ms, protocol 1.4) can wait: anything else opens its mic
+        # at turn_start, and the wait would cut the start of the request
+        if top and self.cfg.turns.priority_wait_ms > 0 and "pre_ms" in self._wakes[top] and \
+                self._wakes[top].get("word") != "push_to_talk" and \
+                self._preferred_idle(top, set(self._wakes)):
+            await asyncio.sleep(self.cfg.turns.priority_wait_ms / 1000)
         wakes, self._wakes = self._wakes, {}
         if not wakes:
             return
-        ranked = sorted(wakes.items(), key=lambda kv: (-kv[1]["score"],
-                                                      0 if self.cfg.device(kv[0]).room == self.last_room else 1))
-        winner = ranked[0][0]
-        for name, _ in ranked[1:]:
+        ranked = self._rank(wakes)
+        winner = ranked[0]
+        self._last_win = (winner, wakes[winner]["rx"])
+        for name in ranked[1:]:
             sat = self.satellites.get(name)
             if sat:
                 await sat.send(msg("turn_reject", reason="other_device"))

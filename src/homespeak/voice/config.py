@@ -48,6 +48,9 @@ class DeviceConfig:
     agent: str | None = None          # its voice agent, when not the default (#27)
     capabilities: tuple[str, ...] = ("voice",)
     wake_sound: WakeSound = field(default_factory=WakeSound)   # the chime it plays on a wake (sounds/wake.py)
+    # When devices hear the same wake word: the highest priority answers, whatever the scores (wake engines'
+    # scores don't compare); the score only decides between equal priorities (#83). -9..9, 0 by default.
+    wake_priority: int = 0
 
 
 @dataclass
@@ -58,6 +61,12 @@ class TurnsConfig:
     keep_audio_days: int = 14
     no_speech_seconds: float = 4.0
     arbitration_ms: int = 150
+    # A wake that comes this long after another device's wake opened a turn is the same words heard late: it loses
+    # (#83: a laptop's wake came 368 ms after a Satellite1's and both answered). 0 turns it off.
+    late_wake_ms: int = 1500
+    # The window's winner waits this much longer when an idle device in its room with a higher wake_priority hasn't
+    # woken yet, so a slower wake engine on the preferred device still gets the turn.
+    priority_wait_ms: int = 400
     # A wake scoring below this starts no turn, whatever threshold the device itself uses: the floor holds even
     # if a client is started with a lower --wake-threshold. Push-to-talk (score 1), a screen's tap to talk and
     # timer alerts don't go through a wake, so they are never held back by it.
@@ -616,8 +625,9 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
         for k in ("screen", "agent"):
             if k in dev and dev[k] not in (None, ""):
                 entry[k] = dev[k]
-        if "wake_sound" in dev:
-            entry["wake_sound"] = dev["wake_sound"]
+        for k in ("wake_sound", "wake_priority"):
+            if k in dev:
+                entry[k] = dev[k]
         if "display" in caps and "screen" not in entry and (cd / "screens" / f"{name}.yaml").exists():
             entry["screen"] = str(name)
         devices[vid] = entry
@@ -625,6 +635,23 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
     if display_screens:
         raw["_display_screens"] = display_screens
     return raw
+
+
+def parse_wake_priority(value: Any, where: str = "device") -> int:
+    """A device's `wake_priority:`: a whole number from -9 to 9 (missing or empty: 0)."""
+    if value in (None, ""):
+        return 0
+    if isinstance(value, bool):
+        raise ConfigError(f"{where}: wake_priority must be a whole number from -9 to 9 (got {value!r})")
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{where}: wake_priority must be a whole number from -9 to 9 (got {value!r})") from None
+    if n != value and str(n) != str(value).strip():
+        raise ConfigError(f"{where}: wake_priority must be a whole number from -9 to 9 (got {value!r})")
+    if not -9 <= n <= 9:
+        raise ConfigError(f"{where}: wake_priority must be from -9 to 9 (got {n})")
+    return n
 
 
 def load_home(config_dir: str | Path, env: dict[str, str] | None = None) -> Config:
@@ -669,7 +696,8 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         except WakeSoundError as e:
             raise ConfigError(str(e)) from None
         dev = DeviceConfig(name=name, room=d["room"], screen=screen,
-                           agent=d.get("agent") or None, capabilities=tuple(caps), wake_sound=ws)
+                           agent=d.get("agent") or None, capabilities=tuple(caps), wake_sound=ws,
+                           wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"))
         devices[name] = dev
         if dev.screen:
             screens[dev.screen] = name

@@ -25,7 +25,7 @@ import yaml
 from ..voice.agents import LINES, TTS_VENDORS
 from ..voice.sounds.wake import WakeSound, WakeSoundError, parse as parse_wake_sound, to_yaml as wake_sound_yaml
 from ..voice.config import (AGENTS_DIR, DEVICES_FILE, PEOPLE_FILE, PHONE_PLATFORMS, ROLES, VOICE_FILE, ConfigError,
-                            device_capabilities, expand_env, load_home)
+                            device_capabilities, expand_env, load_home, parse_wake_priority)
 from .voices import LINE_EVENTS, friendly_model_name
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -763,6 +763,10 @@ class Store:
                 wake_sound = parse_wake_sound(dev.get("wake_sound")).public()
             except WakeSoundError:
                 wake_sound = WakeSound().public()       # the loader reports the bad value on the next save
+            try:
+                wake_priority = parse_wake_priority(dev.get("wake_priority"))
+            except ConfigError:
+                wake_priority = 0                       # the loader reports the bad value on the next save
 
             sdoc, serr, sexist = self._screen_summary(screen_id) if has_display else (None, "", False)
             _, _, disabled_exists = self._screen_summary(disabled_screen) if disabled_screen else (None, "", False)
@@ -783,6 +787,7 @@ class Store:
                     "agent": agent,
                     "effective_agent": (agent or default_agent) if has_voice else "",
                     "wake_sound": wake_sound,
+                    "wake_priority": wake_priority,
                 },
                 "display": {
                     "enabled": has_display,
@@ -952,6 +957,7 @@ class Store:
             voice_id = old_voice_id or device_id
             voice_agent = (existing["voice"]["agent"] if existing else "") or ""
             wake_in = None
+            prio_in = None
         else:
             if not isinstance(voice_in, dict):
                 raise StoreError("voice must be a mapping")
@@ -962,6 +968,7 @@ class Store:
             else:
                 voice_agent = (existing["voice"]["agent"] if existing else "") or ""
             wake_in = voice_in.get("wake_sound") if "wake_sound" in voice_in else None
+            prio_in = voice_in.get("wake_priority") if "wake_priority" in voice_in else None
 
         caps: list[str] = []
         if voice_enabled:
@@ -988,6 +995,15 @@ class Store:
                     updated["wake_sound"] = ws
                 else:
                     updated.pop("wake_sound", None)       # the defaults: nothing to write
+            if prio_in is not None:
+                try:
+                    prio = parse_wake_priority(prio_in, "wake_priority")
+                except ConfigError as e:
+                    raise StoreError(str(e)) from None
+                if prio:
+                    updated["wake_priority"] = prio
+                else:
+                    updated.pop("wake_priority", None)    # the default: nothing to write
         else:
             updated.pop("voice_id", None)
             updated.pop("agent", None)

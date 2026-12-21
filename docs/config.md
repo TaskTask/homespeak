@@ -76,6 +76,29 @@ devices:
   has it (#45); the Mac app (`voice-mac`, push to talk) and the web page's Talk don't yet. When it plays and when it
   doesn't (false wakes, muted, a ringing timer): [protocol.md](protocol.md#the-wake-sound).
 
+**Which device answers a shared wake** (`wake_priority:` on a voice device in `devices.yaml`; the Devices page's
+Voice section, "When other devices hear it too"; #83, D99): when several devices hear one wake word, only one
+answers. `wake_priority` is a whole number from -9 to 9, 0 by default (the page offers 1 "This device answers", 0
+and -1 "Let the others answer"). A push-to-talk press always wins (it is meant for that device). Otherwise the highest priority wins whatever the scores, because scores from different wake
+engines don't compare (the Satellite1 always reports 0.9); the score decides between equal priorities, then the room
+used last. A save reaches the voice engine at once, no restart. The rest is in voice.yaml's `turns:`:
+
+```yaml
+devices:
+  satellite1-a1b2c3: { room: bedroom, wake_priority: 1 }   # answers when the laptop hears it too
+```
+
+- `turns.arbitration_ms` (150): wakes within this long of the first are compared.
+- `turns.priority_wait_ms` (400): if the window's winner has an idle, unmuted device with a higher priority in its
+  room that hasn't woken, the winner waits this much longer for it. Only a winner that holds its audio from the
+  wake on (the pre-roll, protocol 1.4) waits; any other opens its mic at `turn_start`, and the wait would cut the
+  start of the request.
+- `turns.late_wake_ms` (1500): a wake this soon after another device's wake opened a turn is the same words heard
+  late, and loses (`turn_reject`). 0 turns it off.
+- While a device is in a turn (its follow-up and alert turns too), another device in the **same room** can't open
+  one from a wake: the person is talking to the first, and the second may be hearing its reply. Push-to-talk always
+  opens a turn.
+
 **Speech to text** (a chain brain's `stt:` block in voice.yaml): `keyterms:` is a list of words to bias Scribe
 toward (names, places). Every live session also gets the sleep sounds' names from sounds.yaml (each display name and
 its spoken names of two or more words: "ocean noise", "white noise"; D97), after the block's own keyterms, the whole
