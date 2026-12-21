@@ -35,6 +35,39 @@ def test_native_ota_fails_it_even_without_a_password(tmp_path):
     assert _run(tmp_path, b"\x00esphome.ota\x00") == 1
 
 
+@pytest.mark.parametrize("tag", [b"web_server.ota", b"http_request.ota", b"http_request.update"])
+def test_other_ways_in_fail_it(tmp_path, tag):
+    assert _run(tmp_path, tag) == 1
+
+
+GOOD = """esphome:
+  name: voice-pe
+ota:
+  - platform: homespeak
+    id: ota_backend_only
+http_request:
+  timeout: 4.5s
+logger:
+  level: DEBUG
+"""
+
+
+def test_the_merged_config_check(tmp_path):
+    cfg = tmp_path / "merged.yaml"
+    cases = {
+        GOOD: 0,
+        GOOD.replace("ota:\n", "ota:\n  - platform: esphome\n    id: ota_esphome\n    password: x\n"): 1,
+        GOOD.replace("ota:\n", "ota:\n  - platform: http_request\n    id: ota_http_request\n"): 1,
+        GOOD + "update:\n  - platform: http_request\n    source: https://example.invalid/manifest.json\n": 1,
+        GOOD + "web_server:\n  port: 80\n": 1,
+        GOOD.replace("ota:\n  - platform: homespeak\n    id: ota_backend_only\n", ""): 1,
+        "logger:\n  level: DEBUG\n": 1,
+    }
+    for text, want in cases.items():
+        cfg.write_text(text)
+        assert check_no_ota.main(["--config", str(cfg)]) == want, text
+
+
 def test_a_short_canary_is_refused(tmp_path):
     (tmp_path / "x.bin").write_bytes(b"")
     with pytest.raises(SystemExit):
@@ -72,3 +105,4 @@ def test_ci_never_turns_native_ota_on_and_checks_every_image():
     wf = (ROOT / ".github" / "workflows" / "satellite1.yml").read_text()
     assert "ota/local.yaml" not in wf and "homespeak_ota" not in wf
     assert 'check_no_ota.py --canary "$OTA_CANARY"' in wf
+    assert 'check_no_ota.py --config "$RUNNER_TEMP/merged.yaml"' in wf

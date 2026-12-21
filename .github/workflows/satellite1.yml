@@ -69,8 +69,12 @@ jobs:
           echo "OTA_CANARY=$OTA_CANARY" >> "$GITHUB_ENV"
           echo "HOMESPEAK_OTA_PASSWORD=$OTA_CANARY" >> "$GITHUB_ENV"
           echo "ota_password: \"$OTA_CANARY\"" > secrets.yaml
+      # The merged config (after every vendor package): ota: only the listener-free homespeak platform, nothing
+      # else that takes firmware from outside, whatever a vendor bump adds.
       - name: Validate the config
-        run: esphome config ${{ matrix.config }} > /dev/null
+        run: |
+          esphome config ${{ matrix.config }} > "$RUNNER_TEMP/merged.yaml"
+          python ../tools/firmware/check_no_ota.py --config "$RUNNER_TEMP/merged.yaml"
       # The version the device reports (`<board>-<commit>` in hello), and the one the release manifest names.
       - name: Build
         run: |
