@@ -60,6 +60,11 @@ class Photos:
         self._gen = 0   # bumped on every new configuration: work started under an older one is dropped
         self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0, "pairs": 0, "season": 0}
 
+    @property
+    def generation(self) -> int:
+        """Bumped whenever the source or the album choice changes (a screen's swipe history starts again then)."""
+        return self._gen
+
     # ---------------------------------------------------------------- config
     def load(self) -> None:
         """photos.yaml and the key again; a changed source or album choice starts a new queue."""

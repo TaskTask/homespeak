@@ -160,7 +160,7 @@ doesn't need. If the speech-to-text hasn't ended the utterance, the server stops
 (or `max_turn_s`), and, with an STT that streams words (Scribe), after 4 s without a word. After a reply the mic is
 open at most `follow_up_max_seconds` (10 s) unless words have been heard by then, room noise included; someone who has
 started talking isn't cut off. "Stop listening", "never mind", "that's all", "goodbye", "be quiet" or a bare "stop"
-(and close variants) end the turn at once with `turn_end` `done`: no reply, no `reply_end`, no follow-up. Speaker frames carry reply speech; the server paces them so at most ~400 ms is queued on the device, or, for a device whose hello says `caps.playout_s` (1.3), half of that, up to 2 s (the Satellite1 holds 4 s, so 2 s), so a short Wi-Fi stall doesn't break the reply up. The follow-up still opens only once the reply has played.
+(and close variants) end the turn at once with `turn_end` `done`: no reply, no `reply_end`, no follow-up. Speaker frames carry reply speech; the server paces them so at most ~400 ms is queued on the device, or, for a device whose hello says `caps.playout_s` (1.3), half of that, up to 1.5 s (the Satellite1 holds 4 s, so 1.5 s), so a short Wi-Fi stall doesn't break the reply up. The cap keeps the first burst (the lead's worth of frames, back to back) inside the 96 events the Satellite1's link queues ahead of its main loop, with room for control messages. The follow-up still opens only once the reply has played.
 The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 ## Device → server
