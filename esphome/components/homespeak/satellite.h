@@ -6,6 +6,7 @@
 // sleep sounds and the mute switch. The board's glue (homespeak.cpp) owns the link and the audio I/O and calls in
 // from the main loop; this file has no ESP-IDF in it, so the host tests drive it with a fake link and clock.
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -90,6 +91,10 @@ class SatelliteIO {
   // Start or stop the mic source (it runs only while a turn is open).
   virtual void set_mic(bool on) = 0;
   virtual void log(int level, const std::string &msg) = 0;  // 0 debug, 1 info, 2 warning
+  // A large buffer (the pre-roll ring, 48 KB): PSRAM on the board, where internal RAM can't spare it. nullptr
+  // when there is none; the caller then does without (no pre-roll), never aborts.
+  virtual void *alloc_big(size_t bytes) { return std::malloc(bytes); }
+  virtual void free_big(void *p) { std::free(p); }
   // The board's health for hello; false: none (no `diag` is sent).
   virtual bool diag(DeviceDiag &out) {
     (void) out;
@@ -105,13 +110,18 @@ class Satellite {
   static constexpr float kWakeScore = 0.9f;
   static constexpr double kWakingS = 3.0;  // the "waking" LEDs without a turn_start
   // The mic audio kept while idle (#82): the last 1.5 s, sent with a wake so the server has the wake word and
-  // whatever was said straight after it. 48 KB, in PSRAM on the board (a large allocation).
+  // whatever was said straight after it. 48 KB, from SatelliteIO::alloc_big (PSRAM on the board) before the first
+  // hello; without it the device has no pre-roll (no caps.preroll, the mic opens at turn_start, as before 1.4).
   static constexpr size_t kPreSamples = 24000;
   static constexpr double kErrorS = 2.0;
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
 
   Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
+  ~Satellite();
+  Satellite(const Satellite &) = delete;
+  Satellite &operator=(const Satellite &) = delete;
+  bool has_preroll() const { return this->pre_ != nullptr; }
 
   void set_fw(std::string fw) { this->fw_ = std::move(fw); }
   // What the firmware image is for, sent in hello (protocol 1.3) so Homespeak can tell a newer build for it.
@@ -206,7 +216,9 @@ class Satellite {
   Phase phase_ = Phase::IDLE;
   uint16_t mic_seq_ = 0;
   MicFramer framer_;
-  std::vector<int16_t> pre_;  // the pre-roll ring (kPreSamples, allocated on first use)
+  void alloc_pre_();
+  int16_t *pre_ = nullptr;    // the pre-roll ring (kPreSamples), or nullptr: no pre-roll
+  bool pre_tried_ = false;    // alloc_pre_ ran (once, before the first hello)
   size_t pre_head_ = 0;       // where the next sample goes
   size_t pre_len_ = 0;        // samples held
   bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject

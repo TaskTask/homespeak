@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "pairing.h"
 #include "sha256.h"
@@ -60,11 +61,33 @@ std::string to_json(const JsonDocument &doc) {
 Satellite::Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets)
     : io_(io), mixer_(mixer), assets_(assets) {}
 
+Satellite::~Satellite() {
+  if (this->pre_ != nullptr)
+    this->io_.free_big(this->pre_);
+}
+
+// The pre-roll ring, once, before the first hello says whether there is one. A board without the memory goes on
+// without pre-roll rather than failing (an allocation that aborted on the first idle mic frame boot-looped the
+// Satellite1 on build d1d1b49).
+void Satellite::alloc_pre_() {
+  if (this->pre_tried_)
+    return;
+  this->pre_tried_ = true;
+  this->pre_ = static_cast<int16_t *>(this->io_.alloc_big(kPreSamples * sizeof(int16_t)));
+  if (this->pre_ != nullptr) {
+    std::memset(this->pre_, 0, kPreSamples * sizeof(int16_t));
+    this->io_.log(1, "pre-roll on: a 1.5 s ring (48 KB) in PSRAM");
+  } else {
+    this->io_.log(2, "pre-roll off: no PSRAM for its 48 KB ring; the mic opens at turn_start");
+  }
+}
+
 // ------------------------------------------------------------------------------------------------------------ link
 void Satellite::link_up(double now) {
   this->connected_ = true;
   this->offline_ = false;
   this->links_++;
+  this->alloc_pre_();
   this->hello_();
   this->update_mic_();
   this->report_sound_(true, now);
@@ -131,7 +154,8 @@ void Satellite::hello_() {
     diag["wifi_drops"] = d.wifi_drops;
     diag["links"] = this->links_;
   }
-  caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
+  if (this->pre_ != nullptr)
+    caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
   JsonObject sound = doc["sound"].to<JsonObject>();
   sound["playing"] = this->mixer_.playing();
   const std::string sid = this->mixer_.sound_id();
@@ -327,9 +351,9 @@ void Satellite::mic(const int16_t *pcm, size_t n) {
   if (this->mute_ || !this->connected_)
     return;
   if (!this->turn_ && !this->pre_streaming_) {
-    // idle: keep the last kPreSamples for the next wake
-    if (this->pre_.size() != kPreSamples)
-      this->pre_.assign(kPreSamples, 0);
+    // idle: keep the last kPreSamples for the next wake (nothing, without the ring)
+    if (this->pre_ == nullptr)
+      return;
     for (size_t i = 0; i < n; i++) {
       this->pre_[this->pre_head_] = pcm[i];
       this->pre_head_ = (this->pre_head_ + 1) % kPreSamples;
@@ -347,7 +371,10 @@ void Satellite::mic(const int16_t *pcm, size_t n) {
 }
 
 // The mic runs whenever it could be needed: the link is up and the device isn't muted (the ring needs it idle).
-void Satellite::update_mic_() { this->io_.set_mic(this->connected_ && !this->mute_); }
+// Without the ring, only while a turn is open (as before 1.4).
+void Satellite::update_mic_() {
+  this->io_.set_mic(this->connected_ && !this->mute_ && (this->pre_ != nullptr || this->turn_.has_value()));
+}
 
 void Satellite::stop_pre_() {
   this->pre_streaming_ = false;
@@ -368,6 +395,7 @@ void Satellite::end_turn_(double now) {
   this->turn_.reset();
   this->alert_turn_ = false;
   this->stop_pre_();  // the ring starts again from now: nothing of the turn is sent with the next wake
+  this->update_mic_();  // without the ring, the mic stops with the turn
   this->set_phase_(Phase::IDLE, now);
 }
 
@@ -418,7 +446,7 @@ void Satellite::wake(std::string_view word, double now) {
   // The pre-roll (1.4): the ring's audio up to now (the wake word and anything said straight after it) follows
   // as turn 0, then the live mic, until turn_start or turn_reject. Push-to-talk sends none of what came before
   // the press. A second wake while streaming sends no second pre-roll.
-  const bool flush = !this->pre_streaming_;
+  const bool flush = this->pre_ != nullptr && !this->pre_streaming_;
   const size_t pre = flush && !ptt ? this->pre_len_ : 0;
   if (flush)
     m["pre_ms"] = static_cast<int>(pre / 16);
@@ -428,13 +456,14 @@ void Satellite::wake(std::string_view word, double now) {
     this->pre_streaming_ = true;
     this->mic_seq_ = 0;
     this->framer_.reset();
+    // straight from the ring, in its two pieces (no copy, so nothing to allocate here)
     const size_t start = (this->pre_head_ + kPreSamples - pre) % kPreSamples;
-    std::vector<int16_t> held(pre);
-    for (size_t i = 0; i < pre; i++)
-      held[i] = this->pre_[(start + i) % kPreSamples];
+    const size_t first = std::min(pre, kPreSamples - start);
     this->pre_len_ = 0;
-    if (!held.empty())
-      this->mic(held.data(), held.size());
+    if (first > 0)
+      this->mic(this->pre_ + start, first);
+    if (pre > first)
+      this->mic(this->pre_, pre - first);
   }
   this->waking_until_ = now + kWakingS;
   if (!this->chimed_ && score >= this->config_.min_wake_score) {
