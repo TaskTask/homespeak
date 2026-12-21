@@ -1,13 +1,13 @@
 # Phase 2.5: screen protocol 2
 
-Approved by the owner on 2026-12-14. **Live on one screen**: voice_dev (the spare, nightstand-screen 9a567cc) has run
+Approved by the owner on 2026-12-14. **Live on one screen**: voice_dev (the spare, homespeak-hardware 9a567cc) has run
 on protocol 2 from Homespeak since 2026-12-16 05:16 UTC ([Live on voice_dev](#live-on-voice_dev-2026-12-16)). The
-firmware side is on nightstand-screen main, the server side is below ([As built](#as-built-server)). Every other
+firmware side is on homespeak-hardware main, the server side is below ([As built](#as-built-server)). Every other
 screen stays on 1.0 on the NSPanel add-on. What comes after, a screen with no MQTT at all, is planned in
 [screen-protocol-2-only.md](screen-protocol-2-only.md).
 
-**The design** is nightstand-screen `docs/protocol-2.md`
-([on main](https://github.com/rgregg/nightstand-screen/blob/main/docs/protocol-2.md)). It covers the
+**The design** is homespeak-hardware `docs/protocol-2.md`
+([on main](https://github.com/TaskTask/homespeak-hardware/blob/main/docs/protocol-2.md)). It covers the
 measurements, the messages, the encoding comparison, the layout cache, backpressure, versions and fallback. This
 page is where that design lands in Homespeak's phases, and what each side builds.
 
@@ -42,13 +42,14 @@ The kitchen NSPanel stays on the add-on and 1.0.
 
 | Piece | Where | What |
 |---|---|---|
-| Encoder and translator | `screens/p2.py` | A port of nightstand-screen `tools/protocol2/p2enc.py` (MIT, same owner), byte-identical: `test_screens_p2.py` holds it to a vendored `.p2` that the reference wrote from made-up pages. `render()` stays the one source of truth: a frame of 1.0 messages becomes one `show` or one `delta` (`Screen.feed_frame`), so 1.0 and 2 draw the same page. Each slot keeps the 1.0 entity and item type it stands for. |
+| Encoder and translator | `screens/p2.py` | A port of homespeak-hardware `tools/protocol2/p2enc.py` (MIT, same owner), byte-identical: `test_screens_p2.py` holds it to a vendored `.p2` that the reference wrote from made-up pages. `render()` stays the one source of truth: a frame of 1.0 messages becomes one `show` or one `delta` (`Screen.feed_frame`), so 1.0 and 2 draw the same page. Each slot keeps the 1.0 entity and item type it stands for. |
 | Driver | `screens/engine.py` | `driver_for(doc, linked)`: `2` only when the file says `protocol: 2`, the screen is enabled, and its `hello` came in on the link; else 1.0, as before. `_publish_frame`, popups and doorbell frames go to the link instead of MQTT then; never both. |
 | Window | `P2Link` | At most 4 unacked `state`/`delta`. While full, frames are not translated; the next ack renders the page again, so the screen gets one delta with the newest value of each field. No ack for 10 s: the whole page again. |
 | Events | `p2_message` | `tap` → slot → entity → the same `_press` as 1.0 (text targets such as `screensaver` pass as they are; a tap for another page id is dropped). `open` → `light_detail`/`shutter_detail` as a `popup`, sent again when its entity changes until a `resync` (the popup closed) or a page. `sleep`, `resync`, `need`, `ack`, `frameAck`. |
-| Fallback and release | `on_result`, `reload` | A 1.0 `event,startup` on MQTT (the screen fell back after 60 s off its link) turns 2 off for it until its next `hello`. A reload that finds `protocol: 2` gone, or the screen disabled, sends `[8]` and serves 1.0. A `hello` from a screen kept on 1.0 is answered with `[8]` too: a no-op on a screen that is on 1.0 (nightstand-screen `p2.cpp`), and the way back for one a release missed. |
+| Fallback and release | `on_result`, `reload` | A 1.0 `event,startup` on MQTT (the screen fell back after 60 s off its link) turns 2 off for it until its next `hello`. A reload that finds `protocol: 2` gone, or the screen disabled, sends `[8]` and serves 1.0. A `hello` from a screen kept on 1.0 is answered with `[8]` too: a no-op on a screen that is on 1.0 (homespeak-hardware `p2.cpp`), and the way back for one a release missed. |
 | Relay | `voice/screen_relay.py`, `screens/service.py` `/p2` | The voice process owns `/v1/screen`. From the screen's first binary frame it opens `ws://127.0.0.1:8791/p2?name=<screen>` with the control token and passes binary frames both ways, unread. It keeps the screen's last `hello` and replays it when the relay reconnects (a restarted screens process picks the screen up). Screens process down: frames are dropped, voice goes on. |
 | SD card photos | `screens/cache_sync.py`, `photos/sets.py`, `photos/seal.py` | For a screen whose hello caps say `cache`: `cacheKey` (12) after hello, `cachePlan` (9), `cachePut` (10) in 4 KB chunks one at a time, `frameFromCache` (11); from the screen `cacheState` (41), `cacheAck` (42), `cacheMiss` (43). See [screens.md](screens.md#screens-with-an-sd-card). |
+| Density and home layout | `ScreenEngine._p2_layout`, `Screen.layout` | For a screen whose hello caps say `layout`: screen keys 5 (`density`) and 6 (`home_layout`) from its file, ahead of the first page after each `hello` and again when a save changes them (a reload forces every page, which sends them again; unchanged values are not resent otherwise). |
 | Status | `GET /status` | `protocol` is what drives the screen now (`1.0` or `2`); `p2` gives layouts held, unacked, bytes a minute. |
 
 The screen's file name is its name on the voice link (`devices.yaml` `screen:`), so `voice_dev`'s screen is
@@ -83,7 +84,7 @@ About 2 to 3 weeks, after phase 2 has all three screens.
 7. Tests from phase 2's recordings: each recorded 1.0 page, re-expressed as layout plus state, must render the
    same on the screen (snapshots).
 
-**Firmware (nightstand-screen):**
+**Firmware (homespeak-hardware):**
 
 1. The CBOR-subset reader. It checks the whole message before applying any of it.
 2. A layout cache in PSRAM (16 KB, least recently used). Its hashes are listed in `hello`, so a reconnect resends
@@ -100,7 +101,7 @@ after another. Each can go back to 1.0 by turning off its switch.
 
 | | Question | Needs |
 |---|---|---|
-| Q1 | **LVGL in PSRAM** (nightstand-screen 4640415, `board/lv_mem_psram.cpp`): is drawing still fast enough with objects and glyph caches in PSRAM? Measure frame time on the 7B (1024×600) and the CrowPanel, and check `/screenshot`. | **A device test** (built for every board, not yet run on one) |
+| Q1 | **LVGL in PSRAM** (homespeak-hardware 4640415, `board/lv_mem_psram.cpp`): is drawing still fast enough with objects and glyph caches in PSRAM? Measure frame time on the 7B (1024×600) and the CrowPanel, and check `/screenshot`. | **A device test** (built for every board, not yet run on one) |
 | Q2 | **Malloc threshold 16 KB → 1 KB** (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024`, also 4640415): do OTA writes, ISRs and flash operations still work with small buffers in PSRAM, and does voice_dev's internal heap now stay healthy? Watch the `[mem] page ...` and `[voice] link up: heap internal ...` lines for a week. | **A device test** (not yet run on a board) |
 | Q3 | voice_dev's office pages are not in the add-on's configuration. Where are they configured, and which card types do they use? | **Answered**: they are in the add-on's live config (reapplied through its config API on 2026-12-15). Grid and entities pages plus a doorbell, all card types protocol 2 has. They move to `screens/voice_dev.yaml` when voice_dev is imported. |
 | Q4 | Voice and screen on one link: one link down takes both down (the screen falls back to 1.0 on MQTT). Acceptable? | **Accepted** (D31): one link, the 60 s fallback to 1.0, and `[8]` as the per-screen way back. |
@@ -144,7 +145,7 @@ Found in the test:
     retransmit backoffs up to 13 s; a 40 KB frame took about 20 s to arrive (serial: frame 8 decoded 20 s after
     it was sent). The screen's WebSocket heartbeat (arduinoWebSockets, a pong within 5 s, two misses) then closed
     a link that was slow, not dead, because its pongs waited behind the frame.
-  - Fix: the screen calls its link dead only after 45 s with nothing from the server (nightstand-screen 5c7a1e3,
+  - Fix: the screen calls its link dead only after 45 s with nothing from the server (homespeak-hardware 5c7a1e3,
     `core/link_liveness.h`); the server re-encodes protocol 2 frames to about 20 KB and allows a screen link 60 s
     of silence (`SCREEN_DEAD_S`, PR #17). The weak signal itself is for the owner: voice_dev closer to an access
     point, or an access point closer to it, would make frames and voice faster.

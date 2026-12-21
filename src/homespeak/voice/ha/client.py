@@ -249,21 +249,26 @@ class HAClient:
         return {eid for eid, by in (exposed or {}).items()
                 if isinstance(by, dict) and by.get("conversation") is True}
 
-    async def track(self, entity_ids: set[str]) -> None:
-        """Watch a new set of entities (entities.yaml changed) and read the current state of any just added, so
-        voice knows a light's state before it next changes."""
+    async def track(self, entity_ids: set[str], domains: set[str] | None = None) -> None:
+        """Watch a new set of entities (entities.yaml or a screen changed) and read the current state of any just
+        added, entity or whole domain, so voice knows a light's state, and a screen can show it, before it next
+        changes."""
         added = set(entity_ids) - (self._watch or set())
-        self.watch(entity_ids)
-        if not added or not self.connected:
+        new_domains = set(domains or ()) - self._watch_domains
+        self.watch(entity_ids, domains)
+        if not (added or new_domains) or not self.connected:
             return
         try:
             states = await self.command({"type": "get_states"}, timeout=15.0)
         except Exception as e:  # noqa: BLE001 - they fill in as they change
-            log.warning("states for newly exposed entities: %s", e)
+            log.warning("states for newly watched entities: %s", e)
             return
         for s in states or []:
-            if isinstance(s, dict) and s.get("entity_id") in added:
-                self._states[s["entity_id"]] = {"state": s.get("state"), "attributes": s.get("attributes") or {}}
+            eid = s.get("entity_id") if isinstance(s, dict) else None
+            if not isinstance(eid, str) or eid in self._states:
+                continue
+            if eid in added or eid.split(".", 1)[0] in new_domains:
+                self._states[eid] = self._kept(s)
 
     async def snapshot(self) -> Snapshot:
         areas = await self.command({"type": "config/area_registry/list"})

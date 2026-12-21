@@ -62,6 +62,21 @@ struct DeviceConfig {
   int wake_volume = 0;             // 0..8
 };
 
+// The board's health, sent in hello (protocol 1.3, optional `diag`) so the server's log and the Devices page show
+// why a device dropped off or played a reply badly: the Wi-Fi signal and access point, why it last restarted, how
+// long it has been up, and the memory left.
+struct DeviceDiag {
+  std::optional<int> rssi;  // dBm
+  std::string bssid;        // the access point, aa:bb:cc:dd:ee:ff
+  int channel = 0;
+  std::string reset;        // why it last restarted: power_on, software, panic, watchdog, brownout, ...
+  uint32_t uptime_s = 0;
+  uint32_t heap_free = 0;   // internal RAM, bytes
+  uint32_t heap_min = 0;    // the least internal RAM free since boot
+  uint32_t psram_free = 0;
+  uint32_t wifi_drops = 0;  // Wi-Fi lost since boot
+};
+
 // What the satellite needs from the board.
 class SatelliteIO {
  public:
@@ -75,6 +90,11 @@ class SatelliteIO {
   // Start or stop the mic source (it runs only while a turn is open).
   virtual void set_mic(bool on) = 0;
   virtual void log(int level, const std::string &msg) = 0;  // 0 debug, 1 info, 2 warning
+  // The board's health for hello; false: none (no `diag` is sent).
+  virtual bool diag(DeviceDiag &out) {
+    (void) out;
+    return false;
+  }
 };
 
 class Satellite {
@@ -120,6 +140,9 @@ class Satellite {
   // ---- sounds the board finished
   void sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now);
   void sound_generated(const std::string &id, std::shared_ptr<int16_t> pcm, size_t n, double now);
+
+  // Times the link came up since boot (sent in hello's diag: 1 on the first link).
+  uint32_t links() const { return this->links_; }
 
   // ---- for the LEDs and the YAML
   LedState led_state(double now) const;
@@ -167,6 +190,7 @@ class Satellite {
   bool aec_ = false;
 
   bool connected_ = false;
+  uint32_t links_ = 0;
   bool pairing_ = false;
   bool offline_ = true;
   bool mute_ = false;

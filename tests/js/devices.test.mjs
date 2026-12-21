@@ -46,3 +46,19 @@ test("firmware against the newest release, in words", async () => {
   assert.equal(firmwareText({ state: "up_to_date", running: "1a2b3c4", live: false, seen_at: Date.UTC(2026, 11, 18) / 1000 }).text,
     "1a2b3c4 (last seen Dec 18) · up to date");
 });
+
+test("the device's health from its hello, in words", async () => {
+  const { healthText } = await import("../../src/homespeak/core/ui/devices.js");
+  assert.equal(healthText(null), null);
+  assert.equal(healthText({}), null);
+  assert.equal(healthText({ at: 1 }), null);
+  const good = healthText({ rssi: -58, bssid: "02:00:00:00:00:01", channel: 36, reset: "power_on", uptime_s: 11520,
+    heap_free: 62464, heap_min: 49152, psram_free: 4404019, wifi_drops: 0, links: 1, at: 1 });
+  assert.equal(good.cls, "");
+  assert.equal(good.text, "Wi-Fi -58 dBm (good), access point 02:00:00:00:00:01, channel 36 · up 3 h 12 min · " +
+    "last start: power on · memory 61 kB free (lowest 48 kB), PSRAM 4.2 MB");
+  const bad = healthText({ rssi: -74, reset: "brownout", uptime_s: 40, wifi_drops: 2, links: 3 });
+  assert.equal(bad.cls, "attn");
+  assert.equal(bad.text, "Wi-Fi -74 dBm (weak) · up 40 s · last start: power dipped (brownout) · " +
+    "Wi-Fi lost 2× since it started · reconnected to Homespeak 2×");
+});

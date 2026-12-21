@@ -33,13 +33,34 @@ def check_url(url: str) -> str:
 
 
 def _taken(exif: dict[str, Any], asset: dict[str, Any]) -> datetime | None:
-    for value in (exif.get("dateTimeOriginal"), asset.get("localDateTime"), asset.get("fileCreatedAt")):
+    """The day it was taken, as the camera's clock read where it was taken, or None when the photo says nothing (no
+    EXIF date). Immich's `localDateTime` is that local clock (marked Z, but not UTC), and it is the one to read the
+    day from: `dateTimeOriginal` is the same moment in UTC, a day out for an evening photo west of Greenwich. Without
+    an EXIF date Immich fills `localDateTime` from the file (the upload, a copy), so it is not used then; nor is
+    `fileCreatedAt`."""
+    if not exif.get("dateTimeOriginal"):
+        return None
+    for value, local in ((asset.get("localDateTime"), True), (exif.get("dateTimeOriginal"), False)):
         if not value:
             continue
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         except ValueError:
             continue
+        return when.replace(tzinfo=None) if local else when
+    return None
+
+
+def _any_date(asset: dict[str, Any]) -> datetime | None:
+    """Any date Immich has for the photo (EXIF, its local clock, else the file's): only for how far back the
+    same-time-of-year search goes, never for the caption."""
+    exif = asset.get("exifInfo") if isinstance(asset.get("exifInfo"), dict) else {}
+    for value in (exif.get("dateTimeOriginal"), asset.get("localDateTime"), asset.get("fileCreatedAt")):
+        if value:
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except ValueError:
+                continue
     return None
 
 
@@ -130,12 +151,15 @@ class ImmichSource:
             rows = (rows.get("assets") or {}).get("items") if isinstance(rows.get("assets"), dict) else rows.get("items")
         return [p for p in (to_photo(a) for a in rows or []) if p is not None]
 
-    async def _metadata(self, query: dict[str, Any], n: int) -> list[Photo]:
+    async def _metadata_rows(self, query: dict[str, Any], n: int) -> list[Any]:
         body = {"type": "IMAGE", "visibility": "timeline", "withExif": True, "withDeleted": False,
                 "size": max(1, min(1000, n)), **query}
         rows = await self._call("POST", "/api/search/metadata", body)
         items = ((rows or {}).get("assets") or {}).get("items") if isinstance(rows, dict) else rows
-        return [p for p in (to_photo(a) for a in items or []) if p is not None]
+        return list(items or [])
+
+    async def _metadata(self, query: dict[str, Any], n: int) -> list[Photo]:
+        return [p for p in (to_photo(a) for a in await self._metadata_rows(query, n)) if p is not None]
 
     async def seasonal(self, selection: Selection, today: date, days: int) -> list[Photo]:
         """Photos taken within `days` of today's date in earlier years, from the selected albums. Immich's
@@ -145,10 +169,13 @@ class ImmichSource:
             return []
         out: dict[str, Photo] = {}
         for album in selection.albums:
-            oldest = await self._metadata({"albumIds": [album], "order": "asc"}, 1)
-            if not oldest or oldest[0].taken is None:
+            # How far back to look: any date Immich has for the oldest photo will do here (the caption's stricter
+            # rule, _taken, would skip the whole album for one undated photo)
+            oldest = await self._metadata_rows({"albumIds": [album], "order": "asc"}, 1)
+            first = _any_date(oldest[0]) if oldest and isinstance(oldest[0], dict) else None
+            if first is None:
                 continue
-            back = min(SEASON_YEARS, today.year - oldest[0].taken.year + 1)
+            back = min(SEASON_YEARS, today.year - first.year + 1)
             for k in range(1, back + 1):
                 after, before = season_window(today, days, k)
                 for p in await self._metadata({"albumIds": [album], "takenAfter": after, "takenBefore": before},

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TaskTask LLC
 // SPDX-License-Identifier: MIT
 // Clean-room MIT embedded Screen Designer for Homespeak.
-// Uses the MIT firmware WASM preview (nightstand-screen tools/web via ./preview/nightstand-ui.js)
+// Uses the MIT firmware WASM preview (homespeak-hardware tools/web via ./preview/nightstand-ui.js)
 // with automatic debounced updates, visual page-type thumbnails, and structured card editors.
 
 export const BOARDS = [
@@ -125,6 +125,8 @@ export function blankScreenDoc(name, pairedVoice = "", board = "sunton-4.3") {
     sleep_brightness: 10,
     screen_brightness: 100,
     background: "ha-dark",
+    density: "comfortable",
+    home_layout: "classic",
     default_page: "home",
     board: BOARD_IDS.includes(board) ? board : "sunton-4.3",
     host: "",

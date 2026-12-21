@@ -54,6 +54,83 @@ def _image_id(value: Any) -> str:
     return v if _IMAGE_ID.fullmatch(v) else ""
 
 
+# Reply audio is paced to stay this far ahead of real time on the device (docs/protocol.md, "Speaker frames"). A device
+# that says how much it can hold (hello caps.playout_s, 1.3) gets up to half of it, at most MAX_LEAD_S, so a Wi-Fi
+# stall shorter than that doesn't break up the reply.
+# A reply starts with the lead's worth of frames sent back to back. The Satellite1 queues at most DEVICE_EVENT_QUEUE
+# events between its WebSocket task and its main loop (kMaxEvents, esphome/components/homespeak/ws_link.cpp) and
+# drops the oldest audio past that, so the first burst (MAX_LEAD_S / 20 ms + 1 frames) stays EVENT_MARGIN short of
+# it, for the control messages that share the queue.
+LEAD_S = 0.4
+MAX_LEAD_S = 1.5
+FRAME_S = 0.02
+DEVICE_EVENT_QUEUE = 96
+EVENT_MARGIN = 16
+
+
+def lead_for(playout_s: Any) -> float:
+    """How far ahead to send reply audio to a device that holds `playout_s` seconds of it (hello caps.playout_s)."""
+    try:
+        held = float(playout_s)
+    except (TypeError, ValueError):
+        return LEAD_S
+    if held != held:  # NaN
+        return LEAD_S
+    return max(LEAD_S, min(MAX_LEAD_S, held / 2))
+
+
+_BSSID = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+_RESET = re.compile(r"[a-z_]{1,32}")
+_DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "psram_free", "wifi_drops", "links")
+
+
+def parse_diag(value: Any) -> dict[str, Any]:
+    """A hello's `diag` (1.3, optional: the device's health), only the fields we know, checked; {} if none."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, Any] = {}
+
+    def num(v: Any, lo: int, hi: int) -> int | None:
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+    if (r := num(value.get("rssi"), -127, 0)) is not None:
+        out["rssi"] = r
+    b = value.get("bssid")
+    if isinstance(b, str) and _BSSID.fullmatch(b.lower()):
+        out["bssid"] = b.lower()
+    if (c := num(value.get("channel"), 1, 196)) is not None:
+        out["channel"] = c
+    reset = value.get("reset")
+    if isinstance(reset, str) and _RESET.fullmatch(reset):
+        out["reset"] = reset
+    for k in _DIAG_COUNTS:
+        if (n := num(value.get(k), 0, 2**32 - 1)) is not None:
+            out[k] = n
+    return out
+
+
+def diag_line(d: dict[str, Any]) -> str:
+    """The device's health in one log line: "Wi-Fi -61 dBm (02:..:01, ch 36), reset software, up 42 s, ..."."""
+    parts = []
+    if "rssi" in d:
+        ap = ", ".join(x for x in (d.get("bssid", ""), f"ch {d['channel']}" if "channel" in d else "") if x)
+        parts.append(f"Wi-Fi {d['rssi']} dBm" + (f" ({ap})" if ap else ""))
+    if "reset" in d:
+        parts.append(f"reset {d['reset']}")
+    if "uptime_s" in d:
+        parts.append(f"up {d['uptime_s']} s")
+    if "heap_free" in d:
+        parts.append(f"heap {d['heap_free'] // 1024} kB" +
+                     (f" (min {d['heap_min'] // 1024} kB)" if "heap_min" in d else ""))
+    if "psram_free" in d:
+        parts.append(f"PSRAM {d['psram_free'] // 1024} kB")
+    if "wifi_drops" in d:
+        parts.append(f"Wi-Fi drops {d['wifi_drops']}")
+    if "links" in d:
+        parts.append(f"link {d['links']}")
+    return ", ".join(parts)
+
+
 class Link:
     """What a session needs from its socket. aiohttp's WebSocketResponse fits; tests pass a fake."""
 
@@ -81,6 +158,8 @@ class Satellite:
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
     sent_config: dict[str, Any] | None = None    # the config it was last sent (welcome or config)
+    diag: dict[str, Any] = field(default_factory=dict)   # hello `diag` (1.3): its health when it connected, and `at`
+    lead_s: float = LEAD_S       # how far ahead reply audio is sent (hello caps.playout_s)
 
     @property
     def muted(self) -> bool:
@@ -324,6 +403,11 @@ class Hub:
             caps = m.get("caps") or {}
             sat.wake_words = list(caps.get("wake_words") or [])
             sat.display = bool(caps.get("display"))
+            sat.lead_s = lead_for(caps.get("playout_s"))
+            diag = parse_diag(m.get("diag"))
+            sat.diag = {**diag, "at": self.services.now()} if diag else {}
+            if diag:
+                log.info("%s: hello, %s; %s", sat.name, sat.fw or "no fw", diag_line(diag))
             self.services.sounds.device_hello(sat.name, caps, m.get("sound"))
             timers = self.timers_payload(sat.name)
             sat.sent_config = self.device_config(sat.name)
@@ -728,8 +812,8 @@ class Hub:
             if sat.turn is not None or self.satellites.get(sat.name) is not sat:
                 return
             ahead = start + samples / 16000 - time.monotonic()
-            if ahead > 0.4:
-                await asyncio.sleep(ahead - 0.3)
+            if ahead > sat.lead_s:
+                await asyncio.sleep(ahead - sat.lead_s + 0.1)
             seq = (seq + 1) & 0xFFFF
             try:
                 await sat.link.send_bytes(pack_audio(KIND_SPEAKER, 0, seq, f))
@@ -818,7 +902,7 @@ class Hub:
                 await sat.send(msg("thinking"))
                 if ev.data.get("text"):
                     # Nothing heard (noise opened a follow-up window): no empty `heard`, which the screen
-                    # (nightstand-screen d6f051a) took as a follow-up's first words and dropped the answer for
+                    # (homespeak-hardware d6f051a) took as a follow-up's first words and dropped the answer for
                     await self.to_screen(sat.name, "heard", text=ev.data["text"], final=True)
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
@@ -1175,13 +1259,15 @@ class Hub:
             await self.to_screen(sat, "recipe", **r)
 
     async def _send_speaker(self, at: ActiveTurn, pcm: bytes, clock: dict[str, float]) -> None:
-        """Send reply audio in 20 ms frames, paced to stay at most ~400 ms ahead of real time."""
+        """Send reply audio in 20 ms frames, paced to stay at most the device's lead (0.4 s, or up to 1.5 s for a device
+        that can hold more: hello caps.playout_s) ahead of real time."""
+        lead = at.sat.lead_s
         for f in frames(pcm):
             if at.cancelled.is_set() or at.exchange_cancel.is_set():
                 return
             ahead = clock["start"] + clock["samples"] / 16000 - time.monotonic()
-            if ahead > 0.4:
-                await asyncio.sleep(ahead - 0.3)
+            if ahead > lead:
+                await asyncio.sleep(ahead - lead + 0.1)
             at.spk_seq = (at.spk_seq + 1) & 0xFFFF
             try:
                 await at.sat.link.send_bytes(pack_audio(KIND_SPEAKER, at.number, at.spk_seq, f))

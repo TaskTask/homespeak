@@ -15,7 +15,7 @@ import pytest
 import yaml
 from aiohttp import web
 from test_device_editor import _signin, device_api  # noqa: F401
-from test_screens import WHEN, engine, sample
+from test_screens import WHEN, engine, sample, write_screen
 from test_screens_p2 import Link
 
 from homespeak.photos import config as pconfig
@@ -48,6 +48,25 @@ def test_every_frame_fits_its_board_and_budget_even_for_busy_pictures(board):
         assert out[:2] == b"\xff\xd8" and not _is_progressive_jpeg(out)
 
 
+def test_a_busy_photo_keeps_its_detail_within_the_budget():
+    """The spare's photos were all blurry (2026-12-20): at 20 KB a busy 800x480 frame fell through every quality
+    step into the smoothing ones. Within the budget now it keeps nearly all its edges; every budget also stays
+    under the firmware's 60 KB frame buffer."""
+    from PIL import Image, ImageFilter, ImageStat
+    from homespeak.photos import frames
+
+    def edges(img):
+        return ImageStat.Stat(img.convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
+
+    data = drawn_jpeg(3, 1440, 1080, detail=True)
+    ref = frames._band(frames._fill(frames._open(data, 800, 480), 800, 480), 480)
+    with Image.open(io.BytesIO(encode(data, "sunton-4.3"))) as sent:
+        assert edges(sent) >= 0.8 * edges(ref)
+    with Image.open(io.BytesIO(encode(data, "sunton-4.3", max_bytes=20 * 1024))) as old:
+        assert edges(old) < edges(ref)               # the old budget: smoothed (what the spare showed)
+    assert all(b <= 60 * 1024 - 2048 for b in frames.BUDGET.values())
+
+
 def test_a_picture_that_cannot_reach_the_budget_is_skipped():
     assert encode(drawn_jpeg(1, 1440, 1080, detail=True), "sunton-4.3", max_bytes=2000) is None
     assert encode(b"not a picture", "sunton-4.3") is None
@@ -73,9 +92,19 @@ def test_portrait_is_shown_whole_on_a_dark_fill():
 
 def test_taken_label():
     now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
-    assert taken_label(datetime(2019, 6, 3, 10, 0), now) == "June 2019"
-    assert taken_label(datetime(2026, 6, 14, 10, 0), now) == "14 June 2026"
+    assert taken_label(datetime(2019, 6, 3, 10, 0), now) == "Jun 3 2019"      # the full day, however old
+    assert taken_label(datetime(2026, 12, 12, 23, 0), now) == "Dec 12 2026"
     assert taken_label(None, now) == ""
+
+
+def test_the_day_taken_is_the_local_one_and_never_the_upload():
+    from homespeak.photos.immich import to_photo
+    exif = {"dateTimeOriginal": "2026-12-13T04:30:00.000Z"}             # 8:30 pm on the 12th in Seattle, in UTC
+    local = "2026-12-12T20:30:00.000Z"                                   # Immich's local clock, marked Z
+    assert to_photo({"id": "a", "exifInfo": exif, "localDateTime": local}).taken == datetime(2026, 12, 12, 20, 30)
+    assert to_photo({"id": "a", "exifInfo": exif}).taken.day == 13      # no local clock: the EXIF moment
+    # No EXIF date: Immich's dates are the file's (an upload, a copy), so no date at all
+    assert to_photo({"id": "b", "exifInfo": {}, "localDateTime": local, "fileCreatedAt": local}).taken is None
 
 
 def test_hours_across_midnight():
@@ -108,6 +137,8 @@ def test_cache_is_private_capped_and_expires(tmp_path):
     assert cache.get("k3") is None                                # older than a week
     assert cache.clear() == 1 and cache.stats()["frames"] == 0
     assert FrameCache.key("immich", "a", "sunton-4.3") != FrameCache.key("immich", "a", "waveshare-7b")
+    assert FrameCache.key("immich", "a", "sunton-4.3", max_bytes=20480) != FrameCache.key("immich", "a", "sunton-4.3",
+                                                                                          max_bytes=49152)
 
 
 # ---------------------------------------------------------------- config
@@ -159,7 +190,11 @@ async def immich(aiohttp_server):
         seen["metadata"].append(body)
         album = body["albumIds"][0]
         if body.get("order") == "asc":
-            return web.json_response({"albums": {}, "assets": {"items": [asset("oldest", album)], "total": 1}})
+            oldest = asset("oldest", album)
+            if seen.get("undated_oldest"):   # a scan with no EXIF date: only Immich's own dates
+                oldest["exifInfo"].pop("dateTimeOriginal")
+                oldest["localDateTime"] = "2019-03-01T09:00:00.000Z"
+            return web.json_response({"albums": {}, "assets": {"items": [oldest], "total": 1}})
         year = body["takenAfter"][:4]
         return web.json_response({"albums": {}, "assets": {"items": [asset(f"y{year}-{i}", album) for i in range(2)]}})
 
@@ -225,6 +260,18 @@ async def test_immich_same_time_of_year_asks_each_earlier_year_by_taken_date(imm
     assert windows[-1] == ("2018-11-27T00:00:00.000Z", "2019-01-09T00:00:00.000Z") and len(windows) == 8
     assert all(b["albumIds"] == ["a1"] and b["type"] == "IMAGE" and not b["withDeleted"] for b in bodies)
     assert len(photos) == 16 and len({p.id for p in photos}) == 16
+
+
+async def test_an_undated_oldest_photo_still_sets_how_far_back_the_season_goes(immich):
+    """The caption shows no date without an EXIF date, but the season search still reads the album's oldest photo's
+    year from any date Immich has, rather than skipping the album (Codex review on #74)."""
+    immich.seen["undated_oldest"] = True
+    src = ImmichSource(str(immich.make_url("")), KEY)
+    try:
+        photos = await src.seasonal(Selection(albums=("a1",)), date(2026, 12, 18), 21)
+    finally:
+        await src.close()
+    assert len(immich.seen["metadata"]) == 9 and len(photos) == 16
 
 
 async def test_a_refused_key_says_so_without_the_key_or_the_address(immich):
@@ -362,7 +409,7 @@ async def test_idle_screen_goes_from_the_clock_to_photos_and_a_tap_wakes_it(tmp_
     place = caption(shown, eng.now())[1]
     assert (place in values.values()) == bool(place)
     frame = b"".join(m[4] for m in msgs if m[0] == p2.FRAME)
-    assert len(frame) <= 20 * 1024 and frame[:2] == b"\xff\xd8"
+    assert len(frame) <= budget("sunton-4.3") and frame[:2] == b"\xff\xd8"
     # a tap anywhere (bExit) goes to the screen's pages and stops the photos
     scr = eng.p2links["voice_dev"].screen
     await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "bExit", "1"]))
@@ -393,6 +440,55 @@ async def test_photos_not_set_up_leave_the_screen_on_its_pages(tmp_path):
     await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
     assert eng.live["voice_dev"]["page"] == "home" and src.images == 0
     assert "stays on its pages" in eng.status()["screens"][0]["photos"]["note"]
+    await stop_engine(eng)
+
+
+class TrackingHA(WeatherHA):
+    """Records what the engine asks to watch and read now (HAClient.track)."""
+
+    def __init__(self):
+        self.tracked = []
+
+    async def track(self, entities, domains=None):
+        self.tracked.append((set(entities), set(domains or ())))
+
+
+async def test_photos_turned_on_take_over_a_screen_already_idle_on_its_page(tmp_path):
+    """The screen sends its sleep once per page or touch. Idle on a page with the screensaver off, it is still idle
+    when Photos is turned on: the screensaver comes up then, not only after the next touch (the spare, 2026-12-20)."""
+    eng, link, _src = await photo_screen(tmp_path)
+    eng.ha = TrackingHA()
+    off = photo_doc()
+    off["screensaver"] = {"enabled": False}
+    write_screen(tmp_path / "cfg", off)
+    await eng.reload()
+    await eng.show("voice_dev", "climate")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, eng.p2links["voice_dev"].screen.page_id]))
+    assert eng.live["voice_dev"]["page"] == "home" and eng.live["voice_dev"]["idle"]
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "home"                # still off: it stays
+    write_screen(tmp_path / "cfg", photo_doc())
+    await eng.reload()
+    assert eng.live["voice_dev"]["page"] == "screensaver"
+    assert any("weather" in domains for _ents, domains in eng.ha.tracked)   # the weather read now, not on its next change
+    await stop_engine(eng)
+
+
+async def test_a_touch_ends_the_idle_and_the_minute_tick_brings_the_screensaver_on(tmp_path):
+    eng, link, _src = await photo_screen(tmp_path)
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = False
+    await eng.show("voice_dev", "climate")
+    scr = eng.p2links["voice_dev"].screen
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, scr.page_id]))
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "nothing.here", "button", ""]))
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = True
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "home"                # touched: the screen's own timer decides
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = False
+    await eng.p2_message("voice_dev", p2.cbor([p2.SLEEP, scr.page_id]))
+    eng.docs["voice_dev"]["screensaver"]["enabled"] = True         # e.g. photos to be had again
+    await eng.tick()
+    assert eng.live["voice_dev"]["page"] == "screensaver"
     await stop_engine(eng)
 
 
@@ -442,6 +538,90 @@ async def test_a_reconnect_on_the_photo_page_sends_the_photo_again(tmp_path):
     stop.set()
     await acker
     await stop_engine(eng)
+
+
+def frames_sent(link):
+    """Each photo frame sent, whole, in order."""
+    out, parts = [], {}
+    for m in link.msgs():
+        if m[0] == p2.FRAME:
+            parts.setdefault(m[1], []).append(m[4])
+            if m[2] == m[3] - 1:
+                out.append(b"".join(parts.pop(m[1])))
+    return out
+
+
+async def wait_for_frames(link, n):
+    for _ in range(300):
+        if len(frames_sent(link)) >= n:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{len(frames_sent(link))} frames, wanted {n}")
+
+
+async def test_a_swipe_shows_the_next_or_the_previous_photo_and_restarts_the_minute(tmp_path):
+    """Swipe left: the next photo now; swipe right: the one before, from the history; at its start, nothing.
+    Each photo a swipe shows gets its full minute, and a swipe never leaves the page (2026-12-20)."""
+    eng, link, src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    scr = eng.p2links["voice_dev"].screen
+    swipe = lambda way: eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "swipe", way]))
+    await eng.show("voice_dev", "screensaver")
+    await wait_for_frames(link, 1)
+    first = frames_sent(link)[0]
+    await swipe("next")
+    await wait_for_frames(link, 2)                        # at once, not a minute later
+    second = frames_sent(link)[1]
+    assert second != first and eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    await swipe("prev")
+    await wait_for_frames(link, 3)
+    assert frames_sent(link)[2] == first                  # the same photo again, from the history
+    fetched = src.images
+    await swipe("prev")                                   # nothing before the first
+    await asyncio.sleep(0.2)
+    assert len(frames_sent(link)) == 3
+    await swipe("next")
+    await wait_for_frames(link, 4)
+    assert frames_sent(link)[3] == second and src.images == fetched   # forward through the history, no new fetch
+    await swipe("next")
+    await wait_for_frames(link, 5)
+    assert frames_sent(link)[4] not in (first, second)    # then a new one
+    task = eng._photo_tasks["voice_dev"]
+    await asyncio.sleep(0.2)
+    assert len(frames_sent(link)) == 5 and not task.done()   # waiting its full minute
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    await swipe("bogus")
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "bExit", "1"]))
+    assert eng.live["voice_dev"]["page"] == "home"        # a tap still leaves
+    await swipe("next")                                   # off the photo page: nothing
+    await asyncio.sleep(0.1)
+    assert len(frames_sent(link)) == 5
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
+async def test_a_new_album_choice_empties_the_swipe_history(tmp_path):
+    """Photos from albums no longer chosen never come back by a swipe back or the history walk."""
+    eng, link, src = await photo_screen(tmp_path, after=0)
+    eng._photo_hist["voice_dev"], eng._photo_pos["voice_dev"] = ["old-1", "old-2"], 1
+    eng._photo_hist_gen["voice_dev"] = eng.photos.generation
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) == "old-1"
+    eng.photos._gen += 1                                  # as Photos.load does for a new album choice
+    assert await eng._next_shot("voice_dev", eng.docs["voice_dev"], -1) is None
+    shot = await eng._next_shot("voice_dev", eng.docs["voice_dev"], 1)
+    assert shot is not None and eng._photo_hist["voice_dev"] == [shot]
+    await stop_engine(eng)
+
+
+def test_the_history_keeps_the_last_twenty():
+    from homespeak.screens.engine import PHOTO_HISTORY, ScreenEngine
+    eng = ScreenEngine.__new__(ScreenEngine)
+    eng._photo_hist, eng._photo_pos = {}, {}
+    for i in range(PHOTO_HISTORY + 5):
+        eng._remember_shot("s", i)
+    assert eng._photo_hist["s"] == list(range(5, PHOTO_HISTORY + 5)) and eng._photo_pos["s"] == PHOTO_HISTORY - 1
 
 
 def test_screen_settings_validate():
@@ -575,10 +755,10 @@ def test_the_caption_of_a_pair():
     now = datetime(2026, 12, 18)
     a = Photo("a", datetime(2019, 6, 1), "Testville, Nowhere")
     b = Photo("b", datetime(2021, 5, 2), "Elsewhere, Nowhere")
-    assert caption([a], now) == ("June 2019", "Testville, Nowhere")
-    assert caption([a, b], now) == ("June 2019 · May 2021", "")                       # a place only when shared
-    assert caption([a, replace(b, place=a.place, taken=datetime(2019, 6, 9))], now) == ("June 2019", a.place)
-    assert caption([replace(a, taken=None), b], now) == ("May 2021", "")
+    assert caption([a], now) == ("Jun 1 2019", "Testville, Nowhere")
+    assert caption([a, b], now) == ("Jun 1 2019 · May 2 2021", "")                    # a place only when shared
+    assert caption([a, replace(b, place=a.place, taken=datetime(2019, 6, 1, 18))], now) == ("Jun 1 2019", a.place)
+    assert caption([replace(a, taken=None), b], now) == ("May 2 2021", "")
 
 
 async def test_portraits_go_two_to_a_frame_and_landscapes_alone(tmp_path):

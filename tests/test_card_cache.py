@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""The SD card photo cache (nightstand-screen docs/plans/2026-12-18-sd-cache.md): sealing, a screen's set on disk,
+"""The SD card photo cache (homespeak-hardware docs/plans/2026-12-18-sd-cache.md): sealing, a screen's set on disk,
 the sync over protocol 2 (plan, lacking, 4 KB chunks one at a time, acks) and photos shown from the card with the
 live path as the fallback. The screen is simulated here; every picture is drawn by Pillow at test time."""
 import asyncio
@@ -87,6 +87,26 @@ def test_show_order_and_turnover(tmp_path):
     assert s.next_to_show(set()) is None
     items[2].shown = 5.0
     assert s.turn_over(100.0) == 2 and set(s.items) == {items[1].id, items[3].id}   # the never-shown stay
+
+
+def test_a_set_made_with_another_encoding_fills_again(tmp_path):
+    """A set filled with frames made another way (the 20 KB ones before 2026-12-20) empties when the encoding
+    changes, after a restart too, instead of showing them until the nightly turnover (Codex review on #74)."""
+    from homespeak.photos.frames import card_encoding
+    old = CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", "sel-b20480")
+    old.add((_photo(1),), b"\xff\xd8")
+    old.save()
+    assert len(CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", "sel-b20480").items) == 1
+    new = CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", f"sel-{card_encoding('sunton-4.3')}")
+    assert card_encoding("sunton-4.3") != "b20480" and not new.items
+
+
+async def test_the_card_set_identity_carries_the_encoding(tmp_path):
+    from homespeak.photos.frames import card_encoding
+    eng, link, _src = await photo_screen(tmp_path)
+    cset = eng.cards._set("voice_dev")
+    assert cset is not None and cset.note.endswith(card_encoding("sunton-4.3"))
+    await stop_engine(eng)
 
 
 def test_card_sets_forget(tmp_path):

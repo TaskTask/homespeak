@@ -21,8 +21,10 @@ class FrameCache:
         self.max_age_s = max_age_s
 
     @staticmethod
-    def key(source: str, photo_id: str, board: str, band: bool = True) -> str:
-        return hashlib.sha256(f"{source}\0{photo_id}\0{board}\0{int(band)}".encode()).hexdigest()[:40]
+    def key(source: str, photo_id: str, board: str, band: bool = True, max_bytes: int = 0) -> str:
+        """`max_bytes`: the budget it was made for, so a frame from an older, smaller budget (the blurry 20 KB ones,
+        2026-12-20) is made again rather than shown for its 7 days."""
+        return hashlib.sha256(f"{source}\0{photo_id}\0{board}\0{int(band)}\0{max_bytes}".encode()).hexdigest()[:40]
 
     def _ensure(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)

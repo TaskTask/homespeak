@@ -60,6 +60,11 @@ class Photos:
         self._gen = 0   # bumped on every new configuration: work started under an older one is dropped
         self.stats = {"frames": 0, "skipped": 0, "cache_hits": 0, "pairs": 0, "season": 0}
 
+    @property
+    def generation(self) -> int:
+        """Bumped whenever the source or the album choice changes (a screen's swipe history starts again then)."""
+        return self._gen
+
     # ---------------------------------------------------------------- config
     def load(self) -> None:
         """photos.yaml and the key again; a changed source or album choice starts a new queue."""
@@ -233,7 +238,7 @@ class Photos:
         """Two photos side by side in one frame (cached as the pair), or None, and then the first goes alone."""
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board)
+        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board, max_bytes=budget(board))
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1
@@ -256,7 +261,7 @@ class Photos:
     async def frame(self, photo: Photo, board: str) -> bytes | None:
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, photo.id, board)
+        key = FrameCache.key(self.source.name, photo.id, board, max_bytes=budget(board))
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1

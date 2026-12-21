@@ -145,6 +145,18 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
   0.9: above the server's floor (0.5), and a confident wake when two devices hear the same one.
 - **Echo cancellation is not reported** (`aec: false` in `hello`) until it has been tried in the room: the XMOS
   cancels echo of what plays through the Satellite1's own speaker, which should be enough, but it is unmeasured.
+- **The mic is boosted x4 (+12 dB) by the component, with a limiter** (`mic_gain`, `components/homespeak/micgain.*`),
+  not by ESPHome's `gain_factor`. Channel 0 (the XMOS's processed speech) comes out quiet: in the room on Dec 20 the
+  misheard turns peaked at -33 to -54 dBFS, and a loud one at -8 dBFS was heard perfectly. `gain_factor` clamps, so at
+  x4 that loud turn (+4 dBFS) would have been clipped; the limiter instead turns a loud word down as a whole (no
+  look-ahead: it drops the gain at the sample that would pass -1 dBFS and recovers over 150 ms), so nothing passes
+  -1 dBFS and nothing clips. FutureProofHomes boosts only the wake-word channel (`gain_factor: 6`), which stays theirs.
+- **Its health goes in every hello** (`diag`: Wi-Fi RSSI, the access point's BSSID and channel, the reset reason,
+  uptime, free internal RAM and its low point, free PSRAM, Wi-Fi drops and links since boot). The server logs it in
+  one line at each connect and the Devices page shows it under Hardware.
+- **Reply audio up to 2 s ahead.** The device holds 4 s of reply speech (128 kB of PSRAM, already allocated) and says
+  so (`caps.playout_s`); the server sends up to half of that ahead instead of the 400 ms every other device gets, so a
+  Wi-Fi stall shorter than about 2 s no longer breaks a reply up. No extra RAM.
 - **The pin is built in**, so there is no trust on first use: the device can't be paired to another server.
 - **FutureProofHomes' config as a package, not a fork**, pinned to a release: their XMOS firmware, pins and fixes
   come with a bump of `satellite1_ref`. Their full `satellite1.yaml` is not used (it would let their update

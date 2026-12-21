@@ -8,19 +8,19 @@ once the screen says hello there, and on 1.0 until then ([screen-protocol-2.md](
 
 ## Clean-room provenance
 
-The wire format was written from the MIT firmware in `rgregg/nightstand-screen` (`src/core/page_model`, the
+The wire format was written from the MIT firmware in `TaskTask/homespeak-hardware` (`src/core/page_model`, the
 protocol comments, and the UI's tap strings) and from Homespeak's own plan docs. No source from
 `rgregg/nspanel-lovelace-ui` was copied, translated, or included: not the Python backend, and not the
 add-on's JS, CSS or HTML.
 
-The preview under `src/homespeak/core/ui/preview/` is the MIT build of nightstand-screen `tools/web`
+The preview under `src/homespeak/core/ui/preview/` is the MIT build of homespeak-hardware `tools/web`
 (commit `86410ec`, recorded in `build-info.json`), so it draws the firmware's Homespeak theme (amber accent,
-teal-tinted surfaces, the wordmark font; nightstand-screen `docs/design-system.md`). The icon font and Roboto are
+teal-tinted surfaces, the wordmark font; homespeak-hardware `docs/design-system.md`). The icon font and Roboto are
 Apache 2.0 and the wordmark's Nunito letters are OFL 1.1; their license files are next to the fonts.
 
-To refresh it after a firmware look change: in nightstand-screen, `tools/web/build.sh`, then copy
+To refresh it after a firmware look change: in homespeak-hardware, `tools/web/build.sh`, then copy
 `tools/web/dist/*` over `src/homespeak/core/ui/preview/`. `tests/js/preview.test.mjs` checks the copy draws the
-theme (the theme came in nightstand-screen `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
+theme (the theme came in homespeak-hardware `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
 drawing cannot start, the same command list is shown as text.
 
 ## What a screen file holds
@@ -36,6 +36,23 @@ panels (model `custom`, a row in `panel_devices.yaml`, a `cardData` or `cardDoor
 Every imported screen is written disabled. A password in `panel_devices.yaml` is reported and not written.
 An NSPanel-only card (`cardMedia` and the rest) fails that panel with the panel's name in the message.
 A background other than `ha-dark` or `black` is saved as `ha-dark` and warned about.
+
+How the list pages are drawn, per screen (protocol 2 firmware whose hello caps say `layout`; other screens ignore
+both, and a screen on 1.0 never gets them):
+
+```yaml
+density: comfortable    # or compact. The home, grid and entities tiles: comfortable is the 4.3"'s physical tile
+                        # size on every panel, compact fits more. Grids reflow to as many columns as fit, and a long
+                        # entities list goes to two columns on a wide screen.
+home_layout: classic    # or split. The home page (a grid page with no prev/next buttons): classic is the clock and
+                        # date over one row of up to 4 tiles; split puts the clock, the date and up to 4 sensors
+                        # (text items) as chips on the left and up to 6 buttons as tiles on the right.
+```
+
+They go to the screen as screen keys 5 (density, 0 comfortable, 1 compact) and 6 (home layout, 0 classic, 1 split)
+ahead of its first page after each `hello`, and again when a save changes them. A split home of more than 6 items
+(up to 4 chips and 6 tiles) is sent as a `cardGrid`, not a `cardGrid2`, since the firmware takes only a `cardGrid` as
+its home page.
 
 A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute`, or whose icon is
 `mdi:microphone-off` or `mdi:microphone`, is a mute action. On the device it calls the voice engine's
@@ -64,14 +81,18 @@ How it runs: the screen sleeps to the clock as before (`sleep_timeout`); `after`
 engine picks a photo, makes its frame and shows the photo page (protocol 2 type 8, `cardPhoto`), then one frame a
 minute. Frames are made on the server for the board: filled and cropped around the centre (a portrait whole, on a
 blurred, darkened copy of itself, or beside a second portrait, each cropped to half the screen, D76), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
-quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 20 KB on the 800x480 boards,
-30 KB on the 7B. The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
-panel), and the photo's date and place follow the ack, so the text changes with the picture. Photos are drawn from
+quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 48 KB on the 800x480 boards,
+56 KB on the 7B (it was 20 and 30 KB, which left every photo blurry, 2026-12-20). The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
+panel), and the photo's date (the day it was taken, "Dec 12 2026", from its EXIF date; none without one) and place follow the ack, so the text changes with the picture. Photos are drawn from
 Immich at random without repeats (50 at a time, "any of" the chosen albums, one query per album weighted by its
 size), up to 3 in 4 of each batch from around today's date in earlier years (`season_days` in `photos.yaml`, by
 the date taken, D77); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
 
 - A tap anywhere (`bExit`) goes to the wake page and stops the photos; the next idle starts them again.
+- A swipe across the photo (homespeak-hardware b989e83 and later: `buttonPress2 screensaver,swipe,next|prev`, on
+  protocol 2 a tap message) shows the next photo (right to left) or the one before (left to right) at once and stays on
+  the photos; that photo then gets its full `every`. Back goes through the last 20 shown since the page opened
+  (memory only); forward goes back up them before a new photo. A tap still leaves, on lift.
 - A voice reply covers the photo; the screen holds the next swap until it is gone. The doorbell and a pop-up
   picture cover it as they cover the clock; the photos come back after a pop-up picture.
 - Outside `hours` it is the clock. With no photos to be had (no album chosen, no key, albums with no photos, a
@@ -79,7 +100,7 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
   pages, as with the screensaver off, not a bare clock (D78); after finding no photo it tries again at an idle 10
   minutes later. `GET api/screens` (the engine's status) says why in `photos.note`.
 - A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
-  keeps one 20 KB frame a minute going (about 0.3 KB/s), and the screen decodes it behind the black.
+  keeps one frame of up to 48 KB a minute going (under 1 KB/s), and the screen decodes it behind the black.
 - The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo
   id and board, at most 200 MB and 7 days, oldest first, emptied when the album choice changes.
   `homespeak photos clear-cache` empties it by hand; `homespeak photos status` counts it.
@@ -91,7 +112,7 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
 
 ### Screens with an SD card
 
-A screen whose firmware says `cache` in its hello caps (the spare 4.3", nightstand-screen
+A screen whose firmware says `cache` in its hello caps (the spare 4.3", homespeak-hardware
 `docs/plans/2026-12-18-sd-cache.md`) keeps its photos on its own SD card, so a photo no longer travels over Wi-Fi at
 the moment it is due (Ryan's answers, 2026-12-18):
 
@@ -131,11 +152,11 @@ brightness slider.
 Limits, on purpose:
 
 - Any `mdi:` name in the firmware's full icon font (7,447, `screens/mdi_codepoints.txt`, taken from
-  nightstand-screen `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
+  homespeak-hardware `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
   drawn as raw text. A 4 MB board (the CrowPanel) has a subset font and draws nothing for an icon outside it.
 - A hidden page (opened from another page's `navigate.<id>` tile) gets a left button back up to the home page,
   with `up_icon` (the add-on's `navItem1` icon, imported) or an up arrow, and no right button. A hidden dashboard
-  (`data`) page also gets no page dots; nightstand-screen draws its button as a back tile in the header (it
+  (`data`) page also gets no page dots; homespeak-hardware draws its button as a back tile in the header (it
   draws none on the carousel's dashboard pages, which are swiped).
 - A binary sensor reads as Home Assistant shows it: Open/Closed, Detected/Clear, Wet/Dry and so on by its device
   class, with that class's icon unless the item names one.
@@ -159,7 +180,7 @@ Limits, on purpose:
   `7d`). They are fetched when a page first needs them and again every 5 minutes (a failed fetch after a minute),
   and the page is redrawn when they arrive; until then a tile's line is its current value held flat.
 - A `crowpanel-7` screen (4 MB flash, a subset icon font) may only name icons in that font: a save refuses another
-  one (`screens/mdi_subset_crowpanel.txt`, vendored from nightstand-screen `assets/mdi_subset.txt`).
+  one (`screens/mdi_subset_crowpanel.txt`, vendored from homespeak-hardware `assets/mdi_subset.txt`).
 - Sensor numbers are shown as Home Assistant shows them: to the sensor's display precision (its own setting in
   Home Assistant, or the integration's suggestion), so `65.138 °F` is `65 °F`. The screen process reads the
   precisions with `config/entity_registry/list_for_display` when it connects, and again after a registry change;

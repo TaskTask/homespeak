@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""The photos a screen with an SD card keeps on it (nightstand-screen docs/plans/2026-12-18-sd-cache.md): its *set*,
+"""The photos a screen with an SD card keeps on it (homespeak-hardware docs/plans/2026-12-18-sd-cache.md): its *set*,
 about SET_SIZE frames made for its board by `Photos.next`, each sealed with the screen's key (`seal.py`). The sealed
 items wait here in the data directory (0700, never under a web route) until the screen has them, so the screen can
 fetch them in small chunks over hours; a restart keeps the set, so nothing is sent twice.

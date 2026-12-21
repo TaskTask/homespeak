@@ -124,7 +124,7 @@ work.
 
 New `photos/` interface (albums, a photo with its date and place) for the screensaver page type. Immich first
 (self-hosted, an API key), Google Photos after (its API limits what an app can read: albums it created or the
-user picks). Built Dec 18 2026 with Immich: the server side and nightstand-screen's photo page;
+user picks). Built Dec 18 2026 with Immich: the server side and homespeak-hardware's photo page;
 [screens.md](screens.md#the-photo-screensaver).
 
 ### Mail

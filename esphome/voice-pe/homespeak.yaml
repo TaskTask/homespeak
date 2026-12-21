@@ -390,7 +390,11 @@ improv_ble:
 
 improv_serial:
 
+# No modem sleep, as on the Satellite1 (esphome/homespeak/homespeak.yaml has the measurements): ESPHome's default
+# holds every packet to the next beacon, about 100 ms, longer than a reply's play-out buffer. It is mains powered.
+# No mic_gain: their XMOS image runs AGC on channel 0, unlike the Satellite1's; set one if the room shows it quiet.
 wifi:
+  power_save_mode: none
   on_connect:
     then:   # a mapping, so it replaces their list (it also switched Sendspin's delay)
       - lambda: id(improv_ble_in_progress) = false;

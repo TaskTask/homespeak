@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Protocol 2 to a custom-firmware screen: the encoding, and a translator from the 1.0 frames `render()` builds.
 
-Ported from nightstand-screen `tools/protocol2/p2enc.py` (MIT, same owner), which is the reference and the source
+Ported from homespeak-hardware `tools/protocol2/p2enc.py` (MIT, same owner), which is the reference and the source
 of the firmware's golden fixtures: keep the two byte-identical (tests/test_screens_p2.py checks vendored fixtures).
-The wire format is nightstand-screen `docs/protocol-2.md`, section 6. `render()` stays the one source of truth: a
+The wire format is homespeak-hardware `docs/protocol-2.md`, section 6. `render()` stays the one source of truth: a
 screen on protocol 2 gets the same frame, translated, so 1.0 and 2 show the same thing.
 
 `Screen` keeps what a server keeps per screen: the layouts it holds (by FNV-1a hash), the page shown, its seq, the
@@ -88,7 +88,7 @@ def fnv1a(b):
 LAYOUT, SHOW, STATE, DELTA, SCREEN, POPUP, FRAME, RELEASE = 1, 2, 3, 4, 5, 6, 7, 8
 HELLO, NEED, ACK, RESYNC, TAP, OPEN, SLEEP, FRAME_ACK = 32, 33, 34, 35, 36, 37, 38, 39
 GRID, GRID2, ENTITIES, THERMO, DATA, SCREENSAVER, DOORBELL, PHOTO = 1, 2, 3, 4, 5, 6, 7, 8
-# The SD card cache (nightstand-screen docs/protocol-2.md and docs/plans/2026-12-18-sd-cache.md): only to a screen
+# The SD card cache (homespeak-hardware docs/protocol-2.md and docs/plans/2026-12-18-sd-cache.md): only to a screen
 # whose hello caps say `cache`.
 CACHE_PLAN, CACHE_PUT, FRAME_FROM_CACHE, CACHE_KEY = 9, 10, 11, 12
 CACHE_STATE, CACHE_ACK, CACHE_MISS = 41, 42, 43
@@ -98,6 +98,8 @@ CACHE_CHUNK = 4096
 F_VALUE, F_SUB, F_LEVEL, F_ICON, F_COLOR, F_STATE, F_DETAIL, F_PERMILLE, F_SUMMARY, F_POINTS, F_LO, F_HI, \
     F_ACTIVE, F_ROWS = range(14)
 K_DIM, K_TIMEOUT, K_DATE, K_CLOCK12H = 1, 2, 3, 4
+# From the screen's file, not from a 1.0 payload; only to firmware whose hello caps say `layout`.
+K_DENSITY, K_HOME_LAYOUT = 5, 6
 P_LIGHT, P_SHUTTER, P_NOTIFY = 1, 2, 3
 
 
@@ -477,6 +479,12 @@ class Screen:
             return []
         self.settings[key] = value
         return [msg_screen(key, value)]
+
+    def layout(self, density, home_layout):
+        """Screen keys 5 and 6 from the screen's file (`density`, `home_layout`): sent when they differ from what
+        the screen was last sent, so once after each hello and again when the file changes them."""
+        return (self._setting(K_DENSITY, 1 if density == "compact" else 0)
+                + self._setting(K_HOME_LAYOUT, 1 if home_layout == "split" else 0))
 
     def feed(self, payload):
         kw, *f = payload.split("~")
