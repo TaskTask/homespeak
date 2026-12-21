@@ -18,6 +18,7 @@ from ..brains.base import Brain, Turn, TurnEvent
 from ..config import Config, DeviceConfig
 from .context import describe_now
 from .endings import closes_screen, ending
+from .wakewords import strip_wake
 from ..tools.recipe import normalize_recipe
 from ..protocol import (CLOSE_BAD_FRAME, CLOSE_HELLO_FIRST, FRAME_BYTES, KIND_SPEAKER, PROTO, Refused, check_proto,
                         frames, msg, pack_audio)
@@ -44,6 +45,11 @@ QUIET_END_S = 3.0            # stop sending audio after this long without speech
 NO_WORDS_S = 4.0             # stop sending audio after this long without a word from an STT that streams partials
 ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
 ALERT_REOPEN_S = 0.5         # an alert turn the device cancelled while timers still ring opens again after this
+PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detection, which covers the detectors'
+                             # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
+                             # after the wake word keeps its first word (#82); wakewords.py strips the wake
+                             # word's tail that comes through
+PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
@@ -160,6 +166,8 @@ class Satellite:
     sent_config: dict[str, Any] | None = None    # the config it was last sent (welcome or config)
     diag: dict[str, Any] = field(default_factory=dict)   # hello `diag` (1.3): its health when it connected, and `at`
     lead_s: float = LEAD_S       # how far ahead reply audio is sent (hello caps.playout_s)
+    pending: list[bytes] | None = None   # a wake's audio (turn-0 frames, pre-roll first) until arbitration decides
+    pending_pre: int = 0                 # how many of those frames came from before the detection (pre_ms / 20)
 
     @property
     def muted(self) -> bool:
@@ -216,6 +224,11 @@ class ActiveTurn:
     end_reason: str = "done"
     alert: bool = False          # opened by a ringing timer, to hear "stop"
     closing: bool = False        # this exchange ends the conversation ("stop listening", "never mind", "stop")
+    preroll: bool = False        # opened from a wake with a pre-roll: turn-0 frames still belong to it ...
+    numbered: bool = False       # ... until the first frame with its own number comes
+    wake_pcm: bytearray = field(default_factory=bytearray)   # the pre-roll's wake word (not for the STT): who
+    pre_seen: int = 0            # turn-0 frames of the wake so far (the pre-roll may still be arriving)
+    pre_cut: int = 0             # the first pre_cut of them are the wake word: they go to wake_pcm
 
 
 @dataclass
@@ -438,10 +451,14 @@ class Hub:
             except (TypeError, ValueError):
                 score = 0.0
             floor = self.cfg.turns.min_wake_score
+            pre_ms = m.get("pre_ms")
+            preroll = isinstance(pre_ms, int) and not isinstance(pre_ms, bool) and 0 <= pre_ms <= 5000
             if score < floor:
                 # a near miss (a video, a meeting): the device fired on its own lower threshold; no turn, no chime
                 log.info("%s: wake %r at score %.3f is below min_wake_score %.2f; ignored",
                          sat.name, str(m.get("word") or "")[:40], score, floor)
+                if preroll:
+                    await sat.send(msg("turn_reject", reason="low_score"))    # so it stops sending the audio
                 return
             now = time.monotonic()
             ptt = str(m.get("word") or "") == "push_to_talk"     # a button press is meant: never another's words
@@ -450,8 +467,17 @@ class Hub:
                 log.info("%s: wake %r at score %.3f rejected: %s", sat.name, str(m.get("word") or "")[:40], score, why)
                 await sat.send(msg("turn_reject", reason="other_device"))
                 return
+            if preroll and (sat.pending is None or sat.name not in self._wakes):
+                # a new wake's audio; a second wake inside the same window keeps the first one's (the device
+                # sends no second pre-roll), but nothing left from an earlier wake is ever carried over
+                sat.pending, sat.pending_pre = [], pre_ms // 20
+            elif not preroll and sat.name not in self._wakes:
+                sat.pending = None
+            prev = self._wakes.get(sat.name) or {}
+            if not preroll and sat.pending is not None and "pre_ms" in prev:
+                pre_ms, preroll = prev["pre_ms"], True      # a second wake in the window: the first one's audio
             self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now,
-                                     **({"pre_ms": m["pre_ms"]} if "pre_ms" in m else {})}
+                                     **({"pre_ms": pre_ms} if preroll else {})}
             if self._arbiter is None or self._arbiter.done():
                 self._arbiter = asyncio.create_task(self._arbitrate())
         elif t == "mute":
@@ -490,8 +516,35 @@ class Hub:
         if len(pcm) != FRAME_BYTES:
             raise Refused(CLOSE_BAD_FRAME, f"mic frames must be {FRAME_BYTES} bytes of PCM (got {len(pcm)})")
         at = sat.turn
-        if at is None or (turn & 0xFF) != (at.number & 0xFF) or sat.muted:
+        if sat.muted:
             return
+        if (turn & 0xFF) == 0:
+            # a wake's audio before the device knows its turn number (protocol 1.4)
+            if at is None:
+                if sat.pending is not None and len(sat.pending) < PENDING_MAX_FRAMES:
+                    sat.pending.append(pcm)
+                return
+            if at.preroll and not at.numbered:
+                self._preroll_frame(at, pcm)
+            return
+        elif at is None or (turn & 0xFF) != (at.number & 0xFF):
+            return
+        else:
+            at.numbered = True
+        self._mic_frame(at, pcm)
+
+    def _preroll_frame(self, at: ActiveTurn, pcm: bytes) -> None:
+        """A turn-0 frame of the wake that opened this turn: the wake word's part is kept for who is talking, the
+        rest (the margin and what followed) goes on like any mic frame."""
+        at.pre_seen += 1
+        if at.pre_seen <= at.pre_cut:
+            at.wake_pcm.extend(pcm)
+        else:
+            self._mic_frame(at, pcm)
+
+    def _mic_frame(self, at: ActiveTurn, pcm: bytes) -> None:
+        """One 20 ms frame of the open turn: the recording, the VAD, and the STT queue or the pre-speech ring."""
+        sat = at.sat
         if at.recorder:
             at.recorder.add_mic(pcm)
         speech = at.vad(pcm)
@@ -577,6 +630,7 @@ class Hub:
         for name in ranked[1:]:
             sat = self.satellites.get(name)
             if sat:
+                sat.pending = None
                 await sat.send(msg("turn_reject", reason="other_device"))
         sat = self.satellites.get(winner)
         if sat:
@@ -584,6 +638,8 @@ class Hub:
 
     async def start_turn(self, sat: Satellite, tap: bool = False, wake: dict[str, Any] | None = None,
                          alert: bool = False) -> ActiveTurn | None:
+        # a wake's held audio belongs to this turn or to none: never kept for a later one
+        pending, sat.pending = sat.pending, None
         if sat.muted or sat.turn:
             return None
         sat.turn_no = sat.turn_no % 255 + 1          # 1..255; 0 is for announcements
@@ -597,6 +653,16 @@ class Hub:
             at.task = asyncio.create_task(self._run_alert(at))
             return at
         self.last_room = sat.cfg.room
+        # the held audio goes into the turn before anything is awaited: frames that arrive while a send waits
+        # then come after it, in order (review on #100)
+        if pending is not None and not tap and wake and "pre_ms" in wake:
+            # the wake's audio so far: the wake word is kept for who is talking and cut from what the STT hears,
+            # all but its last PREROLL_MARGIN_FRAMES (a request said straight after it keeps its first word)
+            # The pre-roll may still be uploading (a slow link): its frames that come later are split the same way
+            at.preroll = True
+            at.pre_cut = max(0, sat.pending_pre - PREROLL_MARGIN_FRAMES)
+            for f in pending:
+                self._preroll_frame(at, f)
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
         await sat.send(msg("listening"))
         await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
@@ -1036,7 +1102,8 @@ class Hub:
                     # that nobody is (a Speaker: line every turn). Never used for security checks.
                     m, unchecked = None, self.unchecked()
                     if sp is not None and sp.active:
-                        dev.speaker_task = asyncio.create_task(sp.identify(bytes(heard_pcm)))
+                        voice = (bytes(at.wake_pcm) if index == 0 else b"") + bytes(heard_pcm)   # the wake word too
+                        dev.speaker_task = asyncio.create_task(sp.identify(voice))
                         unchecked = "the voice check didn't finish in time"
                         try:
                             m = await asyncio.wait_for(asyncio.shield(dev.speaker_task), SPEAKER_PROMPT_WAIT_S)
@@ -1080,7 +1147,7 @@ class Hub:
                     audio_in=tee(self._audio_iter(at, q, endpointed,
                                                   words if getattr(brain, "partials", False) else None, follow_up_end)),
                     history=list(dc.history), context=self._context(sat),
-                    cancelled=cancel)
+                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None))
         watcher = asyncio.create_task(watch())
         try:
             added = await brain.run_turn(turn)
@@ -1349,6 +1416,8 @@ class Hub:
 
     async def _mute_changed(self, sat: Satellite) -> None:
         if sat.muted:
+            sat.pending = None          # a wake's held audio is dropped, not kept for after the mute
+            self._wakes.pop(sat.name, None)     # and a wake still waiting for the window opens nothing
             await self._end_turn(sat, "muted")
         await self.to_screen(sat.name, "mute", **self.mute_fields(sat))
         if not sat.muted:

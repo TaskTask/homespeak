@@ -128,6 +128,12 @@ reset (hold the Action button 22 s) erases the token too; the device ID stays.
 | Hardware mute switch | Mutes the mics in the XMOS; the device tells Homespeak (`mute`) |
 | Volume buttons | FutureProofHomes' volume, for everything |
 
+The speech channel (XMOS channel 0, echo cancelled) runs whenever the link is up and the device isn't muted: the last
+1.5 s is kept in a 48 KB ring in PSRAM and sent with a wake, then the live mic, before the server opens the turn, so
+"hey Jarvis, what time is it?" works in one breath (protocol 1.4, [the pre-roll](../docs/protocol.md#the-pre-roll),
+#82). Nothing leaves the device until a wake. To check on the hardware: the channel 0 source left running beside
+the wake word, and the ring landing in PSRAM.
+
 Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. Sleep sounds come
 from `sound.fetch` (same origin, same pinned TLS, hash checked) or are generated on the device (surf, fan, brown,
 pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Downloads share 3 MB: the

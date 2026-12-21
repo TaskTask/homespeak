@@ -214,7 +214,7 @@ void HomespeakComponent::loop() {
     }
   }
 
-  // Mic audio to the satellite (it sends frames only while a turn is open).
+  // Mic audio to the satellite: it keeps the pre-roll while idle and sends frames from a wake and in a turn (#82).
   {
     int16_t buf[640];
     for (;;) {

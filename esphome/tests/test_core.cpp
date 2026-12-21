@@ -526,7 +526,9 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 3);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 4);
+  CHECK(hello["caps"]["preroll"].as<bool>());
+  CHECK(io.mic);  // the mic runs while linked and unmuted: the pre-roll ring needs it
   CHECK(hello["board"].isNull());  // no board set: not sent
   CHECK_EQ(hello["caps"]["wake_words"].size(), 3u);
   CHECK_EQ(std::string(hello["caps"]["wake_words"][2] | ""), std::string("push_to_talk"));
@@ -543,9 +545,33 @@ static void test_satellite() {
   CHECK_EQ(sat.config().wake_sound, std::string("soft"));
   CHECK(sat.led_state(1000) == LedState::IDLE);
 
-  // a wake: sent with the device's score, chimes once, the LEDs show it
+  // idle mic audio goes into the ring, not the link
+  std::vector<int16_t> idle(30000);
+  for (size_t i = 0; i < idle.size(); i++)
+    idle[i] = static_cast<int16_t>(i % 1000);
+  sat.mic(idle.data(), idle.size());
+  CHECK(io.frames.empty());
+
+  // a wake: sent with the device's score and pre_ms, chimes once, the LEDs show it; the ring's last 1.5 s follows
+  // as turn-0 frames (75 of 320 samples), oldest first
   sat.wake("Hey Jarvis", 1001);
   auto wake = io.last("wake");
+  CHECK_EQ(wake["pre_ms"].as<int>(), 1500);
+  CHECK_EQ(io.frames.size(), 75u);
+  CHECK_EQ(io.frames[0][1], 0);  // turn 0
+  {
+    AudioFrame f;
+    CHECK(parse_frame(io.frames[0].data(), io.frames[0].size(), f));
+    auto sample = [&f](size_t i) { return static_cast<int16_t>(f.pcm[2 * i] | (f.pcm[2 * i + 1] << 8)); };
+    CHECK_EQ(sample(0), static_cast<int16_t>((30000 - 24000) % 1000));
+    CHECK(parse_frame(io.frames[74].data(), io.frames[74].size(), f));
+    CHECK_EQ(sample(319), static_cast<int16_t>(29999 % 1000));
+  }
+  std::vector<int16_t> live(320, 7);
+  sat.mic(live.data(), live.size());  // live audio follows as turn 0 until turn_start
+  CHECK_EQ(io.frames.size(), 76u);
+  CHECK_EQ(io.frames[75][1], 0);
+  io.frames.clear();
   CHECK_EQ(std::string(wake["word"] | ""), std::string("hey_jarvis"));
   CHECK(std::fabs(wake["score"].as<float>() - 0.9f) < 1e-6f);
   CHECK(mixer.cue_playing());
@@ -554,6 +580,8 @@ static void test_satellite() {
   sat.wake("Hey Jarvis", 1001.5);
   CHECK(!mixer.cue_playing());  // once per wake
   CHECK_EQ(io.count("wake"), 2);
+  CHECK(io.last("wake")["pre_ms"].isNull());  // no second pre-roll
+  CHECK(io.frames.empty());
 
   // a turn: mic frames are 644 bytes with the turn number; speaker frames of another turn are dropped
   sat.handle_text(R"({"t":"turn_start","turn":3})", 1002);
@@ -585,7 +613,31 @@ static void test_satellite() {
   CHECK(sat.turn_open());
   sat.handle_text(R"({"t":"turn_end","turn":3,"reason":"done"})", 1004);
   CHECK(!sat.turn_open());
+  CHECK(io.mic);  // still on, for the ring
+  io.frames.clear();
+  sat.mic(mic.data(), mic.size());
+  CHECK(io.frames.empty());  // idle again: into the ring
+
+  // another device answers: the wake's audio stops at turn_reject and the ring starts again
+  sat.mic(idle.data(), 8000);
+  sat.wake("Hey Jarvis", 1005);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 543);  // 700 + 8000 samples held, at 16 per ms
+  CHECK_EQ(io.frames.size(), 27u);
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1005.1);
+  io.frames.clear();
+  sat.mic(live.data(), live.size());
+  CHECK(io.frames.empty());
+  // and a wake the server never answers stops sending after kWakingS
+  sat.wake("Hey Jarvis", 1006);
+  io.frames.clear();
+  sat.tick(1006 + Satellite::kWakingS + 0.1);
+  sat.mic(live.data(), live.size());
+  CHECK(io.frames.empty());
+  // muted: the mic is off and the ring is dropped
+  sat.set_mute(true, 1007);
   CHECK(!io.mic);
+  sat.set_mute(false, 1007);
+  CHECK(io.mic);
   CHECK(sat.led_state(1004) == LedState::IDLE);
 
   // the Action button: push to talk, then cancel the open turn

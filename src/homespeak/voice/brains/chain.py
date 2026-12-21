@@ -40,6 +40,32 @@ class Filler(str):
     for the answer."""
 
 
+class _Resumable:
+    """The turn's audio, readable again after an STT stopped reading it: an STT cancels its sender when it commits,
+    which would close the turn's audio generator. Each frames() continues where the last one stopped."""
+
+    def __init__(self, source):
+        self._it = source.__aiter__()
+        self._next: asyncio.Future | None = None
+
+    async def frames(self):
+        while True:
+            if self._next is None:
+                self._next = asyncio.ensure_future(self._it.__anext__())
+            try:
+                f = await asyncio.shield(self._next)
+            except StopAsyncIteration:
+                return
+            self._next = None
+            yield f
+
+    def close(self) -> None:
+        if self._next is not None:
+            nxt, self._next = self._next, None
+            nxt.add_done_callback(lambda t: t.cancelled() or t.exception())   # retrieved: no warning
+            nxt.cancel()
+
+
 class ChainBrain:
     kind = "chain"
 
@@ -71,8 +97,16 @@ class ChainBrain:
             async def partial(t: str) -> None:
                 await turn.emit(TurnEvent("heard_partial", {"text": t}))
 
-            tr = await self.stt.transcribe(turn.audio_in, partial)
+            audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
+            tr = await self.stt.transcribe(audio.frames() if audio else turn.audio_in, partial)
             text = tr.text
+            if audio is not None:
+                text = turn.clean_text(text)
+                if not text and tr.text.strip() and not turn.cancelled.is_set():
+                    # only the wake word ("Hey Jarvis." and a pause): what comes next is the request
+                    tr = await self.stt.transcribe(audio.frames(), partial)
+                    text = turn.clean_text(tr.text)
+                audio.close()
             await turn.emit(TurnEvent("end_of_speech", {}, t=tr.end_of_speech or time.monotonic()))
             await turn.emit(TurnEvent("heard_final", {"text": text}))
         if not text or turn.cancelled.is_set():

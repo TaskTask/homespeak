@@ -169,7 +169,7 @@ async def test_welcome_carries_the_wake_sound_and_floor(cfg, services, toolset, 
     hub = Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
     sat, link = await _hello(hub)
     c = link.text[0]["config"]
-    assert link.text[0]["t"] == "welcome" and link.text[0]["proto"] == {"major": 1, "minor": 3}
+    assert link.text[0]["t"] == "welcome" and link.text[0]["proto"] == {"major": 1, "minor": 4}
     assert c["wake_sound"] == {"sound": "bell", "volume": 6} and c["min_wake_score"] == 0.5
     _, link2 = await _hello(hub, "voice-right")
     assert link2.text[0]["config"]["wake_sound"] == {"sound": "soft", "volume": 5}     # the default: on

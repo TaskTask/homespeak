@@ -62,8 +62,10 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.3 (1.3 added the device `hello`'s
-optional `board` and `variant`, for the firmware check, and `diag` and `caps.playout_s`; 1.1 added the screen's
+a minor change, since both sides ignore what they don't know. This document is 1.4 (1.4 added the wake pre-roll:
+`wake`'s `pre_ms`, turn-0 mic frames after a wake, `caps.preroll` and `turn_reject`'s `low_score`, [The
+pre-roll](#the-pre-roll); 1.3 added the device `hello`'s optional `board` and `variant`, for the firmware check, and
+`diag` and `caps.playout_s`; 1.1 added the screen's
 `mute.set` and the `device`/`screen` fields of `mute`; 1.2 added `min_wake_score` and `wake_sound` to the device's
 `config` and the `config` message, [The wake sound](#the-wake-sound), the pair `hello`'s optional `model` and the
 device's `sound.dropped`; an older peer just ignores them).
@@ -151,11 +153,11 @@ Binary frames: a 4-byte header then 16 kHz mono signed 16-bit little-endian PCM.
 | Byte | Field |
 |---|---|
 | 0 | kind: `0x01` mic (device → server), `0x02` speaker (server → device) |
-| 1 | turn number, low 8 bits (0 = not part of a turn, e.g. an announcement) |
+| 1 | turn number, low 8 bits (0 = not part of a turn, e.g. an announcement; on mic frames, a wake's audio before `turn_start`, [The pre-roll](#the-pre-roll)) |
 | 2–3 | sequence number, u16 LE, per direction per turn, wraps |
 
-Mic frames are exactly 20 ms (640 bytes of PCM); another size closes the link (4003, [Versions](#versions)). The device sends mic audio only while a turn is open (from
-`turn_start` until `turn_end`), including during `thinking`/`speaking`/follow-up; the server ignores what it
+Mic frames are exactly 20 ms (640 bytes of PCM); another size closes the link (4003, [Versions](#versions)). The device sends mic audio while a turn is open (from
+`turn_start` until `turn_end`), and from a wake until `turn_start` or `turn_reject` as turn 0 ([The pre-roll](#the-pre-roll)), including during `thinking`/`speaking`/follow-up; the server ignores what it
 doesn't need. If the speech-to-text hasn't ended the utterance, the server stops listening after 3 s without speech
 (or `max_turn_s`), and, with an STT that streams words (Scribe), after 4 s without a word. After a reply the mic is
 open at most `follow_up_max_seconds` (10 s) unless words have been heard by then, room noise included; someone who has
@@ -167,8 +169,8 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 | t | Fields | Meaning |
 |---|---|---|
-| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
-| `wake` | `word`, `score` 0–1, `at` (ms, device clock) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared: a push-to-talk press wins, then the highest `wake_priority` (devices.yaml), then the highest score, then the last room used. A wake gets `turn_reject` at once when another device's wake opened a turn less than `late_wake_ms` (1500) before, or another device in the same room is in a turn; push-to-talk is never rejected for these ([config.md](config.md#the-config-directory), #83). |
+| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
+| `wake` | `word`, `score` 0–1, `at` (ms, device clock), `pre_ms`? (1.4) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared: a push-to-talk press wins, then the highest `wake_priority` (devices.yaml), then the highest score, then the last room used. A wake gets `turn_reject` at once when another device's wake opened a turn less than `late_wake_ms` (1500) before, or another device in the same room is in a turn; push-to-talk is never rejected for these ([config.md](config.md#the-config-directory), #83). |
 | `mute` | `state` | Hardware mute switch. Muting ends any turn. |
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
 | `sound.state` | `playing`, `sound`, `volume` 0–8, `ends_at` (server clock, s) or null | After any change, including fades finishing and the sleep timer running out. |
@@ -233,6 +235,26 @@ silence while a ring burst sounds (and 0.5 s after, for output latency and room 
 reply plays. "Stop" is heard in the 2.3 s quiet part of each 4 s cycle; once the server hears speech it sends
 `listening` and the ring holds until the answer is done. A board with echo cancellation doesn't need the gating,
 but the quiet gaps still help.
+
+### The pre-roll
+
+(1.4, #82, decision D100.) So "hey jarvis, what time is it?" works said in one breath, a device that says
+`caps.preroll: true` keeps the last 1.5 s of mic audio while idle (muted: none), and on a wake:
+
+- sends `wake` with `pre_ms`: how much audio it held (up to 1500; 0 for push-to-talk, which sends nothing from before
+  the press), then **at once** those frames as **turn 0**, oldest first, ending at the detection, then the live mic,
+  still as turn 0, without waiting for the server;
+- switches to the turn's number at `turn_start` (its sequence numbers start again), and stops at `turn_reject`
+  (another device answered, or `low_score`: the wake was under `min_wake_score`) or 3 s after the wake with neither;
+- sends no second pre-roll for a second wake while it streams (no `pre_ms` then).
+
+The server holds a wake's turn-0 frames until arbitration decides (at most 5 s of them) and drops a loser's. The
+winner's turn starts with them: all but the last 300 ms of the pre-roll (the wake word; 300 ms covers the detectors' delay) are cut from what speech to
+text hears and kept only for who is talking (speaker recognition gets the wake word too); everything after goes to
+the STT as if it had come in the turn. Turn-0 frames after the first frame with the turn's number are dropped. The
+words heard lose a leading wake phrase ("Hey Jarvis," and the spellings Scribe writes for it,
+`voice/devices/wakewords.py`), in follow-ups too, and heard as only the wake word, the turn listens once more for the
+request. A device without `pre_ms` works as before (the mic opens at `turn_start`).
 
 ### The wake sound
 
