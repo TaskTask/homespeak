@@ -615,6 +615,16 @@ class Hub:
                 return True
         return False
 
+    async def _quiet_wake(self, at: ActiveTurn) -> None:
+        """A wake that nobody spoke after: no exchange ran, so its wake check verdict gets a turn log row of its
+        own (scores only, no audio). Quiet false wakes are what log mode is there to count."""
+        sat = at.sat
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, fw=sat.fw, error="no speech",
+                         wake={**at.wake, "tap": at.tap, "exchange": 0})
+        await self._false_wake(at, rec)
+        self.turnlog.save(rec)
+
     def _dev(self, name: str) -> DeviceConfig | None:
         sat = self.satellites.get(name)
         return self.cfg.device(name) or (sat.cfg if sat else None)
@@ -792,6 +802,8 @@ class Hub:
                 try:
                     await asyncio.wait_for(at.speech.wait(), timeout)
                 except asyncio.TimeoutError:
+                    if exchange == 0 and at.verify is not None:
+                        await self._quiet_wake(at)
                     break
                 if exchange > 0:
                     # move the pre-speech ring into the queue so the start of the words isn't lost

@@ -1125,6 +1125,27 @@ async def test_wake_check_enforce_rejects_before_the_brain_hears_anything(cfg, s
     assert {"t": "turn_end", "turn": 1, "reason": "false_wake"} in link.text
 
 
+@pytest.mark.parametrize("mode,reason", [("log", "timeout"), ("enforce", "false_wake")])
+async def test_wake_check_recorded_when_nobody_speaks(cfg, services, toolset, tmp_path, mode, reason):
+    """A false wake on noise usually has no speech after it: its verdict still gets a turn log row (scores only)."""
+    cfg.turns.wake_verify = mode
+    services.wake_check = FakeWakeCheck(False)
+    llm = ScriptedLLM([])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("x"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for _ in range(50):
+        hub.satellite_audio(sat, 0, SILENCE)                # a noise that sounded like the wake word, then quiet
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert {"t": "turn_end", "turn": 1, "reason": reason} in link.text
+    rec = log_.recent(5)[0]
+    assert rec.wake["verify"]["passed"] is False and rec.wake["verify"]["mode"] == mode
+    assert rec.heard == "" and rec.audio_in == "" and llm.requests == []
+    assert not list((tmp_path / "audio").glob("*.wav"))
+
+
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
     cfg.turns.wake_verify = "enforce"
     services.wake_check = FakeWakeCheck(False)
