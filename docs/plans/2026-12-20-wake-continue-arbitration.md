@@ -52,11 +52,11 @@ the audio. The floor now stops those. A Satellite1 false wake would still get th
 - The Mac app has no wake word (hotkey and click only).
 
 **Arbitration has a measured bug: two devices answered one wake.** On Dec 20 at 13:28:23 the Satellite1 and the
-laptop (voice-ryan, Office) both heard "hey jarvis, which lights are currently on?". The laptop's wake reached the
+laptop client (in the same room) both heard "hey jarvis, which lights are currently on?". The laptop's wake reached the
 server **368 ms** after the Satellite1's (`wake.rx` 4752369.638 vs 4752370.006). That is outside the 150 ms window,
 so it started a second arbitration of its own and won it, since the Satellite1 was already in its turn and doesn't
 take part. Both answered. Then the laptop's follow-up window heard the Satellite1's spoken reply and answered it
-too ("Washington.", "Around 30, and rain is likely..."), for four exchanges. Two more facts make it worse:
+too (it transcribed the Satellite1's weather answer and replied to it), for four exchanges. Two more facts make it worse:
 - the Satellite1 has no room (`room` is empty in its turn records), so "last room used" can't break a tie;
 - scores from different wake engines aren't comparable (microWakeWord's fixed 0.9 against openWakeWord's 0.99), so
   "highest score" picks by engine, not by who is nearest.
@@ -64,7 +64,7 @@ too ("Washington.", "Around 30, and rain is likely..."), for four exchanges. Two
 **Speaker ID** (#18, D37) is built and deployed, and inert until someone enrolls. It embeds what the STT heard at the
 end of each exchange, on the winner's audio only. It needs at least 1 s of speech and is never used for security.
 
-**Server headroom (VM 122).** 4 vCPUs, load average 0.06. The container is capped at 2 CPUs and 640 MB, and uses
+**Server headroom (the house server).** 4 vCPUs, load average 0.06. The container is capped at 2 CPUs and 640 MB, and uses
 0.07% CPU and 276 MB at idle. `sherpa-onnx` (with its own onnxruntime) is already in the image for speaker ID.
 
 ## 1. Second-opinion wake word (#81)
@@ -75,7 +75,7 @@ STT**. It doesn't wait for the verdict before listening. The verdict only has to
 at end of speech, which is at least 0.5 s later. A pass costs no latency at all. A reject cancels the turn before
 anything is said or done.
 
-| Option | What | Cost on VM 122 (estimate, benchmark in step 1) | Notes |
+| Option | What | Cost on the house server (estimate, benchmark in step 1) | Notes |
 |---|---|---|---|
 | **A. sherpa-onnx keyword spotter (recommended)** | The Apache-2.0 zipformer KWS model (about 3 M parameters, int8) over the 1.5 s clip, with the wake phrase as its keyword | About 20-60 ms of one core per wake, +30-60 MB RAM; no new runtime (sherpa-onnx is in the image) | Open vocabulary: the same check works for a custom wake word (#16) without training a second model. A per-word threshold, tuned on recordings. |
 | B. openWakeWord on the server | Port `laptop/wakeword.py` to the server, run `hey_jarvis` on the clip | About 10-30 ms per wake; needs the onnxruntime package in the image | The pre-trained models are **CC BY-NC-SA** (non-commercial), so not for TaskTask's product. Only `hey_jarvis`, `alexa` and `hey_mycroft`. |
@@ -118,8 +118,10 @@ C on top of A: +2 h. B: 6-8 h, but the licence rules it out.
 **Cutting the wake word out of the STT audio.**
 - The server knows where the wake word ends: at `pre_ms` back from the first live frame. That is where microWakeWord
   and openWakeWord fire (a little after the word ends; their sliding windows add 80-240 ms).
-- STT gets audio from **the detection point minus 150 ms**. That keeps the start of a request said with no pause,
-  and the margin may let the end of "Jarvis" through.
+- STT gets audio from **the detection point minus 300 ms**, which covers the detectors' delay (openWakeWord's
+  3-chunk patience is 240 ms; microWakeWord's sliding window is similar), so a request said with no pause keeps
+  its first word. The margin lets the end of the wake word through, and the transcript clean-up below removes it,
+  including a bare fragment such as "vis," (review on #85).
 - The transcript is cleaned as well: a leading wake phrase ("hey jarvis", "jarvis", "okay nabu" and Scribe's usual
   mishearings, from a small table per wake word) is stripped before the model sees it. The same applies to
   follow-ups, so the 3 logged "Hey, Jarvis." follow-ups would become empty and quiet.
@@ -133,11 +135,11 @@ C on top of A: +2 h. B: 6-8 h, but the licence rules it out.
 **Measuring it.** A spoken test set in the house: 10 one-breath and 10 with-a-pause requests per device type
 (Satellite1, laptop), scored as "first word heard right". Before the change, 1 in 9 laptop tests mangled the first
 word on Dec 17, and on Dec 20 both Satellite1 requests that began right at the wake word were misheard. The
-target is no lost first word in 20 tries. The test needs Ryan in the room, so it is evenings or Friday to Monday.
+target is no lost first word in 20 tries. The test needs the owner in the room.
 
 **Estimate:** 18-24 worker hours. That is the Satellite1 component (ring buffer, pre-roll send, reject handling, host
 tests) 7-9 h; the laptop client 2-3 h; the server (early frames, cut point, transcript strip, wake-only keeps
-listening, protocol 1.4 docs) 7-9 h; and tests, evals and README 2-3 h. Plus about 1 h of Ryan's time in the room.
+listening, protocol 1.4 docs) 7-9 h; and tests, evals and README 2-3 h. Plus about 1 h of the owner's time in the room.
 The cheap alternative, stripping the transcript only, is 2-3 h. It fixes the "Hey, Jarvis." follow-ups but not the
 cut first word.
 
@@ -149,7 +151,7 @@ cut first word.
 - **A busy room is busy.** While a device is in a turn (and in its follow-up window), wakes from other devices in
   the same earshot group are rejected. An earshot group is the device's `room` by default, or `earshot:` in
   devices.yaml for a laptop that hears the next room. This also stops one device answering another's reply.
-- Give the Satellite1 a room on the Devices page. Ryan does this, one field.
+- Give the Satellite1 a room on the Devices page. The owner does this, one field.
 
 **Step 2, with pre-roll: pick the nearest device (12-16 worker hours).**
 
@@ -186,8 +188,8 @@ the voiceprint. With pre-roll, speaker ID gets the wake word's audio too, as abo
 
 | # | Work | Worker hours | Needs |
 |---|---|---|---|
-| 1 | Arbitration step 1: late-wake and busy-room rules; Satellite1's room set | 4-6 | nothing; Ryan sets the room |
-| 2 | Continue talking: ring buffer, pre-roll, wake-word cut, transcript strip | 18-24 | Satellite1 OTA; Ryan in the room for the test (evenings or Fri-Mon) |
+| 1 | Arbitration step 1: late-wake and busy-room rules; Satellite1's room set | 4-6 | nothing; the owner sets the room |
+| 2 | Continue talking: ring buffer, pre-roll, wake-word cut, transcript strip | 18-24 | Satellite1 OTA; the owner in the room for the test |
 | 3 | Second-opinion wake, option A, in log-only mode, then enforce | 10-14 (+2 for C) | 2; a week of logs and the overnight test (#16) |
 | 4 | Arbitration step 2: SNR, bias, earshot groups, ties | 12-16 | 2 |
 
@@ -202,8 +204,8 @@ The owner decided on 2026-12-20:
 2. A rejected wake keeps **no audio**: the turn log row has the scores only.
 3. The wake chime plays **at once**, as today (a false wake still chimes).
 4. The second check uses **sherpa-onnx** (KWS, Apache-2.0).
-5. When the laptop (voice-ryan) and the Satellite1 both hear a wake, **the Satellite1 answers**. The Satellite1 is
-   in the **Office** (set on the Devices page the same day).
+5. When the laptop client and the Satellite1 both hear a wake, **the Satellite1 answers**. The Satellite1 is in
+   the same room as the laptop (set on the Devices page the same day).
 
 Then items 2, 3 and 4, each in its own PR. Satellite1 firmware changes are batched: it has no Wi-Fi update path
 yet.
