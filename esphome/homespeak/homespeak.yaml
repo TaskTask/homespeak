@@ -294,12 +294,6 @@ wifi:
     - delay: 5s  # time for Improv's result to reach the phone
     - ble.disable:
 
-# Over-the-air updates need a password (secrets.yaml beside satellite1.yaml, never committed: esphome/README.md).
-ota:
-  - platform: esphome
-    id: !extend ota_esphome
-    password: !secret ota_password
-
 logger:
   level: DEBUG
   hardware_uart: USB_SERIAL_JTAG

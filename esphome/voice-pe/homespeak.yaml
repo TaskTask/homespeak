@@ -400,12 +400,6 @@ wifi:
   on_disconnect:
     - ble.enable:
 
-# Over-the-air updates need a password (secrets.yaml beside voice-pe.yaml, never committed: esphome/README.md).
-ota:
-  - platform: esphome
-    id: !extend ota_esphome
-    password: !secret ota_password
-
 # Start-up: their init ended when Home Assistant connected, and only then started the wake words. Here it ends once
 # Homespeak has been tried (voice_kit has already updated the XMOS by then: it holds the other components' setup
 # until it is done). The wake words start then too, tracked on their own: their 10-minute timeout can end the init

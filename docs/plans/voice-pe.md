@@ -72,9 +72,10 @@ HA integration. After the flash, Ryan can drop the Voice PE's Assist satellite i
   in CI). Needs your approval before it's sent.
 - **USB-C alternative**: `esptool.py read_flash` backup first, then `esphome run --device /dev/ttyACM0`. Needs
   someone at the device; not 8 am-6 pm Tue-Thu.
-- **Rollback to stock**: OTA the stock `home-assistant-voice-esp32s3.ota.bin` from their GitHub release with our
-  `ota_password` (no hands), or over USB with Nabu Casa's web installer (esphome.github.io/home-assistant-voice-pe,
-  Chrome or Edge). The XMOS stays on the stock FFVA either way, so rollback is ESP32 only.
+- **Rollback to stock**: over USB with Nabu Casa's web installer, since CI builds have no ESPHome native OTA (it
+  would put a readable password in every published image; decided Dec 20 2026 after review of #80). The signed
+  pull path (docs/plans/firmware-updates.md) will update it over the air. The installer is at
+  esphome.github.io/home-assistant-voice-pe (Chrome or Edge). The XMOS stays on the stock FFVA either way, so rollback is ESP32 only.
 
 ## Estimate
 

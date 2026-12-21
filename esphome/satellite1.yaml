@@ -27,6 +27,9 @@ substitutions:
   # The FutureProofHomes release this build takes the hardware support from (their config and components).
   satellite1_ref: v0.2.2
   homespeak_fw_version: dev
+  # ESPHome native OTA: off (ota/off.yaml) in every build CI makes. A local build can turn it on with a password
+  # from the environment: -s homespeak_ota ota/local.yaml (esphome/README.md, "OTA").
+  homespeak_ota: ota/off.yaml
 
 esphome:
   name: ${name}
@@ -47,6 +50,7 @@ packages:
   # Order matters: the first takes out what Home Assistant's voice assistant needed, the second puts Homespeak in.
   strip_ha_voice: !include homespeak/strip_ha_voice.yaml
   homespeak: !include homespeak/homespeak.yaml
+  ota: !include ${homespeak_ota}
 
 external_components:
   - source:

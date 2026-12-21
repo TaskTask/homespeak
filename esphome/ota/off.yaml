@@ -1,0 +1,9 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# The default for every build, and the only one CI makes: no ESPHome native OTA at all. The vendors' configs
+# (FutureProofHomes' and Nabu Casa's) each add `ota_esphome`, their only OTA platform; the whole `ota:` is taken out
+# here (ESPHome refuses an empty list), so a published image holds no OTA
+# password and nothing on the LAN can push firmware to the device. Updates come by the signed pull path instead
+# (docs/plans/firmware-updates.md); USB flashing is unaffected (it goes through the ESP32-S3's ROM bootloader).
+ota: !remove

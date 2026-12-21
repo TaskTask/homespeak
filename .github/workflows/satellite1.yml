@@ -60,10 +60,15 @@ jobs:
           restore-keys: |
             esphome-2026.10.2-${{ matrix.board }}-
             esphome-2026.10.2-
-      # A throwaway OTA password for the build only; a real device's comes from your own secrets.yaml.
-      - name: secrets.yaml for the build
+      # No build here has ESPHome native OTA (esphome/ota/off.yaml): a password built into a published image is
+      # readable by anyone who downloads it. A throwaway canary is set as every OTA password a build could read
+      # (secrets.yaml, HOMESPEAK_OTA_PASSWORD), and "No OTA in the image" fails if it, or native OTA, gets in.
+      - name: The OTA password canary
         run: |
-          echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
+          OTA_CANARY="ci-ota-canary-$(openssl rand -hex 12)"
+          echo "OTA_CANARY=$OTA_CANARY" >> "$GITHUB_ENV"
+          echo "HOMESPEAK_OTA_PASSWORD=$OTA_CANARY" >> "$GITHUB_ENV"
+          echo "ota_password: \"$OTA_CANARY\"" > secrets.yaml
       - name: Validate the config
         run: esphome config ${{ matrix.config }} > /dev/null
       # The version the device reports (`<board>-<commit>` in hello), and the one the release manifest names.
@@ -85,6 +90,9 @@ jobs:
           cp "$BUILD/firmware.ota.bin" "$RUNNER_TEMP/release/$BOARD-std.bin"
           printf '{"board": "%s", "variant": "std", "version": "%s-%s"}\n' "$BOARD" "$BOARD" "$FW_VERSION" \
             > "$RUNNER_TEMP/release/$BOARD-std.bin.json"
+      # Before anything is uploaded or published: no OTA password and no native OTA in any image.
+      - name: No OTA in the image
+        run: python ../tools/firmware/check_no_ota.py --canary "$OTA_CANARY" "$RUNNER_TEMP"/fw/*.bin "$RUNNER_TEMP"/release/*.bin
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.board }}-homespeak-firmware

@@ -16,13 +16,14 @@ The plan is [docs/plans/voice-pe.md](../docs/plans/voice-pe.md) (#29).
 
 ## Build
 
-The same ESPHome as the Satellite1 (2026.10.2). From this directory, with `secrets.yaml` as in [README.md](README.md):
+The same ESPHome as the Satellite1 (2026.10.2). From this directory (no ESPHome native OTA unless you ask for it,
+as on the Satellite1: [README.md, "OTA"](README.md#ota)):
 
 ```bash
 esphome compile voice-pe.yaml          # or voice-pe-8mb.yaml
 ```
 
-The firmware is `.esphome/build/voice-pe/build/firmware.factory.bin` (USB) and `firmware.ota.bin` (OTA). CI builds
+The firmware is `.esphome/build/voice-pe/build/firmware.factory.bin` (USB) and `firmware.ota.bin` (sent over the air to the stock firmware, below, or later by the signed pull path). CI builds
 both sizes beside the Satellite1 (`.github/workflows/satellite1.yml`, artifacts `voice-pe-homespeak-firmware` and
 `voice-pe-8mb-homespeak-firmware`), and on main puts them in the same signed release. The device says
 `fw: voice-pe-<commit>` (or `voice-pe-8mb-<commit>`) and the same `board` in its hello.
@@ -42,7 +43,9 @@ both sizes beside the Satellite1 (`.github/workflows/satellite1.yml`, artifacts 
 Nothing is flashed without Ryan's approval.
 
 - **Over the air from the stock firmware** (no hands needed): the stock firmware has ESPHome OTA with no password.
-  `esphome upload voice-pe.yaml --device <its IP>`. Wi-Fi is kept (ESPHome keeps Improv's Wi-Fi in its own slot),
+  ESPHome only uploads over the network with a config that has OTA, so send the CI image with the local OTA config
+  (the password is only for the upload tool; stock asks for none): `HOMESPEAK_OTA_PASSWORD=unused esphome -s
+  homespeak_ota ota/local.yaml upload voice-pe.yaml --device <its IP> --file firmware.ota.bin`. Wi-Fi is kept (ESPHome keeps Improv's Wi-Fi in its own slot),
   and the image (about 3.1 MB, smaller than stock's 3.2 MB) goes into the other app slot of the partition
   table already on the device. If Home Assistant set an API encryption key, it
   also authenticates OTA: upload with that key from Home Assistant's ESPHome Device Builder instead.
@@ -54,9 +57,9 @@ Nothing is flashed without Ryan's approval.
 
 ## Back to stock
 
-- OTA: their `home-assistant-voice-esp32s3.ota.bin` (or `ha-voice-8mb-esp32s3.ota.bin`) from
-  [their release](https://github.com/esphome/home-assistant-voice-pe/releases), sent with our `ota_password`:
-  `esphome upload voice-pe.yaml --device <its IP> --file home-assistant-voice-esp32s3.ota.bin`.
+- A CI build has no OTA, so going back is over USB (or by the signed pull path, once it exists). Only a local
+  build with native OTA can be sent their `home-assistant-voice-esp32s3.ota.bin` (or `ha-voice-8mb-esp32s3.ota.bin`)
+  from [their release](https://github.com/esphome/home-assistant-voice-pe/releases) over the air, with its password.
 - USB: Nabu Casa's [web installer](https://esphome.github.io/home-assistant-voice-pe/) (Chrome or Edge), or
   `esptool.py write_flash 0 voice-pe-backup.bin`.
 - The XMOS needs nothing: it is on their firmware already.

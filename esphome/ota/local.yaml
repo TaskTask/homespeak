@@ -1,0 +1,13 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# ESPHome native OTA for a local build only, with the password from the environment, never from a file in the repo
+# and never in CI:
+#
+#   HOMESPEAK_OTA_PASSWORD='<a long random string>' esphome -s homespeak_ota ota/local.yaml compile satellite1.yaml
+#
+# An image built this way contains that password: keep it to yourself, never publish it.
+ota:
+  - platform: esphome
+    id: !extend ota_esphome
+    password: !env_var HOMESPEAK_OTA_PASSWORD
