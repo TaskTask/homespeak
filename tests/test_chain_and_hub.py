@@ -1274,6 +1274,34 @@ async def test_a_wake_that_stopped_a_ring_counts_for_the_room(hub_factory):
     assert right.turn is None and rl.text[-1] == {"t": "turn_reject", "reason": "other_device"}
 
 
+async def test_a_ring_stop_after_a_queued_wake_still_wins(hub_factory):
+    """The other device's wake arrived first and waits in the window; then the ring stops: that wake loses too."""
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.satellite_message(right, {"t": "wake", "word": "hey_jarvis", "score": 0.99})
+    await hub.satellite_message(left, {"t": "timer.stop"})
+    assert "voice-right" not in hub._wakes and rl.text[-1] == {"t": "turn_reject", "reason": "other_device"}
+    await asyncio.sleep(0.06)
+    assert right.turn is None
+
+
+async def test_room_used_last_is_the_room_not_the_earshot_group(hub_factory):
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 0
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-left").earshot = "upstairs"
+    hub.cfg.device("voice-right").room = "office"
+    hub.cfg.device("voice-right").earshot = "upstairs"
+    hub.last_room = "office"                                      # stored as the room (start_turn)
+    await hub.satellite_message(left, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+    await hub.satellite_message(right, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+    await asyncio.sleep(0.06)
+    assert right.turn is not None and left.turn is None
+    await hub.cancel_turn(right)
+
+
 async def test_earshot_group_joins_rooms(hub_factory):
     hub = hub_factory([])
     hub.cfg.turns.late_wake_ms = 0
