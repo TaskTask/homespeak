@@ -303,7 +303,9 @@ function firmwareBox({ h, api, toast, ask, dev }) {
           onchange: (e) => saveSettings({ locked: e.target.checked }) })),
     );
     clearTimeout(timer);
-    if (active && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 3000);
+    // Scheduled even before the box is on the page (the first draw runs before it is mounted); a box that is
+    // gone by then stops polling.
+    if (active) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 3000);
   }
   draw();
   return box;

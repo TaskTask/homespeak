@@ -198,24 +198,37 @@ class FirmwareUpdates:
                 return
             offer = ((fwst.get("offers") or {}).get(job.get("offer") or "")) or {}
             if state in ("offered", "downloading"):
+                # The last word from the device: its offer's last change, or the job's own (the offer, a progress).
+                heard = max(float(offer.get("updated") or 0), float(job.get("heard") or job["updated"]))
+                if voice is None:
+                    # The voice engine didn't answer this once: keep the job, unless the device has been quiet too
+                    # long (the next tick that reaches the voice engine cancels the offer).
+                    if now - heard > OFFER_SILENT_S:
+                        self._set(job, "failed", "no answer from the device (the voice engine isn't answering)")
+                    return
                 if doorbell and offer.get("state") in ("offered", "downloading"):
                     await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": doorbell})
                     self._set(job, "cancelled", f"{doorbell}; approve it again later")
                     return
                 o = offer.get("state")
-                if o == "downloading":
-                    if state != "downloading" or offer.get("pct", 0) != job.get("pct"):
-                        job["pct"] = offer.get("pct", 0)
-                        if state != "downloading":
-                            self._set(job, "downloading")
-                        else:
-                            self._save()
-                elif o == "written":
+                if o == "written":
                     self._set(job, "restarting", "written and checked; restarting", pct=100)
                 elif o in ("failed", "cancelled"):
                     self._set(job, "failed" if o == "failed" else "cancelled", offer.get("error") or o)
-                elif not offer or now - float(offer.get("updated") or job["updated"]) > OFFER_SILENT_S:
+                elif not offer:
+                    self._set(job, "failed", "the voice engine no longer has the offer (did it restart?)")
+                elif now - heard > OFFER_SILENT_S:
+                    # Quiet for too long, offered or part way through: stop the offer so the device can be updated
+                    # again, and free the one-at-a-time slot.
+                    await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": "no answer"})
                     self._set(job, "failed", "no answer from the device")
+                elif o == "downloading" and (state != "downloading" or offer.get("pct", 0) != job.get("pct")):
+                    job["pct"] = offer.get("pct", 0)
+                    job["heard"] = now
+                    if state != "downloading":
+                        self._set(job, "downloading")
+                    else:
+                        self._save()
                 return
             seen = (fwst.get("states") or {}).get(key) or {}
             running = self._running(voice, screens, job)

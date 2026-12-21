@@ -14,7 +14,7 @@ import pytest
 
 from homespeak.core.firmware_updates import FirmwareUpdates, UpdateRefused
 from homespeak.core.web import TOKEN_DENIED
-from homespeak.voice.firmware import FirmwareOfferError, FirmwareRelay, blocker
+from homespeak.voice.firmware import OFFER_TTL_S, FirmwareOfferError, FirmwareRelay, blocker
 
 IMAGE = b"\xe9NSBOARD=sunton-4.3;NSAPPROLLBACK=1;1a2b3c4" + bytes(1000)
 SHA = hashlib.sha256(IMAGE).hexdigest()
@@ -132,6 +132,7 @@ class Engines:
         self.screen = {"name": "nightstand-d1b804", "online": True, "firmware": "9a567cc", "doorbell": False}
         self.doorbell_at = None
         self.calls: list = []
+        self.voice_down = False
 
     async def control(self, method, path, body):
         self.calls.append((path, body))
@@ -146,6 +147,8 @@ class Engines:
         return None
 
     async def voice(self):
+        if self.voice_down:
+            return None
         return {"devices": {}, "firmware": {"offers": self.offers, "states": self.states,
                                             "blockers": {"screen nightstand-d1b804": self.blocker}}}
 
@@ -290,3 +293,39 @@ def test_a_token_restore_cannot_unlock_a_device_or_turn_updates_on(tmp_path):
     st.restore(first["id"], "ryan")   # signed in: allowed
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
     assert row["firmware_settings"] == {"updates": True, "locked": False}
+
+
+async def test_a_stalled_download_fails_and_a_missed_status_does_not(jobs):
+    u, eng, clock = jobs
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    await u.tick()
+    eng.offers["o1"].update(state="downloading", pct=10, updated=clock.t)
+    await u.tick()
+    assert job["state"] == "downloading"
+    eng.voice_down = True                      # one status request that times out
+    clock.t += 30
+    await u.tick()
+    assert job["state"] == "downloading" and u.active() is job
+    eng.voice_down = False
+    clock.t += 200                             # then nothing from the device for over 3 minutes
+    await u.tick()
+    assert job["state"] == "failed" and eng.calls[-1][0] == "/firmware/cancel" and u.active() is None
+
+
+async def test_an_abandoned_offer_does_not_block_the_next(tmp_path):
+    sent = []
+
+    async def send(kind, name, m):
+        sent.append(m)
+        return True
+
+    clock = Clock()
+    relay = FirmwareRelay(send, clock=clock)
+    img = tmp_path / "i.bin"
+    img.write_bytes(IMAGE)
+    await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln")
+    assert relay.active("screen", "s1") is not None
+    clock.t += OFFER_TTL_S + 1
+    assert relay.active("screen", "s1") is None
+    await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln")
+    assert len([m for m in sent if m["t"] == "fw.offer"]) == 2

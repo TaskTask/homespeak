@@ -70,8 +70,11 @@ class FirmwareRelay:
     states: dict[str, dict[str, Any]] = field(default_factory=dict)   # "kind name" -> the device's last fw.state
 
     def active(self, kind: str, device: str) -> Offer | None:
+        """The device's standing offer: offered or downloading, and not past its TTL (an abandoned offer, one
+        the device never answered, mustn't block the next)."""
+        now = self.clock()
         return next((o for o in self.offers.values() if o.kind == kind and o.device == device
-                     and o.state in ("offered", "downloading")), None)
+                     and o.state in ("offered", "downloading") and now - o.created <= OFFER_TTL_S), None)
 
     async def offer(self, kind: str, device: str, path: Path, sha256: str, size: int, version: str, board: str,
                     variant: str, manifest: bytes, sig: str) -> Offer:
