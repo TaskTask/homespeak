@@ -597,6 +597,43 @@ def test_wake_sounds_do_not_wake_hey_jarvis():
             assert runs == 0, (sid, vol)
 
 
+async def test_laptop_preroll_keeps_its_order_on_a_slow_socket(tmp_path):
+    """The socket stalls during the pre-roll flush: live audio and a turn_start that come meanwhile wait their turn,
+    and nothing is lost or reordered (the hub drops turn-0 frames once numbered ones came)."""
+    sent, frames = [], []
+    gate = asyncio.Event()
+    clk = Clock()
+
+    async def text(s):
+        sent.append(protocol.parse(s))
+
+    async def binary(b):
+        await gate.wait()
+        await asyncio.sleep(0)                               # every send yields, as a busy socket does
+        frames.append(protocol.unpack_audio(b))
+
+    async def fetch(url):
+        raise AssertionError
+
+    lap = Satellite(Mixer(48000), SoundStore(tmp_path / "c", None, 48000), text, binary, fetch, now=clk)
+    lap.wake_sound = {"sound": "off", "volume": 0}
+    for i in range(10):
+        await lap.mic(bytes([i, 0]) * 320)
+    w = asyncio.ensure_future(lap.wake("hey_jarvis", 0.9))
+    await asyncio.sleep(0)
+    live = [asyncio.ensure_future(lap.mic(bytes([100 + i, 0]) * 320)) for i in range(3)]
+    await asyncio.sleep(0)
+    await lap.on_text({"t": "turn_start", "turn": 5})
+    live.append(asyncio.ensure_future(lap.mic(bytes([103, 0]) * 320)))
+    await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(w, *live)
+    assert sent[-1]["t"] == "wake" and sent[-1]["pre_ms"] == 200
+    assert [f.pcm[0] for f in frames] == list(range(10)) + [100, 101, 102, 103]
+    turns = [f.turn for f in frames]
+    assert turns == sorted(turns, key=lambda t: t != 0) and turns[-1] == 5   # turn 0 first, numbered after
+
+
 async def test_laptop_preroll_wake_word_and_after(tmp_path):
     """#82: idle mic audio is kept (1.5 s); a wake sends pre_ms and those frames as turn 0, then the live mic as
     turn 0 until turn_start; turn_reject stops it; push-to-talk sends nothing from before the press."""

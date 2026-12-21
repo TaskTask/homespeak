@@ -160,6 +160,10 @@ class Satellite:
         self._pre: deque[bytes] = deque(maxlen=int(PRE_ROLL_S * SAMPLE_RATE * 2 / FRAME_BYTES))  # 20 ms frames
         self._pre_tail = b""                 # less than a frame, waiting for the rest
         self._streaming_until = 0.0          # a wake's audio goes out as turn 0 until then (or turn_start)
+        # one ordered outbox for the wake message and mic frames: the pre-roll can't be overtaken by live audio
+        # while the socket is slow, and a frame's turn number is chosen as it goes out (0 before turn_start)
+        self._outbox: deque[bytes | tuple[str, dict[str, Any]]] = deque()
+        self._out_lock = asyncio.Lock()
         self.follow_up_s = 5.0
         self.clock_offset = 0.0          # server_time - local time
         self.timers: dict[str, dict[str, Any]] = {}
@@ -226,14 +230,14 @@ class Satellite:
             flush = self.now() >= self._streaming_until
             pre = list(self._pre) if flush and word != "push_to_talk" else []
             extra = {"pre_ms": len(pre) * 20} if flush else {}
-            await self.send("wake", word=word, score=score, at=int(self.now() * 1000), **extra)
+            self._outbox.append(("wake", {"word": word, "score": score, "at": int(self.now() * 1000), **extra}))
             if flush:
                 self._pre.clear()
                 self._pre_tail = b""
                 self.mic_seq = 0
                 self._streaming_until = self.now() + WAKING_S
-                for f in pre:
-                    await self._send_mic(0, f)
+                self._outbox.extend(pre)
+            await self._flush()
 
     def chime(self, score: float) -> bool:
         """Play the wake sound now, before the server answers: only for a wake this device accepted (its threshold
@@ -273,11 +277,19 @@ class Satellite:
         self._streaming_until = 0.0
         self._pre.clear()                    # nothing of the turn is sent with the next wake
         self._pre_tail = b""
+        self._outbox = deque(m for m in self._outbox if isinstance(m, tuple))   # nor still queued of it
         self._set_phase("idle")
 
-    async def _send_mic(self, turn: int, frame: bytes) -> None:
-        self.mic_seq = (self.mic_seq + 1) & 0xFFFF
-        await self.send_bytes(protocol.pack_audio(KIND_MIC, turn, self.mic_seq, frame))
+    async def _flush(self) -> None:
+        """Send the outbox in order. A frame still queued when its turn ended (turn_reject, mute) is dropped."""
+        async with self._out_lock:
+            while self._outbox:
+                item = self._outbox.popleft()
+                if isinstance(item, tuple):
+                    await self.send(item[0], **item[1])
+                elif self.turn is not None or self.now() < self._streaming_until:
+                    self.mic_seq = (self.mic_seq + 1) & 0xFFFF
+                    await self.send_bytes(protocol.pack_audio(KIND_MIC, 0 if self.turn is None else self.turn, self.mic_seq, item))
 
     async def mic(self, pcm: bytes) -> None:
         """16 kHz mono s16le, any length; sent in 20 ms frames while a turn is open or a wake's audio streams
@@ -301,8 +313,8 @@ class Satellite:
                 self._pre.append(buf[i:i + FRAME_BYTES])
             self._pre_tail = buf[n:]
             return
-        for f in protocol.frames(pcm, FRAME_BYTES):
-            await self._send_mic(self.turn if self.turn is not None else 0, f)
+        self._outbox.extend(protocol.frames(pcm, FRAME_BYTES))
+        await self._flush()
 
     async def tick(self) -> None:
         """Once a second: ring due timers, report sound changes (fades, sleep timer)."""
