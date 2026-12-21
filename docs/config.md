@@ -88,7 +88,17 @@ devices:
   satellite1-a1b2c3: { room: bedroom, wake_priority: 1 }   # answers when the laptop hears it too
 ```
 
-- `turns.arbitration_ms` (150): wakes within this long of the first are compared.
+- `turns.arbitration_ms` (150): wakes within this long of the first are compared. Within a priority, when every
+  device sent its pre-roll (protocol 1.4), the one whose wake word stands furthest above its room wins (speech over
+  noise, measured on the server from the pre-roll: the loud end of the wake word against the quiet end of the
+  second before it). Those within `turns.snr_tie_db` (3) of it tie: a device with a ringing timer, then the room used
+  last, then the higher score. Without a pre-roll from all of them: the score, then the room used last. The turn
+  log's `wake.arbitration` lists what was weighed (scores only).
+- `wake_bias_db:` on a device (dB, -20 to 20, 0 by default) is added to its speech over noise, for a mic that is
+  louder or quieter than the others; `earshot:` (a group name) makes devices in different rooms count as one room
+  for the rules below (a laptop that hears the bedroom). Both are devices.yaml only for now (a save on the page keeps
+  them). A wake on a ringing device stops the ring there and sends `timer.stop` instead; another device in the same
+  room or group then opens no turn from a wake for `late_wake_ms`.
 - `turns.priority_wait_ms` (400): if the window's winner has an idle, unmuted device with a higher priority in its
   room that hasn't woken, the winner waits this much longer for it. Only a winner that holds its audio from the
   wake on (the pre-roll, protocol 1.4) waits; any other opens its mic at `turn_start`, and the wait would cut the

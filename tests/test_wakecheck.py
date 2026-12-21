@@ -41,3 +41,18 @@ def test_real_model_rejects_silence_and_noise_and_its_tokens_exist():
     for clip in (b"\0" * 48000, noise):
         v = c.check(clip, "hey_jarvis")
         assert v["passed"] is False and v["ms"] < 2000
+
+
+def test_device_arbitration_settings():
+    import yaml
+    from pathlib import Path
+    path = Path(__file__).parent / "data" / "voice.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["devices"]["voice-left"].update(wake_bias_db=-6, earshot="upstairs", wake_priority=1)
+    d = load_config(path, raw=raw).devices["voice-left"]
+    assert (d.wake_bias_db, d.earshot, d.wake_priority) == (-6.0, "upstairs", 1)
+    assert load_config(path, raw=yaml.safe_load(path.read_text())).devices["voice-left"].wake_bias_db == 0.0
+    for bad in (30, "loud", True):
+        raw["devices"]["voice-left"]["wake_bias_db"] = bad
+        with pytest.raises(ConfigError, match="wake_bias_db"):
+            load_config(path, raw=raw)

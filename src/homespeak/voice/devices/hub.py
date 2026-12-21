@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from ..audio import EnergyVAD, level_db
+from ..audio import EnergyVAD, level_db, wake_snr_db
 from ..brains.base import Brain, Turn, TurnEvent
 from ..config import Config, DeviceConfig
 from .context import describe_now
@@ -264,6 +264,7 @@ class Hub:
         self._arbiter: asyncio.Task | None = None
         self.last_room: str | None = None
         self._last_win: tuple[str, float] | None = None    # the device whose wake last opened a turn, and when
+        self._ring_stopped: dict[str, tuple[str, float]] = {}   # earshot group -> (device, when) a wake stopped a ring
         self.turn_done = asyncio.Event()     # tests: set whenever a turn ends
         self._ring_events: dict[str, asyncio.Event] = {}
         self._announced: dict[str, set[str]] = {}    # device -> ringing timer ids an alert turn has already named
@@ -502,6 +503,20 @@ class Hub:
             if m.get("id"):
                 await self.services.timers.rang(str(m["id"]))
         elif t == "timer.stop":
+            room = self._room(sat.name)
+            if room:
+                self._ring_stopped[room] = (sat.name, time.monotonic())
+                # wakes from the same words already queued on other devices here lose too: all of them taken out
+                # of the queue (and their audio dropped) before any send can yield to the arbiter
+                losers = [n for n, w in self._wakes.items()
+                          if n != sat.name and self._room(n) == room and w.get("word") != "push_to_talk"]
+                for name in losers:
+                    del self._wakes[name]
+                    if name in self.satellites:
+                        self.satellites[name].pending = None
+                for name in losers:
+                    if name in self.satellites:
+                        await self.satellites[name].send(msg("turn_reject", reason="other_device"))
             ids = m.get("ids")
             await self.services.timers.dismiss(sat.name, [str(i) for i in ids] if ids else None)
         elif t == "timer.snooze":
@@ -630,8 +645,9 @@ class Hub:
         return self.cfg.device(name) or (sat.cfg if sat else None)
 
     def _room(self, name: str) -> str:
+        """The device's earshot group for arbitration: `earshot:` if set, else its room."""
         d = self._dev(name)
-        return (d.room or "").strip().lower() if d else ""
+        return ((d.earshot or d.room) or "").strip().lower() if d else ""
 
     def _priority(self, name: str) -> int:
         d = self._dev(name)
@@ -648,19 +664,58 @@ class Hub:
         if late > 0 and w and w[0] != sat.name and now - w[1] < late:
             return f"{w[0]} opened a turn for a wake {int((now - w[1]) * 1000)} ms earlier"
         room = self._room(sat.name)
+        stop = self._ring_stopped.get(room) if room else None
+        if late > 0 and stop and stop[0] != sat.name and now - stop[1] < late:
+            # the wake word stopped a ring on another device here (it sent timer.stop, no wake): the same words
+            return f"{stop[0]} in the same room stopped a ring with the wake word {int((now - stop[1]) * 1000)} ms earlier"
         if room:
             for other in self.satellites.values():
                 if other is not sat and other.turn is not None and self._room(other.name) == room:
                     return f"{other.name} in the same room is in a turn"
         return None
 
+    def _snr(self, name: str) -> float | None:
+        """Speech over noise of this device's wake, from its pre-roll, with its wake_bias_db; None without one."""
+        sat = self.satellites.get(name)
+        if sat is None or not sat.pending:
+            return None
+        snr = wake_snr_db(sat.pending[:sat.pending_pre] if sat.pending_pre else [])
+        d = self._dev(name)
+        return None if snr is None else snr + (d.wake_bias_db if d else 0.0)
+
     def _rank(self, wakes: dict[str, dict[str, Any]]) -> list[str]:
-        """A push-to-talk press first (someone chose that device), then the highest wake_priority, then the highest
-        score, then the room used last."""
+        """A push-to-talk press first (someone chose that device), then the highest wake_priority. Within it, when
+        every device measured its wake's speech over noise (the pre-roll), the loudest over its room wins, and those
+        within snr_tie_db of it are a tie: a ringing device, then the room used last, then the higher score, then the
+        first wake. Otherwise: score, then room used last (scores from different wake engines don't compare, which
+        is why priority comes first)."""
         last = (self.last_room or "").strip().lower()
-        return [n for n, _ in sorted(wakes.items(), key=lambda kv: (
-            0 if kv[1].get("word") == "push_to_talk" else 1,
-            -self._priority(kv[0]), -kv[1]["score"], 0 if last and self._room(kv[0]) == last else 1))]
+        for n, w in wakes.items():
+            w["snr_db"] = self._snr(n)
+        groups: dict[tuple[int, int], list[str]] = {}
+        for n, w in wakes.items():
+            groups.setdefault((1 if w.get("word") == "push_to_talk" else 0, self._priority(n)), []).append(n)
+
+        def room_last(n: str) -> int:
+            # last_room is the physical room of the last turn, not the earshot group
+            d = self._dev(n)
+            return 0 if last and d and (d.room or "").strip().lower() == last else 1
+
+        out: list[str] = []
+        for key in sorted(groups, reverse=True):
+            names = groups[key]
+            if len(names) > 1 and all(wakes[n]["snr_db"] is not None for n in names):
+                best = max(wakes[n]["snr_db"] for n in names)
+                tie = self.cfg.turns.snr_tie_db
+                ringing = lambda n: 0 if self.services.timers.ringing(n) else 1   # noqa: E731
+                head = sorted((n for n in names if wakes[n]["snr_db"] >= best - tie), key=lambda n: (
+                    ringing(n), room_last(n), -wakes[n]["score"], wakes[n]["rx"], -wakes[n]["snr_db"]))
+                rest = sorted((n for n in names if n not in head), key=lambda n: -wakes[n]["snr_db"])
+                names = head + rest
+            else:
+                names.sort(key=lambda n: (-wakes[n]["score"], room_last(n), wakes[n]["rx"]))
+            out += names
+        return out
 
     def _preferred_idle(self, winner: str, woke: set[str]) -> bool:
         """An idle, unmuted device in the winner's room with a higher wake_priority that hasn't woken (yet)."""
@@ -684,6 +739,12 @@ class Hub:
         ranked = self._rank(wakes)
         winner = ranked[0]
         self._last_win = (winner, wakes[winner]["rx"])
+        if len(ranked) > 1:
+            # what was weighed, for the turn log (scores only)
+            wakes[winner]["arbitration"] = [{"device": n, "score": round(wakes[n]["score"], 3),
+                                             "snr_db": wakes[n].get("snr_db"), "priority": self._priority(n)}
+                                            for n in ranked]
+            log.info("arbitration: %s won over %s", winner, ", ".join(ranked[1:]))
         for name in ranked[1:]:
             sat = self.satellites.get(name)
             if sat:

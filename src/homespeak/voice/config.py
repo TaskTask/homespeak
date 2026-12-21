@@ -51,6 +51,12 @@ class DeviceConfig:
     # When devices hear the same wake word: the highest priority answers, whatever the scores (wake engines'
     # scores don't compare); the score only decides between equal priorities (#83). -9..9, 0 by default.
     wake_priority: int = 0
+    # Added to the speech-over-noise a device measures for a wake (dB, -20..20): allows for one mic being louder
+    # than another, so the nearest device answers (#83).
+    wake_bias_db: float = 0.0
+    # Who can hear whom: devices with the same earshot group count as one room for arbitration (a laptop that
+    # hears the next room). Empty: the room.
+    earshot: str = ""
 
 
 @dataclass
@@ -67,6 +73,8 @@ class TurnsConfig:
     # The window's winner waits this much longer when an idle device in its room with a higher wake_priority hasn't
     # woken yet, so a slower wake engine on the preferred device still gets the turn.
     priority_wait_ms: int = 400
+    # Two wakes whose speech-over-noise is this close are a tie: a ringing device, then the room used last, decide.
+    snr_tie_db: float = 3.0
     # A wake scoring below this starts no turn, whatever threshold the device itself uses: the floor holds even
     # if a client is started with a lower --wake-threshold. Push-to-talk (score 1), a screen's tap to talk and
     # timer alerts don't go through a wake, so they are never held back by it.
@@ -628,7 +636,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
         for k in ("screen", "agent"):
             if k in dev and dev[k] not in (None, ""):
                 entry[k] = dev[k]
-        for k in ("wake_sound", "wake_priority"):
+        for k in ("wake_sound", "wake_priority", "wake_bias_db", "earshot"):
             if k in dev:
                 entry[k] = dev[k]
         if "display" in caps and "screen" not in entry and (cd / "screens" / f"{name}.yaml").exists():
@@ -655,6 +663,18 @@ def parse_wake_priority(value: Any, where: str = "device") -> int:
     if not -9 <= n <= 9:
         raise ConfigError(f"{where}: wake_priority must be from -9 to 9 (got {n})")
     return n
+
+
+def _wake_bias(value: Any, name: str) -> float:
+    if value in (None, ""):
+        return 0.0
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"device {name}: wake_bias_db must be a number of dB from -20 to 20 (got {value!r})") from None
+    if isinstance(value, bool) or not -20 <= v <= 20:
+        raise ConfigError(f"device {name}: wake_bias_db must be from -20 to 20 (got {value!r})")
+    return v
 
 
 def load_home(config_dir: str | Path, env: dict[str, str] | None = None) -> Config:
@@ -700,7 +720,9 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
             raise ConfigError(str(e)) from None
         dev = DeviceConfig(name=name, room=d["room"], screen=screen,
                            agent=d.get("agent") or None, capabilities=tuple(caps), wake_sound=ws,
-                           wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"))
+                           wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"),
+                           wake_bias_db=_wake_bias(d.get("wake_bias_db"), name),
+                           earshot=str(d.get("earshot") or "").strip())
         devices[name] = dev
         if dev.screen:
             screens[dev.screen] = name

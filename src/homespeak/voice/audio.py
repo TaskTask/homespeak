@@ -26,6 +26,19 @@ def level_db(pcm: bytes) -> float:
     return 20 * math.log10(rms) if rms > 1e-6 else -120.0
 
 
+def wake_snr_db(frames: list[bytes], wake_frames: int = 40) -> float | None:
+    """How far a wake word stands above the room (#83): the loud end of the last `wake_frames` 20 ms frames (the
+    wake word, which ends the pre-roll) against the quiet end of the frames before it (the room just before).
+    None with too little audio to say. Comparable across devices once each one's mic gain is allowed for
+    (`wake_bias_db`)."""
+    if len(frames) < wake_frames + 10:
+        return None
+    db = np.array([level_db(f) for f in frames], dtype=np.float64)
+    speech = float(np.percentile(db[-wake_frames:], 90))
+    room = float(np.percentile(db[:-wake_frames], 20))
+    return round(speech - room, 1)
+
+
 def resample(pcm: bytes, src: int, dst: int) -> bytes:
     if src == dst or not pcm:
         return pcm
