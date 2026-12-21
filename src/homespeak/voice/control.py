@@ -280,6 +280,61 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             return web.json_response({"ok": False, "error": "no such event up"}, status=404)
         return web.json_response({"ok": True, "closed": [e.id for e in gone]})
 
+    async def events_ack(req: web.Request) -> web.Response:
+        """Got it on a screen Homespeak doesn't draw (the NSPanel add-on, #97): as a screen's notice.ack."""
+        try:
+            b = await req.json()
+        except ValueError:
+            b = {}
+        by = str((b or {}).get("by") or "")[:64]
+        gone = await server.hub.events.close([req.match_info["eid"]], "acked", by=by)
+        if not gone:
+            return web.json_response({"ok": False, "error": "no such event up"}, status=404)
+        return web.json_response({"ok": True, "closed": [e.id for e in gone]})
+
+    # ---- timers and alarms for screens Homespeak doesn't draw (#97): list them, Stop, Snooze, +1 min
+    def _timer_out(t: Any) -> dict[str, Any]:
+        d = server.hub._dev(t.device)
+        return {**t.public(), "device": t.device, "room": (d.room if d else "") or ""}
+
+    async def _body(req: web.Request) -> dict[str, Any]:
+        try:
+            b = await req.json()
+        except ValueError:
+            return {}
+        return b if isinstance(b, dict) else {}
+
+    async def timers_get(req: web.Request) -> web.Response:
+        store = server.services.timers
+        return web.json_response({"ok": True, "now": store.now(),
+                                  "timers": [_timer_out(t) for t in store.list(order="set")]})
+
+    async def timers_stop(req: web.Request) -> web.Response:
+        ids = (await _body(req)).get("ids")
+        if not isinstance(ids, list) or not ids:
+            return web.json_response({"ok": False, "error": "ids: the ringing timers to stop"}, status=422)
+        gone = await server.services.timers.dismiss_ids([str(i) for i in ids])
+        return web.json_response({"ok": True, "stopped": [t.id for t in gone]})
+
+    async def timers_snooze(req: web.Request) -> web.Response:
+        from .tools.timer_tools import snooze
+        t = server.services.timers.get(str((await _body(req)).get("id") or ""))
+        if t is None or not t.ringing:
+            return web.json_response({"ok": False, "error": "no such ring"}, status=404)
+        alarms = await snooze(server.services.timers, t.device)   # as the device's own Snooze button
+        return web.json_response({"ok": True, "snoozed": [a.name for a in alarms]})
+
+    async def timers_extend(req: web.Request) -> web.Response:
+        b = await _body(req)
+        try:
+            secs = float(b.get("s") or 60)
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "s: seconds"}, status=422)
+        t = await server.services.timers.extend(str(b.get("id") or ""), secs)
+        if t is None:
+            return web.json_response({"ok": False, "error": "no such timer (an alarm snoozes instead)"}, status=404)
+        return web.json_response({"ok": True, "timer": _timer_out(t)})
+
     async def screen_mute(req: web.Request) -> web.Response:
         """Mute a satellite from a protocol 1.0 mute tile. `state` null toggles the screen's own bit."""
         body = await req.json()
@@ -574,6 +629,11 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_get("/events", events_get)
     app.router.add_delete("/events", events_delete)
     app.router.add_delete("/events/{eid}", events_delete)
+    app.router.add_post("/events/{eid}/ack", events_ack)
+    app.router.add_get("/timers", timers_get)
+    app.router.add_post("/timers/stop", timers_stop)
+    app.router.add_post("/timers/snooze", timers_snooze)
+    app.router.add_post("/timers/extend", timers_extend)
     app.router.add_get("/pair/pending", pair_pending)
     app.router.add_get("/pair/slots", pair_slots)
     app.router.add_post("/pair/{rid}/approve", pair_approve)

@@ -68,7 +68,7 @@ SECURITY_HEADERS = {
 }
 
 
-_SCOPES = {"screens", "agents", "events"}
+_SCOPES = {"screens", "agents", "events", "timers"}
 
 
 def split_token_scope(raw: str) -> tuple[str, set[str]]:
@@ -124,6 +124,8 @@ def scope_allows(scopes: set[str], method: str, path: str) -> bool:
             allowed = True
     if "events" in scopes and (path == "/api/events" or path.startswith("/api/events/")):
         allowed = True    # alerts for the screens (an HA rest_command, D54): post, list and take them down
+    if "timers" in scopes and (path == "/api/timers" or path.startswith("/api/timers/")):
+        allowed = True    # the house's timers and rings, Stop, Snooze, +1 min (a screen we don't draw, #97)
     if "agents" in scopes:
         if path.startswith("/api/agents") or path == "/api/default-agent" or path.startswith("/api/devices") or path == "/api/tts-voices":
             allowed = True
@@ -1412,6 +1414,27 @@ class Core:
         status, data = await self._control_json("GET", "/events" + q, None, 10)
         return web.json_response(data, status=status)
 
+    async def ack_event(self, req: web.Request) -> web.Response:
+        """Got it, from a screen Homespeak doesn't draw (#97): taken down everywhere, acked by the caller."""
+        path = "/events/" + quote(req.match_info["eid"], safe="") + "/ack"
+        status, data = await self._control_json("POST", path, {"by": str(req["user"] or "")}, 10)
+        return web.json_response(data, status=status)
+
+    async def list_timers(self, req: web.Request) -> web.Response:
+        status, data = await self._control_json("GET", "/timers", None, 10)
+        return web.json_response(data, status=status)
+
+    async def timer_action(self, req: web.Request) -> web.Response:
+        """POST /api/timers/{stop|snooze|extend}: as the screen's Stop, Snooze and +1 min (#97)."""
+        action = req.match_info["action"]
+        if action not in ("stop", "snooze", "extend"):
+            raise web.HTTPNotFound()
+        body = await _json_object(req)
+        status, data = await self._control_json("POST", "/timers/" + action, body, 10)
+        if status < 300:
+            log.info("timers %s %s by %s", action, body.get("ids") or body.get("id"), req["user"])
+        return web.json_response(data, status=status)
+
     async def delete_event(self, req: web.Request) -> web.Response:
         eid = req.match_info.get("eid") or ""
         if eid:
@@ -1727,6 +1750,9 @@ class Core:
         r.add_get("/api/events", self.list_events)
         r.add_delete("/api/events", self.delete_event)
         r.add_delete("/api/events/{eid}", self.delete_event)
+        r.add_post("/api/events/{eid}/ack", self.ack_event)
+        r.add_get("/api/timers", self.list_timers)
+        r.add_post("/api/timers/{action}", self.timer_action)
         r.add_get("/api/screens", self.screens)
         r.add_get("/api/screens/{name}", self.screen_doc)
         r.add_put("/api/screens/{name}", self.save_screen_doc)

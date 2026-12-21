@@ -375,7 +375,9 @@ Two ways in, same API:
   made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
   limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings. `--scope events` is
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
-  name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant". History records the
+  name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
+  `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen
+  Homespeak doesn't draw: the NSPanel add-on, #97); `--scope events+timers` for both. History records the
   save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
   falls back to the cookie.
 * **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has
@@ -410,6 +412,11 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `DELETE api/devices/<name>` | remove a logical device and its unreferenced screen file (`?keep_screen=1` keeps the screen file; history preserves both) |
 | `PUT api/devices/<name>/agent` `{agent}` | a device's agent (`""`: the default); matches device key or `voice_id` |
 | `PUT api/default-agent` `{agent}` | the default agent |
+| `GET api/timers` | every timer and alarm in the house: `id`, `kind`, `name`, `label`, `clock`, `duration_s`, `ends_at` (epoch s), `ringing`, `device`, `room`, and the server's `now` (scope `timers`, #97) |
+| `POST api/timers/stop` `{ids}` | stop those rings, whatever device they are on (any screen's Stop) |
+| `POST api/timers/snooze` `{id}` | Snooze for that ring's device: its ringing alarms come back in 9 minutes, a ringing timer just stops |
+| `POST api/timers/extend` `{id, s?}` | +1 min: add `s` seconds (default 60) to a timer; a ringing one runs again as a new timer. An alarm is a 404 (it snoozes) |
+| `POST api/events/<id>/ack` | Got it on a screen Homespeak doesn't draw: the alert goes down everywhere, acknowledged by the token (scope `events`) |
 | `GET api/pairing` | the page only (no API token, any scope): devices waiting to pair (`id`, `code`, `name`, `hw`, `kind`, `fw`, `ip`, `expires_in`) |
 | `POST api/pairing/<id>/approve` `{code, voice, display, area?, device? \| new: {id?, name?}, replace?}` | the page only: approve; `device` is an existing logical device, else `new` makes one. Turns on the chosen slots, sets the area, reloads, then the voice engine sends the device its token ([protocol.md](protocol.md#pairing)); undone if the engine then can't approve. 404 when the request is gone, 422 on a wrong code, 409 with `in_use` when another device holds the slot (`replace: true` revokes a paired one first; a `DEVICE_TOKENS` name can't be replaced) |
 | `POST api/pairing/<id>/reject` | the page only: reject |

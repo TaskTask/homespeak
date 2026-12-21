@@ -13,6 +13,7 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
   [device IDs or areas]}` and `dedupe`. It answers `202 {"id", "delivered", "queued", "failed"}`: the linked
   screens that took it, the known screens offline now (they get it when they link, while it is up), and linked ones
   that didn't take it within 2 s (they get it when they relink). A bad payload is a 422 that says what is wrong.
+- `POST /api/events/<id>/ack` is Got it from a screen Homespeak doesn't draw (the NSPanel add-on, #97).
 - `DELETE /api/events/<id>` or `DELETE /api/events?dedupe=<key>` takes it down; `GET /api/events?active=1` lists
   what is up, `GET /api/events` the last 7 days (who acknowledged each, and why it went).
 - The voice engine keeps them (`homespeak/events/`, `data/events.jsonl`; one that is up stays up through a
