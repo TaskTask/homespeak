@@ -465,6 +465,8 @@ async def test_reload_adds_new_devices_and_screens_without_a_restart(cfgdir):
     """A device just paired must be able to connect: additions apply at reload (pairing, step 1)."""
     cfg = load_home(cfgdir, env=ENV)
     srv, _, _ = _server(cfg)
+    published = []
+    srv.services.timer_publisher = SimpleNamespace(changed=published.append)
     d = yaml.safe_load((cfgdir / "devices.yaml").read_text())
     d["devices"]["voice-new"] = {"capabilities": ["voice"], "room": "bedroom"}
     d["devices"]["panel-new"] = {"capabilities": ["display"], "room": "kitchen"}
@@ -472,6 +474,7 @@ async def test_reload_adds_new_devices_and_screens_without_a_restart(cfgdir):
     r = await srv.reload(load_home(cfgdir, env=ENV))
     assert r["restart_needed_for"] == []
     assert cfg.device("voice-new") is not None and cfg.device("voice-new").room == "bedroom"
+    assert published == ["voice-new"]                  # its Home Assistant timers sensor (#96) from the start
     assert "panel-new" in cfg.screens and cfg.screen_areas["panel-new"] == "kitchen"
     # a screen given to a voice device that had none applies now too; a room change still needs a restart
     d["devices"]["voice-new"]["screen"] = "voice-new-screen"

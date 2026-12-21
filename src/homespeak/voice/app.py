@@ -168,6 +168,9 @@ class Server:
                 if n not in old_devs:
                     self.cfg.devices[n] = new.devices[n]
                     restart.remove(n)
+                    pub = getattr(self.services, "timer_publisher", None)
+                    if pub is not None:
+                        pub.changed(n)              # its Home Assistant timers sensor, at 0, from the start
                 elif n in new_devs and old_devs[n][0] == new_devs[n][0] and old_devs[n][1] is None:
                     self.cfg.devices[n].screen = new.devices[n].screen
                     restart.remove(n)
