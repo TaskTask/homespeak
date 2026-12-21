@@ -1190,3 +1190,103 @@ async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, servi
     sat.turn.queue.put_nowait(None)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert services.wake_check.calls == [] and len(llm.requests) == 2
+
+
+# ---------------------------------------------------------------- speech over noise (#83 step 2)
+def tone_frame(amp):
+    t = np.arange(320) / 16000
+    return (np.sin(2 * np.pi * 300 * t) * amp).astype("<i2").tobytes()
+
+
+def preroll(room_amp, wake_amp):
+    """A 1.5 s pre-roll: the room (35 frames) then the wake word (40 frames)."""
+    return [tone_frame(room_amp)] * 35 + [tone_frame(wake_amp)] * 40
+
+
+def test_wake_snr_db():
+    from homespeak.voice.audio import wake_snr_db
+    assert wake_snr_db(preroll(100, 10000)) == pytest.approx(40.0, abs=0.5)
+    assert wake_snr_db(preroll(1000, 10000)) == pytest.approx(20.0, abs=0.5)
+    assert wake_snr_db([tone_frame(100)] * 20) is None             # too short to say
+
+
+async def _wake_with(hub, sat, frames, score):
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": score, "pre_ms": len(frames) * 20})
+    for f in frames:
+        hub.satellite_audio(sat, 0, f)
+
+
+async def test_nearest_device_wins_by_speech_over_noise(hub_factory):
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await _wake_with(hub, right, preroll(1000, 3000), 0.99)       # far away: 10 dB over the room, a high score
+    await _wake_with(hub, left, preroll(200, 8000), 0.9)          # near: 32 dB over the room
+    await asyncio.sleep(0.06)
+    assert left.turn is not None and right.turn is None and "turn_reject" in rl.types()
+    arb = left.turn.wake["arbitration"]
+    assert [a["device"] for a in arb] == ["voice-left", "voice-right"] and arb[0]["snr_db"] > arb[1]["snr_db"] + 20
+    await hub.cancel_turn(left)
+
+
+async def test_snr_tie_goes_to_the_room_used_last_and_bias_counts(hub_factory):
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 0
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-right").room = "office"
+    hub.last_room = "office"
+    await _wake_with(hub, left, preroll(200, 8000), 0.99)         # 32 dB
+    await _wake_with(hub, right, preroll(200, 6500), 0.5)         # 30.2 dB: within 3 dB, and the room used last
+    await asyncio.sleep(0.06)
+    assert right.turn is not None and left.turn is None
+    await hub.cancel_turn(right)
+    hub.last_room = None
+    hub.cfg.device("voice-right").wake_bias_db = -10.0            # a hot mic: allowed for
+    await _wake_with(hub, left, preroll(200, 4000), 0.5)          # 26 dB
+    await _wake_with(hub, right, preroll(200, 8000), 0.99)        # 32 - 10 = 22 dB
+    await asyncio.sleep(0.06)
+    assert left.turn is not None and right.turn is None
+    await hub.cancel_turn(left)
+
+
+async def test_priority_still_beats_snr(hub_factory):
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-right").wake_priority = 1
+    await _wake_with(hub, left, preroll(200, 8000), 0.99)
+    await _wake_with(hub, right, preroll(1000, 3000), 0.9)
+    await asyncio.sleep(0.06)
+    assert right.turn is not None
+    await hub.cancel_turn(right)
+
+
+async def test_a_wake_that_stopped_a_ring_counts_for_the_room(hub_factory):
+    """The wake word stops a ringing timer on the device itself (timer.stop, no wake): another device in the same
+    room that heard the same words opens no turn."""
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    await hub.satellite_message(left, {"t": "timer.stop"})
+    await hub.satellite_message(right, {"t": "wake", "word": "hey_jarvis", "score": 0.99})
+    await asyncio.sleep(0.06)
+    assert right.turn is None and rl.text[-1] == {"t": "turn_reject", "reason": "other_device"}
+
+
+async def test_earshot_group_joins_rooms(hub_factory):
+    hub = hub_factory([])
+    hub.cfg.turns.late_wake_ms = 0
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-right").room = "office"
+    await hub.start_turn(left)
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.06)
+    assert right.turn is not None                                 # another room: free
+    await hub.cancel_turn(right)
+    hub.cfg.device("voice-right").earshot = "bedroom"             # but it hears the bedroom
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.06)
+    assert right.turn is None
+    await hub.cancel_turn(left)
