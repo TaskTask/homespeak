@@ -259,7 +259,8 @@ def test_extend_phrases(text, secs):
 @pytest.mark.parametrize("text", ["add milk", "add twenty minutes", "add 30 minutes", "what time is it", "stop",
                                   "add a minute and a half", "how many more minutes", "minute",
                                   "add 1.5 minutes", "add 0.5 minutes", "add 2,5 minutes", "add half a minute",
-                                  "add 2 3 minutes", "add two or three minutes"])
+                                  "add 2 3 minutes", "add two or three minutes",
+                                  "add a minute to the five minute timer", "add one minute to the 2 minute timer"])
 def test_not_extend_phrases(text):
     from homespeak.voice.timers.alert import extend_phrase_s
     assert extend_phrase_s(text) is None

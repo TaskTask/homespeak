@@ -73,8 +73,8 @@ def extend_phrase_s(text: str) -> float | None:
             n, numbers = EXTEND_NUMBERS[x], numbers + 1
         elif x not in EXTEND_WORDS and x not in EXTEND_FILLER:
             return None
-    if numbers > 1:
-        return None                    # "add 2 3 minutes": unclear, so the model
+    if numbers > 1 or sum(x.startswith("min") for x in w) > 1:
+        return None                    # "add 2 3 minutes", "add a minute to the 5 minute timer": the model
     n = n or 1
     return n * 60.0 if 1 <= n <= 10 else None
 
