@@ -630,8 +630,9 @@ async def test_laptop_preroll_keeps_its_order_on_a_slow_socket(tmp_path):
     await asyncio.gather(w, *live)
     assert sent[-1]["t"] == "wake" and sent[-1]["pre_ms"] == 200
     assert [f.pcm[0] for f in frames] == list(range(10)) + [100, 101, 102, 103]
-    turns = [f.turn for f in frames]
-    assert turns == sorted(turns, key=lambda t: t != 0) and turns[-1] == 5   # turn 0 first, numbered after
+    # everything queued before turn_start stays turn 0 even though it went out after it (the hub cuts the wake
+    # word from turn-0 frames and checks it on them); only what came after is numbered
+    assert [f.turn for f in frames] == [0] * 13 + [5]
 
 
 async def test_laptop_preroll_wake_word_and_after(tmp_path):

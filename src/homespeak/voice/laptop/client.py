@@ -161,8 +161,10 @@ class Satellite:
         self._pre_tail = b""                 # less than a frame, waiting for the rest
         self._streaming_until = 0.0          # a wake's audio goes out as turn 0 until then (or turn_start)
         # one ordered outbox for the wake message and mic frames: the pre-roll can't be overtaken by live audio
-        # while the socket is slow, and a frame's turn number is chosen as it goes out (0 before turn_start)
-        self._outbox: deque[bytes | tuple[str, dict[str, Any]]] = deque()
+        # while the socket is slow. A frame's turn number is fixed when it is queued (0 for the wake's audio, as the
+        # ESP32 does per flush): a turn_start that comes during a slow flush doesn't relabel the rest of the
+        # pre-roll, which the hub must still see as turn 0 to cut the wake word from it and check it
+        self._outbox: deque[tuple[int, bytes] | tuple[str, dict[str, Any]]] = deque()
         self._out_lock = asyncio.Lock()
         self.follow_up_s = 5.0
         self.clock_offset = 0.0          # server_time - local time
@@ -236,7 +238,7 @@ class Satellite:
                 self._pre_tail = b""
                 self.mic_seq = 0
                 self._streaming_until = self.now() + WAKING_S
-                self._outbox.extend(pre)
+                self._outbox.extend((0, f) for f in pre)
             await self._flush()
 
     def chime(self, score: float) -> bool:
@@ -277,7 +279,7 @@ class Satellite:
         self._streaming_until = 0.0
         self._pre.clear()                    # nothing of the turn is sent with the next wake
         self._pre_tail = b""
-        self._outbox = deque(m for m in self._outbox if isinstance(m, tuple))   # nor still queued of it
+        self._outbox = deque(m for m in self._outbox if isinstance(m[0], str))   # nor still queued of it
         self._set_phase("idle")
 
     async def _flush(self) -> None:
@@ -285,11 +287,15 @@ class Satellite:
         async with self._out_lock:
             while self._outbox:
                 item = self._outbox.popleft()
-                if isinstance(item, tuple):
+                if isinstance(item[0], str):
                     await self.send(item[0], **item[1])
-                elif self.turn is not None or self.now() < self._streaming_until:
+                    continue
+                turn, frame = item
+                # a frame of a turn that has ended (turn_reject, timeout, mute) is dropped
+                live = self.turn is not None or self.now() < self._streaming_until if turn == 0 else turn == self.turn
+                if live:
                     self.mic_seq = (self.mic_seq + 1) & 0xFFFF
-                    await self.send_bytes(protocol.pack_audio(KIND_MIC, 0 if self.turn is None else self.turn, self.mic_seq, item))
+                    await self.send_bytes(protocol.pack_audio(KIND_MIC, turn, self.mic_seq, frame))
 
     async def mic(self, pcm: bytes) -> None:
         """16 kHz mono s16le, any length; sent in 20 ms frames while a turn is open or a wake's audio streams
@@ -313,7 +319,8 @@ class Satellite:
                 self._pre.append(buf[i:i + FRAME_BYTES])
             self._pre_tail = buf[n:]
             return
-        self._outbox.extend(protocol.frames(pcm, FRAME_BYTES))
+        turn = 0 if self.turn is None else self.turn
+        self._outbox.extend((turn, f) for f in protocol.frames(pcm, FRAME_BYTES))
         await self._flush()
 
     async def tick(self) -> None:
