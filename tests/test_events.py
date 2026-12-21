@@ -271,6 +271,27 @@ async def test_a_stalled_screen_doesnt_hold_up_the_others(hub, monkeypatch):
     assert [m["t"] for m in notices(ok)] == ["notice", "notice.close"]
 
 
+async def test_a_screen_that_links_never_gets_an_alert_closed_meanwhile(hub):
+    h = hub()
+    a, b = ev(title="A"), ev(title="B")
+    await h.events.add(a)
+    await h.events.add(b)
+
+    class Slow(FakeLink):
+        async def send_str(self, s):
+            await asyncio.sleep(0.02)
+            await super().send_str(s)
+    link = Slow()
+    joining = asyncio.create_task(h.screen_connected("nightstand-left", link))
+    await asyncio.sleep(0.01)
+    await h.events.close([b.id], "acked", by="nightstand-right")   # waits for the replay, then closes
+    await joining
+    got = notices(link)
+    assert {"t": "notice", **a.notice()} in got
+    closed_at = got.index({"t": "notice.close", "id": b.id})
+    assert {"t": "notice", **b.notice()} not in got[closed_at:]     # never sent again after its close
+
+
 # ------------------------------------------------------------------ the whole way: core's /api/events
 async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, services, toolset):
     from pathlib import Path
@@ -310,7 +331,8 @@ async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, se
         "severity": "urgent", "title": "High Wind Warning", "source_label": "National Weather Service",
         "expires_s": 3600, "dedupe": "nws-wind"})
     body = await r.json()
-    assert r.status == 202 and body["delivered"] == ["nightstand-jordan"] and body["queued"] == []
+    assert r.status == 202 and body["delivered"] == ["nightstand-jordan"] and body["failed"] == []
+    assert body["queued"] == [n for n in h.known_screens() if n != "nightstand-jordan"]
     m = notices(link)[0]
     assert m["id"] == body["id"] and m["source"] == "National Weather Service, via Home Assistant"
     r = await api.post("/api/events", headers=auth, json={"title": "x", "severity": "loud"})

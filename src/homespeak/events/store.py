@@ -31,7 +31,7 @@ class EventStore:
         self._pruned_at = now()
         self._lock = asyncio.Lock()
         # the hub: show a new event (and take down the one it replaced), take down closed ones
-        self.on_shown: Callable[[Event, Event | None], Awaitable[None]] | None = None
+        self.on_shown: Callable[[Event, Event | None], Awaitable[Any]] | None = None
         self.on_closed: Callable[[list[Event]], Awaitable[None]] | None = None
         self._load()
 
@@ -58,8 +58,18 @@ class EventStore:
         return sorted(kept, key=lambda r: r.get("created_at", 0), reverse=True)[:limit]
 
     # ------------------------------------------------------------------ changes
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Held while an event changes and is delivered: a screen that links replays what is up under it too."""
+        return self._lock
+
     async def add(self, ev: Event) -> Event | None:
         """Put it up. A newer event with the same `dedupe` replaces the one up (returned, closed as replaced)."""
+        return (await self.put(ev))[0]
+
+    async def put(self, ev: Event) -> tuple[Event | None, Any]:
+        """add(), and what on_shown said about the delivery (the hub: which screens took it)."""
+        shown: Any = None
         async with self._lock:
             old = next((e for e in self._active.values() if ev.dedupe and e.dedupe == ev.dedupe), None)
             if old is not None:
@@ -72,8 +82,8 @@ class EventStore:
             # delivered under the lock, so a close or a replacement can't reach a screen before this notice
             # (the callbacks never call back into the store)
             if self.on_shown:
-                await self.on_shown(ev, old)
-        return old
+                shown = await self.on_shown(ev, old)
+        return old, shown
 
     async def close(self, ids: list[str], why: str, by: str = "") -> list[Event]:
         """Take these down everywhere: `acked` (Got it, by `by`), `deleted` (DELETE /api/events), `expired`."""

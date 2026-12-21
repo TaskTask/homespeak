@@ -10,8 +10,9 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
 - `POST /api/events` on core (a token of scope `events`, or a signed-in person) with `kind: alert`, `severity`,
   `title`, `text`, `icon`, `category`, `source_label`, `expires_at` (ISO 8601 with its offset, or epoch s) or
   `expires_s` (default 4 hours, at most 7 days), `ack` (`required` by default for urgent), `to: {screens: "all" |
-  [device IDs or areas]}` and `dedupe`. It answers `202 {"id", "delivered": [screens], "queued": []}`; a bad
-  payload is a 422 that says what is wrong.
+  [device IDs or areas]}` and `dedupe`. It answers `202 {"id", "delivered", "queued", "failed"}`: the linked
+  screens that took it, the known screens offline now (they get it when they link, while it is up), and linked ones
+  that didn't take it within 2 s (they get it when they relink). A bad payload is a 422 that says what is wrong.
 - `DELETE /api/events/<id>` or `DELETE /api/events?dedupe=<key>` takes it down; `GET /api/events?active=1` lists
   what is up, `GET /api/events` the last 7 days (who acknowledged each, and why it went).
 - The voice engine keeps them (`homespeak/events/`, `data/events.jsonl`; one that is up stays up through a

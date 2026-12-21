@@ -334,15 +334,22 @@ class Hub:
             log.warning("alert: screen %s didn't take a message in %.0f s; skipped", scr.name, NOTICE_SEND_S)
             return False
 
-    async def _event_shown(self, ev: Event, replaced: Event | None) -> list[str]:
+    def known_screens(self) -> list[str]:
+        """Every screen devices.yaml knows (paired or display-only), and any linked now."""
+        return sorted({d.screen for d in self.cfg.devices.values() if d.screen} | set(self.screens))
+
+    async def _event_shown(self, ev: Event, replaced: Event | None) -> dict[str, list[str]]:
+        """Called by the store under its lock. Returns which linked screens took it and which didn't."""
         if replaced is not None:
             await self._events_closed([replaced])
-        sent = []
+        sent: list[str] = []
+        failed: list[str] = []
         for scr in list(self.screens.values()):
-            if self.event_for_screen(ev, scr.name) and await self._send_notice(scr, msg("notice", **ev.notice())):
-                sent.append(scr.name)
-        log.info("alert %s (%s) shown on %s", ev.id, ev.severity, ", ".join(sent) or "no screen")
-        return sent
+            if self.event_for_screen(ev, scr.name):
+                (sent if await self._send_notice(scr, msg("notice", **ev.notice())) else failed).append(scr.name)
+        log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
+                 f"; not taken by {', '.join(failed)}" if failed else "")
+        return {"delivered": sent, "failed": failed}
 
     async def _events_closed(self, gone: list[Event]) -> None:
         for ev in gone:
@@ -1726,9 +1733,10 @@ class Hub:
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
         async with self._rings_lock:  # in order with the broadcasts
             await scr.send(msg("rings", list=self.rings_payload()))
-        for ev in self.events.active():
-            if self.event_for_screen(ev, name):
-                await scr.send(msg("notice", **ev.notice()))
+        async with self.events.lock:   # in order with the alerts' changes: a closed one is never sent again
+            for ev in self.events.active():
+                if self.event_for_screen(ev, name):
+                    await self._send_notice(scr, msg("notice", **ev.notice()))
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:

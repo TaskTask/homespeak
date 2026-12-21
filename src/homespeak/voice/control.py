@@ -252,9 +252,14 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             ev = parse_event((b or {}).get("event"), str((b or {}).get("via") or ""), server.services.now())
         except EventError as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
-        delivered = [n for n in hub.screens if hub.event_for_screen(ev, n)]
-        await hub.events.add(ev)
-        return web.json_response({"ok": True, "id": ev.id, "delivered": delivered, "queued": []}, status=202)
+        targets = [n for n in hub.known_screens() if hub.event_for_screen(ev, n)]
+        _, shown = await hub.events.put(ev)
+        shown = shown or {}
+        # delivered: the linked screens that took it; queued: known screens offline now (they get it when they
+        # link, while it is up); failed: linked but didn't take it in time (they get it when they relink)
+        return web.json_response({"ok": True, "id": ev.id, "delivered": shown.get("delivered", []),
+                                  "queued": [n for n in targets if n not in hub.screens],
+                                  "failed": shown.get("failed", [])}, status=202)
 
     async def events_get(req: web.Request) -> web.Response:
         hub = server.hub
