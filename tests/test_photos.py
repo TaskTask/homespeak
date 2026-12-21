@@ -567,26 +567,31 @@ async def test_a_swipe_shows_the_next_or_the_previous_photo_and_restarts_the_min
     acker = asyncio.create_task(ack_frames(eng, link, stop))
     scr = eng.p2links["voice_dev"].screen
     swipe = lambda way: eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, "screensaver", "swipe", way]))
+
+    def up():
+        """The photo the history says is up. By id: the fake source draws only six different pictures."""
+        hist = eng._photo_hist["voice_dev"]
+        return tuple(p.id for p in hist[eng._photo_pos["voice_dev"]].photos)
     await eng.show("voice_dev", "screensaver")
     await wait_for_frames(link, 1)
-    first = frames_sent(link)[0]
+    first, first_id = frames_sent(link)[0], up()
     await swipe("next")
     await wait_for_frames(link, 2)                        # at once, not a minute later
-    second = frames_sent(link)[1]
-    assert second != first and eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    second, second_id = frames_sent(link)[1], up()
+    assert second_id != first_id and eng.live["voice_dev"]["page"] == PHOTO_PAGE
     await swipe("prev")
     await wait_for_frames(link, 3)
-    assert frames_sent(link)[2] == first                  # the same photo again, from the history
+    assert frames_sent(link)[2] == first and up() == first_id   # the same photo again, from the history
     fetched = src.images
     await swipe("prev")                                   # nothing before the first
     await asyncio.sleep(0.2)
     assert len(frames_sent(link)) == 3
     await swipe("next")
     await wait_for_frames(link, 4)
-    assert frames_sent(link)[3] == second and src.images == fetched   # forward through the history, no new fetch
+    assert frames_sent(link)[3] == second and up() == second_id and src.images == fetched   # no new fetch
     await swipe("next")
     await wait_for_frames(link, 5)
-    assert frames_sent(link)[4] not in (first, second)    # then a new one
+    assert up() not in (first_id, second_id) and len(eng._photo_hist["voice_dev"]) == 3   # then a new one
     task = eng._photo_tasks["voice_dev"]
     await asyncio.sleep(0.2)
     assert len(frames_sent(link)) == 5 and not task.done()   # waiting its full minute
