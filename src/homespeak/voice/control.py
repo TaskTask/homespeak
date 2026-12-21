@@ -506,7 +506,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             o = await server.firmware.offer(
                 kind, device, Path(str(b.get("path") or "")), str(b.get("sha256") or ""), int(b.get("size") or 0),
                 str(b.get("version") or ""), str(b.get("board") or ""), str(b.get("variant") or ""),
-                base64.b64decode(str(b.get("manifest") or "")), str(b.get("sig") or ""))
+                base64.b64decode(str(b.get("manifest") or "")), str(b.get("sig") or ""), job=str(b.get("job") or ""))
         except (FirmwareOfferError, ValueError) as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
         return web.json_response({"ok": True, "offer": o.public()})

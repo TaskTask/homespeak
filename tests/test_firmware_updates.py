@@ -133,13 +133,18 @@ class Engines:
         self.doorbell_at = None
         self.calls: list = []
         self.voice_down = False
+        self.lose_offer_answer = False
 
     async def control(self, method, path, body):
         self.calls.append((path, body))
         if path == "/firmware/offer":
             if self.blocker:
                 return {"ok": False, "busy": self.blocker}
-            self.offers["o1"] = {"id": "o1", "state": "offered", "pct": 0, "updated": 1000.0}
+            if "o1" not in self.offers or self.offers["o1"].get("job") != body.get("job"):
+                self.offers["o1"] = {"id": "o1", "state": "offered", "pct": 0, "updated": 1000.0, "job": body.get("job")}
+            if self.lose_offer_answer:
+                self.lose_offer_answer = False
+                return None
             return {"ok": True, "offer": self.offers["o1"]}
         if path == "/firmware/cancel":
             o = self.offers[body["id"]]
@@ -219,7 +224,7 @@ async def test_a_job_waits_for_quiet_then_follows_the_device_to_confirmed(jobs, 
     await u.tick()
     assert job["state"] == "restarting"
     eng.screen.update(online=True, firmware="1a2b3c4")
-    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending"}
+    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending", "at": clock.t}
     await u.tick()
     assert job["state"] == "trial"
     eng.states["screen nightstand-d1b804"]["ota"] = "valid"
@@ -245,11 +250,12 @@ async def test_a_doorbell_stops_a_download_and_a_rollback_is_seen(jobs):
     eng.offers["o1"]["state"] = "written"
     await u.tick()
     eng.screen["firmware"] = "1a2b3c4"
-    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending"}
+    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending", "at": clock.t}
     await u.tick()
     assert job["state"] == "trial"
     eng.screen["firmware"] = "9a567cc"
-    eng.states["screen nightstand-d1b804"] = {"fw": "9a567cc", "ota": "valid", "rolled_back_from": "1a2b3c4"}
+    eng.states["screen nightstand-d1b804"] = {"fw": "9a567cc", "ota": "valid", "rolled_back_from": "1a2b3c4",
+                                             "at": clock.t}
     await u.tick()
     assert job["state"] == "rolled_back"
 
@@ -362,3 +368,39 @@ def test_a_screen_only_device_takes_update_settings(tmp_path):
     row = next(r for r in st.logical_devices() if r["id"] == name)
     assert row["firmware_settings"] == {"updates": True, "locked": False} and not row["from_screen_only"]
     assert row["display"]["enabled"] and row["display"]["screen_id"] == name
+
+
+async def test_a_stale_announcement_is_not_a_rollback_and_a_lost_answer_is_asked_again(jobs):
+    u, eng, clock = jobs
+    eng.lose_offer_answer = True
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    await u.tick()
+    assert job["state"] == "waiting" and "didn't answer" in job["blocker"]   # the offer went out; the answer didn't
+    await u.tick()
+    assert job["state"] == "offered" and job["offer"] == "o1"
+    assert [c[0] for c in eng.calls].count("/firmware/offer") == 2 and eng.offers["o1"]["job"] == job["id"]
+    eng.offers["o1"]["state"] = "written"
+    await u.tick()
+    assert job["state"] == "restarting"
+    # The screen engine still shows the old version, and an fw.state from before the restart is still there.
+    eng.states["screen nightstand-d1b804"] = {"fw": "9a567cc", "ota": "valid", "at": clock.t - 5}
+    clock.t += 120
+    await u.tick()
+    assert job["state"] == "restarting"
+    eng.states["screen nightstand-d1b804"] = {"fw": "1a2b3c4", "ota": "pending", "at": clock.t}
+    await u.tick()
+    assert job["state"] == "trial"
+
+
+async def test_the_relay_gives_the_same_job_its_offer_back(tmp_path):
+    async def send(kind, name, m):
+        return True
+
+    relay = FirmwareRelay(send, clock=Clock())
+    img = tmp_path / "i.bin"
+    img.write_bytes(IMAGE)
+    a = await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln", job="j1")
+    b = await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln", job="j1")
+    assert a is b
+    with pytest.raises(FirmwareOfferError):
+        await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln", job="j2")

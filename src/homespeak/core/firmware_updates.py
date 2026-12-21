@@ -194,13 +194,18 @@ class FirmwareUpdates:
                 res = await self.control("POST", "/firmware/offer", {
                     "kind": job["kind"], "device": job["link"], "path": job["path"], "sha256": job["sha256"],
                     "size": job["size"], "version": job["version"], "board": job["board"], "variant": job["variant"],
-                    "manifest": job["manifest"], "sig": job["sig"]})
+                    "manifest": job["manifest"], "sig": job["sig"], "job": job["id"]})
                 if res and res.get("ok"):
                     self._set(job, "offered", "", offer=res["offer"]["id"], blocker="")
                 elif res and res.get("busy"):
                     job["blocker"] = res["busy"]
+                elif res is None:
+                    # No answer: the offer may have gone out all the same. Asking again with the same job gets that
+                    # offer back (voice/firmware.py), so keep waiting and ask on the next tick.
+                    job["blocker"] = "the voice engine didn't answer; trying again"
+                    self._save()
                 else:
-                    self._set(job, "failed", f"couldn't offer it: {(res or {}).get('error') or 'voice engine down'}")
+                    self._set(job, "failed", f"couldn't offer it: {res.get('error') or 'refused'}")
                 return
             offer = ((fwst.get("offers") or {}).get(job.get("offer") or "")) or {}
             if state in ("offered", "downloading"):
@@ -219,7 +224,7 @@ class FirmwareUpdates:
                     return   # not cancelled (already written, or no answer): the next tick sees what it is
                 o = offer.get("state")
                 if o == "written":
-                    self._set(job, "restarting", "written and checked; restarting", pct=100)
+                    self._set(job, "restarting", "written and checked; restarting", pct=100, written_at=now)
                 elif o in ("failed", "cancelled"):
                     self._set(job, "failed" if o == "failed" else "cancelled", offer.get("error") or o)
                 elif not offer:
@@ -237,24 +242,27 @@ class FirmwareUpdates:
                     else:
                         self._save()
                 return
+            # Only what the device said after it was told to restart counts: an older fw.state, or the screen engine's
+            # cached announcement of a screen whose relay hasn't come back yet, is from before the update.
             seen = (fwst.get("states") or {}).get(key) or {}
-            running = self._running(voice, screens, job)
+            if float(seen.get("at") or 0) < float(job.get("written_at") or job["updated"]):
+                seen = {}
             if state == "restarting":
-                if running == job["version"]:
-                    if seen.get("fw") == job["version"] and seen.get("ota") == "valid":
+                if seen.get("fw") == job["version"]:
+                    if seen.get("ota") == "valid":
                         self._set(job, "confirmed", f"running {job['version']}")
                     else:
                         self._set(job, "trial", "back on the new version; confirms after a minute healthy")
-                elif running and running == job["from"] and now - job["updated"] > 60:
-                    self._set(job, "rolled_back", f"came back on {running}")
+                elif seen.get("rolled_back_from") == job["version"] or (seen.get("fw") and seen["fw"] == job["from"]):
+                    self._set(job, "rolled_back", f"came back on {seen['fw']}")
                 elif now - job["updated"] > RESTART_S:
                     self._set(job, "failed", "didn't come back within 10 minutes")
                 return
             if state == "trial":
                 if seen.get("fw") == job["version"] and seen.get("ota") == "valid":
                     self._set(job, "confirmed", f"running {job['version']}")
-                elif seen.get("rolled_back_from") == job["version"] or (running and running == job["from"]):
-                    self._set(job, "rolled_back", f"{job['version']} didn't confirm; back on {running or job['from']}")
+                elif seen.get("rolled_back_from") == job["version"] or (seen.get("fw") and seen["fw"] == job["from"]):
+                    self._set(job, "rolled_back", f"{job['version']} didn't confirm; back on {seen['fw']}")
                 elif seen.get("fw") == job["version"] and seen.get("ota") in ("", "unknown") and \
                         now - job["updated"] > 90:
                     self._set(job, "confirmed", f"running {job['version']} (the device doesn't say more)")
@@ -271,14 +279,6 @@ class FirmwareUpdates:
         if at and now - float(at) < DOORBELL_QUIET_S:
             return "the doorbell rang a moment ago"
         return ""
-
-    @staticmethod
-    def _running(voice: dict[str, Any] | None, screens: dict[str, Any] | None, job: dict[str, Any]) -> str:
-        if job["kind"] == "screen":
-            s = next((s for s in (screens or {}).get("screens") or [] if s.get("name") == job["link"]), None)
-            return str(s.get("firmware") or "") if s and s.get("online") else ""
-        d = ((voice or {}).get("devices") or {}).get(job["link"]) or {}
-        return str(d.get("fw") or "") if d.get("connected") else ""
 
     def public(self, job: dict[str, Any] | None) -> dict[str, Any] | None:
         if job is None:

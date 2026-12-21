@@ -56,6 +56,7 @@ class Offer:
     pct: int = 0
     error: str = ""
     updated: float = 0.0
+    job: str = ""               # core's job id: the same job asking again gets this offer back
 
     def public(self) -> dict[str, Any]:
         return {"id": self.id, "kind": self.kind, "device": self.device, "version": self.version, "state": self.state,
@@ -77,11 +78,14 @@ class FirmwareRelay:
                      and o.state in ("offered", "downloading") and now - o.created <= OFFER_TTL_S), None)
 
     async def offer(self, kind: str, device: str, path: Path, sha256: str, size: int, version: str, board: str,
-                    variant: str, manifest: bytes, sig: str) -> Offer:
+                    variant: str, manifest: bytes, sig: str, job: str = "") -> Offer:
         """Send `fw.offer`. The image is checked against its sha256 here too, so a damaged file is never offered."""
         if kind not in ("screen", "voice"):
             raise FirmwareOfferError(f"kind {kind!r}")
-        if self.active(kind, device):
+        standing = self.active(kind, device)
+        if standing is not None:
+            if job and standing.job == job:
+                return standing      # core asking again after an answer it didn't get: the same offer
             raise FirmwareOfferError(f"{device} already has an offer")
         if len(manifest) > MAX_MANIFEST:
             raise FirmwareOfferError("manifest too large")
@@ -93,7 +97,7 @@ class FirmwareRelay:
             raise FirmwareOfferError("the image's size or sha256 doesn't match the manifest")
         now = self.clock()
         o = Offer(id=secrets.token_urlsafe(24), kind=kind, device=device, path=path, size=size, sha256=sha256,
-                  version=version, created=now)
+                  version=version, created=now, job=job)
         sent = await self.send(kind, device, {
             "t": "fw.offer", "id": o.id, "version": version, "path": f"/v1/firmware/{o.id}.bin", "size": size,
             "sha256": sha256, "board": board, "variant": variant,
