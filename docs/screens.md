@@ -30,7 +30,7 @@ logs the screen's startup and does not publish, so the add-on can keep driving i
 `entities`, `thermo`, `data` and `doorbell`. The doorbell is never the default page and never sits in the
 carousel. `popup: quietHours` with `quiet_start` / `quiet_end` (`HH:MM`, the screen's time zone, and the range
 may cross midnight) suppresses a real ring; a test ring (`POST api/screens/<name>/ring`) still shows the page.
-At night (voice.yaml `night:`, 21:00 to 07:00 when unset) a screen whose device, or the voice device it is paired
+At night (voice.yaml `night:`, 21:00 to 07:00 when unset, in voice.yaml's `timezone`, not the screen's) a screen whose device, or the voice device it is paired
 with, has `quiet: always` in devices.yaml (a nightstand) stays dark for a ring and keeps an info chip for the
 morning instead ("Front door rang 2:14 AM", one per night, up until 4 hours after the night ends; it goes through
 the voice engine's alerts, so the screen needs its voice link). Every other screen shows the doorbell as by day

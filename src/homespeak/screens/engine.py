@@ -15,6 +15,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Awaitable, Callable
 
 from . import p2
@@ -505,20 +506,26 @@ class ScreenEngine:
         quiet = self.house["quiet"]
         if name not in quiet and str(doc.get("paired_voice") or "") not in quiet:
             return False
-        local = local_now(doc, self.now())
-        return in_hours(local.hour * 60 + local.minute, *self.house["night"])
+        house = self._house_time()
+        return in_hours(house.hour * 60 + house.minute, *self.house["night"])
+
+    def _house_time(self) -> datetime:
+        now = self.now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        return now.astimezone(ZoneInfo(self.house.get("tz") or "UTC"))
 
     async def _doorbell_chip(self, name: str, doc: dict[str, Any], page: dict[str, Any]) -> None:
         """An info alert to this screen alone: a chip that doesn't light the room, up until the morning is well
         under way (the night's end and 4 hours). Rings in one night are one chip, with the last ring's time."""
         if self.post_event is None:
             return
-        local = local_now(doc, self.now())
+        house = self._house_time()          # the night ends in the house's time; the ring's time is the screen's
         end_h, end_m = (int(x) for x in self.house["night"][1].split(":"))
-        until = local.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
-        if until <= local:
+        until = house.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+        if until <= house:
             until += timedelta(days=1)
-        at = local.strftime("%I:%M %p").lstrip("0")
+        at = local_now(doc, self.now()).strftime("%I:%M %p").lstrip("0")
         title = str(page.get("title") or "Doorbell")
         try:
             await self.post_event({
@@ -1373,7 +1380,14 @@ def _house(root: Path) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
 
     from ..voice.sounds.wake import WakeSoundError, clock_minutes
-    night = read(Path(root) / VOICE_FILE).get("night") or {}
+    voice = read(Path(root) / VOICE_FILE)
+    night = voice.get("night") or {}
+    tz = str(voice.get("timezone") or "UTC")      # the house's, as the voice engine reads it
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("screens: voice.yaml timezone %r isn't known; using UTC", tz)
+        tz = "UTC"
     try:   # as the voice engine reads it: an unquoted 22:30 is YAML's 1350 (base 60)
         a = clock_minutes(night.get("start", "21:00"), "night.start")
         b = clock_minutes(night.get("end", "07:00"), "night.end")
@@ -1387,7 +1401,7 @@ def _house(root: Path) -> dict[str, Any]:
             quiet.add(str(dev_name))
             if dev.get("screen"):
                 quiet.add(str(dev["screen"]))
-    return {"night": (start, end), "quiet": quiet}
+    return {"night": (start, end), "quiet": quiet, "tz": tz}
 
 
 def in_hours(minute: int, start: str, end: str) -> bool:
