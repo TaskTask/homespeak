@@ -232,6 +232,17 @@ async def test_got_it_said_to_the_device_acknowledges_the_alert_on_its_screen(hu
     assert {r["id"]: r for r in h.events.history()}[urgent.id]["acked_by"] == "voice-left"
 
 
+async def test_got_it_takes_the_urgent_alert_down_before_a_newer_normal_one(hub):
+    h = hub()
+    sat, _ = await connect(h)
+    await h.screen_connected("nightstand-left", FakeLink())
+    urgent, normal = ev(severity="urgent", title="High Wind Warning"), ev(title="Garage door open")
+    await h.events.add(urgent)
+    await h.events.add(normal)
+    await speak(h, sat)
+    await until(lambda: [e.id for e in h.events.active()] == [normal.id])
+
+
 async def test_got_it_with_no_alert_up_goes_to_the_model_as_before(hub):
     h = hub("Got it.")
     sat, _ = await connect(h)

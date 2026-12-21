@@ -31,7 +31,7 @@ from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
 from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
-from ...events import Event, EventStore
+from ...events import Event, EventStore, to_acknowledge
 from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
@@ -1313,7 +1313,7 @@ class Hub:
                 text = ev.data.get("text") or ""
                 ringing = self.services.timers.ringing(sat.name) if text else []
                 # nothing rings here and an alert is up on this device's screen: "got it" / "OK" acknowledges it
-                acks = ([e for e in self.alerts_for_device(sat.name) if e.severity != "info"][:1]
+                acks = (to_acknowledge(self.alerts_for_device(sat.name))
                         if text and not ringing and is_ack_phrase(text) else [])
                 # nothing rings here but "stop the timer" was said: stop the house's rings elsewhere (D104)
                 elsewhere = (self.services.timers.ringing()

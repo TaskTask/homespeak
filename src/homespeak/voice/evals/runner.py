@@ -46,7 +46,7 @@ from ..reminders.chime import reminder_text
 from ..reminders.store import ReminderStore
 from ..timers.clock import say_when
 from ..timers.alert import is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
-from ...events import EventStore, parse_event
+from ...events import EventStore, parse_event, to_acknowledge
 from ...events.ack import is_ack_phrase
 from ..timers.store import TimerStore
 from ..tools.base import Conversation, DeviceContext, ToolContext, keep_for_history
@@ -466,7 +466,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         "stop"). None: the model gets them."""
         ringing = timers.ringing(case.device)
         ends = ending(text)
-        acks = [e for e in reversed(alerts.active()) if e.severity != "info"][:1] \
+        acks = to_acknowledge(list(reversed(alerts.active()))) \
             if not ringing and is_ack_phrase(text) and dev_cfg.screen else []
         if acks:
             return "dismiss_alert", {}, {"ok": True, "dismissed": [

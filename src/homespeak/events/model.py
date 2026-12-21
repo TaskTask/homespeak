@@ -113,6 +113,13 @@ def _targets(v: Any) -> list[str]:
     return list(dict.fromkeys(x.strip() for x in v))
 
 
+def to_acknowledge(alerts: list["Event"]) -> list["Event"]:
+    """What "got it" acknowledges among the alerts up on a screen (newest first): the one the takeover shows, so
+    urgent before normal, newest of those first. Info alerts are only chips and are never acknowledged by voice."""
+    up = [e for e in alerts if e.severity != "info"]
+    return sorted(up, key=lambda e: e.severity != "urgent")[:1]
+
+
 def source_line(label: str, via: str) -> str:
     """"National Weather Service, via Home Assistant": the payload's label first, then the caller Homespeak knows
     (the API token's name), which a payload can't change."""
