@@ -311,9 +311,10 @@ def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
     assert _house(tmp_path)["night"] == ("22:30", "06:45")
     (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 'late', end: '07:00' }\n")
     (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
-        "screen-left": {"capabilities": ["display"], "quiet": "always"}, "voice-mac": {"quiet": "silent"}}}))
-    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "quiet": {"screen-left"},
-                                "tz": "UTC"}
+        "screen-left": {"capabilities": ["display"], "quiet": "always"}, "voice-mac": {"quiet": "silent"},
+        "bedside": {"capabilities": ["voice", "display"], "voice_id": "nightstand-123456", "quiet": "always"}}}))
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "tz": "UTC",
+                                "quiet": {"screen-left", "bedside", "nightstand-123456"}}
 
 
 def test_the_night_chip_key_fits_the_api_and_equal_night_ends_are_no_night(tmp_path):

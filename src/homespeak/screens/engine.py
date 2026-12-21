@@ -1407,9 +1407,8 @@ def _house(root: Path) -> dict[str, Any]:
     quiet: set[str] = set()
     for dev_name, dev in (read(Path(root) / DEVICES_FILE).get("devices") or {}).items():
         if isinstance(dev, dict) and str(dev.get("quiet") or "").strip().lower() == "always":
-            quiet.add(str(dev_name))
-            if dev.get("screen"):
-                quiet.add(str(dev["screen"]))
+            # every name it goes by, as voice/config.py resolves them: its key, its voice_id, its screen
+            quiet.update(str(v).strip() for v in (dev_name, dev.get("voice_id"), dev.get("screen")) if v)
     return {"night": (start, end), "night_min": (a, b), "quiet": quiet, "tz": tz}
 
 
