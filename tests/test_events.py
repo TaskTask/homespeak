@@ -252,6 +252,25 @@ def test_the_events_scope():
     assert not scope_allows({"screens"}, "POST", "/api/events")
 
 
+async def test_a_stalled_screen_doesnt_hold_up_the_others(hub, monkeypatch):
+    import homespeak.voice.devices.hub as hubmod
+    monkeypatch.setattr(hubmod, "NOTICE_SEND_S", 0.05)
+    h = hub()
+
+    class Stalled(FakeLink):
+        async def send_str(self, s):
+            await asyncio.sleep(10)
+    ok = FakeLink()
+    await h.screen_connected("nightstand-left", ok)
+    stalled = Stalled()
+    from homespeak.voice.devices.hub import Screen
+    h.screens["nightstand-right"] = Screen("nightstand-right", "voice-right", stalled)
+    a = ev()
+    await asyncio.wait_for(h.events.add(a), 1)
+    await asyncio.wait_for(h.events.close([a.id], "acked", by="nightstand-left"), 1)
+    assert [m["t"] for m in notices(ok)] == ["notice", "notice.close"]
+
+
 # ------------------------------------------------------------------ the whole way: core's /api/events
 async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, services, toolset):
     from pathlib import Path

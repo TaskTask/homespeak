@@ -185,6 +185,8 @@ class Satellite:
             return False
 
 
+NOTICE_SEND_S = 2.0   # an alert message to one screen: longer and it is skipped (Hub._send_notice)
+
 # Screen messages a display device (caps.display) doesn't need: it gets `timers` and knows its own link and mute.
 NOT_FOR_DISPLAY = {"timers", "satellite", "mute", "recipe"}
 
@@ -322,12 +324,22 @@ class Hub:
             return []
         return [e for e in reversed(self.events.active()) if self.event_for_screen(e, scr)]
 
+    @staticmethod
+    async def _send_notice(scr: Screen, m: str) -> bool:
+        """The store delivers under its lock (so a close never overtakes its notice): a screen that doesn't take a
+        message within 2 s is skipped (it gets what is up again when it relinks), so it can't hold up the rest."""
+        try:
+            return await asyncio.wait_for(scr.send(m), NOTICE_SEND_S)
+        except asyncio.TimeoutError:
+            log.warning("alert: screen %s didn't take a message in %.0f s; skipped", scr.name, NOTICE_SEND_S)
+            return False
+
     async def _event_shown(self, ev: Event, replaced: Event | None) -> list[str]:
         if replaced is not None:
             await self._events_closed([replaced])
         sent = []
         for scr in list(self.screens.values()):
-            if self.event_for_screen(ev, scr.name) and await scr.send(msg("notice", **ev.notice())):
+            if self.event_for_screen(ev, scr.name) and await self._send_notice(scr, msg("notice", **ev.notice())):
                 sent.append(scr.name)
         log.info("alert %s (%s) shown on %s", ev.id, ev.severity, ", ".join(sent) or "no screen")
         return sent
@@ -336,7 +348,7 @@ class Hub:
         for ev in gone:
             for scr in list(self.screens.values()):
                 if self.event_for_screen(ev, scr.name):
-                    await scr.send(msg("notice.close", id=ev.id))
+                    await self._send_notice(scr, msg("notice.close", id=ev.id))
 
     async def events_watch(self) -> None:
         """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""
