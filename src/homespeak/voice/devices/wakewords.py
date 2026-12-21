@@ -16,8 +16,9 @@ _SEP = r"[\s,.!?;:\-]*"
 
 # By wake word id (as devices send them). Each pattern matches the phrase at the start, with what follows it.
 _PHRASES: dict[str, str] = {
-    "hey_jarvis": r"(?:(?:hey|hi|hay|a|okay|ok)" + _SEP + r")?(?:jarvis|jervis|javis|jarvas|jarvi)\b",
-    "okay_nabu": r"(?:okay|ok|o\.k\.)" + _SEP + r"(?:nabu|nabo|naboo|nabou)\b",
+    # the bare tails ("vis," "arvis,") are what the STT may hear of the wake word's end through the pre-roll margin
+    "hey_jarvis": r"(?:(?:hey|hi|hay|a|okay|ok)" + _SEP + r")?(?:jarvis|jervis|javis|jarvas|jarvi|arvis|vis)\b",
+    "okay_nabu": r"(?:(?:okay|ok|o\.k\.)" + _SEP + r")?(?:nabu|nabo|naboo|nabou)\b",
     "alexa": r"(?:hey" + _SEP + r")?alexa\b",
     "hey_mycroft": r"(?:hey|hi|a)" + _SEP + r"(?:mycroft|my croft|microsoft)\b",
 }

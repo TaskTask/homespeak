@@ -249,7 +249,7 @@ but the quiet gaps still help.
 - sends no second pre-roll for a second wake while it streams (no `pre_ms` then).
 
 The server holds a wake's turn-0 frames until arbitration decides (at most 5 s of them) and drops a loser's. The
-winner's turn starts with them: all but the last 140 ms of the pre-roll (the wake word) are cut from what speech to
+winner's turn starts with them: all but the last 300 ms of the pre-roll (the wake word; 300 ms covers the detectors' delay) are cut from what speech to
 text hears and kept only for who is talking (speaker recognition gets the wake word too); everything after goes to
 the STT as if it had come in the turn. Turn-0 frames after the first frame with the turn's number are dropped. The
 words heard lose a leading wake phrase ("Hey Jarvis," and the spellings Scribe writes for it,

@@ -953,3 +953,52 @@ async def test_held_wake_audio_never_reaches_a_later_turn(hub_factory):
     at = await hub.start_turn(sat, tap=True)         # a tap's turn never takes held wake audio
     assert at.wake_pcm == b"" and sat.pending is None
     await hub.cancel_turn(sat)
+
+
+async def test_second_wake_in_the_window_keeps_the_first_wakes_audio(cfg, services, toolset):
+    """Review on #100: a device sends no second pre-roll for a second wake; the first wake's audio still opens
+    the turn."""
+    from homespeak.voice.devices.hub import PREROLL_MARGIN_FRAMES
+    stt = RecordingSTT(["What time is it?"])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Ten."), DONE]])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 1000})
+    for i in range(50):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9})       # the second one: no pre_ms
+    hub.satellite_audio(sat, 0, numbered_frame(50))
+    await asyncio.sleep(0.06)
+    at = sat.turn
+    assert at.preroll and len(at.wake_pcm) == (50 - PREROLL_MARGIN_FRAMES) * 640
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert [int.from_bytes(f[0:2], "little", signed=True) for f in stt.got[0]] == \
+        list(range(50 - PREROLL_MARGIN_FRAMES, 51))
+
+
+async def test_held_audio_stays_first_while_turn_start_waits_on_the_link(cfg, services, toolset):
+    """Review on #100: the held audio goes into the turn before turn_start is sent, so frames that arrive while
+    that send waits on a slow link come after it."""
+    from homespeak.voice.devices.hub import PREROLL_MARGIN_FRAMES
+    stt = RecordingSTT(["What time is it?"])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Ten."), DONE]])
+    sat, link = await connect(hub)
+    gate = asyncio.Event()
+    real = link.send_str
+
+    async def slow(s):
+        if '"turn_start"' in s:
+            await gate.wait()
+        await real(s)
+    link.send_str = slow
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 400})
+    for i in range(20):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)                     # the window closed; turn_start is stuck on the link
+    hub.satellite_audio(sat, 0, numbered_frame(20))
+    gate.set()
+    await asyncio.sleep(0.01)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert [int.from_bytes(f[0:2], "little", signed=True) for f in stt.got[0]] == \
+        list(range(max(0, 20 - PREROLL_MARGIN_FRAMES), 21))

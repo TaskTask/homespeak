@@ -45,8 +45,10 @@ QUIET_END_S = 3.0            # stop sending audio after this long without speech
 NO_WORDS_S = 4.0             # stop sending audio after this long without a word from an STT that streams partials
 ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
 ALERT_REOPEN_S = 0.5         # an alert turn the device cancelled while timers still ring opens again after this
-PREROLL_MARGIN_FRAMES = 7    # the STT hears from 140 ms before the wake detection: a request said with no pause
-                             # after the wake word keeps its first word (#82)
+PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detection, which covers the detectors'
+                             # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
+                             # after the wake word keeps its first word (#82); wakewords.py strips the wake
+                             # word's tail that comes through
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
@@ -467,8 +469,11 @@ class Hub:
                 # a new wake's audio; a second wake inside the same window keeps the first one's (the device
                 # sends no second pre-roll), but nothing left from an earlier wake is ever carried over
                 sat.pending, sat.pending_pre = [], pre_ms // 20
-            elif not preroll:
+            elif not preroll and sat.name not in self._wakes:
                 sat.pending = None
+            prev = self._wakes.get(sat.name) or {}
+            if not preroll and sat.pending is not None and "pre_ms" in prev:
+                pre_ms, preroll = prev["pre_ms"], True      # a second wake in the window: the first one's audio
             self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now,
                                      **({"pre_ms": pre_ms} if preroll else {})}
             if self._arbiter is None or self._arbiter.done():
@@ -636,9 +641,8 @@ class Hub:
             at.task = asyncio.create_task(self._run_alert(at))
             return at
         self.last_room = sat.cfg.room
-        await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
-        await sat.send(msg("listening"))
-        await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
+        # the held audio goes into the turn before anything is awaited: frames that arrive while a send waits
+        # then come after it, in order (review on #100)
         if pending is not None and not tap and wake and "pre_ms" in wake:
             # the wake's audio so far: the wake word is kept for who is talking and cut from what the STT hears,
             # all but its last PREROLL_MARGIN_FRAMES (a request said straight after it keeps its first word)
@@ -647,6 +651,9 @@ class Hub:
             at.wake_pcm = b"".join(pending[:cut])
             for f in pending[cut:]:
                 self._mic_frame(at, f)
+        await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
+        await sat.send(msg("listening"))
+        await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
         at.task = asyncio.create_task(self._run(at))
         return at
 

@@ -12,6 +12,10 @@ from homespeak.voice.devices.wakewords import strip_wake
     ("Jarvis, turn off the lights.", "Turn off the lights."),
     ("Hey Jarvis. Hey Jarvis, stop.", "Stop."),
     ("Okay Nabu, play ocean noise.", "Play ocean noise."),
+    ("Vis, what time is it?", "What time is it?"),            # the wake word's tail through the margin
+    ("arvis what's the weather", "What's the weather"),
+    ("Visit the park.", "Visit the park."),                   # a word that only starts like it
+    ("Nabu, stop.", "Stop."),
     ("What time is it?", "What time is it?"),          # nothing to strip: unchanged
     ("Tell Jarvis I said hi.", "Tell Jarvis I said hi."),   # only at the start
     ("Hey, what's up?", "Hey, what's up?"),
