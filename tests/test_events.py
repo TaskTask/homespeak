@@ -314,8 +314,9 @@ async def test_a_screen_that_links_never_gets_an_alert_closed_meanwhile(hub):
     await joining
     got = notices(link)
     assert {"t": "notice", **a.notice()} in got
-    closed_at = got.index({"t": "notice.close", "id": b.id})
-    assert {"t": "notice", **b.notice()} not in got[closed_at:]     # never sent again after its close
+    # closed before its replay reached it: never sent (and so nothing to close); if sent first, its close follows
+    if {"t": "notice", **b.notice()} in got:
+        assert got.index({"t": "notice", **b.notice()}) < got.index({"t": "notice.close", "id": b.id})
 
 
 async def test_a_voice_device_with_its_own_display_gets_alerts(hub):
@@ -341,6 +342,9 @@ async def test_a_display_only_screen_gets_alerts_for_its_area_and_counts_as_queu
     await h.events.add(office)
     await h.events.add(bedroom)
     assert [m["id"] for m in notices(link)] == [office.id]
+    h.cfg.screen_areas = {"panel-office": "Bedroom"}   # moved at reload while the Office alert is up
+    await h.screen_message(h.screens["panel-office"], {"t": "notice.ack", "id": office.id})
+    assert notices(link)[-1] == {"t": "notice.close", "id": office.id}
 
 
 # ------------------------------------------------------------------ the whole way: core's /api/events

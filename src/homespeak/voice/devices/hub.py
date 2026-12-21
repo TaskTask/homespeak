@@ -391,9 +391,11 @@ class Hub:
         return {"delivered": sent, "failed": failed}
 
     async def _events_closed(self, gone: list[Event]) -> None:
+        """Closes each on the screens that took it (not recomputed from `to`: a screen's area may have changed)."""
         for ev in gone:
-            for name, link in list(self.displays().items()):
-                if self.event_for_screen(ev, name):
+            for link in list(self.displays().values()):
+                if ev.id in link.notices_shown:
+                    link.notices_shown.discard(ev.id)
                     await self._send_notice(link, msg("notice.close", id=ev.id))
 
     async def events_watch(self) -> None:
