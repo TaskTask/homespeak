@@ -253,8 +253,13 @@ void Satellite::handle_text(std::string_view json, double now) {
     n.severity = doc["severity"].is<const char *>() ? str(doc["severity"]) : "normal";
     n.expires_at = doc["expires_at"].is<double>() ? doc["expires_at"].as<double>() : 0.0;
     n.seq = ++this->notice_seq_;
+    if (n.severity != "urgent") {  // the ring shows only urgent alerts: the others aren't kept (nor push one out)
+      if (this->notices_.erase(id) > 0)
+        this->changed_();
+      return;
+    }
     this->notices_[id] = n;
-    if (this->notices_.size() > 16) {  // never a pile: the oldest goes
+    if (this->notices_.size() > 16) {  // never a pile: the oldest urgent one goes
       auto oldest = this->notices_.begin();
       for (auto it = this->notices_.begin(); it != this->notices_.end(); ++it)
         if (it->second.seq < oldest->second.seq)

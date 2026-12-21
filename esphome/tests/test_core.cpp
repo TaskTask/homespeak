@@ -939,6 +939,12 @@ static void test_ring_alerts_and_doorbell() {
   sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":7},"server_time":5010,"config":{},"timers":[]})",
                   1010);
   CHECK(sat.led_state(1010) == LedState::IDLE);
+  // a pile of normal and info alerts never pushes an urgent one out
+  sat.handle_text(R"({"t":"notice","id":"u9","severity":"urgent","title":"Flood"})", 1011);
+  for (int i = 0; i < 40; i++)
+    sat.handle_text(R"({"t":"notice","id":"n)" + std::to_string(i) + R"(","severity":"info","title":"x"})", 1011);
+  CHECK_EQ(sat.urgent_alert(1011), std::string("u9"));
+  sat.handle_text(R"({"t":"notice.close","id":"u9"})", 1011);
   // the doorbell: a chime and one sweep, then back
   sat.handle_text(R"({"t":"doorbell"})", 1020);
   CHECK(sat.led_state(1020) == LedState::DOORBELL);
