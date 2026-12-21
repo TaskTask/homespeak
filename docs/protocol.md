@@ -256,9 +256,10 @@ words heard lose a leading wake phrase ("Hey Jarvis," and the spellings Scribe w
 `voice/devices/wakewords.py`), in follow-ups too, and heard as only the wake word, the turn listens once more for the
 request. A device without `pre_ms` works as before (the mic opens at `turn_start`).
 
-The server also checks the wake word again on the pre-roll (#81, D101, `turns.wake_verify`), in parallel with
-speech to text. With `enforce`, a wake it rejects ends with `turn_end{reason: "false_wake"}` before anything is
-answered; the device's own chime has already played and nothing else is.
+The server also checks the wake word again on the pre-roll (#81, D101, `turns.wake_verify`). With `log` it runs in
+parallel with speech to text. With `enforce` the brain starts only after the verdict (about 20 ms; the request's
+audio waits in the queue), and a wake it rejects ends with `turn_end{reason: "false_wake"}` before anything is
+heard or answered; the device's own chime has already played and nothing else is.
 
 ### The wake sound
 

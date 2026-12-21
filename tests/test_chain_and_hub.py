@@ -1042,7 +1042,8 @@ async def _preroll_turn(hub, sat, stt_frames=12):
     for i in range(50):
         hub.satellite_audio(sat, 0, numbered_frame(i))
     await asyncio.sleep(0.06)
-    assert sat.turn is not None
+    if sat.turn is None:
+        return          # an enforced wake check already turned it down
     await feed(hub, sat, [speech_frame()] * stt_frames)
     sat.turn.queue.put_nowait(None)
 
@@ -1094,12 +1095,34 @@ async def test_wake_check_enforce_ends_a_false_wake_quietly_with_scores_only(cfg
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert llm.requests == []
     assert {"t": "turn_end", "turn": 1, "reason": "false_wake"} in link.text
-    assert not any(m["t"] == "heard" and m.get("final") for m in scr.text)
+    assert not any(m["t"] == "heard" for m in scr.text)             # not even a partial transcript
     rec = log_.recent(5)[0]
     assert rec.heard == "" and rec.partials == [] and rec.reply == ""
     assert rec.audio_in == "" and rec.audio_out == ""
     assert rec.wake["verify"] == {"engine": "fake", "passed": False, "ms": 1.0, "mode": "enforce"}
     assert not list((tmp_path / "audio").glob("*.wav"))
+
+
+async def test_wake_check_enforce_rejects_before_the_brain_hears_anything(cfg, services, toolset, tmp_path):
+    """A realtime brain answers from the audio itself, before any heard_final: the verdict has to come first."""
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(False)
+    started = []
+
+    class Realtime:
+        models: dict = {}
+
+        async def run_turn(self, turn):
+            started.append(turn.id)
+            await turn.emit(TurnEvent("reply_audio", {}, audio=b"\0" * 640))
+            return []
+
+    hub = Hub(cfg, services, toolset, lambda n: Realtime(), TurnLog(tmp_path / "t.sqlite", tmp_path / "audio"))
+    sat, link = await connect(hub)
+    await _preroll_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert started == [] and link.audio == [] and "speaking" not in link.types()
+    assert {"t": "turn_end", "turn": 1, "reason": "false_wake"} in link.text
 
 
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):

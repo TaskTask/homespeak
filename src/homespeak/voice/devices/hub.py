@@ -49,7 +49,7 @@ PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detecti
                              # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
                              # after the wake word keeps its first word (#82); wakewords.py strips the wake
                              # word's tail that comes through
-VERIFY_WAIT_S = 1.0          # the most the end of speech waits for the wake check's verdict (it takes ~20 ms)
+VERIFY_WAIT_S = 1.0          # the most a turn waits for the wake check's verdict (it takes ~20 ms)
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
@@ -1082,13 +1082,6 @@ class Hub:
                 if (ev.data.get("text") or "").strip():
                     words.set()
                 await self.to_screen(sat.name, "heard", text=ev.data["text"], final=False)
-            elif k == "heard_final" and at.verify is not None and index == 0 and await self._false_wake(at, rec):
-                # the wake check said no (enforce): nothing heard is shown, kept or answered; only the scores
-                q.put_nowait(None)
-                cancel.set()
-                at.closing = True
-                recorder.drop_audio()
-                rec.heard, rec.partials = "", []
             elif k == "heard_final":
                 q.put_nowait(None)              # stop feeding the STT
                 at.phase = "thinking"
@@ -1199,6 +1192,16 @@ class Hub:
 
         cancel = asyncio.Event()
 
+        if index == 0 and at.verify is not None and self.cfg.turns.wake_verify == "enforce":
+            # enforce: the verdict comes before the brain hears anything, so a rejected wake shows no partial
+            # transcript and starts no realtime reply. The check runs on the pre-roll (about 20 ms of CPU) while the
+            # request's audio waits in the queue; a late or failed check lets the turn go on
+            if await self._false_wake(at, rec):
+                at.closing = True
+                recorder.drop_audio()
+                self.turnlog.save(recorder.finish(), b"", b"")
+                return False
+
         async def watch():
             await at.exchange_cancel.wait()
             cancel.set()
@@ -1210,6 +1213,7 @@ class Hub:
                     history=list(dc.history), context=self._context(sat),
                     cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None))
         watcher = asyncio.create_task(watch())
+        verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
             added = await brain.run_turn(turn)
             if voice_act:
@@ -1233,6 +1237,9 @@ class Hub:
             await sat.send(msg("turn_error", reason="brain"))
         finally:
             watcher.cancel()
+            if verdict is not None:
+                # log mode: the verdict is only written into the turn log, so the turn never waits on it
+                await asyncio.wait({verdict}, timeout=VERIFY_WAIT_S)
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
                 await sat.send(msg("stop_playback", turn=at.number))
             await self._log_speaker(dev, rec, wait=not at.cancelled.is_set())

@@ -98,8 +98,9 @@ devices:
 - `turns.wake_verify` (`log`): the server's second check of the wake word (#81, D101), sherpa-onnx's keyword
   spotter on the 1.5 s of audio that ended in the wake (a device with the pre-roll, protocol 1.4; push-to-talk is
   never checked). `log` writes the verdict in the turn log's `wake.verify` (engine, passed, ms) and changes
-  nothing; `enforce` also ends a rejected wake quietly (`turn_end` `false_wake`: no reply, nothing heard shown, the
-  turn log row keeps the scores and **no audio**); `off` doesn't load the model. It found "hey jarvis" in 25 of 36
+  nothing; `enforce` waits for the verdict (about 20 ms, at most 1 s) before the brain hears anything and ends a
+  rejected wake quietly (`turn_end` `false_wake`: no reply, no partial transcript, the turn log row keeps the
+  scores and **no audio**); `off` doesn't load the model. It found "hey jarvis" in 25 of 36
   synthetic clips and fired on none of 99 near misses (Dec 20 2026), so keep `log` until a week of real wakes says
   how often it would reject a real one. The image has the model (`homespeak wake fetch-model`).
 - While a device is in a turn (its follow-up and alert turns too), another device in the **same room** can't open
