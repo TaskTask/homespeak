@@ -60,17 +60,21 @@ EXTEND_NUMBERS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "f
 
 def extend_phrase_s(text: str) -> float | None:
     """Seconds to add to the ringing timer for an "add a minute" phrase, or None if it isn't one."""
+    if re.search(r"\d\s*[.,/]\s*\d|\bhalf\b|\bquarter\b", text.lower()):
+        return None                    # "1.5 minutes", "half a minute": the model, not a wrong whole number
     w = re.sub(r"[^a-z0-9' ]+", " ", text.lower().replace("+", " plus ")).split()
     if not w or len(w) > 9 or not any(x in EXTEND_WORDS for x in w) or not any(x.startswith("min") for x in w):
         return None
-    n = 0
+    n, numbers = 0, 0
     for x in w:
         if x.isdigit():
-            n = n or int(x)
+            n, numbers = int(x), numbers + 1
         elif x in EXTEND_NUMBERS and x not in ("a", "an", "one"):
-            n = n or EXTEND_NUMBERS[x]
+            n, numbers = EXTEND_NUMBERS[x], numbers + 1
         elif x not in EXTEND_WORDS and x not in EXTEND_FILLER:
             return None
+    if numbers > 1:
+        return None                    # "add 2 3 minutes": unclear, so the model
     n = n or 1
     return n * 60.0 if 1 <= n <= 10 else None
 
