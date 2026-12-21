@@ -1397,7 +1397,7 @@ def _house(root: Path) -> dict[str, Any]:
     the devices set never to break quiet (`quiet: always` in devices.yaml: a nightstand), with their screens."""
     import yaml
 
-    from ..voice.config import DEVICES_FILE, VOICE_FILE
+    from ..voice.config import DEVICES_FILE, VOICE_FILE, expand_env
 
     def read(path: Path) -> dict[str, Any]:
         try:
@@ -1405,7 +1405,8 @@ def _house(root: Path) -> dict[str, Any]:
         except (OSError, yaml.YAMLError) as e:
             log.warning("screens: %s: %s", path.name, e)
             return {}
-        return data if isinstance(data, dict) else {}
+        # ${TZ:-America/Los_Angeles} and the like, as the voice engine reads them
+        return expand_env(data) if isinstance(data, dict) else {}
 
     from ..voice.sounds.wake import WakeSoundError, clock_minutes
     voice = read(Path(root) / VOICE_FILE)
