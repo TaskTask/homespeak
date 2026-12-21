@@ -446,6 +446,16 @@ async def test_a_voice_device_with_an_led_ring_gets_alerts_and_ok_takes_them_dow
     assert {"t": "notice.close", "id": urgent.id} in late.text
 
 
+async def test_ok_to_a_ring_device_never_takes_a_normal_alert_its_ring_doesnt_show(hub):
+    h = hub("OK.")
+    sat, link = await ring_device(h)
+    normal = ev(severity="normal", title="Garage door open")
+    await h.events.add(normal)
+    assert {"t": "notice", **normal.notice()} in link.text      # sent, but the ring shows only urgent ones
+    await speak(h, sat)
+    assert [e.id for e in h.events.active()] == [normal.id]
+
+
 async def test_a_device_without_caps_notices_gets_no_alerts(hub):
     h = hub()
     sat, link = await connect(h, "voice-right")

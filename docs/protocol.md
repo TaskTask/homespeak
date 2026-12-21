@@ -374,7 +374,7 @@ its screen (sent to it on its link now) acknowledges the one shown, urgent befor
 `notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there; so does one with an LED
 ring (`caps.notices`, 1.7, #95), which glows red while an urgent alert is up, shows nothing for normal and info
 ones, and sends `notice.ack` when its button is pressed (a ring is stopped first). "OK" said to such a device
-acknowledges what its own ring shows as well as what its screen shows. The server sends what is up after `welcome`
+acknowledges an urgent alert its own ring shows as well as what its screen shows. The server sends what is up after `welcome`
 (the device forgets what it had at `welcome`). A device with `caps.notices` also gets `doorbell` (no fields) when the
 doorbell rings: a chime and one white sweep round its ring. The screen engine tells the voice engine
 (`POST /doorbell {skip}` on its control port), once a ring, skipping a `quiet: always` device at night. A screen that doesn't take

@@ -338,9 +338,11 @@ class Hub:
         if link is not None:
             shown |= link.notices_shown
         sat = self.satellites.get(device)
-        if sat is not None and sat.notices:      # its own LED ring shows alerts too (#95)
-            shown |= sat.notices_shown
-        return [e for e in reversed(self.events.active()) if e.id in shown]
+        ring: set[str] = set()
+        if sat is not None and sat.notices:      # its own LED ring shows urgent alerts (#95), and only those
+            ring = sat.notices_shown
+        return [e for e in reversed(self.events.active())
+                if e.id in shown or (e.id in ring and e.severity == "urgent")]
 
     def displays(self) -> dict[str, Any]:
         """Where alerts go: every linked screen, and every linked voice device that shows its own UI
