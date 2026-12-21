@@ -54,7 +54,7 @@ expires_s: 120
 | The web page | A list of recent events | Core |
 
 Protocol additions (1.5 now, [screen built-ins](../ux/2026-12-20-screen-builtins.md#3-text-alerts) has the fields as decided; both links; a device that doesn't know them ignores them, [protocol.md](../protocol.md#versions)):
-`notice{id, kind, title, text?, icon, severity, picture?, sound?, timeout_s}` and `notice.close{id}`; screen →
+`notice{id, kind, severity, title, text, icon, category, source, expires_at, ack, picture?, sound?}` and `notice.close{id}`; screen →
 server `notice.ack{id}`. A voice device without a display plays `sound` and, when the rule says `speak`, the server
 streams the spoken title as a normal reply would.
 

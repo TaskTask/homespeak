@@ -196,7 +196,7 @@ floor level (the `awake` override). Built-ins use the same override:
 | 4.3" Sunton, 800x480 (the nightstand slab) | As the mockups. Up to 3 chips in the header. |
 | CrowPanel 7.0, 800x480 | The same layout. It has the icon subset (4 MB flash): alarm, alarm-snooze, bell-ring, chevron-down, stop, weather-windy, weather-lightning, alert-octagon and information-outline must be added to it. |
 | 7" Waveshare 7B, 1024x600 | The same layout drawn bigger (the EU grid scaled 1.875), as the mockups; up to 4 chips. With `density: compact` a 7" could show 6 timer cards; not proposed yet. |
-| NSPanel (the GPL add-on fork, rgregg/nspanel-lovelace-ui) | Homespeak doesn't draw it and this repo holds none of that code (the clean-room rule in [screens.md](../screens.md#clean-room-provenance)). What applies: the priorities, the timeouts and the alert API. In the fork, a ringing timer or alarm and an alert would be the add-on's notification pop-up (title, text, Stop/Snooze or Got it), and once Homespeak publishes its timers to HA, the fork can show them as HA timer entities. The work is in the fork, written there. |
+| NSPanel (the GPL add-on fork, rgregg/nspanel-lovelace-ui) | Homespeak doesn't draw it and this repo holds none of that code (the clean-room rule in [screens.md](../screens.md#clean-room-provenance)). What applies: the priorities, the timeouts and the alert API. In the fork, a ringing timer or alarm and an alert would be the add-on's notification pop-up (title, text, Stop and +1 min for a timer, Snooze and Stop for an alarm, or Got it), and once Homespeak publishes its timers to HA, the fork can show them as HA timer entities. The work is in the fork, written there. |
 | A small CYD (ESP32-2432S028, 320x240, resistive touch, no PSRAM) | Not a board yet (phase 5). The same model with less: no photos and no recipes; one timer is big digits with no ring; several are up to three rows; ringing is Stop (and Snooze for an alarm) filling the screen; the doorbell is "Someone at the front door" with no picture; an alert is a severity bar, the title and three lines. One chip slot ("2 timers"). |
 | Satellite1, Voice PE (no screen; LED ring) | A running timer is a dim arc of the ring that empties (the last minute pulses); ringing is the whole ring pulsing in the accent; the doorbell is a chime and one white sweep; an urgent alert is a red glow until "OK" or the button; info alerts show nothing. "How much time is left?" is spoken only. The button stops a ring (`timer.stop`), as now. |
 | The Mac app | Has its own timer list; unchanged. |
@@ -260,7 +260,7 @@ Content-Type: application/json
 - `to.screens` takes **device IDs, which come from the hardware** (`nightstand-` and the MAC's last six hex
   digits for a screen, D46; `satellite1-` for a Satellite1, D83), or area names; never the editable friendly name.
 - On the screen link (protocol 1.5; a screen that doesn't know them ignores them): `notice{id, kind, severity,
-  title, text, icon, category, source, expires_at, ack}` and `notice.close{id}`, and the screen sends
+  title, text, icon, category, source, expires_at, ack, picture?, sound?}` and `notice.close{id}`, and the screen sends
   `notice.ack{id}`. This changes events.md's sketch (written for a 1.2 that shipped other things): `category`,
   `source`, `expires_at` and `ack` are added, and its `timeout_s` becomes the severity's timeout (urgent: none;
   normal: 60 s; info: none) with `expires_at` for taking it down; `picture` and `sound` stay. A 1.0 screen gets
