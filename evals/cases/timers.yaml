@@ -111,6 +111,23 @@
   timers: [{ seconds: 1, ringing: true }]
   text: snooze
   expect: { ringing: 0 }
+# ---- "add a minute" while a timer rings (#90): the server runs it again for that long, without the model
+- id: timer-ringing-add-a-minute
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true, label: pasta }]
+  text: add a minute
+  expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1,
+            timer_list: [{ name: pasta timer, remaining_s: 60 }] }
+- id: timer-ringing-give-me-two-more-minutes
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: give me two more minutes
+  expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1 }
+- id: timer-ringing-five-more-minutes-runs-again
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true, label: tea }]
+  text: five more minutes
+  expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1, timer_list: [{ name: tea timer }] }
 # ---- timers until a clock time (the default clock is Thursday 22:30)
 - id: timer-until-8am
   must_pass: true

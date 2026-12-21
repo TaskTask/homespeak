@@ -48,6 +48,33 @@ def is_snooze_phrase(text: str) -> bool:
 SNOOZE_FILLER = {"snooze", "five", "5", "nine", "9", "ten", "10", "more", "minutes", "for", "let", "me", "sleep"}
 
 
+# "add a minute", "one more minute", "give me another two minutes", "plus 5 minutes" while a timer rings (#90): the
+# server adds the time without asking the model. Up to 10 minutes; anything else goes to the model.
+EXTEND_WORDS = {"add", "another", "more", "plus", "extra"}
+EXTEND_FILLER = {"a", "an", "one", "minute", "minutes", "min", "mins", "to", "it", "give", "me", "us", "just",
+                 "please", "the", "timer", "on", "for", "make", "that", "ok", "okay", "oh", "um", "uh", "hey", "can",
+                 "you", "i", "need", "let's", "lets", "do", "and", "yeah", "yes"}
+EXTEND_NUMBERS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                  "eight": 8, "nine": 9, "ten": 10}
+
+
+def extend_phrase_s(text: str) -> float | None:
+    """Seconds to add to the ringing timer for an "add a minute" phrase, or None if it isn't one."""
+    w = re.sub(r"[^a-z0-9' ]+", " ", text.lower().replace("+", " plus ")).split()
+    if not w or len(w) > 9 or not any(x in EXTEND_WORDS for x in w) or not any(x.startswith("min") for x in w):
+        return None
+    n = 0
+    for x in w:
+        if x.isdigit():
+            n = n or int(x)
+        elif x in EXTEND_NUMBERS and x not in ("a", "an", "one"):
+            n = n or EXTEND_NUMBERS[x]
+        elif x not in EXTEND_WORDS and x not in EXTEND_FILLER:
+            return None
+    n = n or 1
+    return n * 60.0 if 1 <= n <= 10 else None
+
+
 def announcement(new: list[Timer]) -> str:
     """'The pasta timer is done.' / 'The 5 minute timer and the tea timer are done.' / "It's 7 AM: your alarm."
     Alarms first, then the timers in one sentence."""
