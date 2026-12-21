@@ -305,14 +305,32 @@ async def test_a_nightstand_stays_dark_for_the_doorbell_at_night_and_keeps_a_chi
 
 def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
     from homespeak.screens.engine import _house
-    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "quiet": set(), "tz": "UTC"}
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "quiet": set(), "tz": "UTC"}
     (tmp_path / "voice").mkdir()
     (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 22:30, end: '06:45' }\n")   # YAML's 1350
     assert _house(tmp_path)["night"] == ("22:30", "06:45")
     (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 'late', end: '07:00' }\n")
     (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
         "screen-left": {"capabilities": ["display"], "quiet": "always"}, "voice-mac": {"quiet": "silent"}}}))
-    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "quiet": {"screen-left"}, "tz": "UTC"}
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "quiet": {"screen-left"},
+                                "tz": "UTC"}
+
+
+def test_the_night_chip_key_fits_the_api_and_equal_night_ends_are_no_night(tmp_path):
+    from homespeak.events import parse_event
+    from homespeak.screens.engine import _night_key
+    assert _night_key("voice_dev") == "doorbell-night:voice_dev"
+    long = "n" * 64
+    key = _night_key(long)
+    assert len(key) <= 64 and key != _night_key("m" * 64)
+    assert parse_event({"title": "x", "dedupe": key}, "", 0).dedupe == key
+    # night: 07:00 to 07:00 is no night for the voice engine (sounds/wake.py is_night), so none here either
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '07:00', end: '07:00' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"}}}))
+    eng, _ = engine(tmp_path, sample(), now=NIGHT)
+    assert not eng.quiet_now("voice_dev", eng.docs["voice_dev"])
 
 
 async def test_the_doorbell_night_is_the_houses_time_zone_not_the_screens(tmp_path):

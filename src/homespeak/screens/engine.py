@@ -506,8 +506,8 @@ class ScreenEngine:
         quiet = self.house["quiet"]
         if name not in quiet and str(doc.get("paired_voice") or "") not in quiet:
             return False
-        house = self._house_time()
-        return in_hours(house.hour * 60 + house.minute, *self.house["night"])
+        from ..voice.sounds.wake import is_night       # the voice engine's own test: equal ends are no night
+        return is_night(self._house_time().timestamp(), *self.house["night_min"], self.house.get("tz") or "UTC")
 
     def _house_time(self) -> datetime:
         now = self.now()
@@ -531,7 +531,7 @@ class ScreenEngine:
             await self.post_event({
                 "severity": "info", "title": f"{title} rang {at}", "text": f"The doorbell rang at {at}.",
                 "icon": "mdi:doorbell", "category": "doorbell", "source_label": "Doorbell",
-                "to": {"screens": [name]}, "dedupe": f"doorbell-night:{name}",
+                "to": {"screens": [name]}, "dedupe": _night_key(name),
                 "expires_at": (until + timedelta(hours=4)).isoformat()})
         except Exception as e:      # the voice engine down: the ring is only logged
             log.warning("doorbell chip for %s: %s", name, e)
@@ -1364,6 +1364,15 @@ class ScreenEngine:
         return fitted
 
 
+def _night_key(name: str) -> str:
+    """The morning chip's dedupe key: the screen's name, or a hash of it when that would pass the 64 the API takes."""
+    key = f"doorbell-night:{name}"
+    if len(key) > 64:
+        import hashlib
+        key = "doorbell-night:" + hashlib.sha1(name.encode()).hexdigest()[:24]
+    return key
+
+
 def _house(root: Path) -> dict[str, Any]:
     """What the screens take from the voice config: the night (voice.yaml `night:`, 21:00 to 07:00 when unset) and
     the devices set never to break quiet (`quiet: always` in devices.yaml: a nightstand), with their screens."""
@@ -1401,7 +1410,7 @@ def _house(root: Path) -> dict[str, Any]:
             quiet.add(str(dev_name))
             if dev.get("screen"):
                 quiet.add(str(dev["screen"]))
-    return {"night": (start, end), "quiet": quiet, "tz": tz}
+    return {"night": (start, end), "night_min": (a, b), "quiet": quiet, "tz": tz}
 
 
 def in_hours(minute: int, start: str, end: str) -> bool:
