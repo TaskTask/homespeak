@@ -354,7 +354,7 @@ Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `ta
 `sound.volume{level}`, `sound.minutes{n}` (n = null clears the sleep timer), `timer.cancel{id}`, `timer.stop`
 (stop every ringing timer of its device), `timer.stop{ids}` (stop those rings, whichever device they are on: any
 screen, even one with no voice, can stop any ring in the house), `timer.snooze` (as the device's), `timer.extend{id,
-s?}` (+1 min: add `s` seconds, default 60, to one of its device's timers; a ringing one stops and runs again as a new
+s?}` (+1 min: add `s` seconds, default 60, to one of its device's timers; a ringing one, or one whose time is up, stops and runs again as a new
 timer with the same name and a new id; an alarm isn't extended: it has `timer.snooze`), `reading{on}`, `mute.set{state}` (1.1).
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:

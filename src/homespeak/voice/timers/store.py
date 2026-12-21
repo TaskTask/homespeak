@@ -163,19 +163,24 @@ class TimerStore:
         return gone
 
     async def extend(self, timer_id: str, seconds: float) -> Timer | None:
-        """Add time to a timer (+1 min). A running one ends later (same id); a ringing one stops and runs again
+        """Add time to a timer (+1 min). A running one ends later (same id); a ringing one (or one whose time is up, which
+        the device may already be ringing) stops and runs again
         for `seconds` as a new timer with the same name (a new id, as a snooze, so a device that rang the old id
         stops). An alarm isn't extended (it has snooze): None. Returns the timer now running, or None."""
         t = self.get(timer_id)
         if t is None or t.kind != "timer" or not 1 <= seconds <= 3600:
             return None
-        if not t.ringing:
+        if not t.ringing and t.ends_at > self.now():
             self._db.execute("UPDATE timers SET ends_at = ends_at + ?, duration_s = duration_s + ? WHERE id = ?",
                              (seconds, seconds, timer_id))
             self._db.commit()
             await self._changed(t.device)
             return self.get(timer_id)
-        await self.dismiss(t.device, [t.id], snooze=True)
+        if t.ringing:
+            await self.dismiss(t.device, [t.id], snooze=True)
+        else:  # its time is up but the server hasn't marked it ringing yet: the device may already be ringing it
+            self._db.execute("DELETE FROM timers WHERE id = ?", (t.id,))
+            self._db.commit()
         return await self.add(t.device, seconds, t.label or t.name.removesuffix(" timer"), kind="timer")
 
     async def _stopped(self, device: str, gone: list[Timer]) -> None:

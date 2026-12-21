@@ -741,6 +741,14 @@ async def test_plus_one_minute_from_the_screen(alert_hub, services, clock):
     assert tea[0].ends_at == pytest.approx(clock.t + 60)
 
 
+async def test_plus_one_minute_on_a_timer_that_is_up_but_not_yet_marked_ringing(services, clock):
+    tea = await services.timers.add("voice-left", 20, "tea")
+    clock.t += 21  # the device rings it before its timer.rang or the scheduler reaches the server
+    new = await services.timers.extend(tea.id, 60)
+    assert new.id != tea.id and services.timers.get(tea.id) is None
+    assert new.ends_at == pytest.approx(clock.t + 60) and not new.ringing
+
+
 async def test_snooze_from_the_screen(alert_hub, services, clock):
     hub = alert_hub()
     sat, link = await connect(hub)
