@@ -121,3 +121,45 @@ async def test_timer_announcement_reaches_the_screen_after_its_state(cfg, servic
     assert msgs[i - 1] == {**msgs[i - 1], "t": "state", "phase": "speaking", "alert": True}
     assert "tea" in msgs[i]["text"]
     await hub.cancel_turn(sat)
+
+
+# The timer view (#89): "how much time is left?" brings it up, and while it is up "close the timer" closes it.
+
+@pytest.mark.parametrize("said", ["close the timer", "close the timers", "hide the timer", "hide timers"])
+def test_close_timer_words(said):
+    assert closes_screen(said)
+
+
+async def test_show_view_reaches_the_screen(make_hub):
+    hub = make_hub([], [])
+    scr, scr_link = await screen(hub)
+    await connect(hub)
+    await hub.services.show_view("voice-left", "timers", "t1", "asked")
+    m = next(m for m in scr_link.text if m["t"] == "show")
+    assert m == {**m, "view": "timers", "focus": "t1", "reason": "asked"}
+
+
+async def test_view_on_and_off_is_tracked(make_hub):
+    hub = make_hub([], [])
+    scr, _ = await screen(hub)
+    await hub.screen_message(scr, {"t": "view", "name": "timers", "on": True})
+    assert scr.views == {"timers"}
+    await hub.screen_message(scr, {"t": "view", "name": "timers", "on": False})
+    assert not scr.views
+
+
+async def test_close_hides_the_timer_view(make_hub):
+    hub = make_hub([[text("Nine minutes left."), DONE]], ["how much time is left", "close the timer"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    await hub.screen_message(scr, {"t": "view", "name": "timers", "on": True})
+    await say(hub, sat)
+    await ended(hub)
+    assert len(hub.llm.requests) == 1                       # the model never heard "close the timer"
+    hides = [m for m in scr_link.text if m["t"] == "hide"]
+    assert [m.get("view") for m in hides] == ["timers"] and "close" not in scr_link.types()
+    assert not scr.views

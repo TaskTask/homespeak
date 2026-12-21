@@ -5,12 +5,15 @@ snooze_alarm, get_time."""
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..timers.clock import day_word, next_occurrence, parse_clock, say_clock
 from .base import Tool, ToolContext, web_tainted
+
+log = logging.getLogger(__name__)
 
 SNOOZE_MIN = 9
 
@@ -64,6 +67,7 @@ async def set_timer(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if secs > 24 * 3600:
         return {"error": "timers can be at most 24 hours"}
     t = await store.add(ctx.device.name, secs, args.get("label") or "", clock=clock)
+    await _show_timers(ctx, t.id, "set")
     out = {"ok": True, "id": t.id, "name": t.name, "duration": say_duration(secs),
            "timers_now": len(store.of_kind(ctx.device.name, "timer"))}
     if clock:
@@ -226,9 +230,23 @@ async def snooze_alarm(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]
     return {"ok": True, "snoozed": [a.name for a in alarms], "minutes": minutes}
 
 
+async def _show_timers(ctx: ToolContext, focus: str, reason: str) -> None:
+    """Bring the screen's timer view up (#89). A side effect only: the tool's result never mentions it."""
+    show = getattr(ctx.services, "show_view", None)
+    if show is None:
+        return
+    try:
+        await show(ctx.device.name, "timers", focus, reason)
+    except Exception:  # a screen that is away must not fail the tool
+        log.debug("show_view failed", exc_info=True)
+
+
 async def list_timers(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     store = ctx.services.timers
     now, tz = store.now(), ctx.services.timezone
+    running = store.of_kind(ctx.device.name, "timer")
+    if running:
+        await _show_timers(ctx, running[0].id if len(running) == 1 else "", "asked")
     return {"timers": [_pub(t, now, tz) for t in store.of_kind(ctx.device.name, "timer")],
             "alarms": [_pub(t, now, tz) for t in store.of_kind(ctx.device.name, "alarm")]}
 

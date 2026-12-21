@@ -118,6 +118,32 @@ async def test_scheduler_rings_on_time(clock):
 
 
 # ------------------------------------------------------------------ tools
+async def test_timer_tools_bring_the_timer_view_up(toolset, ctx, services):
+    # #89: setting a timer shows it for a moment; asking about timers shows the view (focused when only one runs).
+    # A side effect only: the results are what they were, so no eval re-keys.
+    shown = []
+
+    async def show(device, view, focus, reason):
+        shown.append((device, view, focus, reason))
+    services.show_view = show
+    assert (await call(toolset, ctx, "list_timers")) == {"timers": [], "alarms": []}
+    assert shown == []                                      # nothing to show
+    r = await call(toolset, ctx, "set_timer", minutes=5)
+    assert "view" not in str(r) and shown == [("voice-left", "timers", r["id"], "set")]
+    await call(toolset, ctx, "list_timers")
+    assert shown[-1] == ("voice-left", "timers", r["id"], "asked")
+    await call(toolset, ctx, "set_timer", minutes=9)
+    await call(toolset, ctx, "list_timers")
+    assert shown[-1] == ("voice-left", "timers", "", "asked")   # two: no focus
+
+
+async def test_a_failing_screen_never_fails_the_timer(toolset, ctx, services):
+    async def show(*a):
+        raise ConnectionError("gone")
+    services.show_view = show
+    assert (await call(toolset, ctx, "set_timer", minutes=5))["ok"]
+
+
 async def test_several_timers_cancel_by_name_and_duration(toolset, ctx, services, clock):
     r1 = await call(toolset, ctx, "set_timer", minutes=5)
     r2 = await call(toolset, ctx, "set_timer", minutes=12)

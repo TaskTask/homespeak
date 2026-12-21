@@ -190,7 +190,7 @@ class Satellite:
 NOTICE_SEND_S = 2.0   # an alert message to one screen: longer and it is skipped (Hub._send_notice)
 
 # Screen messages a display device (caps.display) doesn't need: it gets `timers` and knows its own link and mute.
-NOT_FOR_DISPLAY = {"timers", "satellite", "mute", "recipe"}
+NOT_FOR_DISPLAY = {"timers", "satellite", "mute", "recipe", "show"}
 
 
 @dataclass
@@ -200,6 +200,7 @@ class Screen:
     link: Any
     secure: bool = False
     reading: bool = False       # it holds a long reply (instructions) on screen: "close" / "done" close it
+    views: set[str] = field(default_factory=set)   # built-in views up on it (`view{name, on}`): "close" closes them
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
 
@@ -282,6 +283,8 @@ class Hub:
         self.firmware: Any = None              # voice/firmware.py FirmwareRelay, set by the server
         self.turn_ended_at: dict[str, float] = {}   # satellite -> monotonic time its last turn ended
         services.timers.on_change = self._timers_changed
+        if services.show_view is None:
+            services.show_view = self.show_view
         services.timers.on_ring = self._timer_rang
         services.sounds.send = self._send_to_device
         services.sounds.on_state = self._sound_state_changed
@@ -418,6 +421,11 @@ class Hub:
         dev = self.satellites.get(sat)
         if dev and dev.display and t not in NOT_FOR_DISPLAY:
             await dev.send(msg(t, **fields))
+
+    async def show_view(self, device: str, view: str, focus: str = "", reason: str = "asked") -> None:
+        """A built-in view up on the device's paired screen (#89): the timers when asked about ("asked": 15 s over a
+        page, for good over idle) or just set ("set": 5 s, then into its chip). A screen before 1.6 ignores it."""
+        await self.to_screen(device, "show", view=view, focus=focus, reason=reason)
 
     async def _send_to_device(self, name: str, m: dict[str, Any]) -> bool:
         sat = self.satellites.get(name)
@@ -1381,8 +1389,12 @@ class Hub:
                     at.closing = True
                     scr = self.screen_for(sat.name)
                     if scr is not None:
-                        scr.reading = False
-                        await scr.send(msg("close"))
+                        if scr.reading:
+                            scr.reading = False
+                            await scr.send(msg("close"))
+                        for v in sorted(scr.views):
+                            await scr.send(msg("hide", view=v))
+                        scr.views.clear()
                     name, result = "close_screen", {"ok": True}
                     recorder.event(TurnEvent("tool_call", {"id": "end", "name": name, "args": {}}))
                     recorder.event(TurnEvent("tool_result", {"id": "end", "name": name, "ms": 0, "result": result}))
@@ -1647,9 +1659,10 @@ class Hub:
                                              "samples": r.samples, "seconds": round(r.seconds, 1)}, True)
 
     def _screen_reading(self, sat: str) -> bool:
-        """The device's screen holds a long reply (it said `reading`)."""
+        """The device's screen holds a long reply (it said `reading`) or shows a built-in view (`view`): "close"
+        closes it."""
         scr = self.screen_for(sat)
-        return bool(scr and scr.reading)
+        return bool(scr and (scr.reading or scr.views))
 
     def _music_playing(self) -> bool:
         """Music is playing on a speaker voice can use (what a bare "stop" may mean)."""
@@ -1807,6 +1820,9 @@ class Hub:
             return
         if t == "reading":
             scr.reading = bool(m.get("on"))
+            return
+        if t == "view" and m.get("name"):
+            (scr.views.add if m.get("on") else scr.views.discard)(str(m["name"]))
             return
         if t == "mute.set" and scr.satellite:
             # The screen's mute button (protocol 1.1): mutes its satellite from the server side, whatever the

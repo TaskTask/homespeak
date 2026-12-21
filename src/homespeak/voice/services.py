@@ -38,6 +38,8 @@ class Services:
     travel_cache: dict[str, Any] = field(default_factory=dict)   # named places' addresses -> travel.Place
     # (screen, jpeg, caption, timeout_s) -> shown?; the voice app posts it to the screens process
     show_picture: Callable[[str, bytes, str, int], Awaitable[bool]] | None = None
+    # a built-in view up on the device's paired screen: (device, view, focus, reason); the hub sets it (#89)
+    show_view: Callable[[str, str, str, str], Awaitable[None]] | None = None
     # the hub: the screen paired with the activating voice device (or itself if voice+display), else ""
     screen_for_device: Callable[[str], str] | None = None
     speakers: Any = None                                      # speakers.Speakers: who is talking (#14), when set up

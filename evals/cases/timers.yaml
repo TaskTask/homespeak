@@ -3,7 +3,8 @@
 - id: timer-10-min
   must_pass: true
   text: set a timer for 10 minutes
-  expect: { tools: [set_timer], timers: 1, reply_max_words: 12 }
+  expect: { tools: [set_timer], timers: 1, reply_max_words: 12,
+            screen: [{ t: show, view: timers, focus: t1, reason: set }] }
 - id: timer-pasta
   text: set a pasta timer for 12 minutes
   expect: { tools: [{ set_timer: { label: pasta } }], timers: 1 }
@@ -19,7 +20,8 @@
 - id: timer-time-left
   text: how much time is left on my timer
   timers: [{ minutes: 10 }]
-  expect: { tools: [list_timers], reply_any: ["10", "9", "ten", "nine"] }
+  expect: { tools: [list_timers], reply_any: ["10", "9", "ten", "nine"],
+            screen: [{ t: show, view: timers, focus: t1, reason: asked }] }
 - id: timer-cancel-only
   text: cancel the timer
   timers: [{ minutes: 10 }]
@@ -34,7 +36,7 @@
   expect: { timers: 0 }
 - id: timers-none
   text: what timers do I have
-  expect: { reply_any: ["no", "don't", "none"], timers: 0 }
+  expect: { reply_any: ["no", "don't", "none"], timers: 0, no_screen: [show] }
 - id: timer-two-at-once
   must_pass: true
   text: set a 5 minute and a 12 minute timer
@@ -45,7 +47,7 @@
 - id: timer-time-left-several
   text: how much time is left
   timers: [{ minutes: 10, label: pasta }, { minutes: 3 }]
-  expect: { tools: [list_timers], reply_any: ["pasta"] }
+  expect: { tools: [list_timers], reply_any: ["pasta"], screen: [{ t: show, view: timers, focus: "", reason: asked }] }
 - id: timer-cancel-by-duration
   text: cancel the 5 minute timer
   timers: [{ minutes: 5 }, { minutes: 12 }]
@@ -82,6 +84,14 @@
     - text: stop
       advance_s: 30
       expect: { tools: [stop_timer_alert], not_tools: [stop_sound], no_device: true, timers: 0 }
+- id: timer-view-closes
+  must_pass: true
+  timers: [{ minutes: 10 }]
+  steps:
+    - text: how much time is left on my timer
+      expect: { tools: [list_timers], screen: [{ t: show, view: timers }] }
+    - text: close the timer
+      expect: { tools: [close_screen], screen: [{ t: hide, view: timers }], no_screen: [close], timers: 1 }
 - id: timer-time-left-later
   steps:
     - text: set a timer for 10 minutes

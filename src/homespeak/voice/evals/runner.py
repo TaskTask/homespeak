@@ -452,7 +452,14 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
     tts_voice = os.environ.get("EVAL_VOICE", "21m00Tcm4TlvDq8ikWAM")
     voice = next((f"tts:{tts_voice}" if s.say else "recording" for s in case.steps if s.say or s.audio), "text")
     # the device's paired screen: what the hub sends it (recipe, close) and whether it holds a long reply (`reading`)
-    screen: dict[str, Any] = {"msgs": [], "reading": False}
+    screen: dict[str, Any] = {"msgs": [], "reading": False, "views": set()}
+
+    async def show_view(device: str, view: str, focus: str = "", reason: str = "asked") -> None:
+        """The hub's show_view (#89): the screen brings the view up and says `view{name, on}`."""
+        if device == case.device and dev_cfg.screen:
+            screen["msgs"].append({"t": "show", "view": view, "focus": focus, "reason": reason})
+            screen["views"].add(view)
+    services.show_view = show_view
 
     def music_playing() -> bool:
         return any(e.domain == "media_player" and not (e.read_only or e.confirm or e.security)
@@ -460,7 +467,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
 
     async def server_handles(text: str, turn_id: str) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
         """What the hub does itself with these words before the model is asked (devices/hub.py, _exchange; keep
-        the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe,
+        the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe or the timer view,
         "learn my voice" and "who am I?" (speaker recognition: what is said next depends on the voice, so a text
         eval checks only that the server takes them), and the endings ("stop listening", "never mind", a bare
         "stop"). None: the model gets them."""
@@ -482,9 +489,12 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         if cmd is not None:
             return ("who_am_i" if cmd[0] == "who" else "learn_voice"), ({"name": cmd[1]} if cmd[1] else {}), \
                 {"ok": True}
-        if screen["reading"] and closes_screen(text):
-            screen["reading"] = False
-            screen["msgs"].append({"t": "close"})
+        if (screen["reading"] or screen["views"]) and closes_screen(text):
+            if screen["reading"]:
+                screen["reading"] = False
+                screen["msgs"].append({"t": "close"})
+            screen["msgs"].extend({"t": "hide", "view": v} for v in sorted(screen["views"]))
+            screen["views"].clear()
             return "close_screen", {}, {"ok": True}
         if not ends:
             return None
