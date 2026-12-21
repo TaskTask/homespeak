@@ -18,7 +18,7 @@ from typing import Any, Callable
 from . import config as pconfig
 from .base import Photo, PhotoError, PhotoSource, Selection
 from .cache import FrameCache
-from .frames import budget, encode, encode_pair, pairs_well
+from .frames import CARD_MAX_BYTES, budget, encode, encode_pair, pairs_well
 
 log = logging.getLogger("homespeak.photos")
 
@@ -181,21 +181,22 @@ class Photos:
                 return self._queue.pop(i)
         return None
 
-    async def next(self, board: str, today: date | None = None) -> Shot | None:
+    async def next(self, board: str, today: date | None = None, card: bool = False) -> Shot | None:
         """The next frame for `board`, or None when there is none to show (logged without names). A photo the
-        other way round to the screen (portrait on landscape) goes beside another like it when there is one."""
+        other way round to the screen (portrait on landscape) goes beside another like it when there is one.
+        `card`: a frame for the screen's SD card, at card quality (frames.CARD_QUALITIES), not the live budget."""
         if not self.ready():
             return None
         today = today or date.today()
         async with self._lock:
             gen = self._gen
-            shot = await self._next(board, today, gen)
+            shot = await self._next(board, today, gen, card)
         if gen != self._gen:   # the albums changed while it was made
             return None
         self._empty_until = 0.0 if shot is not None else time.monotonic() + EMPTY_HOLD_S
         return shot
 
-    async def _next(self, board: str, today: date, gen: int) -> Shot | None:
+    async def _next(self, board: str, today: date, gen: int, card: bool = False) -> Shot | None:
         skipped = 0
         while skipped < SKIP_LIMIT and gen == self._gen and self.source is not None:
             if len(self._queue) <= REFILL_AT:
@@ -216,10 +217,10 @@ class Photos:
                 other = self._partner(board)
                 if other is not None:
                     self._shown.add(other.id)
-                    jpeg = await self.frame_pair(photo, other, board)
+                    jpeg = await self.frame_pair(photo, other, board, card)
                     if jpeg is not None:
                         return Shot((photo, other), jpeg)
-            jpeg = await self.frame(photo, board)
+            jpeg = await self.frame(photo, board, card)
             if jpeg is not None:
                 return Shot((photo,), jpeg)
             skipped += 1
@@ -234,11 +235,12 @@ class Photos:
             log.info("photo skipped: %s", e)
             return None
 
-    async def frame_pair(self, first: Photo, second: Photo, board: str) -> bytes | None:
+    async def frame_pair(self, first: Photo, second: Photo, board: str, card: bool = False) -> bytes | None:
         """Two photos side by side in one frame (cached as the pair), or None, and then the first goes alone."""
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board, max_bytes=budget(board))
+        limit = CARD_MAX_BYTES if card else budget(board)
+        key = FrameCache.key(self.source.name, f"{first.id}+{second.id}", board, max_bytes=limit)
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1
@@ -247,7 +249,7 @@ class Photos:
         b = await self._preview(second) if a is not None else None
         if a is None or b is None:
             return None
-        jpeg = await asyncio.to_thread(encode_pair, a, b, board, budget(board))
+        jpeg = await asyncio.to_thread(encode_pair, a, b, board, limit, True, card)
         if gen != self._gen:   # the albums changed meanwhile: not this frame, and not into the new cache
             return None
         if jpeg is None:
@@ -258,10 +260,11 @@ class Photos:
         self.stats["pairs"] += 1
         return jpeg
 
-    async def frame(self, photo: Photo, board: str) -> bytes | None:
+    async def frame(self, photo: Photo, board: str, card: bool = False) -> bytes | None:
         assert self.source is not None
         gen = self._gen
-        key = FrameCache.key(self.source.name, photo.id, board, max_bytes=budget(board))
+        limit = CARD_MAX_BYTES if card else budget(board)
+        key = FrameCache.key(self.source.name, photo.id, board, max_bytes=limit)
         hit = await asyncio.to_thread(self.cache.get, key)
         if hit is not None:
             self.stats["cache_hits"] += 1
@@ -270,7 +273,7 @@ class Photos:
         preview = await self._preview(photo)
         if preview is None:
             return None
-        jpeg = await asyncio.to_thread(encode, preview, board, budget(board))
+        jpeg = await asyncio.to_thread(encode, preview, board, limit, True, card)
         if gen != self._gen:   # the albums changed meanwhile: not this frame, and not into the new cache
             return None
         if jpeg is None:
