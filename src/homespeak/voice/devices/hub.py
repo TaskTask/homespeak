@@ -506,14 +506,17 @@ class Hub:
             room = self._room(sat.name)
             if room:
                 self._ring_stopped[room] = (sat.name, time.monotonic())
-                # wakes from the same words already queued on other devices here lose too
-                for name in [n for n, w in self._wakes.items() if n != sat.name and self._room(n) == room
-                             and w.get("word") != "push_to_talk"]:
+                # wakes from the same words already queued on other devices here lose too: all of them taken out
+                # of the queue (and their audio dropped) before any send can yield to the arbiter
+                losers = [n for n, w in self._wakes.items()
+                          if n != sat.name and self._room(n) == room and w.get("word") != "push_to_talk"]
+                for name in losers:
                     del self._wakes[name]
-                    other = self.satellites.get(name)
-                    if other:
-                        other.pending = None
-                        await other.send(msg("turn_reject", reason="other_device"))
+                    if name in self.satellites:
+                        self.satellites[name].pending = None
+                for name in losers:
+                    if name in self.satellites:
+                        await self.satellites[name].send(msg("turn_reject", reason="other_device"))
             ids = m.get("ids")
             await self.services.timers.dismiss(sat.name, [str(i) for i in ids] if ids else None)
         elif t == "timer.snooze":

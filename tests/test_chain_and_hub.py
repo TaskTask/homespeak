@@ -1286,6 +1286,30 @@ async def test_a_ring_stop_after_a_queued_wake_still_wins(hub_factory):
     assert right.turn is None
 
 
+async def test_a_ring_stop_takes_every_queued_wake_before_it_sends(hub_factory, monkeypatch):
+    """Review on #103: with two queued wakes in the room, a send that yields must not let the arbiter open a turn
+    for the second one (nor raise KeyError and skip the timer dismissal)."""
+    hub = hub_factory([])
+    hub.cfg.turns.arbitration_ms = 0
+    import dataclasses
+    hub.cfg.devices["voice-mid"] = dataclasses.replace(hub.cfg.device("voice-right"), name="voice-mid")
+    left, ll = await connect(hub, "voice-left")
+    mid, ml = await connect(hub, "voice-mid")
+    right, rl = await connect(hub, "voice-right")
+    hub._wakes = {"voice-mid": {"word": "hey_jarvis", "score": 0.9, "rx": 0.0},
+                  "voice-right": {"word": "hey_jarvis", "score": 0.9, "rx": 0.0}}
+    slow = mid.send
+
+    async def send(m):
+        await asyncio.sleep(0.01)                  # yields: the arbiter could run here
+        await slow(m)
+    monkeypatch.setattr(mid, "send", send)
+    hub._arbiter = asyncio.ensure_future(hub._arbitrate())
+    await hub.satellite_message(left, {"t": "timer.stop"})
+    await asyncio.sleep(0.03)
+    assert hub._wakes == {} and mid.turn is None and right.turn is None
+
+
 async def test_room_used_last_is_the_room_not_the_earshot_group(hub_factory):
     hub = hub_factory([])
     hub.cfg.turns.late_wake_ms = 0
