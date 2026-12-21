@@ -395,6 +395,20 @@ async def test_wake_priority_beats_score(hub_factory):
     await hub.cancel_turn(left)
 
 
+async def test_push_to_talk_beats_a_preferred_device(hub_factory):
+    """Review on #98: a button press on one device and a higher-priority device's wake in the same window: the
+    press wins (someone chose that device)."""
+    hub = hub_factory([])
+    left, ll = await connect(hub, "voice-left")
+    right, rl = await connect(hub, "voice-right")
+    hub.cfg.device("voice-left").wake_priority = 1
+    await hub.satellite_message(right, {"t": "wake", "word": "push_to_talk", "score": 1})
+    await hub.satellite_message(left, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+    await asyncio.sleep(0.08)
+    assert right.turn is not None and left.turn is None and "turn_reject" in ll.types()
+    await hub.cancel_turn(right)
+
+
 async def test_winner_waits_for_a_preferred_device_in_its_room(hub_factory):
     """The laptop's wake wins the window alone, but the Satellite1 (higher priority, same room, idle) is given
     priority_wait_ms to wake too; it does and takes the turn. If it never wakes the laptop answers."""

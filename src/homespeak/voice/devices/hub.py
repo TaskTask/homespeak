@@ -544,9 +544,11 @@ class Hub:
         return None
 
     def _rank(self, wakes: dict[str, dict[str, Any]]) -> list[str]:
-        """Highest wake_priority, then highest score, then the room used last."""
+        """A push-to-talk press first (someone chose that device), then the highest wake_priority, then the highest
+        score, then the room used last."""
         last = (self.last_room or "").strip().lower()
         return [n for n, _ in sorted(wakes.items(), key=lambda kv: (
+            0 if kv[1].get("word") == "push_to_talk" else 1,
             -self._priority(kv[0]), -kv[1]["score"], 0 if last and self._room(kv[0]) == last else 1))]
 
     def _preferred_idle(self, winner: str, woke: set[str]) -> bool:
@@ -558,8 +560,9 @@ class Hub:
 
     async def _arbitrate(self) -> None:
         await asyncio.sleep(self.cfg.turns.arbitration_ms / 1000)
-        if self._wakes and self.cfg.turns.priority_wait_ms > 0 and \
-                self._preferred_idle(self._rank(self._wakes)[0], set(self._wakes)):
+        top = self._rank(self._wakes)[0] if self._wakes else None
+        if top and self.cfg.turns.priority_wait_ms > 0 and self._wakes[top].get("word") != "push_to_talk" and \
+                self._preferred_idle(top, set(self._wakes)):
             await asyncio.sleep(self.cfg.turns.priority_wait_ms / 1000)
         wakes, self._wakes = self._wakes, {}
         if not wakes:

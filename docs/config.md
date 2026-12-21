@@ -79,13 +79,13 @@ devices:
 **Which device answers a shared wake** (`wake_priority:` on a voice device in `devices.yaml`; the Devices page's
 Voice section, "When other devices hear it too"; #83, D99): when several devices hear one wake word, only one
 answers. `wake_priority` is a whole number from -9 to 9, 0 by default (the page offers 1 "This device answers", 0
-and -1 "Let the others answer"). The highest priority wins whatever the scores, because scores from different wake
+and -1 "Let the others answer"). A push-to-talk press always wins (it is meant for that device). Otherwise the highest priority wins whatever the scores, because scores from different wake
 engines don't compare (the Satellite1 always reports 0.9); the score decides between equal priorities, then the room
 used last. A save reaches the voice engine at once, no restart. The rest is in voice.yaml's `turns:`:
 
 ```yaml
 devices:
-  satellite1-c41db4: { room: Office, wake_priority: 1 }   # answers when the laptop hears it too
+  satellite1-a1b2c3: { room: bedroom, wake_priority: 1 }   # answers when the laptop hears it too
 ```
 
 - `turns.arbitration_ms` (150): wakes within this long of the first are compared.
