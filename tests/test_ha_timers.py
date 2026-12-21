@@ -42,6 +42,32 @@ async def until(cond, timeout=2.0):
 def test_entity_ids_are_stable_for_the_later_integration():
     assert entity_id("voice-left") == "sensor.homespeak_voice_left_timers"
     assert entity_id("Kitchen PE") == "sensor.homespeak_kitchen_pe_timers"
+    both = ["voice_left", "voice-left"]           # one slug: the first keeps it, the other is told apart
+    assert entity_id("voice-left", both) == "sensor.homespeak_voice_left_timers"
+    other = entity_id("voice_left", both)
+    assert other.startswith("sensor.homespeak_voice_left_") and other != entity_id("voice-left", both)
+
+
+async def test_a_failed_update_is_tried_again_with_no_other_change(cfg, services):
+    ha = RecordingHA()
+    pub = TimerPublisher(ha, services.timers, cfg)
+    calls = []
+    real = ha.publish_state
+
+    async def flaky(eid, state, attrs):
+        calls.append(eid)
+        if len(calls) <= 2:
+            raise HAUnavailable("HTTP 502")
+        await real(eid, state, attrs)
+    ha.publish_state = flaky
+    task = asyncio.create_task(pub.run(max_backoff=0.05))
+    try:
+        await services.timers.add("voice-left", 60, "tea")
+        pub.changed("voice-left")
+        await until(lambda: ha.states.get(entity_id("voice-left"), ("",))[0] == "1")
+        assert len(calls) == 3
+    finally:
+        task.cancel()
 
 
 async def test_each_voice_device_has_a_sensor_and_a_ring_fires_the_event(cfg, services, toolset, clock):

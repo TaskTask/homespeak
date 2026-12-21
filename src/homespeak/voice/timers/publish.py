@@ -16,6 +16,7 @@ integration is meant to take over the same entity ids with a timer list entity t
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from datetime import datetime, timezone
@@ -26,9 +27,17 @@ log = logging.getLogger(__name__)
 EVENT_FINISHED = "homespeak_timer_finished"
 
 
-def entity_id(device: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", device.lower()).strip("_") or "device"
-    return f"sensor.homespeak_{slug}_timers"
+def entity_id(device: str, devices: list[str] | None = None) -> str:
+    """`voice-left` -> sensor.homespeak_voice_left_timers. Device IDs that would share one (`voice-left` and
+    `voice_left`) are told apart: the first in sorted order keeps the plain id, the others get a short hash of
+    their own ID."""
+    def slug(d: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "_", d.lower()).strip("_") or "device"
+    mine = slug(device)
+    first = min((d for d in (devices or []) if slug(d) == mine), default=device)
+    if first != device:
+        mine += "_" + hashlib.sha1(device.encode()).hexdigest()[:6]
+    return f"sensor.homespeak_{mine}_timers"
 
 
 def _iso(ts: float) -> str:
@@ -44,6 +53,7 @@ class TimerPublisher:
         self.timers = timers
         self.cfg = cfg
         self._pending: set[str] = set()
+        self._retry: set[str] = set()      # failed while HA stayed connected: tried again with a backoff
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._warned = False
@@ -102,20 +112,36 @@ class TimerPublisher:
 
     async def publish(self, device: str) -> bool:
         state, attrs = self.sensor(device)
+        eid = entity_id(device, self.devices())
         try:
-            await self.ha.publish_state(entity_id(device), state, attrs)
+            await self.ha.publish_state(eid, state, attrs)
         except Exception as e:  # noqa: BLE001
-            self._warn(f"{entity_id(device)}: {e}")
+            self._warn(f"{eid}: {e}")
             return False
         self._warned = False
         return True
 
-    async def run(self) -> None:
+    async def run(self, max_backoff: float = 60.0) -> None:
+        delay = 1.0
         while True:
-            await self._wake.wait()
+            if self._retry:
+                # what failed goes again after 1, 2, 4 ... s (at most a minute), or with the next change sooner
+                try:
+                    await asyncio.wait_for(self._wake.wait(), delay)
+                except asyncio.TimeoutError:
+                    self._pending |= self._retry
+                    self._retry.clear()
+                    delay = min(delay * 2, max_backoff)
+            else:
+                delay = 1.0
+                await self._wake.wait()
             self._wake.clear()
             while self._pending:
-                await self.publish(self._pending.pop())
+                d = self._pending.pop()
+                if await self.publish(d):
+                    self._retry.discard(d)
+                else:
+                    self._retry.add(d)
 
     def start(self) -> None:
         self.all()
