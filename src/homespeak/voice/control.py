@@ -261,6 +261,19 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
                                   "queued": [n for n in targets if n not in hub.displays()],
                                   "failed": shown.get("failed", [])}, status=202)
 
+    async def doorbell_post(req: web.Request) -> web.Response:
+        """{"skip": [voice device names]}: the screen engine says the doorbell rang; the voice devices' rings show
+        it (#95). `skip`: quiet devices at night."""
+        try:
+            b = await req.json()
+        except ValueError:
+            b = {}
+        skip = (b or {}).get("skip") or []
+        if not isinstance(skip, list):
+            return web.json_response({"ok": False, "error": "skip must be a list"}, status=422)
+        sent = await server.hub.doorbell([str(x) for x in skip])
+        return web.json_response({"ok": True, "sent": sent})
+
     async def events_get(req: web.Request) -> web.Response:
         hub = server.hub
         if req.query.get("active") in ("1", "true", "yes"):
@@ -626,6 +639,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_post("/speak/preview", speak_preview)
     app.router.add_post("/screen-mute", screen_mute)
     app.router.add_post("/events", events_post)
+    app.router.add_post("/doorbell", doorbell_post)
     app.router.add_get("/events", events_get)
     app.router.add_delete("/events", events_delete)
     app.router.add_delete("/events/{eid}", events_delete)

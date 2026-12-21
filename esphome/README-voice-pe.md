@@ -77,7 +77,7 @@ boot (`provisioning:`), as on the Satellite1.
 |---|---|
 | Wake word | "Okay Nabu", "Hey Jarvis" or "Hey Mycroft" (microWakeWord on the XMOS's wake-word channel); their "Wake word sensitivity" select sets the cutoffs |
 | "Stop" | While a timer rings or a reply plays |
-| Center button, once | Stops a ring, or ends the turn, or (idle) starts a turn with no wake word |
+| Center button, once | Stops a ring, or acknowledges an urgent alert (#95), or ends the turn, or (idle) starts a turn with no wake word |
 | Center button, twice | Snooze; also their `double_press` event |
 | Center button, three times | Only their `triple_press` event |
 | Center button, held 1 s | Says the pairing code again (while pairing); their `long_press` event |
@@ -99,7 +99,8 @@ Their effects, mapped from Homespeak's state (`control_leds` in `voice-pe/homesp
 | Pairing | amber twinkle |
 | Offline (no link to Homespeak) | purple twinkle |
 | Woken, listening, thinking, speaking, error | their waiting, listening, thinking, replying, error |
-| Timer ringing, timer running | their timer ring, timer tick |
+| Timer ringing, timer running | their timer ring, timer tick (the last minute pulsing, #95) |
+| Doorbell, urgent alert (protocol 1.7, #95) | one white sweep with the bell twice; a slow red glow until "OK" or the button |
 | Muted (or volume 0) | their muted |
 
 ## Differences from the Satellite1

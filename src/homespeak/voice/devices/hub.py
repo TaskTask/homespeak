@@ -164,6 +164,7 @@ class Satellite:
     last_seen: float = field(default_factory=time.monotonic)
     wake_words: list[str] = field(default_factory=list)
     display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
+    notices: bool = False        # hello caps.notices (1.7): alerts and the doorbell, for its LED ring (#95)
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
     helloed: bool = False        # hello came; nothing else is accepted before it
@@ -331,18 +332,24 @@ class Hub:
     def alerts_for_device(self, device: str) -> list[Event]:
         """The alerts up on this voice device's paired screen, newest first: only those the screen took on its link
         now, so an alert queued for a screen that is offline is never acknowledged by an "OK" it couldn't show."""
+        shown: set[str] = set()
         scr = self.display_screen_for(device)
         link = self.displays().get(scr) if scr else None
-        if link is None:
-            return []
-        return [e for e in reversed(self.events.active()) if e.id in link.notices_shown]
+        if link is not None:
+            shown |= link.notices_shown
+        sat = self.satellites.get(device)
+        ring: set[str] = set()
+        if sat is not None and sat.notices:      # its own LED ring shows urgent alerts (#95), and only those
+            ring = sat.notices_shown
+        return [e for e in reversed(self.events.active())
+                if e.id in shown or (e.id in ring and e.severity == "urgent")]
 
     def displays(self) -> dict[str, Any]:
         """Where alerts go: every linked screen, and every linked voice device that shows its own UI
-        (caps.display; its screen is itself)."""
+        (caps.display; its screen is itself) or shows alerts on its LED ring (caps.notices, 1.7)."""
         out: dict[str, Any] = dict(self.screens)
         for n, sat in self.satellites.items():
-            if sat.display and n not in out:
+            if (sat.display or sat.notices) and n not in out:
                 out[n] = sat
         return out
 
@@ -402,6 +409,18 @@ class Hub:
                     link.notices_shown.discard(ev.id)
                     await self._send_notice(link, msg("notice.close", id=ev.id))
         await asyncio.gather(*(close_on(link) for link in list(self.displays().values())))
+
+    async def doorbell(self, skip: list[str] | None = None) -> list[str]:
+        """The doorbell rang (the screen engine tells us, #95): `doorbell` to every voice device with caps.notices
+        (a chime and one white sweep on its ring), but those `skip` names (a quiet device at night). Returns where
+        it went."""
+        quiet = {n.lower() for n in (skip or [])}
+        to = [sat for n, sat in self.satellites.items() if sat.notices and n.lower() not in quiet]
+        took = await asyncio.gather(*(self._send_notice(sat, msg("doorbell")) for sat in to))
+        sent = [sat.name for sat, ok in zip(to, took) if ok]
+        if to:
+            log.info("doorbell: to %s", ", ".join(sent) or "no voice device")
+        return sent
 
     async def events_watch(self) -> None:
         """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""
@@ -596,6 +615,7 @@ class Hub:
             caps = m.get("caps") or {}
             sat.wake_words = list(caps.get("wake_words") or [])
             sat.display = bool(caps.get("display"))
+            sat.notices = bool(caps.get("notices"))
             sat.lead_s = lead_for(caps.get("playout_s"))
             diag = parse_diag(m.get("diag"))
             sat.diag = {**diag, "at": self.services.now()} if diag else {}
@@ -616,6 +636,7 @@ class Hub:
                 await scr.send(self.sounds_msg(sat.name))
             if sat.display:
                 await sat.send(self.sounds_msg(sat.name))
+            if sat.display or sat.notices:
                 await self._replay_notices(sat.name, sat)
             await self._maybe_alert(sat)
             self.services.reminders.poke()

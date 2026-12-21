@@ -20,10 +20,11 @@ HEADER = struct.Struct("<BBH")
 # Protocol version (docs/protocol.md, "Versions"). The major changes only when an old peer would misread the new one;
 # adding a message or a field is a minor change (unknown `t` values and fields are ignored by both sides).
 PROTO_MAJOR = 1
-PROTO_MINOR = 6   # 1.1: the screen's mute.set; 1.2: the wake sound, min_wake_score and `config`; 1.3: hello's
+PROTO_MINOR = 7   # 1.1: the screen's mute.set; 1.2: the wake sound, min_wake_score and `config`; 1.3: hello's
                   # `board` and `variant` (firmware updates); 1.4: the wake pre-roll (`pre_ms`, turn-0 mic frames);
                   # 1.5: the screen's notice, notice.close and notice.ack (alerts); 1.6: show / hide a built-in
-                  # view (the timers) and the screen's `view{name, on}`
+                  # view (the timers) and the screen's `view{name, on}`; 1.7: a voice device's caps.notices (alerts
+                  # and `doorbell` for its LED ring)
 PROTO = {"major": PROTO_MAJOR, "minor": PROTO_MINOR}
 
 # WebSocket close codes the server uses to refuse a link after the upgrade (4000-4999 are for applications).

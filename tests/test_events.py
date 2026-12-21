@@ -417,3 +417,73 @@ async def test_api_events_through_core(tmp_path, monkeypatch, aiohttp_client, se
     assert r.status == 200 and (await r.json())["closed"] == [body["id"]]
     assert notices(link)[-1] == {"t": "notice.close", "id": body["id"]}
     assert (await api.delete(f"/api/events/{body['id']}", headers=auth)).status == 404
+
+
+# ------------------------------------------------------------------ voice devices' LED rings (#95, protocol 1.7)
+async def ring_device(h, name="voice-right"):
+    """A voice device that shows alerts on its LED ring (hello caps.notices); its screen isn't linked."""
+    link = FakeLink()
+    sat = await h.satellite_connected(name, link)
+    await h.satellite_message(sat, {"t": "hello", "fw": "test", "caps": {"notices": True}, "mute": False})
+    return sat, link
+
+
+async def test_a_voice_device_with_an_led_ring_gets_alerts_and_ok_takes_them_down(hub):
+    h = hub("OK.")
+    sat, link = await ring_device(h)
+    assert sat.notices
+    urgent = ev(severity="urgent")
+    await h.events.add(urgent)
+    assert {"t": "notice", **urgent.notice()} in link.text
+    # one up already when it links: sent with the rest of the welcome
+    late = FakeLink()
+    sat2 = await h.satellite_connected("voice-right", late)
+    await h.satellite_message(sat2, {"t": "hello", "fw": "test", "caps": {"notices": True}, "mute": False})
+    assert {"t": "notice", **urgent.notice()} in late.text
+    await speak(h, sat2)                       # "OK." said to it: its own ring's alert goes
+    await until(lambda: h.events.active() == [])
+    assert h.brain.llm.requests == []
+    assert {"t": "notice.close", "id": urgent.id} in late.text
+
+
+async def test_ok_to_a_ring_device_never_takes_a_normal_alert_its_ring_doesnt_show(hub):
+    h = hub("OK.")
+    sat, link = await ring_device(h)
+    normal = ev(severity="normal", title="Garage door open")
+    await h.events.add(normal)
+    assert {"t": "notice", **normal.notice()} in link.text      # sent, but the ring shows only urgent ones
+    await speak(h, sat)
+    assert [e.id for e in h.events.active()] == [normal.id]
+
+
+async def test_a_device_without_caps_notices_gets_no_alerts(hub):
+    h = hub()
+    sat, link = await connect(h, "voice-right")
+    await h.events.add(ev(severity="urgent"))
+    assert not notices(link)
+
+
+async def test_the_button_acks_an_alert_on_the_ring(hub):
+    h = hub()
+    sat, link = await ring_device(h)
+    a = ev(severity="urgent")
+    await h.events.add(a)
+    await h.satellite_message(sat, {"t": "notice.ack", "id": a.id})
+    assert h.events.active() == []
+
+
+async def test_doorbell_goes_to_ring_devices_but_quiet_ones_at_night(hub):
+    h = hub()
+    await ring_device(h, "voice-right")
+    _, left = await ring_device(h, "voice-left")
+    assert sorted(await h.doorbell([])) == ["voice-left", "voice-right"]
+    assert {"t": "doorbell"} in left.text
+    left.text.clear()
+    assert await h.doorbell(["Voice-Left"]) == ["voice-right"]       # quiet at night: names as devices.yaml has them
+    assert {"t": "doorbell"} not in left.text
+
+
+async def test_doorbell_skips_devices_without_caps_notices(hub):
+    h = hub()
+    _, link = await connect(h, "voice-left")
+    assert await h.doorbell([]) == [] and {"t": "doorbell"} not in link.text
