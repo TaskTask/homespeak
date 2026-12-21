@@ -165,8 +165,9 @@ key. The local `admin` login is nobody (D62) and API tokens can't be listed. A s
 
 The voice engine publishes each voice device's timers and alarms to Home Assistant (#96, D106) through its own HA
 link, with nothing to install or turn on. `sensor.homespeak_<device>_timers` (`voice-left` gives
-`sensor.homespeak_voice_left_timers`; two IDs that would share one, such as `voice-left` and `voice_left`, are told
-apart by a short hash on the second) has how many it has as its state, and attributes `timers` (each one's `id`,
+`sensor.homespeak_voice_left_timers`; a device keeps the id it was given (the voice data directory's
+`ha_timer_entities.json`), and one whose ID would share another's, such as `voice_left` paired after `voice-left`,
+gets a short hash added) has how many it has as its state, and attributes `timers` (each one's `id`,
 `kind` timer or alarm, `name`, `label`, `clock`, `duration_s`, `ends_at`, `ringing`), `next_ends_at`, `ringing`
 (the names), `device` and `room`. When one starts ringing, HA's bus gets `homespeak_timer_finished` with `device`,
 `room`, `id`, `kind`, `name`, `label` and `clock`. Homespeak stays the only owner: HA can't start or cancel them

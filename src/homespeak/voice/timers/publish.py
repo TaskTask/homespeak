@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -27,17 +29,14 @@ log = logging.getLogger(__name__)
 EVENT_FINISHED = "homespeak_timer_finished"
 
 
-def entity_id(device: str, devices: list[str] | None = None) -> str:
-    """`voice-left` -> sensor.homespeak_voice_left_timers. Device IDs that would share one (`voice-left` and
-    `voice_left`) are told apart: the first in sorted order keeps the plain id, the others get a short hash of
-    their own ID."""
-    def slug(d: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "_", d.lower()).strip("_") or "device"
-    mine = slug(device)
-    first = min((d for d in (devices or []) if slug(d) == mine), default=device)
-    if first != device:
-        mine += "_" + hashlib.sha1(device.encode()).hexdigest()[:6]
-    return f"sensor.homespeak_{mine}_timers"
+def entity_id(device: str, taken: set[str] | frozenset[str] = frozenset()) -> str:
+    """`voice-left` -> sensor.homespeak_voice_left_timers; when another device already has that one (`voice_left`
+    and `voice-left` share a slug), a short hash of this device's own ID is added."""
+    slug = re.sub(r"[^a-z0-9]+", "_", device.lower()).strip("_") or "device"
+    eid = f"sensor.homespeak_{slug}_timers"
+    if eid in taken:
+        eid = f"sensor.homespeak_{slug}_{hashlib.sha1(device.encode()).hexdigest()[:6]}_timers"
+    return eid
 
 
 def _iso(ts: float) -> str:
@@ -48,10 +47,20 @@ class TimerPublisher:
     """Publishes a device's sensor after each change, off the timer path: a slow or absent Home Assistant never
     holds a timer up. Changes queue per device and the newest state goes; everything again when HA reconnects."""
 
-    def __init__(self, ha: Any, timers: Any, cfg: Any):
+    def __init__(self, ha: Any, timers: Any, cfg: Any, path: str | Path | None = None):
         self.ha = ha
         self.timers = timers
         self.cfg = cfg
+        # Each device's entity id, kept once given (data/ha_timer_entities.json), so a device added later never
+        # takes an id an automation already uses.
+        self._path = Path(path) if path else None
+        self._ids: dict[str, str] = {}
+        if self._path is not None and self._path.exists():
+            try:
+                loaded = json.loads(self._path.read_text())
+                self._ids = {str(k): str(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+            except (OSError, ValueError) as e:
+                log.warning("%s: %s; entity ids given again", self._path.name, e)
         self._pending: set[str] = set()
         self._retry: set[str] = set()      # failed while HA stayed connected: tried again with a backoff
         self._wake = asyncio.Event()
@@ -68,6 +77,17 @@ class TimerPublisher:
     def devices(self) -> list[str]:
         """The voice devices (each one's timers are its own); a device with none publishes 0."""
         return sorted(self.cfg.devices)
+
+    def entity_for(self, device: str) -> str:
+        if device not in self._ids:
+            for d in sorted({*self.devices(), device} - set(self._ids)):   # new ones together: in sorted order
+                self._ids[d] = entity_id(d, set(self._ids.values()))
+            if self._path is not None:
+                try:
+                    self._path.write_text(json.dumps(self._ids, indent=1, sort_keys=True))
+                except OSError as e:
+                    log.warning("%s: %s", self._path.name, e)
+        return self._ids[device]
 
     def changed(self, device: str) -> None:
         self._pending.add(device)
@@ -112,7 +132,7 @@ class TimerPublisher:
 
     async def publish(self, device: str) -> bool:
         state, attrs = self.sensor(device)
-        eid = entity_id(device, self.devices())
+        eid = self.entity_for(device)
         try:
             await self.ha.publish_state(eid, state, attrs)
         except Exception as e:  # noqa: BLE001

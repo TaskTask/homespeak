@@ -978,7 +978,7 @@ async def build(cfg: Config) -> Server:
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
     timers.start()
     from .timers.publish import TimerPublisher
-    services.timer_publisher = TimerPublisher(ha, timers, cfg)
+    services.timer_publisher = TimerPublisher(ha, timers, cfg, cfg.data_dir / "ha_timer_entities.json")
     ha.on_connect = services.timer_publisher.all          # HA forgets them when it restarts
     services.timer_publisher.start()
     services.reminders.start()

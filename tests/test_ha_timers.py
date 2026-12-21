@@ -42,10 +42,21 @@ async def until(cond, timeout=2.0):
 def test_entity_ids_are_stable_for_the_later_integration():
     assert entity_id("voice-left") == "sensor.homespeak_voice_left_timers"
     assert entity_id("Kitchen PE") == "sensor.homespeak_kitchen_pe_timers"
-    both = ["voice_left", "voice-left"]           # one slug: the first keeps it, the other is told apart
-    assert entity_id("voice-left", both) == "sensor.homespeak_voice_left_timers"
-    other = entity_id("voice_left", both)
-    assert other.startswith("sensor.homespeak_voice_left_") and other != entity_id("voice-left", both)
+    other = entity_id("voice_left", {"sensor.homespeak_voice_left_timers"})   # taken: told apart by a hash
+    assert other.startswith("sensor.homespeak_voice_left_") and other != "sensor.homespeak_voice_left_timers"
+
+
+def test_a_device_keeps_its_entity_id_when_another_with_the_same_slug_comes(tmp_path, cfg, services):
+    path = tmp_path / "ha_timer_entities.json"
+    pub = TimerPublisher(RecordingHA(), services.timers, cfg, path)
+    assert pub.entity_for("voice-left") == "sensor.homespeak_voice_left_timers"
+    cfg.devices["voice_left"] = cfg.devices["voice-left"]          # paired later (Server.reload adds it)
+    try:
+        again = TimerPublisher(RecordingHA(), services.timers, cfg, path)   # and after a restart
+        assert again.entity_for("voice-left") == "sensor.homespeak_voice_left_timers"
+        assert again.entity_for("voice_left") != "sensor.homespeak_voice_left_timers"
+    finally:
+        del cfg.devices["voice_left"]
 
 
 async def test_a_failed_update_is_tried_again_with_no_other_change(cfg, services):
