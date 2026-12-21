@@ -1,6 +1,6 @@
 # Phase 0: status and how to run it
 
-Design: [nightstand-screen/docs/voice-assistant-design.md](https://github.com/rgregg/nightstand-screen/blob/main/docs/voice-assistant-design.md).
+Design: [homespeak-hardware/docs/voice-assistant-design.md](https://github.com/TaskTask/homespeak-hardware/blob/main/docs/voice-assistant-design.md).
 Wire protocol: [protocol.md](protocol.md). Deploying: [deploy.md](deploy.md).
 
 ## What's built (Dec 12 2026)
@@ -20,7 +20,7 @@ What a user can say, and what is live or untried, is kept in the README's
 | macOS app (`voice-mac`, [clients/macos](../clients/macos/README.md), #18) | Built (Dec 13): Swift menu bar app, voice-processing echo cancellation, the screen's view in a popover. Protocol, framing, mixer, sounds and timer display unit-tested on CI (macOS 15, Xcode 16.4); release `macos-v0.1.0`. Server side (`caps.display`, `timer.snooze`) tested in pytest, not deployed. Not yet run on a Mac |
 | Voice agents (#27): shared base prompt + persona + voice per agent, per-device choice; `default` and `rocky` (Fish Audio TTS) | Done, tested. Rocky passes the text evals (288/288, Dec 14 re-record; CI replays them with `--agent rocky`). Not tried in the room |
 | Sleep sounds: `.nsnd` tooling, ocean (118 s) and rain (75 s), local-only overrides | Done. Nobody has listened yet |
-| Screen overlay (nightstand-screen) | Done, native tests and device build pass. Its settings for the live server are in deploy.md; not yet confirmed working on the nightstand |
+| Screen overlay (homespeak-hardware) | Done, native tests and device build pass. Its settings for the live server are in deploy.md; not yet confirmed working on the nightstand |
 | Container: image (CI to GHCR), compose, secrets plan | Deployed (Dec 11 2026); runs ce1374a (Dec 13). See [deploy.md](deploy.md) |
 
 All model access is through one OpenRouter key; ElevenLabs is used for the chain's speech in and out.

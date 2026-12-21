@@ -26,7 +26,7 @@ def test_adpcm_roundtrip_quality():
 
 
 def test_adpcm_golden_vector():
-    """Fixed vector shared with the firmware's decoder test (keep in sync with nightstand-screen)."""
+    """Fixed vector shared with the firmware's decoder test (keep in sync with homespeak-hardware)."""
     x = np.array([0, 100, 300, 700, 1500, 1000, -200, -3000, -32768, 32767, 5, 5], dtype=np.int16)
     enc = adpcm.encode(x)
     assert enc[:12].hex() == "000000007777f7ff97800008"

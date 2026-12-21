@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Filling a screen's SD card with its photo set (nightstand-screen docs/plans/2026-12-18-sd-cache.md, Ryan's
+"""Filling a screen's SD card with its photo set (homespeak-hardware docs/plans/2026-12-18-sd-cache.md, Ryan's
 answers of 2026-12-18): the set is made here (`photos/sets.py`), the screen says what it lacks (`cacheState`), and
 the items go over the screen's protocol 2 link in 4 KB chunks, one in flight, the next only after the screen's
 `cacheAck`.

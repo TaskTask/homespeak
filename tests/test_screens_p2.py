@@ -65,7 +65,7 @@ def slot_of(link, name):
 
 # ---------------------------------------------------------------- the encoder
 def test_translation_matches_the_firmware_reference_byte_for_byte():
-    """made_up.p2 is nightstand-screen tools/protocol2/p2enc.py fed made_up.txt (made-up pages, no house data);
+    """made_up.p2 is homespeak-hardware tools/protocol2/p2enc.py fed made_up.txt (made-up pages, no house data);
     the firmware's own tests hold that encoder to what the screen draws."""
     scr = p2.Screen()
     out = []

@@ -3,7 +3,7 @@
 """A long reply held on the screen (instructions, a recipe) and closing it by voice.
 
 The owner, Dec 14 2026: instructions should stay on the screen until closed. The screen holds a long reply itself
-(nightstand-screen) and says so with `reading`; while it does, "close" / "done" close it (`close` to the screen)
+(homespeak-hardware) and says so with `reading`; while it does, "close" / "done" close it (`close` to the screen)
 and end the conversation without asking the model. A bare "stop" or "stop listening" leave it up."""
 import pytest
 
