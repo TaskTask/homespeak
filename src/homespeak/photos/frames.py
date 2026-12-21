@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 """A screen frame from a photo: made on the server for the board it goes to, as one baseline JPEG within the
-board's byte budget (the spare's Wi-Fi is weak: 20 KB). Landscape photos fill the screen, cropped around the
+board's byte budget (BUDGET). Landscape photos fill the screen, cropped around the
 centre; a portrait one is shown whole on a blurred, darkened copy of itself, or (`encode_pair`) beside a second
 portrait, each cropped to half the screen. The bottom gets a soft dark band for the overlay text the screen
 draws."""
@@ -11,14 +11,18 @@ import io
 from datetime import datetime
 
 BOARD_SIZE = {"sunton-4.3": (800, 480), "crowpanel-7": (800, 480), "waveshare-7b": (1024, 600)}
-BUDGET = {"sunton-4.3": 20 * 1024, "crowpanel-7": 20 * 1024, "waveshare-7b": 30 * 1024}
+# Bytes per frame, under the firmware's 60 KB frame buffer (nightstand-screen core/doorbell.h kMaxFrameBytes). It was
+# 20 KB for the spare's weak Wi-Fi, but 800x480 at 20 KB left nearly every photo at the bottom of the quality steps
+# and then smoothed (the blur steps in _finish): Ryan, 2026-12-20, "all the photos look blurry". At 48 KB a busy
+# photo keeps its detail at quality 64 or more; on the spare's Wi-Fi it is on the panel in about 3 s, within the
+# 30 s the engine waits (PHOTO_ACK_TIMEOUT_S), once a minute. Frames from the SD card cost no Wi-Fi when shown.
+BUDGET = {"sunton-4.3": 48 * 1024, "crowpanel-7": 48 * 1024, "waveshare-7b": 56 * 1024}
 BAND_PX = 120          # at 480 px high; scaled for taller boards
 BAND_ALPHA = 0.55
 QUALITIES = (80, 72, 64, 56, 48, 42, 36, 30)
 PAIR_GAP = 4           # px of black between two photos side by side
 PAIR_FOCUS_Y = 0.42    # where a tall photo is cropped around, from the top: faces sit a little above the middle
-MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-          "November", "December")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def board_size(board: str) -> tuple[int, int]:
@@ -26,7 +30,14 @@ def board_size(board: str) -> tuple[int, int]:
 
 
 def budget(board: str) -> int:
-    return BUDGET.get(board or "", 20 * 1024)
+    return BUDGET.get(board or "", 48 * 1024)
+
+
+def card_encoding(board: str) -> str:
+    """How a screen's SD card frames are made, in short: part of its card set's identity (photos/sets.py), so a
+    set made another way (the blurry 20 KB frames before 2026-12-20) empties and fills again rather than
+    showing its old frames until the nightly turnover replaces them."""
+    return f"b{budget(board)}"
 
 
 def _fill(img, w: int, h: int):
@@ -146,19 +157,15 @@ def encode_pair(first: bytes, second: bytes, board: str, max_bytes: int | None =
 
 
 def taken_label(taken: datetime | None, now: datetime) -> str:
-    """"June 2019"; with the day ("14 June 2026") when it is within the last year."""
+    """The day it was taken, "Dec 12 2026" (Ryan, 2026-12-20); "" when unknown. `now` is kept for callers."""
     if taken is None:
         return ""
-    naive_now = now.replace(tzinfo=None)
-    t = taken.replace(tzinfo=None)
-    if 0 <= (naive_now - t).days < 365:
-        return f"{t.day} {MONTHS[t.month - 1]} {t.year}"
-    return f"{MONTHS[t.month - 1]} {t.year}"
+    return f"{MONTHS[taken.month - 1]} {taken.day} {taken.year}"
 
 
 def caption(photos, now: datetime) -> tuple[str, str]:
     """(taken, place) for the overlay, for one photo or two side by side. Two dates: once when the same, else
-    "June 2019 · May 2021" (left one first; an unknown one left out). A place only when both share it, since
+    "Jun 3 2019 · May 9 2021" (left one first; an unknown one left out). A place only when both share it, since
     the line can't say which photo a lone place belongs to."""
     taken = " · ".join(dict.fromkeys(t for t in (taken_label(p.taken, now) for p in photos) if t))
     places = {p.place for p in photos}

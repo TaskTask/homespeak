@@ -81,9 +81,9 @@ How it runs: the screen sleeps to the clock as before (`sleep_timeout`); `after`
 engine picks a photo, makes its frame and shows the photo page (protocol 2 type 8, `cardPhoto`), then one frame a
 minute. Frames are made on the server for the board: filled and cropped around the centre (a portrait whole, on a
 blurred, darkened copy of itself, or beside a second portrait, each cropped to half the screen, D76), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
-quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 20 KB on the 800x480 boards,
-30 KB on the 7B. The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
-panel), and the photo's date and place follow the ack, so the text changes with the picture. Photos are drawn from
+quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 48 KB on the 800x480 boards,
+56 KB on the 7B (it was 20 and 30 KB, which left every photo blurry, 2026-12-20). The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
+panel), and the photo's date (the day it was taken, "Dec 12 2026", from its EXIF date; none without one) and place follow the ack, so the text changes with the picture. Photos are drawn from
 Immich at random without repeats (50 at a time, "any of" the chosen albums, one query per album weighted by its
 size), up to 3 in 4 of each batch from around today's date in earlier years (`season_days` in `photos.yaml`, by
 the date taken, D77); two portraits share a landscape screen, and the overlay then shows both dates; videos, archived, locked and trashed photos are never asked for. Only previews are fetched, never originals.
@@ -100,7 +100,7 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
   pages, as with the screensaver off, not a bare clock (D78); after finding no photo it tries again at an idle 10
   minutes later. `GET api/screens` (the engine's status) says why in `photos.note`.
 - A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
-  keeps one 20 KB frame a minute going (about 0.3 KB/s), and the screen decodes it behind the black.
+  keeps one frame of up to 48 KB a minute going (under 1 KB/s), and the screen decodes it behind the black.
 - The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo
   id and board, at most 200 MB and 7 days, oldest first, emptied when the album choice changes.
   `homespeak photos clear-cache` empties it by hand; `homespeak photos status` counts it.

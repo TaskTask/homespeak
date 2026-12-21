@@ -89,6 +89,26 @@ def test_show_order_and_turnover(tmp_path):
     assert s.turn_over(100.0) == 2 and set(s.items) == {items[1].id, items[3].id}   # the never-shown stay
 
 
+def test_a_set_made_with_another_encoding_fills_again(tmp_path):
+    """A set filled with frames made another way (the 20 KB ones before 2026-12-20) empties when the encoding
+    changes, after a restart too, instead of showing them until the nightly turnover (Codex review on #74)."""
+    from homespeak.photos.frames import card_encoding
+    old = CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", "sel-b20480")
+    old.add((_photo(1),), b"\xff\xd8")
+    old.save()
+    assert len(CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", "sel-b20480").items) == 1
+    new = CardSets(tmp_path).for_screen("voice_dev", "sunton-4.3", f"sel-{card_encoding('sunton-4.3')}")
+    assert card_encoding("sunton-4.3") != "b20480" and not new.items
+
+
+async def test_the_card_set_identity_carries_the_encoding(tmp_path):
+    from homespeak.photos.frames import card_encoding
+    eng, link, _src = await photo_screen(tmp_path)
+    cset = eng.cards._set("voice_dev")
+    assert cset is not None and cset.note.endswith(card_encoding("sunton-4.3"))
+    await stop_engine(eng)
+
+
 def test_card_sets_forget(tmp_path):
     sets = CardSets(tmp_path)
     s = sets.for_screen("voice_dev", "sunton-4.3", "n")
