@@ -1,0 +1,43 @@
+# Homespeak built-in screens: design mockups (docs/ux/2026-12-20-screen-builtins.md in TaskTask/homespeak).
+#   .pio/build/mockup-sunton/program tools/mockup/scenes.txt <out>   (and mockup-7b)
+pageType~cardGrid
+entityUpd~Bedroom~delete~~~~~~delete~~~~~~light~iid.sg8XG2AMR2~~17299~Left Lamp~0~light~iid.4KNJFZloCy~~17299~Right Lamp~0~light~iid.YdRpvtCteV~~17299~Room Lights~0~switch~iid.V0GIPHvClF~~65222~Tree~1
+time~4:52 PM~
+@mock timer1
+@shot 01-timer-one.ppm
+@mock clear
+@mock timers3
+@shot 02-timers-three.ppm
+@mock clear
+@mock timers4
+@shot 02b-timers-four.ppm
+@mock clear
+@mock timer-ringing
+@shot 04b-timer-ringing.ppm
+@mock clear
+@mock alarm
+@shot 04-alarm-ringing-night.ppm
+@mock clear
+@mock alert
+@shot 06-alert-urgent.ppm
+@mock clear
+pageType~cardDoorbell
+entityUpd~Front door~delete~~~~~~delete~~~~~~30
+@image test/fixtures/doorbell.jpg
+@mock chips-doorbell
+@shot 05-doorbell-takeover.ppm
+@mock clear
+pageType~cardGrid
+entityUpd~Bedroom~delete~~~~~~delete~~~~~~light~iid.sg8XG2AMR2~~17299~Left Lamp~0~light~iid.4KNJFZloCy~~17299~Right Lamp~0~light~iid.YdRpvtCteV~~17299~Room Lights~0~switch~iid.V0GIPHvClF~~65222~Tree~1
+@voice {"t":"hello","server_time":1000000.0}
+@voice {"t":"satellite","online":true}
+@voice {"t":"state","phase":"listening","turn":1}
+@voice {"t":"heard","text":"how do I make banana bread","final":true}
+@voice {"t":"state","phase":"thinking","turn":1}
+@voice {"t":"recipe","title":"Banana bread","serves":"8","time":"1 hour 15 minutes","ingredients":["3 ripe bananas, mashed","1/3 cup melted butter","3/4 cup sugar","1 egg, beaten","1 teaspoon vanilla extract","1 teaspoon baking soda","Pinch of salt","1 1/2 cups all-purpose flour"],"steps":["Heat the oven to 350°F and butter a 4 by 8 inch loaf pan.","Mash the bananas in a bowl and stir in the melted butter.","Mix in the baking soda and salt, then the sugar, egg and vanilla.","Fold in the flour until just combined; don't overmix.","Pour into the pan and bake for about an hour, until a skewer comes out clean.","Cool in the pan for 10 minutes, then on a rack."]}
+@voice {"t":"state","phase":"speaking","turn":1}
+@voice {"t":"reply","text":"Banana bread is ripe bananas, butter, sugar and flour, baked for about an hour. The recipe is on the screen.","final":true}
+@voice {"t":"state","phase":"idle","turn":1}
+@wait 9000
+@mock chips-recipe
+@shot 03-recipe-with-timer-chips.ppm
