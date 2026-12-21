@@ -87,7 +87,7 @@ them; Stop stops all of them, as voice "stop" does, and each has its own Stop wh
 |---|---|
 | Timer view, asked for or just set, over a page or a recipe | 15 s from the last touch or word, then back to what was there (a new timer: 5 s, then into its chip) |
 | Timer view, over idle (clock or photos) | Until the last timer ends (it is the idle screen) |
-| Timer ringing / alarm ringing | Until stopped or snoozed, or 5 / 10 minutes (as now). Then a dim "Tea done 4:56" chip for 30 minutes, so a missed timer is seen |
+| Timer ringing / alarm ringing | A timer until stopped (or +1 min); an alarm until stopped or snoozed; at most 5 / 10 minutes (as now). Then a dim "Tea done 4:56" chip for 30 minutes, so a missed timer is seen |
 | Doorbell | Its page's timeout (30 s by default), as now |
 | Urgent alert | Until "Got it" or its expiry |
 | Normal alert | 60 s, then into a chip until acknowledged or expired |
@@ -197,7 +197,7 @@ floor level (the `awake` override). Built-ins use the same override:
 | CrowPanel 7.0, 800x480 | The same layout. It has the icon subset (4 MB flash): alarm, alarm-snooze, bell-ring, chevron-down, stop, weather-windy, weather-lightning, alert-octagon and information-outline must be added to it. |
 | 7" Waveshare 7B, 1024x600 | The same layout drawn bigger (the EU grid scaled 1.875), as the mockups; up to 4 chips. With `density: compact` a 7" could show 6 timer cards; not proposed yet. |
 | NSPanel (the GPL add-on fork, rgregg/nspanel-lovelace-ui) | Homespeak doesn't draw it and this repo holds none of that code (the clean-room rule in [screens.md](../screens.md#clean-room-provenance)). What applies: the priorities, the timeouts and the alert API. In the fork, a ringing timer or alarm and an alert would be the add-on's notification pop-up (title, text, Stop/Snooze or Got it), and once Homespeak publishes its timers to HA, the fork can show them as HA timer entities. The work is in the fork, written there. |
-| A small CYD (ESP32-2432S028, 320x240, resistive touch, no PSRAM) | Not a board yet (phase 5). The same model with less: no photos and no recipes; one timer is big digits with no ring; several are up to three rows; ringing is Stop and Snooze filling the screen; the doorbell is "Someone at the front door" with no picture; an alert is a severity bar, the title and three lines. One chip slot ("2 timers"). |
+| A small CYD (ESP32-2432S028, 320x240, resistive touch, no PSRAM) | Not a board yet (phase 5). The same model with less: no photos and no recipes; one timer is big digits with no ring; several are up to three rows; ringing is Stop (and Snooze for an alarm) filling the screen; the doorbell is "Someone at the front door" with no picture; an alert is a severity bar, the title and three lines. One chip slot ("2 timers"). |
 | Satellite1, Voice PE (no screen; LED ring) | A running timer is a dim arc of the ring that empties (the last minute pulses); ringing is the whole ring pulsing in the accent; the doorbell is a chime and one white sweep; an urgent alert is a red glow until "OK" or the button; info alerts show nothing. "How much time is left?" is spoken only. The button stops a ring (`timer.stop`), as now. |
 | The Mac app | Has its own timer list; unchanged. |
 
@@ -205,8 +205,10 @@ floor level (the `awake` override). Built-ins use the same override:
 
 An alert is a message on the screen like a weather warning: severity, title, body, an optional expiry or
 acknowledgement, and where it came from ([mockup](2026-12-20-screen-builtins/800x480/06-alert-urgent.png)). It is
-an event of kind `alert` in [events.md](../design/events.md), delivered by its rules, so quiet hours, targets and
-dedupe work as for every event.
+an event in [events.md](../design/events.md), delivered by its rules, so quiet hours, targets and dedupe work as
+for every event. events.md lists the kinds `doorbell`, `camera`, `weather_warning`, `calendar_reminder` and
+`notice`; this adds **`alert`** (a text alert from an automation or a script), and a `weather_warning` is shown the
+same way.
 
 **Severity** uses events.md's three levels, not a new scale:
 
@@ -226,7 +228,9 @@ everywhere it was shown.
 tools (events.md), and the source line is built by Homespeak from the API token's name ("via Home Assistant"),
 not only from the payload. If the payload names a source (`source_label`), it goes first.
 
-**The API** (core, `POST /api/events`, a token of scope `events`, as events.md and D54 plan):
+**The API** (core, `POST /api/events`, a token of scope `events`, as events.md and D54 plan; core's API tokens
+know only the `screens` and `agents` scopes today, so `events` is added to `_SCOPES` and `scope_allows` in
+`core/web.py` first):
 
 ```http
 POST /api/events
@@ -254,10 +258,13 @@ Content-Type: application/json
 - `DELETE /api/events/<id>` (or `DELETE /api/events?dedupe=<key>`) takes it down everywhere, for an HA
   automation when the warning is cancelled. `GET /api/events?active=1` lists what is up and who acknowledged it.
 - `to.screens` takes **device IDs, which come from the hardware** (`nightstand-` and the MAC's last six hex
-  digits, D83's rule), or area names; never the editable friendly name.
+  digits for a screen, D46; `satellite1-` for a Satellite1, D83), or area names; never the editable friendly name.
 - On the screen link (protocol 1.5; a screen that doesn't know them ignores them): `notice{id, kind, severity,
-  title, text, icon, category, source, expires_at, ack}` and `notice.close{id}` as events.md has them, and the screen
-  sends `notice.ack{id}`. A 1.0 screen gets the notification pop-up instead.
+  title, text, icon, category, source, expires_at, ack}` and `notice.close{id}`, and the screen sends
+  `notice.ack{id}`. This changes events.md's sketch (written for a 1.2 that shipped other things): `category`,
+  `source`, `expires_at` and `ack` are added, and its `timeout_s` becomes the severity's timeout (urgent: none;
+  normal: 60 s; info: none) with `expires_at` for taking it down; `picture` and `sound` stay. A 1.0 screen gets
+  the picture pop-up path that route maps use, as events.md says, with the title and text drawn into the picture.
 
 From Home Assistant, until the integration's `notify` entities exist (D54):
 

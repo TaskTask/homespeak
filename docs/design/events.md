@@ -21,7 +21,7 @@ A plan (2026-12-17); not built. Part of the [roadmap](../roadmap.md).
 
 ```yaml
 id: 3f2c...                  # set by Homespeak
-kind: doorbell               # doorbell | camera | weather_warning | calendar_reminder | notice
+kind: doorbell               # doorbell | camera | weather_warning | calendar_reminder | notice | alert
 source: frigate              # home_assistant | frigate | nws | calendar | api
 title: Someone at the front door
 text: ""                     # optional; untrusted (from outside)
@@ -53,7 +53,7 @@ expires_s: 120
 | Phones | Through the phone send-to target ([roadmap](../roadmap.md#send-to)) | People (whose phone) |
 | The web page | A list of recent events | Core |
 
-Protocol additions (1.2, both links; a device that doesn't know them ignores them, [protocol.md](../protocol.md#versions)):
+Protocol additions (1.5 now, [screen built-ins](../ux/2026-12-20-screen-builtins.md#3-text-alerts) has the fields as decided; both links; a device that doesn't know them ignores them, [protocol.md](../protocol.md#versions)):
 `notice{id, kind, title, text?, icon, severity, picture?, sound?, timeout_s}` and `notice.close{id}`; screen →
 server `notice.ack{id}`. A voice device without a display plays `sound` and, when the rule says `speak`, the server
 streams the spoken title as a normal reply would.
