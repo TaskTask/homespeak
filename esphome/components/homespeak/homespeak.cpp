@@ -29,7 +29,8 @@ namespace esphome::homespeak {
 static const char *const TAG = "homespeak";
 
 static constexpr uint8_t kStoredVersion = 1;
-static constexpr size_t kMicCap = 16000;               // 1 s of mic audio waiting for the main loop
+static constexpr size_t kMicCap = 16000;               // 1 s of mic audio waiting for the main loop (PSRAM)
+static constexpr size_t kMicCapInternal = 2560;        // 160 ms, if there is no PSRAM
 static constexpr size_t kMaxSoundBytes = 4 * 1024 * 1024;  // a .nsnd from the server (PSRAM)
 static constexpr double kSpeakerIdleS = 2.0;           // stop the speaker after this much silence
 static constexpr int kUnauthorizedToPair = 3;          // 401s in a row before pairing again
@@ -110,6 +111,16 @@ void HomespeakComponent::setup() {
   }
 
   this->speaker_->set_audio_stream_info(audio::AudioStreamInfo(16, 1, ::hs_core::kSampleRate));
+  // The mic ring: 1 s in PSRAM; without PSRAM a small one in internal RAM (160 ms), never an abort.
+  this->mic_ring_ = static_cast<int16_t *>(heap_caps_malloc(kMicCap * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  this->mic_cap_ = kMicCap;
+  if (this->mic_ring_ == nullptr) {
+    this->mic_cap_ = kMicCapInternal;
+    this->mic_ring_ = static_cast<int16_t *>(heap_caps_malloc(kMicCapInternal * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (this->mic_ring_ == nullptr)
+      this->mic_cap_ = 0;
+    ESP_LOGW(TAG, "No PSRAM for the mic ring: %u ms in internal RAM", static_cast<unsigned>(this->mic_cap_ / 16));
+  }
   this->mic_source_->add_data_callback([this](const std::vector<uint8_t> &data) {
     if (!this->mic_on_.load())
       return;
@@ -120,11 +131,16 @@ void HomespeakComponent::setup() {
       const size_t k = std::min(n - i, sizeof(chunk) / sizeof(chunk[0]));
       std::memcpy(chunk, data.data() + 2 * i, 2 * k);
       this->mic_gain_.process(chunk, k);  // the boost for speech to text, limited so loud speech doesn't clip
-      this->mic_buf_.insert(this->mic_buf_.end(), chunk, chunk + k);
+      for (size_t j = 0; j < k && this->mic_cap_ > 0; j++) {
+        if (this->mic_len_ == this->mic_cap_) {  // full: the oldest goes (the loop fell behind)
+          this->mic_head_ = (this->mic_head_ + 1) % this->mic_cap_;
+          this->mic_len_--;
+        }
+        this->mic_ring_[(this->mic_head_ + this->mic_len_) % this->mic_cap_] = chunk[j];
+        this->mic_len_++;
+      }
       i += k;
     }
-    while (this->mic_buf_.size() > kMicCap)
-      this->mic_buf_.pop_front();
   });
 
   this->job_sem_ = xSemaphoreCreateCounting(32, 0);
@@ -221,9 +237,10 @@ void HomespeakComponent::loop() {
       size_t n = 0;
       {
         std::lock_guard<std::mutex> g(this->mic_lock_);
-        while (n < 640 && !this->mic_buf_.empty()) {
-          buf[n++] = this->mic_buf_.front();
-          this->mic_buf_.pop_front();
+        while (n < 640 && this->mic_len_ > 0) {
+          buf[n++] = this->mic_ring_[this->mic_head_];
+          this->mic_head_ = (this->mic_head_ + 1) % this->mic_cap_;
+          this->mic_len_--;
         }
       }
       if (n == 0)
@@ -600,7 +617,8 @@ void HomespeakComponent::set_mic(bool on) {
     return;
   {
     std::lock_guard<std::mutex> g(this->mic_lock_);
-    this->mic_buf_.clear();
+    this->mic_head_ = 0;
+    this->mic_len_ = 0;
     this->mic_gain_.reset();  // each turn starts at the full boost
   }
   this->mic_on_.store(on);

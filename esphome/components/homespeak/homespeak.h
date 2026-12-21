@@ -196,7 +196,12 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
 
   // mic samples from the mic task, read by the main loop
   std::mutex mic_lock_;
-  std::deque<int16_t> mic_buf_;
+  // A fixed ring, in PSRAM: the mic runs while idle (the pre-roll), and a deque here grew in internal RAM, 32 KB
+  // whenever the loop stalled (a TLS handshake), with about 38 KB free.
+  int16_t *mic_ring_ = nullptr;
+  size_t mic_cap_ = 0;   // samples mic_ring_ holds
+  size_t mic_head_ = 0;  // the oldest sample
+  size_t mic_len_ = 0;   // samples waiting
   ::hs_core::MicGain mic_gain_;  // under mic_lock_
   uint32_t wifi_drops_ = 0;
   std::atomic<bool> mic_on_{false};
