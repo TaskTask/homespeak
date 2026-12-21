@@ -46,7 +46,16 @@ def test_every_build_defaults_to_no_native_ota(config):
     text = (ROOT / "esphome" / config).read_text()
     assert re.search(r"^  homespeak_ota: ota/off\.yaml$", text, re.M)
     assert "  ota: !include ${homespeak_ota}" in text
-    assert (ROOT / "esphome" / "ota" / "off.yaml").read_text().rstrip().endswith("ota: !remove")
+    off = (ROOT / "esphome" / "ota" / "off.yaml").read_text()
+    assert "id: !remove ota_esphome" in off and "platform: homespeak" in off
+    assert "platform: esphome\n    id: !remove" in off and "password" not in off.split("\nota:\n", 1)[1]
+
+
+def test_the_stand_in_ota_platform_listens_on_nothing():
+    comp = ROOT / "esphome" / "components" / "homespeak"
+    src = (comp / "ota.py").read_text() + (comp / "backend_ota.h").read_text()
+    for word in ("CONF_PORT", "CONF_PASSWORD", "socket", "AUTO_LOAD", "register_action"):
+        assert word not in src
 
 
 def test_no_yaml_builds_in_an_ota_password():
