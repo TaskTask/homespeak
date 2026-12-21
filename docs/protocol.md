@@ -364,7 +364,7 @@ every screen it was shown on).
 **Alerts** (1.5, [events](design/events.md), #92). `POST /api/events` on core (a token of scope `events`) puts an
 alert up on the screens its `to` names (device IDs from the hardware, the paired voice device's ID, or areas; none:
 every screen). "Got it", "OK" or "dismiss the alert" said to a voice device while an urgent or normal alert is up on
-its screen acknowledges the newest, by the server without the model (`dismiss_alert`); with a ring on that device,
+its screen (sent to it on its link now) acknowledges the one shown, urgent before normal and then the newest, by the server without the model (`dismiss_alert`); with a ring on that device,
 "stop" and "OK" stop the ring first. The alert's text never reaches the model. A voice device that shows its own UI (`caps.display`) gets
 `notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there. A screen that doesn't take
 an alert message within 2 s is skipped until it links again (it gets what is up then).

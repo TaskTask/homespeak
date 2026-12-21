@@ -254,6 +254,21 @@ async def test_got_it_with_no_alert_up_goes_to_the_model_as_before(hub):
     assert len(h.events.active()) == 1
 
 
+async def test_ok_never_acknowledges_an_alert_its_offline_screen_hasnt_shown(hub):
+    h = hub("OK.")
+    sat, _ = await connect(h)                     # nightstand-left isn't linked: the alert is only queued for it
+    queued = ev(severity="urgent")
+    await h.events.add(queued)
+    await speak(h, sat)
+    rec = [r for r in h.turnlog.recent(5) if r.heard == "OK."][0]
+    assert not any(c["name"] == "dismiss_alert" for c in rec.tool_calls)
+    assert [e.id for e in h.events.active()] == [queued.id]
+    link = FakeLink()                              # it links: shown now, and still up to acknowledge
+    await h.screen_connected("nightstand-left", link)
+    assert [m["id"] for m in notices(link)] == [queued.id]
+    assert [e.id for e in h.alerts_for_device("voice-left")] == [queued.id]
+
+
 # ------------------------------------------------------------------ the API's scope
 def test_the_events_scope():
     _, scopes = split_token_scope("a" * 64 + ":events")

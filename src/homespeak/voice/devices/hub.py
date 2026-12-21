@@ -164,6 +164,7 @@ class Satellite:
     wake_words: list[str] = field(default_factory=list)
     display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
+    notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
@@ -200,6 +201,7 @@ class Screen:
     secure: bool = False
     reading: bool = False       # it holds a long reply (instructions) on screen: "close" / "done" close it
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
+    notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
 
     async def send(self, m: str) -> bool:
         try:
@@ -323,11 +325,13 @@ class Hub:
         return name.lower() in want or (sat and sat in want) or (self._screen_area(name) in want)
 
     def alerts_for_device(self, device: str) -> list[Event]:
-        """The alerts up on this voice device's paired screen, newest first."""
+        """The alerts up on this voice device's paired screen, newest first: only those the screen took on its link
+        now, so an alert queued for a screen that is offline is never acknowledged by an "OK" it couldn't show."""
         scr = self.display_screen_for(device)
-        if not scr:
+        link = self.displays().get(scr) if scr else None
+        if link is None:
             return []
-        return [e for e in reversed(self.events.active()) if self.event_for_screen(e, scr)]
+        return [e for e in reversed(self.events.active()) if e.id in link.notices_shown]
 
     def displays(self) -> dict[str, Any]:
         """Where alerts go: every linked screen, and every linked voice device that shows its own UI
@@ -353,12 +357,19 @@ class Hub:
                         NOTICE_SEND_S)
             return False
 
+    async def _show_notice(self, link: Any, ev: Event) -> bool:
+        ok = await self._send_notice(link, msg("notice", **ev.notice()))
+        if ok:
+            link.notices_shown.add(ev.id)
+        return ok
+
     async def _replay_notices(self, name: str, link: Any) -> None:
         """What is up for this display, as it links: under the store's lock, in order with the alerts' changes, so
         one closed meanwhile is never sent again."""
         async with self.events.lock:
+            link.notices_shown.clear()
             for ev in self.events.active():
-                if self.event_for_screen(ev, name) and not await self._send_notice(link, msg("notice", **ev.notice())):
+                if self.event_for_screen(ev, name) and not await self._show_notice(link, ev):
                     return   # stalled: it gets them all when it links again
 
     def known_screens(self) -> list[str]:
@@ -374,7 +385,7 @@ class Hub:
         failed: list[str] = []
         for name, link in list(self.displays().items()):
             if self.event_for_screen(ev, name):
-                (sent if await self._send_notice(link, msg("notice", **ev.notice())) else failed).append(name)
+                (sent if await self._show_notice(link, ev) else failed).append(name)
         log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
                  f"; not taken by {', '.join(failed)}" if failed else "")
         return {"delivered": sent, "failed": failed}
