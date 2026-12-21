@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TaskTask LLC
 // SPDX-License-Identifier: MIT
 // Clean-room MIT embedded Screen Designer for Homespeak.
-// Uses the MIT firmware WASM preview (nightstand-screen tools/web via ./preview/nightstand-ui.js)
+// Uses the MIT firmware WASM preview (homespeak-hardware tools/web via ./preview/nightstand-ui.js)
 // with automatic debounced updates, visual page-type thumbnails, and structured card editors.
 
 export const BOARDS = [

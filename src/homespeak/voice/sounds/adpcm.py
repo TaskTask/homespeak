@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """IMA ADPCM, mono, in independent blocks (so playback can restart at the loop point and a bad block can't poison
 the rest). Block = 4-byte header (int16 first sample, uint8 step index, 0) + nibbles, low nibble first.
-The firmware's decoder (src/core/adpcm.* in nightstand-screen) must match this file bit for bit."""
+The firmware's decoder (src/core/adpcm.* in homespeak-hardware) must match this file bit for bit."""
 from __future__ import annotations
 
 import struct

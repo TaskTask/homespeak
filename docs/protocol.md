@@ -63,7 +63,7 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
 a minor change, since both sides ignore what they don't know. This document is 1.3 (1.3 added the device `hello`'s
-optional `board` and `variant`, for the firmware check; 1.1 added the screen's
+optional `board` and `variant`, for the firmware check, and `diag` and `caps.playout_s`; 1.1 added the screen's
 `mute.set` and the `device`/`screen` fields of `mute`; 1.2 added `min_wake_score` and `wake_sound` to the device's
 `config` and the `config` message, [The wake sound](#the-wake-sound), the pair `hello`'s optional `model` and the
 device's `sound.dropped`; an older peer just ignores them).
@@ -160,14 +160,14 @@ doesn't need. If the speech-to-text hasn't ended the utterance, the server stops
 (or `max_turn_s`), and, with an STT that streams words (Scribe), after 4 s without a word. After a reply the mic is
 open at most `follow_up_max_seconds` (10 s) unless words have been heard by then, room noise included; someone who has
 started talking isn't cut off. "Stop listening", "never mind", "that's all", "goodbye", "be quiet" or a bare "stop"
-(and close variants) end the turn at once with `turn_end` `done`: no reply, no `reply_end`, no follow-up. Speaker frames carry reply speech; the server paces them so at most ~400 ms is queued on the device.
+(and close variants) end the turn at once with `turn_end` `done`: no reply, no `reply_end`, no follow-up. Speaker frames carry reply speech; the server paces them so at most ~400 ms is queued on the device, or, for a device whose hello says `caps.playout_s` (1.3), half of that, up to 2 s (the Satellite1 holds 4 s, so 2 s), so a short Wi-Fi stall doesn't break the reply up. The follow-up still opens only once the reply has played.
 The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 ## Device → server
 
 | t | Fields | Meaning |
 |---|---|---|
-| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?}`, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). |
+| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
 | `wake` | `word`, `score` 0–1, `at` (ms, device clock) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared; the highest score wins, ties go to the last room used. |
 | `mute` | `state` | Hardware mute switch. Muting ends any turn. |
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
@@ -331,7 +331,7 @@ doesn't clear it), but not across a server restart. The answer is `mute` with `s
 device muted by its own switch muted).
 
 **Held replies.** The screen decides which replies to keep up after the turn (instructions: one that doesn't fit on
-it, or a list of steps; nightstand-screen `core/voice_state.*`) and says `reading{on: true}` while it holds one (or
+it, or a list of steps; homespeak-hardware `core/voice_state.*`) and says `reading{on: true}` while it holds one (or
 is about to: the turn's final reply is one), `reading{on: false}` when it goes (closed, timed out, replaced), and
 again after a reconnect. While it is `reading`, "close", "close it/that/this", "done", "I'm done", "all done",
 "I'm finished", "dismiss that" (and filler: "okay, I'm done, thanks") end the conversation without asking the
@@ -354,7 +354,7 @@ state (a screen clears the words when a turn opens).
 
 ### The screen firmware: 1.0 and TLS
 
-In [nightstand-screen](https://github.com/rgregg/nightstand-screen) (`src/board/voice_link.cpp`, links2004
+In [homespeak-hardware](https://github.com/TaskTask/homespeak-hardware) (`src/board/voice_link.cpp`, links2004
 WebSockets on arduino-esp32, `core/panel_config.cpp`, `core/voice_state.cpp`):
 
 1. **wss:// URLs.** The settings page's "Voice server" takes `wss://host[:port]` (default port 8766) or

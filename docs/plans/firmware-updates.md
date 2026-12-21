@@ -15,13 +15,13 @@ is approved by Ryan. No OTA password exists anywhere, shared or throwaway.
 
 ## Where it stands (2026-12-19)
 
-| | Screens (nightstand-screen) | Satellite1 (`esphome/`) |
+| | Screens (homespeak-hardware) | Satellite1 (`esphome/`) |
 |---|---|---|
 | Boards | Sunton 4.3" (`nightstand`, 16 MB), Waveshare 7B (`nightstand-7b`), CrowPanel 7 (`crowpanel-7`, 4 MB, two 1.94 MB slots, 97 % full). Each also has a `-p2only` build | FutureProofHomes Satellite1 (ESP32-S3, 16 MB), ESPHome 2026.10.2 |
 | How it's updated | `scripts/ota_upload.py` posts to the screen's own `/update`, with that screen's admin password (digest auth) | USB only in practice. CI builds with a throwaway `ota_password` (`.github/workflows/satellite1.yml`), so no CI image can be sent over the air. A local build needs a hand-kept `ota_password` |
-| Where it's built | On a laptop. nightstand-screen CI (`ui.yml`) runs the host tests and the web build only, no firmware | CI builds it on every change under `esphome/` and keeps it as a workflow artifact. It is not published |
+| Where it's built | On a laptop. homespeak-hardware CI (`ui.yml`) runs the host tests and the web build only, no firmware | CI builds it on every change under `esphome/` and keeps it as a workflow artifact. It is not published |
 | Version Homespeak sees | `fw` in the screen's hello (git describe) | `fw` in `hello` |
-| Rollback | ESP-IDF two-slot rollback, confirmed after 60 s healthy (MQTT, plus the voice link on a voice screen), with a 5-min deadline and a 60 s loop watchdog (nightstand-screen `docs/ota-rollback.md`). A board marker `NSBOARD=<board>;` stops an image for another board. **nightstand_dev's bootloader has no rollback**: it has only the app-level trial (3 boots, `NSAPPROLLBACK=1;`), and a crash before `setup()` there needs USB | Not set up yet. ESPHome 2026.x has `esp32: enable_ota_rollback` (default on with ESP-IDF), and `safe_mode` confirms the image |
+| Rollback | ESP-IDF two-slot rollback, confirmed after 60 s healthy (MQTT, plus the voice link on a voice screen), with a 5-min deadline and a 60 s loop watchdog (homespeak-hardware `docs/ota-rollback.md`). A board marker `NSBOARD=<board>;` stops an image for another board. **nightstand_dev's bootloader has no rollback**: it has only the app-level trial (3 boots, `NSAPPROLLBACK=1;`), and a crash before `setup()` there needs USB | Not set up yet. ESPHome 2026.x has `esp32: enable_ota_rollback` (default on with ESP-IDF), and `safe_mode` confirms the image |
 
 Nothing compares versions, and nothing tells Ryan that a device is behind.
 
@@ -30,7 +30,7 @@ Nothing compares versions, and nothing tells Ryan that a device is behind.
 ### 1. The release feed
 
 - **Built in CI, on GitHub-hosted runners**:
-  - nightstand-screen gets a `firmware.yml` that builds all six envs.
+  - homespeak-hardware gets a `firmware.yml` that builds all six envs.
   - Homespeak's `satellite1.yml` gets a release job.
   - Both run on a push to `main` (channel `main`) and on a tag `fw-v*` (channel `stable`). Pull requests build but
     publish nothing.
@@ -40,7 +40,7 @@ Nothing compares versions, and nothing tells Ryan that a device is behind.
 - **The manifest**, one per release:
 
   ```json
-  {"schema": 1, "source": "nightstand-screen", "channel": "main", "version": "1a2b3c4", "commit": "<40 hex>",
+  {"schema": 1, "source": "homespeak-hardware", "channel": "main", "version": "1a2b3c4", "commit": "<40 hex>",
    "built_at": "2026-12-19T20:00:00Z", "build": 412,
    "images": [{"board": "nightstand", "variant": "std", "file": "nightstand-std.bin", "size": 1834496,
                "sha256": "<64 hex>", "rollback": "bootloader+app"}]}
@@ -192,10 +192,10 @@ availability**, not by the code: in-person steps (USB at hand) can't be 8 am–6
 
 | # | Step | Repo | Worker | Hardware and Ryan |
 |---|---|---|---|---|
-| 1 | **Release feed.** nightstand-screen `firmware.yml`: build the six envs, write the manifest, sign it, publish the release. Homespeak `satellite1.yml`: the same for `satellite1`, plus dropping the esphome OTA platform and the throwaway password (that change lands with step 5's handler, or a CI image can't be updated at all) | both | 3 h | Ryan: make the Ed25519 key and set the two repo secrets (10 min, remote, any time) |
+| 1 | **Release feed.** homespeak-hardware `firmware.yml`: build the six envs, write the manifest, sign it, publish the release. Homespeak `satellite1.yml`: the same for `satellite1`, plus dropping the esphome OTA platform and the throwaway password (that change lands with step 5's handler, or a CI image can't be updated at all) | both | 3 h | Ryan: make the Ed25519 key and set the two repo secrets (10 min, remote, any time) |
 | 2 | **Read-only status.** Feed ingest and verify, the image store, the hello's optional `board`/`variant`/`ota`, the Board choice in device settings, the status line on the Devices page. Protocol doc for `fw.offer`/`fw.progress`/`fw.result` written here, so steps 4–5 can start | homespeak | 3 h | None. Ryan glances at the page (remote) |
 | 3 | **The update orchestrator.** Offers, the per-offer download URL, the busy checks, one at a time, opt-in, the lock, owner approval with expiry, the log, the progress UI. Tested against a fake device (like `tools/pair_test.py`) for every refusal path | homespeak | 5 h | None |
-| 4 | **Screen firmware: pull OTA.** Offer handler, pinned https download into the slot, sha256 and marker and size checks, its own busy check, progress, `ota.state` in the hello. Publish the `test-never-healthy` and `test-panic` envs to a `test` channel that only a device set to it sees | nightstand-screen | 5 h | **Round A on voice_dev:** a good image, a never-healthy one and a panic one, each rolling back (1.5 h). In person for the first run, since a brick needs USB; later runs can be remote. Then **round B on the lab-wall CrowPanel** (4 MB, size limit): remote, 45 min. A Waveshare 7B round if one is in service |
+| 4 | **Screen firmware: pull OTA.** Offer handler, pinned https download into the slot, sha256 and marker and size checks, its own busy check, progress, `ota.state` in the hello. Publish the `test-never-healthy` and `test-panic` envs to a `test` channel that only a device set to it sees | homespeak-hardware | 5 h | **Round A on voice_dev:** a good image, a never-healthy one and a panic one, each rolling back (1.5 h). In person for the first run, since a brick needs USB; later runs can be remote. Then **round B on the lab-wall CrowPanel** (4 MB, size limit): remote, 45 min. A Waveshare 7B round if one is in service |
 | 5 | **Satellite1 firmware: update handler.** Offer handler on the component's pinned client, the ESPHome OTA backend, the sha256 and project-name checks, rollback through `enable_ota_rollback` and `safe_mode` with our own confirm and deadline, the esphome OTA platform removed, host tests | homespeak | 5 h | **Needs #49's bring-up first** (USB flash, Wi-Fi and pairing: in person). **Round C**: a good image and a never-healthy one, in person, 1.5 h |
 | 6 | **Rollout.** Ryan opts devices in one at a time and approves each update. nightstand_dev goes last: it stays locked, and each update happens only on Ryan's explicit OK at that moment | — | 0.5 h per device | Ryan's click per device (remote). nightstand_dev: only when Ryan says so |
 
@@ -212,9 +212,9 @@ Asked for by Ryan on 2026-12-20 ("work on the update detection logic and firmwar
 questions took their recommended answers as defaults: the signing key only as an Actions secret (D87), every main
 build offered, and updates off per device (D88).
 
-- **The feed.** `tools/firmware/release.py` (nightstand-screen's `scripts/fw_release.py` is a copy) writes the
+- **The feed.** `tools/firmware/release.py` (homespeak-hardware's `scripts/fw_release.py` is a copy) writes the
   manifest from the images and their sidecars, signs it with `FIRMWARE_SIGNING_KEY` and checks the signature
-  against the public key before anything is published. nightstand-screen's `firmware.yml` builds all six envs;
+  against the public key before anything is published. homespeak-hardware's `firmware.yml` builds all six envs;
   Homespeak's `satellite1.yml` adds a release job. Both publish on main as a prerelease `firmware-<run>-<attempt>`
   and keep the newest 10. A pull request signs but doesn't publish.
 - **Versions.** The screens needed no firmware change: their hello already says `fw` and the board, and the

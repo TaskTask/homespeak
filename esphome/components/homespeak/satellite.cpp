@@ -64,6 +64,7 @@ Satellite::Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets)
 void Satellite::link_up(double now) {
   this->connected_ = true;
   this->offline_ = false;
+  this->links_++;
   this->hello_();
   this->report_sound_(true, now);
   this->changed_();
@@ -107,6 +108,26 @@ void Satellite::hello_() {
   caps["speaker"] = true;
   caps["aec"] = this->aec_;
   caps["display"] = false;
+  // How much reply audio the device can hold, so the server may send that much ahead and ride out a Wi-Fi stall.
+  caps["playout_s"] = this->mixer_.speech_capacity_s();
+  DeviceDiag d;
+  if (this->io_.diag(d)) {
+    JsonObject diag = doc["diag"].to<JsonObject>();
+    if (d.rssi.has_value())
+      diag["rssi"] = *d.rssi;
+    if (!d.bssid.empty())
+      diag["bssid"] = d.bssid;
+    if (d.channel > 0)
+      diag["channel"] = d.channel;
+    if (!d.reset.empty())
+      diag["reset"] = d.reset;
+    diag["uptime_s"] = d.uptime_s;
+    diag["heap_free"] = d.heap_free;
+    diag["heap_min"] = d.heap_min;
+    diag["psram_free"] = d.psram_free;
+    diag["wifi_drops"] = d.wifi_drops;
+    diag["links"] = this->links_;
+  }
   JsonObject sound = doc["sound"].to<JsonObject>();
   sound["playing"] = this->mixer_.playing();
   const std::string sid = this->mixer_.sound_id();

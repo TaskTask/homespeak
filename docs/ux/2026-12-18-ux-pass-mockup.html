@@ -183,7 +183,7 @@ body.show-notes .note { display: block; }
 .dots-nav i.on { background: var(--accent); }
 
 /* ---------------------------------------------------------------- the panel itself: the firmware's homespeak theme
-   (nightstand-screen src/ui/theme.cpp kThemes[0]; surfaces = add-on background + tint #A8D0DA at 26/255, lines 40/255) */
+   (homespeak-hardware src/ui/theme.cpp kThemes[0]; surfaces = add-on background + tint #A8D0DA at 26/255, lines 40/255) */
 .fw { --u: calc(100cqw / 800); container-type: normal; position: relative; width: 100%; aspect-ratio: 800 / 480; overflow: hidden;
   border-radius: 6px; background: var(--fw-bg); color: #EEF3F4; font-family: Roboto, "Segoe UI", system-ui, sans-serif;
   --fw-bg: #191C19; --fw-surface: #262E2C; --fw-line: #2E3836; --fw-text: #EEF3F4; --fw-dim: #A3B4B9; --fw-faint: #667A80;
@@ -674,7 +674,7 @@ function renderDesigner(id) {
               <div class="seg" role="group" aria-label="Background"><button data-bg="ha-dark" class="${screen.background === "ha-dark" ? "on" : ""}">Dark</button><button data-bg="black" class="${screen.background === "black" ? "on" : ""}">Black</button></div></div>
             <button class="btn sm" data-act="show-now" ${sel === "doorbell" ? "" : ""}>${sel === "doorbell" ? "Ring it on the screen" : "Show on the screen now"}</button>
           </div>
-          ${note(`<b>Theme fix.</b> The live preview runs the firmware's own LVGL code as WASM (ui/preview/, built from nightstand-screen <code>e84f0e4</code>, Dec 14 12:31). The Homespeak theme landed after it in <code>b6f7bce</code> (Dec 14 23:46): amber accent, teal-tinted surfaces, hairline edges, amber date, the wordmark font. So the preview still draws the old grey Home Assistant look. The fix is a rebuild of tools/web from nightstand-screen main plus <code>fonts/brand_wordmark.ttf</code>; no designer code changes. This mock draws the new look by hand from <code>theme.cpp</code>. <button class="linkish" data-act="classic">${classic ? "Show the Homespeak theme" : "Show roughly what the old preview draws"}</button>`)}
+          ${note(`<b>Theme fix.</b> The live preview runs the firmware's own LVGL code as WASM (ui/preview/, built from homespeak-hardware <code>e84f0e4</code>, Dec 14 12:31). The Homespeak theme landed after it in <code>b6f7bce</code> (Dec 14 23:46): amber accent, teal-tinted surfaces, hairline edges, amber date, the wordmark font. So the preview still draws the old grey Home Assistant look. The fix is a rebuild of tools/web from homespeak-hardware main plus <code>fonts/brand_wordmark.ttf</code>; no designer code changes. This mock draws the new look by hand from <code>theme.cpp</code>. <button class="linkish" data-act="classic">${classic ? "Show the Homespeak theme" : "Show roughly what the old preview draws"}</button>`)}
           <details class="adv"><summary>For troubleshooting</summary><p class="small muted">The messages sent to the screen for this page, and the page's ID (<span class="readonly">${esc(sel)}</span>).</p></details>
         </section>
       </div>

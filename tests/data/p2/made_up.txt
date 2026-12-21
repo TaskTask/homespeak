@@ -1,4 +1,4 @@
-# Made-up 1.0 frames (no house data). made_up.p2 is nightstand-screen tools/protocol2/p2enc.py fed these lines.
+# Made-up 1.0 frames (no house data). made_up.p2 is homespeak-hardware tools/protocol2/p2enc.py fed these lines.
 timeout~30
 dimmode~20~90~6371
 date~Tuesday, Mar 3
