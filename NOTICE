@@ -109,6 +109,10 @@ The Homespeak image includes, for speaker recognition (src/homespeak/voice/speak
   Alibaba's Speech Lab), as exported to ONNX by sherpa-onnx (3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx),
   licensed under the Apache License, Version 2.0. It is not in this repository: the image build downloads it and
   checks its SHA-256.
+- The zipformer keyword-spotting model trained on GigaSpeech by the k2-fsa project
+  (sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, https://github.com/k2-fsa/sherpa-onnx), licensed under the
+  Apache License, Version 2.0, used for the wake word's second check. It is not in this repository: the image build
+  downloads it and checks the archive's and each kept file's SHA-256.
 The speaker eval's audio (evals/speakers/) is synthetic, made with espeak-ng's formant synthesis
 (tools/make_speaker_fixtures.py); it holds no recording of anyone's voice.
 

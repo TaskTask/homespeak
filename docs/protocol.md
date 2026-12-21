@@ -192,7 +192,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `listening` / `thinking` / `speaking` | | Phase changes, for the LED ring / sounds. |
 | `reply_end` | `follow_up_s` | Reply finished; listening for a follow-up without a wake word for this long. The server opens the follow-up (`listening`) only on 200 ms of steady speech, and keeps 300 ms from before it. It closes the follow-up's mic by `follow_up_max_seconds` (10 s) after `reply_end` with `turn_end` unless words were heard. |
 | `stop_playback` | `turn` | Drop queued reply audio now (cancel, mute, barge-in). |
-| `turn_end` | `turn`, `reason` (`done`, `timeout`, `cancelled`, `muted`, `error`) | The turn closed. Stop streaming mic audio. |
+| `turn_end` | `turn`, `reason` (`done`, `timeout`, `cancelled`, `muted`, `error`, `false_wake` (1.4)) | The turn closed. Stop streaming mic audio. `false_wake`: the server's second check of the wake word rejected it ([The pre-roll](#the-pre-roll)); go back to idle with no error light and no sound. |
 | `turn_error` | `reason` (`brain`) | Both the brain and the fallback brain failed; the device should play its error earcon. The turn then ends normally. |
 | `timers` | `list[{id,kind,label,name,clock,duration_s,ends_at,ringing}]` | The full timer list for this device, whenever it changes. `kind` is `timer` or `alarm` (an alarm rings with its own sound, for up to 10 minutes); `name` is what to call it ("pasta timer", "5 minute timer", "8 AM alarm"); `clock` is an alarm's time; `ringing` is true from `ends_at` until it is stopped. |
 | `sound.play` | `sound`, `volume`?, `minutes`? | Play (or switch to) a sleep sound the device holds or can generate. Fade in ~2 s. `minutes` = sleep timer: fade out over the last 30 s. For the sound already playing it doesn't restart or fade: it only sets the sleep timer to `minutes` from now, or clears it when `minutes` is absent (how "stop the rain in 30 minutes" and "keep it on all night" reach the device). |
@@ -255,6 +255,10 @@ the STT as if it had come in the turn. Turn-0 frames after the first frame with 
 words heard lose a leading wake phrase ("Hey Jarvis," and the spellings Scribe writes for it,
 `voice/devices/wakewords.py`), in follow-ups too, and heard as only the wake word, the turn listens once more for the
 request. A device without `pre_ms` works as before (the mic opens at `turn_start`).
+
+The server also checks the wake word again on the pre-roll (#81, D101, `turns.wake_verify`), in parallel with
+speech to text. With `enforce`, a wake it rejects ends with `turn_end{reason: "false_wake"}` before anything is
+answered; the device's own chime has already played and nothing else is.
 
 ### The wake sound
 

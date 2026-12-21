@@ -962,6 +962,11 @@ async def build(cfg: Config) -> Server:
     services.speakers = Speakers(SpeakerStore(cfg.data_dir / "speakers.json"),
                                  lambda: services.features.speakers or SpeakerSettings())
     services.speakers.warm()          # loads the model only if someone is enrolled
+    if cfg.turns.wake_verify != "off":
+        from .wakecheck import load as load_wake_check
+        services.wake_check = load_wake_check()
+        if services.wake_check is not None:
+            asyncio.get_running_loop().run_in_executor(None, services.wake_check.warm)   # the first check is slow
     turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio")
     toolset = build_toolset(catalog)
     brains = BrainCache(cfg, catalog.stt_keyterms())

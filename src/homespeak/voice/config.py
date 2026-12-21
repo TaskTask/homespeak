@@ -71,6 +71,9 @@ class TurnsConfig:
     # if a client is started with a lower --wake-threshold. Push-to-talk (score 1), a screen's tap to talk and
     # timer alerts don't go through a wake, so they are never held back by it.
     min_wake_score: float = 0.5
+    # The server's second check of a wake word on the wake's pre-roll (#81, wakecheck.py): off, log (the verdict
+    # goes in the turn log only) or enforce (a wake it rejects ends with turn_end{reason: false_wake}).
+    wake_verify: str = "log"
 
 
 @dataclass
@@ -712,6 +715,9 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         raise ConfigError(f"turns.min_wake_score must be a number from 0 to 1 (got {turns.min_wake_score!r})")
     if not 0 <= turns.min_wake_score <= 1:
         raise ConfigError(f"turns.min_wake_score must be from 0 to 1 (got {turns.min_wake_score})")
+    turns.wake_verify = str(turns.wake_verify).strip().lower() if turns.wake_verify is not False else "off"
+    if turns.wake_verify not in ("off", "log", "enforce"):
+        raise ConfigError(f"turns.wake_verify must be off, log or enforce (got {turns.wake_verify!r})")
     n = data.get("night") or {}
     if not isinstance(n, dict):
         raise ConfigError("night: must be a mapping with start and end (HH:MM)")

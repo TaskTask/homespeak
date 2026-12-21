@@ -22,6 +22,9 @@ RUN pip install --no-cache-dir ".[speakers]" && rm -rf src/*.egg-info build
 # The speaker-recognition model (CAM++, Apache-2.0, 29.6 MB), checked against its pinned SHA-256. Loaded only once
 # someone enrolls a voice (voice/speakers/model.py).
 RUN homespeak speakers fetch-model --dir /app/models/speaker
+# The wake check's keyword spotter (#81: k2-fsa's zipformer KWS, GigaSpeech, Apache-2.0, about 5 MB kept), each file
+# checked against its pinned SHA-256 (voice/wakecheck.py).
+RUN homespeak wake fetch-model --dir /app/models/wake
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example

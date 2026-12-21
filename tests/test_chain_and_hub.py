@@ -1024,3 +1024,101 @@ async def test_held_audio_stays_first_while_turn_start_waits_on_the_link(cfg, se
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert [int.from_bytes(f[0:2], "little", signed=True) for f in stt.got[0]] == \
         list(range(max(0, 20 - PREROLL_MARGIN_FRAMES), 21))
+
+
+# ---------------------------------------------------------------- the wake check (#81)
+class FakeWakeCheck:
+    def __init__(self, passed):
+        self.passed = passed
+        self.calls = []
+
+    def check(self, pcm, word):
+        self.calls.append((len(pcm), word))
+        return {"engine": "fake", "passed": self.passed, "ms": 1.0}
+
+
+async def _preroll_turn(hub, sat, stt_frames=12):
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(50):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    assert sat.turn is not None
+    await feed(hub, sat, [speech_frame()] * stt_frames)
+    sat.turn.queue.put_nowait(None)
+
+
+@pytest.mark.parametrize("mode", ["log", "enforce"])
+async def test_wake_check_passes(cfg, services, toolset, tmp_path, mode):
+    cfg.turns.wake_verify = mode
+    services.wake_check = FakeWakeCheck(True)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await _preroll_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]     # the whole pre-roll, wake word included
+    assert len(llm.requests) == 1
+    rec = log_.recent(5)[0]
+    assert rec.wake["verify"] == {"engine": "fake", "passed": True, "ms": 1.0, "mode": mode}
+
+
+async def test_wake_check_rejects_in_log_mode_only_logs(cfg, services, toolset, tmp_path):
+    cfg.turns.wake_verify = "log"
+    services.wake_check = FakeWakeCheck(False)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await _preroll_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(llm.requests) == 1                                    # answered as before
+    assert log_.recent(5)[0].wake["verify"]["passed"] is False
+
+
+async def test_wake_check_enforce_ends_a_false_wake_quietly_with_scores_only(cfg, services, toolset, tmp_path):
+    """The owner, Dec 20: a rejected wake keeps no audio, only scores. LED back to idle (turn_end false_wake), no
+    reply, nothing heard shown or kept."""
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(False)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("give everyone another minute"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    scr = FakeLink()
+    await hub.screen_connected("nightstand-left", scr)
+    sat, link = await connect(hub)
+    await _preroll_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert llm.requests == []
+    assert {"t": "turn_end", "turn": 1, "reason": "false_wake"} in link.text
+    assert not any(m["t"] == "heard" and m.get("final") for m in scr.text)
+    rec = log_.recent(5)[0]
+    assert rec.heard == "" and rec.partials == [] and rec.reply == ""
+    assert rec.audio_in == "" and rec.audio_out == ""
+    assert rec.wake["verify"] == {"engine": "fake", "passed": False, "ms": 1.0, "mode": "enforce"}
+    assert not list((tmp_path / "audio").glob("*.wav"))
+
+
+async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(False)
+    llm = ScriptedLLM([[text("Ten."), DONE], [text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "push_to_talk", "score": 1, "pre_ms": 0})
+    await asyncio.sleep(0.06)
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    hub.turn_done.clear()
+    hub._last_win = None
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9})      # an old device
+    await asyncio.sleep(0.06)
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert services.wake_check.calls == [] and len(llm.requests) == 2
