@@ -977,6 +977,10 @@ async def build(cfg: Config) -> Server:
     brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
     timers.start()
+    from .timers.publish import TimerPublisher
+    services.timer_publisher = TimerPublisher(ha, timers, cfg)
+    ha.on_connect = services.timer_publisher.all          # HA forgets them when it restarts
+    services.timer_publisher.start()
     services.reminders.start()
     from .pairing import Pairing, TokenStore
     tokens = TokenStore(cfg.data_dir / "device_tokens.json")
