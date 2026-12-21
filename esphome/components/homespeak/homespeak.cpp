@@ -1040,7 +1040,14 @@ HomespeakComponent::Result HomespeakComponent::run_firmware_(const Job &j) {
       if (r.error.empty() && this->fw_cancel_.load())
         r.error = "cancelled";
       if (r.error.empty()) {
-        // The floor goes up and the version on trial is noted before the image becomes bootable.
+        begun = false;  // esp_ota_end frees the handle either way
+        if (esp_ota_end(ota) != ESP_OK)
+          r.error = "the written image doesn't check out";
+        else if (this->fw_cancel_.load())
+          r.error = "cancelled";  // written but never selected: it doesn't boot
+      }
+      if (r.error.empty()) {
+        // Past the last cancel: the floor goes up and the version on trial is noted, then the image is selected.
         nvs_handle_t h;
         if (nvs_open(kFwNvs, NVS_READWRITE, &h) != ESP_OK) {
           r.error = "can't record the update in NVS";
@@ -1051,15 +1058,8 @@ HomespeakComponent::Result HomespeakComponent::run_firmware_(const Job &j) {
           nvs_close(h);
         }
       }
-      if (r.error.empty()) {
-        begun = false;  // esp_ota_end frees the handle either way
-        if (esp_ota_end(ota) != ESP_OK)
-          r.error = "the written image doesn't check out";
-        else if (this->fw_cancel_.load())
-          r.error = "cancelled";  // written but never selected: it doesn't boot
-        else if (esp_ota_set_boot_partition(part) != ESP_OK)
-          r.error = "can't select the new image";
-      }
+      if (r.error.empty() && esp_ota_set_boot_partition(part) != ESP_OK)
+        r.error = "can't select the new image";
     }
   }
   if (begun)
