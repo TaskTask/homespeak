@@ -15,6 +15,7 @@
     homespeak speakers fetch-model [--dir DIR]   download the speaker-recognition model (hash-checked)
     homespeak speakers list | delete NAME        who is enrolled (no audio is kept); delete someone's voiceprints
     homespeak speakers eval [--dir evals/speakers]   the model on the synthetic voices (dev: needs soundfile)
+    homespeak wake fetch-model [--dir DIR]       download the wake check model (#81; each file hash-checked)
     homespeak mdns-avahi       the _homespeak._tcp advert as an avahi service file, for a host that advertises for
                                a container on a bridge network (docs/deploy.md)
 
@@ -93,6 +94,9 @@ def main(argv: list[str] | None = None) -> None:
     spk.add_argument("name", nargs="?")
     spk.add_argument("--dir", help="fetch-model: where to put it (default: the app's models/speaker); "
                                    "eval: the fixtures (default: evals/speakers)")
+    wk = sub.add_parser("wake")
+    wk.add_argument("action", choices=["fetch-model"])
+    wk.add_argument("--dir", help="where to put it (default: the app's models/wake)")
     sub.add_parser("mdns-avahi")
     pho = sub.add_parser("photos", help="the photo screensaver's frame cache")
     pho.add_argument("action", choices=["clear-cache", "status"])
@@ -112,6 +116,10 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "speakers":
         _speakers(args)
+        return
+    if args.cmd == "wake":
+        from .voice.wakecheck import fetch_model as fetch_wake_model
+        print(fetch_wake_model(Path(args.dir) if args.dir else None))
         return
 
     if args.cmd == "photos":

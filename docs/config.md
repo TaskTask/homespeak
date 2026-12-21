@@ -95,6 +95,14 @@ devices:
   start of the request.
 - `turns.late_wake_ms` (1500): a wake this soon after another device's wake opened a turn is the same words heard
   late, and loses (`turn_reject`). 0 turns it off.
+- `turns.wake_verify` (`log`): the server's second check of the wake word (#81, D101), sherpa-onnx's keyword
+  spotter on the 1.5 s of audio that ended in the wake (a device with the pre-roll, protocol 1.4; push-to-talk is
+  never checked). `log` writes the verdict in the turn log's `wake.verify` (engine, passed, ms; a wake nobody spoke
+  after gets a row of its own) and changes nothing; `enforce` waits for the verdict (about 20 ms, at most 1 s) before the brain hears anything and ends a
+  rejected wake quietly (`turn_end` `false_wake`: no reply, no partial transcript, the turn log row keeps the
+  scores and **no audio**); `off` doesn't load the model. It found "hey jarvis" in 25 of 36
+  synthetic clips and fired on none of 99 near misses (Dec 20 2026), so keep `log` until a week of real wakes says
+  how often it would reject a real one. The image has the model (`homespeak wake fetch-model`).
 - While a device is in a turn (its follow-up and alert turns too), another device in the **same room** can't open
   one from a wake: the person is talking to the first, and the second may be hearing its reply. Push-to-talk always
   opens a turn.

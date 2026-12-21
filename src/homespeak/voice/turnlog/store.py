@@ -58,12 +58,19 @@ class Recorder:
         self.mic = bytearray()
         self.spk = bytearray()
         self._reply = []
+        self.keep_audio = True     # False: this exchange keeps no audio at all (a rejected wake, #81)
+
+    def drop_audio(self) -> None:
+        """Keep no audio for this exchange, from now on and what was recorded so far."""
+        self.keep_audio = False
+        self.mic.clear()
+        self.spk.clear()
 
     def mark(self, name: str, t: float | None = None) -> None:
         self.marks.setdefault(name, t if t is not None else time.monotonic())
 
     def add_mic(self, pcm: bytes) -> None:
-        if len(self.mic) < 16000 * 2 * 60:
+        if self.keep_audio and len(self.mic) < 16000 * 2 * 60:
             self.mic += pcm
 
     async def __call__(self, ev: TurnEvent) -> None:
@@ -104,7 +111,7 @@ class Recorder:
             self.mark("tool_wait", ev.t)
         elif k == "reply_audio":
             self.mark("filler_audio" if ev.data.get("filler") else "first_audio", ev.t)
-            if len(self.spk) < 16000 * 2 * 60:
+            if self.keep_audio and len(self.spk) < 16000 * 2 * 60:
                 self.spk += ev.audio
         elif k == "reply_done":
             self.mark("reply_done", ev.t)

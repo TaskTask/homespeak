@@ -49,6 +49,7 @@ PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detecti
                              # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
                              # after the wake word keeps its first word (#82); wakewords.py strips the wake
                              # word's tail that comes through
+VERIFY_WAIT_S = 1.0          # the most a turn waits for the wake check's verdict (it takes ~20 ms)
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
@@ -229,6 +230,11 @@ class ActiveTurn:
     wake_pcm: bytearray = field(default_factory=bytearray)   # the pre-roll's wake word (not for the STT): who
     pre_seen: int = 0            # turn-0 frames of the wake so far (the pre-roll may still be arriving)
     pre_cut: int = 0             # the first pre_cut of them are the wake word: they go to wake_pcm
+    pre_total: int = 0           # frames in the whole pre-roll (pre_ms / 20)
+    verify_word: str = ""        # the wake word to check once the whole pre-roll is in ("" for no check)
+    verify_pcm: bytearray = field(default_factory=bytearray)  # the pre-roll, for the check
+    verify: asyncio.Future | None = None   # the wake check's verdict on the pre-roll (#81), while it runs
+    false_wake: bool = False     # the wake check rejected it (turns.wake_verify: enforce): the turn ends quietly
 
 
 @dataclass
@@ -537,10 +543,33 @@ class Hub:
         """A turn-0 frame of the wake that opened this turn: the wake word's part is kept for who is talking, the
         rest (the margin and what followed) goes on like any mic frame."""
         at.pre_seen += 1
+        if at.verify_word and at.pre_seen <= at.pre_total:
+            at.verify_pcm.extend(pcm)
+            if at.pre_seen == at.pre_total:
+                self._start_check(at)
         if at.pre_seen <= at.pre_cut:
             at.wake_pcm.extend(pcm)
         else:
             self._mic_frame(at, pcm)
+
+    def _start_check(self, at: ActiveTurn) -> None:
+        """The whole pre-roll is in: check the wake word on a worker thread, while the turn already goes on."""
+        target, wc = at.verify, self.services.wake_check
+        pcm, at.verify_pcm, word, at.verify_word = bytes(at.verify_pcm), bytearray(), at.verify_word, ""
+        if target is None or target.done() or wc is None:
+            return
+        job = asyncio.get_running_loop().run_in_executor(None, wc.check, pcm, word)
+
+        def done(f: asyncio.Future) -> None:
+            if target.done():
+                return
+            if f.cancelled():
+                target.cancel()
+            elif f.exception() is not None:
+                target.set_exception(f.exception())
+            else:
+                target.set_result(f.result())
+        job.add_done_callback(done)
 
     def _mic_frame(self, at: ActiveTurn, pcm: bytes) -> None:
         """One 20 ms frame of the open turn: the recording, the VAD, and the STT queue or the pre-speech ring."""
@@ -568,6 +597,34 @@ class Hub:
                 at.exchange_cancel.set()      # barge-in: someone spoke over the reply for 200 ms
 
     # ------------------------------------------------------------------ arbitration and turns
+    async def _false_wake(self, at: ActiveTurn, rec: TurnRecord) -> bool:
+        """The wake check's verdict, written into the turn log's `wake` (scores only, never audio). True when it
+        rejected the wake and turns.wake_verify is enforce."""
+        fut, at.verify = at.verify, None
+        try:
+            v = await asyncio.wait_for(asyncio.shield(fut), VERIFY_WAIT_S)
+        except Exception as e:  # noqa: BLE001 - a check that fails or is late never holds a turn back
+            v = {"passed": None, "reason": "late" if isinstance(e, asyncio.TimeoutError) else f"error: {e}"[:80]}
+        mode = self.cfg.turns.wake_verify
+        rec.wake = {**rec.wake, "verify": {**v, "mode": mode}}
+        at.wake["verify"] = rec.wake["verify"]
+        if v.get("passed") is False:
+            log.info("%s: the wake check rejected a %s wake (%s)", at.sat.name, at.wake.get("word"), mode)
+            if mode == "enforce":
+                at.false_wake = True
+                return True
+        return False
+
+    async def _quiet_wake(self, at: ActiveTurn) -> None:
+        """A wake that nobody spoke after: no exchange ran, so its wake check verdict gets a turn log row of its
+        own (scores only, no audio). Quiet false wakes are what log mode is there to count."""
+        sat = at.sat
+        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+                         device=sat.name, room=sat.cfg.room, fw=sat.fw, error="no speech",
+                         wake={**at.wake, "tap": at.tap, "exchange": 0})
+        await self._false_wake(at, rec)
+        self.turnlog.save(rec)
+
     def _dev(self, name: str) -> DeviceConfig | None:
         sat = self.satellites.get(name)
         return self.cfg.device(name) or (sat.cfg if sat else None)
@@ -661,6 +718,13 @@ class Hub:
             # The pre-roll may still be uploading (a slow link): its frames that come later are split the same way
             at.preroll = True
             at.pre_cut = max(0, sat.pending_pre - PREROLL_MARGIN_FRAMES)
+            at.pre_total = sat.pending_pre
+            wc = self.services.wake_check
+            word = str(wake.get("word") or "")
+            if wc is not None and self.cfg.turns.wake_verify != "off" and at.pre_total and word != "push_to_talk":
+                # the second check runs once the whole pre-roll is in (_preroll_frame), on a worker thread
+                at.verify_word = word
+                at.verify = asyncio.get_running_loop().create_future()
             for f in pending:
                 self._preroll_frame(at, f)
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
@@ -738,6 +802,8 @@ class Hub:
                 try:
                     await asyncio.wait_for(at.speech.wait(), timeout)
                 except asyncio.TimeoutError:
+                    if exchange == 0 and at.verify is not None:
+                        await self._quiet_wake(at)
                     break
                 if exchange > 0:
                     # move the pre-speech ring into the queue so the start of the words isn't lost
@@ -752,7 +818,7 @@ class Hub:
                 if not answered or at.closing:
                     break       # nothing said or done (noise, echo), or they ended it: no follow-up window
             if not at.cancelled.is_set():
-                await self._end_turn(sat, "done" if exchange else "timeout")
+                await self._end_turn(sat, "false_wake" if at.false_wake else "done" if exchange else "timeout")
         except asyncio.CancelledError:
             pass
         except Exception as e:  # noqa: BLE001
@@ -1138,6 +1204,16 @@ class Hub:
 
         cancel = asyncio.Event()
 
+        if index == 0 and at.verify is not None and self.cfg.turns.wake_verify == "enforce":
+            # enforce: the verdict comes before the brain hears anything, so a rejected wake shows no partial
+            # transcript and starts no realtime reply. The check runs on the pre-roll (about 20 ms of CPU) while the
+            # request's audio waits in the queue; a late or failed check lets the turn go on
+            if await self._false_wake(at, rec):
+                at.closing = True
+                recorder.drop_audio()
+                self.turnlog.save(recorder.finish(), b"", b"")
+                return False
+
         async def watch():
             await at.exchange_cancel.wait()
             cancel.set()
@@ -1149,6 +1225,7 @@ class Hub:
                     history=list(dc.history), context=self._context(sat),
                     cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None))
         watcher = asyncio.create_task(watch())
+        verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
             added = await brain.run_turn(turn)
             if voice_act:
@@ -1172,6 +1249,9 @@ class Hub:
             await sat.send(msg("turn_error", reason="brain"))
         finally:
             watcher.cancel()
+            if verdict is not None:
+                # log mode: the verdict is only written into the turn log, so the turn never waits on it
+                await asyncio.wait({verdict}, timeout=VERIFY_WAIT_S)
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
                 await sat.send(msg("stop_playback", turn=at.number))
             await self._log_speaker(dev, rec, wait=not at.cancelled.is_set())
