@@ -919,8 +919,13 @@ void HomespeakComponent::firmware_message_(const std::string &json, double now) 
 
 void HomespeakComponent::firmware_loop_(double now) {
   if (this->fw_restart_at_ > 0.0 && now >= this->fw_restart_at_) {
-    this->link_.close();
-    App.safe_reboot();
+    // Selected and about to boot: still never in the middle of a turn or a ringing timer. Wait for it to end.
+    if (this->sat_.turn_open() || this->sat_.ringing(now)) {
+      this->fw_restart_at_ = now + 1.0;
+    } else {
+      this->link_.close();
+      App.safe_reboot();
+    }
   }
   if (this->fw_active_) {
     // Never during a voice turn or a ringing timer; and a link that dropped can't hear the result.
@@ -1031,6 +1036,9 @@ HomespeakComponent::Result HomespeakComponent::run_firmware_(const Job &j) {
         if (std::memcmp(d, o.sha256, 32) != 0)
           r.error = "the image's sha256 isn't the signed one";
       }
+      // A cancel can land while the last chunk is read or written: look again before anything is made bootable.
+      if (r.error.empty() && this->fw_cancel_.load())
+        r.error = "cancelled";
       if (r.error.empty()) {
         // The floor goes up and the version on trial is noted before the image becomes bootable.
         nvs_handle_t h;
@@ -1047,6 +1055,8 @@ HomespeakComponent::Result HomespeakComponent::run_firmware_(const Job &j) {
         begun = false;  // esp_ota_end frees the handle either way
         if (esp_ota_end(ota) != ESP_OK)
           r.error = "the written image doesn't check out";
+        else if (this->fw_cancel_.load())
+          r.error = "cancelled";  // written but never selected: it doesn't boot
         else if (esp_ota_set_boot_partition(part) != ESP_OK)
           r.error = "can't select the new image";
       }
