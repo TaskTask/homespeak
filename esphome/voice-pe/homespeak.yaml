@@ -36,6 +36,7 @@ homespeak:
   pin: ${homespeak_pin}
   server: ${homespeak_server}
   firmware_version: ${homespeak_fw_version}
+  firmware_build: ${homespeak_fw_build}
   # Channel 0 is the XMOS's processed speech (echo cancelled against what the board plays, noise suppressed);
   # channel 1 is the wake-word tap.
   microphone:

@@ -3,7 +3,7 @@
 //
 // Host tests for the homespeak component's portable core (esphome/components/homespeak: everything but
 // homespeak.* and ws_link.*, which need ESP-IDF): the wire format,
-// pairing, SHA-256, the ADPCM decoder (the golden vector of tests/test_sounds.py), the mixer and the protocol state
+// pairing, SHA-256, the firmware update offer check (a manifest signed by a test key, an RFC 8032 vector), the ADPCM decoder (the golden vector of tests/test_sounds.py), the mixer and the protocol state
 // machine against a fake link, and the mic gain's limiter. Built and run by esphome/tests/run.sh (CI: the satellite1 workflow).
 #include <ArduinoJson.h>
 
@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "fw_offer.h"
+#include "fw_offer_fixture.h"
 #include "micgain.h"
 #include "mixer.h"
 #include "pairing.h"
@@ -22,6 +24,10 @@
 #include "sha256.h"
 #include "sounds.h"
 #include "wire.h"
+
+extern "C" {
+#include "monocypher-ed25519.h"
+}
 
 using namespace hs_core;
 
@@ -836,6 +842,45 @@ static void test_fixtures() {
   check_fixture("device_hello.json", io.sent.empty() ? std::string() : io.sent.front());
 }
 
+static void test_fw_offer() {
+  auto check = [](const char *json, const char *board = "satellite1", const char *variant = "std",
+                  size_t max = 1 << 20) { return fw_check_offer(json, board, variant, max, kTestKey); };
+  FwCheck c = check(kGood);
+  CHECK(c.ok);
+  CHECK_EQ(c.offer.id, std::string("offer-0123456789abcdef"));
+  CHECK_EQ(c.offer.version, std::string("satellite1-abc1234"));
+  CHECK_EQ(c.offer.path, std::string("/v1/firmware/offer-0123456789abcdef.bin"));
+  CHECK_EQ(c.offer.size, kImageSize);
+  CHECK_EQ(c.offer.build, 7u);
+  uint8_t sha[32];
+  CHECK(fw_hex32(kImageSha, sha));
+  CHECK(std::memcmp(sha, c.offer.sha256, 32) == 0);
+  for (const char *bad : {kWrongKey, kTampered, kWrongSize, kWrongVersion, kBadPath, kNoBuild})
+    CHECK(!check(bad).ok);
+  CHECK(!fw_check_offer(kGood, "satellite1", "std", 1 << 20).ok);  // the release key didn't sign it
+  CHECK(!check(kGood, "sunton-4.3").ok);
+  CHECK(!check(kGood, "satellite1", "p2only").ok);
+  CHECK(!check(kGood, "satellite1", "std", 100).ok);
+  CHECK(!check("{\"t\":\"fw.cancel\",\"id\":\"x\"}").ok);
+  CHECK(!check("not json").ok);
+  // RFC 8032 section 7.1, test 1 (the empty message).
+  uint8_t pub[32], sig[64];
+  CHECK(fw_hex32("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", pub));
+  CHECK(fw_hex32("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155", sig));
+  CHECK(fw_hex32("5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", sig + 32));
+  CHECK_EQ(crypto_ed25519_check(sig, pub, nullptr, 0), 0);
+  sig[0] ^= 1;
+  CHECK(crypto_ed25519_check(sig, pub, nullptr, 0) != 0);
+  std::string out;
+  CHECK(fw_base64_decode("aGVsbG8=", &out) && out == "hello");
+  CHECK(!fw_base64_decode("aGV*bG8=", &out));
+  CHECK_EQ(fw_cancel_id("{\"t\":\"fw.cancel\",\"id\":\"x1\"}"), std::string("x1"));
+  CHECK_EQ(fw_cancel_id("{\"t\":\"fw.offer\",\"id\":\"x1\"}"), std::string(""));
+  CHECK_EQ(fw_progress_json("a", 40), std::string("{\"t\":\"fw.progress\",\"id\":\"a\",\"pct\":40}"));
+  CHECK_EQ(fw_result_json("a", false, "no"), std::string("{\"t\":\"fw.result\",\"id\":\"a\",\"ok\":false,\"error\":\"no\"}"));
+  CHECK_EQ(fw_state_json("v2", "valid", ""), std::string("{\"t\":\"fw.state\",\"fw\":\"v2\",\"ota\":\"valid\"}"));
+}
+
 int main() {
   test_fixtures();
   test_wire();
@@ -846,6 +891,7 @@ int main() {
   test_mixer();
   test_satellite();
   test_hello_diag();
+  test_fw_offer();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

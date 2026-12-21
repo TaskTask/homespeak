@@ -9,12 +9,15 @@
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_mac.h>
+#include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <lwip/ip_addr.h>
 #include <mdns.h>
+#include <nvs.h>
 
+#include "fw_offer.h"
 #include "sha256.h"
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/network/util.h"
@@ -34,6 +37,20 @@ static constexpr int kFailuresToFind = 5;              // failed connects before
 
 HomespeakComponent::HomespeakComponent() : sat_(*this, mixer_, assets_) {}
 
+// Firmware updates (fw.offer): NVS namespace, the variant this build is, and how long fw.result gets to go out
+// before the restart.
+#ifndef HOMESPEAK_FW_BUILD
+#define HOMESPEAK_FW_BUILD 0u
+#endif
+static constexpr const char *kFwNvs = "hs_fw";
+static constexpr const char *kFwVariant = "std";
+static constexpr double kFwRestartDelayS = 1.5;
+// A new image is confirmed after this long connected to Homespeak without a break, and rolled back if that hasn't
+// happened this long after boot (the screens' numbers, homespeak-hardware docs/ota-rollback.md). A crash or a
+// watchdog reset before then rolls back too: the bootloader never boots an unconfirmed image twice.
+static constexpr double kFwStableS = 60.0;
+static constexpr double kFwDeadlineS = 300.0;
+
 double HomespeakComponent::now_() const { return static_cast<double>(esp_timer_get_time()) / 1e6; }
 
 // ------------------------------------------------------------------------------------------------------------ setup
@@ -47,6 +64,32 @@ void HomespeakComponent::setup() {
   this->sat_.set_board(this->model_);
   this->sat_.set_wake_words(this->wake_words_);
   this->sat_.set_aec(this->aec_);
+
+  {
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t st;
+    this->fw_on_trial_ = running != nullptr && esp_ota_get_state_partition(running, &st) == ESP_OK &&
+                         st == ESP_OTA_IMG_PENDING_VERIFY;
+    if (this->fw_on_trial_)
+      ESP_LOGW(TAG, "New firmware on trial: confirmed after %.0f s connected to Homespeak, else rolled back at %.0f s",
+               kFwStableS, kFwDeadlineS);
+  }
+  // An update from Homespeak that didn't confirm: the bootloader brought back this image, and the version that
+  // failed is in NVS (written before the restart into it). Kept until the next update replaces it.
+  {
+    nvs_handle_t h;
+    if (nvs_open(kFwNvs, NVS_READWRITE, &h) == ESP_OK) {
+      char trying[64] = {0};
+      size_t n = sizeof(trying);
+      const std::string running = this->model_ + "-" + this->fw_;
+      if (nvs_get_str(h, "trying", trying, &n) == ESP_OK && running != trying &&
+          esp_ota_get_last_invalid_partition() != nullptr) {
+        this->fw_rolled_back_from_ = trying;
+        ESP_LOGW(TAG, "Rolled back: %s didn't confirm; running %s again", trying, running.c_str());
+      }
+      nvs_close(h);
+    }
+  }
 
   // The token and the server it came from. The device ID isn't stored: it comes from the MAC.
   this->pref_ = global_preferences->make_preference<Stored>(fnv1_hash("homespeak_pairing_v1"), true);
@@ -127,6 +170,8 @@ void HomespeakComponent::loop() {
     }
     this->handle_result_(r);
   }
+
+  this->firmware_loop_(now);
 
   if (!network::is_connected()) {
     if (this->phase_ != Phase::WAIT_NETWORK) {
@@ -384,10 +429,16 @@ void HomespeakComponent::handle_device_event_(const WsLink::Event &e) {
       this->failures_ = 0;
       this->unauthorized_ = 0;
       this->set_phase_(Phase::CONNECTED);
-      this->sat_.link_up(now);
+      this->sat_.link_up(now);  // the hello first
+      this->fw_state_sent_.clear();
+      this->fw_state_due_ = 0.0;  // then fw.state, from the loop
       break;
     case WsLink::Event::TEXT:
-      this->sat_.handle_text(e.data, now);
+      if (e.data.find("\"t\":\"fw.") != std::string::npos) {
+        this->firmware_message_(e.data, now);
+      } else {
+        this->sat_.handle_text(e.data, now);
+      }
       break;
     case WsLink::Event::BINARY:
       this->sat_.handle_audio(reinterpret_cast<const uint8_t *>(e.data.data()), e.data.size());
@@ -648,6 +699,17 @@ void HomespeakComponent::handle_result_(Result &r) {
     case Job::GENERATE:
       this->sat_.sound_generated(r.id, r.pcm, r.len, now);
       break;
+    case Job::FIRMWARE:
+      this->fw_active_ = false;
+      if (r.ok) {
+        ESP_LOGI(TAG, "Firmware %s written and checked; restarting into it", this->fw_offer_.version.c_str());
+        this->send_text(::hs_core::fw_result_json(r.id, true));
+        this->fw_restart_at_ = now + kFwRestartDelayS;
+      } else {
+        ESP_LOGW(TAG, "Firmware update failed: %s", r.error.c_str());
+        this->send_text(::hs_core::fw_result_json(r.id, false, r.error));
+      }
+      break;
   }
 }
 
@@ -747,6 +809,8 @@ HomespeakComponent::Result HomespeakComponent::run_job_(const Job &j) {
       esp_http_client_cleanup(c);
       return r;
     }
+    case Job::FIRMWARE:
+      return this->run_firmware_(j);
     case Job::GENERATE: {
       auto recipe = ::hs_core::recipe_for(j.id);
       if (recipe.has_value()) {
@@ -782,6 +846,219 @@ void HomespeakComponent::audio_task_(void *arg) {
         break;
     }
   }
+}
+
+// ------------------------------------------------------------------------------------------- firmware updates
+std::string HomespeakComponent::fw_state_() const {
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  esp_ota_img_states_t st;
+  std::string ota = "unknown";
+  if (running != nullptr && esp_ota_get_state_partition(running, &st) == ESP_OK) {
+    if (st == ESP_OTA_IMG_VALID) ota = "valid";
+    else if (st == ESP_OTA_IMG_PENDING_VERIFY) ota = "pending";
+    else if (st == ESP_OTA_IMG_NEW) ota = "new";
+    else if (st == ESP_OTA_IMG_UNDEFINED) ota = "usb";
+  }
+  return ::hs_core::fw_state_json(this->model_ + "-" + this->fw_, ota, this->fw_rolled_back_from_);
+}
+
+static uint32_t fw_build_floor(uint32_t own) {
+  nvs_handle_t h;
+  if (nvs_open(kFwNvs, NVS_READWRITE, &h) != ESP_OK)
+    return UINT32_MAX;  // can't read the floor: refuse every offer rather than forget it
+  uint32_t floor = 0;
+  nvs_get_u32(h, "floor", &floor);
+  nvs_close(h);
+  return std::max(floor, own);
+}
+
+void HomespeakComponent::firmware_message_(const std::string &json, double now) {
+  const std::string cancel = ::hs_core::fw_cancel_id(json);
+  if (!cancel.empty()) {
+    if (this->fw_active_ && cancel == this->fw_offer_.id)
+      this->fw_cancel_ = true;
+    return;
+  }
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+  ::hs_core::FwCheck c = ::hs_core::fw_check_offer(json, this->model_, kFwVariant, slot != nullptr ? slot->size : 0);
+  if (c.offer.id.empty())
+    return;
+  if (c.ok) {
+    const std::string state = this->fw_state_();
+    if (this->fw_active_ || this->fw_restart_at_ > 0.0)
+      c.error = "an update is already under way";
+    else if (state.find("\"ota\":\"pending\"") != std::string::npos)
+      c.error = "the running image isn't confirmed yet";
+    else if (this->sat_.turn_open() || this->sat_.ringing(now))
+      c.error = "busy (a voice turn or a ringing timer)";
+    else if (c.offer.build <= fw_build_floor(HOMESPEAK_FW_BUILD))
+      c.error = "an older (or the same) release than the last one written";
+    else if (!this->address_.has_value() || this->token_.empty())
+      c.error = "no server address or token";
+    c.ok = c.error.empty();
+  }
+  if (!c.ok) {
+    ESP_LOGW(TAG, "Firmware update refused: %s", c.error.c_str());
+    this->send_text(::hs_core::fw_result_json(c.offer.id, false, c.error));
+    return;
+  }
+  const auto &a = *this->address_;
+  const std::string host = a.host.find(':') != std::string::npos ? "[" + a.host + "]" : a.host;
+  this->fw_offer_ = c.offer;
+  this->fw_active_ = true;
+  this->fw_cancel_ = false;
+  this->fw_pct_ = 0;
+  this->fw_pct_sent_ = 0;
+  ESP_LOGI(TAG, "Firmware %s offered (%u bytes); downloading", c.offer.version.c_str(),
+           static_cast<unsigned>(c.offer.size));
+  this->send_text(::hs_core::fw_progress_json(c.offer.id, 0));
+  Job j{Job::FIRMWARE, c.offer.id, "https://" + host + ":" + std::to_string(a.port) + c.offer.path, ""};
+  j.auth = "Bearer " + this->token_;
+  this->post_job_(std::move(j));
+}
+
+void HomespeakComponent::firmware_loop_(double now) {
+  if (this->fw_restart_at_ > 0.0 && now >= this->fw_restart_at_) {
+    this->link_.close();
+    App.safe_reboot();
+  }
+  if (this->fw_active_) {
+    // Never during a voice turn or a ringing timer; and a link that dropped can't hear the result.
+    if (this->sat_.turn_open() || this->sat_.ringing(now) || this->phase_ != Phase::CONNECTED)
+      this->fw_cancel_ = true;
+    const int pct = this->fw_pct_.load();
+    if (pct / 10 != this->fw_pct_sent_ / 10 && pct < 100) {
+      this->fw_pct_sent_ = pct;
+      this->send_text(::hs_core::fw_progress_json(this->fw_offer_.id, pct));
+    }
+  }
+  if (this->fw_on_trial_) {
+    if (this->phase_ == Phase::CONNECTED) {
+      if (this->fw_healthy_since_ < 0.0)
+        this->fw_healthy_since_ = now;
+    } else {
+      this->fw_healthy_since_ = -1.0;
+    }
+    if (this->fw_healthy_since_ >= 0.0 && now - this->fw_healthy_since_ >= kFwStableS) {
+      const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+      ESP_LOGI(TAG, "New firmware confirmed after %.0f s connected (%s)", kFwStableS, esp_err_to_name(err));
+      this->fw_on_trial_ = false;
+      this->fw_state_due_ = 0.0;  // tell Homespeak now
+    } else if (now >= kFwDeadlineS) {
+      ESP_LOGE(TAG, "New firmware not healthy within %.0f s: rolling back", kFwDeadlineS);
+      this->link_.close();
+      esp_ota_mark_app_invalid_rollback_and_reboot();  // returns only if there is nothing to go back to
+      this->fw_on_trial_ = false;
+    }
+  }
+  // fw.state after the hello, and again when it changes (safe_mode confirms a new image after a minute).
+  if (this->phase_ == Phase::CONNECTED && now >= this->fw_state_due_) {
+    this->fw_state_due_ = now + 5.0;
+    const std::string st = this->fw_state_();
+    if (st != this->fw_state_sent_ && this->send_text(st))
+      this->fw_state_sent_ = st;
+  }
+}
+
+// The worker: the image from Homespeak over the same pinned TLS as the link, with the device's own token, straight
+// into the other OTA slot. Checked against the signed sha256 before it is made bootable.
+HomespeakComponent::Result HomespeakComponent::run_firmware_(const Job &j) {
+  Result r;
+  r.type = j.type;
+  r.id = j.id;
+  const ::hs_core::FwOffer &o = this->fw_offer_;
+  const esp_partition_t *part = esp_ota_get_next_update_partition(nullptr);
+  if (part == nullptr) {
+    r.error = "no OTA slot";
+    return r;
+  }
+  esp_http_client_config_t cfg{};
+  cfg.url = j.url.c_str();
+  cfg.crt_bundle_attach = pin_tls_attach;
+  cfg.skip_cert_common_name_check = true;
+  cfg.timeout_ms = 20000;
+  cfg.buffer_size = 4096;
+  esp_http_client_handle_t c = esp_http_client_init(&cfg);
+  if (c == nullptr) {
+    r.error = "no memory for the download";
+    return r;
+  }
+  esp_http_client_set_header(c, "Authorization", j.auth.c_str());
+  esp_ota_handle_t ota = 0;
+  bool begun = false;
+  // Internal RAM: a flash write from PSRAM goes through a tiny bounce buffer.
+  auto *buf = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (buf == nullptr) {
+    r.error = "no memory for the download";
+  } else if (esp_http_client_open(c, 0) != ESP_OK) {
+    this->log_rejected_certificate_();
+    r.error = "can't reach Homespeak for the image";
+  } else {
+    const int64_t len = esp_http_client_fetch_headers(c);
+    const int status = esp_http_client_get_status_code(c);
+    if (status != 200 || len != static_cast<int64_t>(o.size)) {
+      char why[64];
+      std::snprintf(why, sizeof(why), "image request refused: HTTP %d, %lld bytes", status, static_cast<long long>(len));
+      r.error = why;
+    } else if (esp_ota_begin(part, o.size, &ota) != ESP_OK) {
+      r.error = "can't start writing the OTA slot";
+    } else {
+      begun = true;
+      ::hs_core::Sha256 sha;
+      uint32_t got = 0;
+      while (got < o.size) {
+        if (this->fw_cancel_.load()) {
+          r.error = "cancelled";
+          break;
+        }
+        const int n = esp_http_client_read(c, reinterpret_cast<char *>(buf),
+                                           static_cast<int>(std::min<uint32_t>(4096, o.size - got)));
+        if (n <= 0) {
+          r.error = "the image download was cut off";
+          break;
+        }
+        sha.update(buf, n);
+        if (esp_ota_write(ota, buf, n) != ESP_OK) {
+          r.error = "flash write failed";
+          break;
+        }
+        got += n;
+        this->fw_pct_ = static_cast<int>(static_cast<uint64_t>(got) * 100 / o.size);
+      }
+      if (r.error.empty()) {
+        uint8_t d[32];
+        sha.finish(d);
+        if (std::memcmp(d, o.sha256, 32) != 0)
+          r.error = "the image's sha256 isn't the signed one";
+      }
+      if (r.error.empty()) {
+        // The floor goes up and the version on trial is noted before the image becomes bootable.
+        nvs_handle_t h;
+        if (nvs_open(kFwNvs, NVS_READWRITE, &h) != ESP_OK) {
+          r.error = "can't record the update in NVS";
+        } else {
+          if (nvs_set_u32(h, "floor", o.build) != ESP_OK || nvs_set_str(h, "trying", o.version.c_str()) != ESP_OK ||
+              nvs_commit(h) != ESP_OK)
+            r.error = "can't record the update in NVS";
+          nvs_close(h);
+        }
+      }
+      if (r.error.empty()) {
+        begun = false;  // esp_ota_end frees the handle either way
+        if (esp_ota_end(ota) != ESP_OK)
+          r.error = "the written image doesn't check out";
+        else if (esp_ota_set_boot_partition(part) != ESP_OK)
+          r.error = "can't select the new image";
+      }
+    }
+  }
+  if (begun)
+    esp_ota_abort(ota);
+  if (buf != nullptr)
+    heap_caps_free(buf);
+  esp_http_client_cleanup(c);
+  r.ok = r.error.empty();
+  return r;
 }
 
 }  // namespace esphome::homespeak
