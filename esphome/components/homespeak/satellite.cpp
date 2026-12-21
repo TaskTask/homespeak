@@ -134,6 +134,7 @@ void Satellite::hello_() {
   caps["speaker"] = true;
   caps["aec"] = this->aec_;
   caps["display"] = false;
+  caps["notices"] = true;  // 1.7: alerts and the doorbell, for the LED ring (#95)
   // How much reply audio the device can hold, so the server may send that much ahead and ride out a Wi-Fi stall.
   caps["playout_s"] = this->mixer_.speech_capacity_s();
   DeviceDiag d;
@@ -188,6 +189,8 @@ void Satellite::handle_text(std::string_view json, double now) {
     this->apply_config_(&cfg);
     JsonVariantConst timers = doc["timers"];
     this->set_timers_(&timers, now);
+    this->notices_.clear();  // the server sends what is up after the welcome: one acknowledged meanwhile is gone
+    this->changed_();
     if (this->pending_snooze_) {
       this->pending_snooze_ = !this->send_("{\"t\":\"timer.snooze\"}");
     } else if (!this->silenced_.empty()) {
@@ -242,6 +245,28 @@ void Satellite::handle_text(std::string_view json, double now) {
   } else if (t == "timers") {
     JsonVariantConst list = doc["list"];
     this->set_timers_(&list, now);
+  } else if (t == "notice") {
+    const std::string id = str(doc["id"]);
+    if (id.empty())
+      return;
+    Notice n;
+    n.severity = doc["severity"].is<const char *>() ? str(doc["severity"]) : "normal";
+    n.expires_at = doc["expires_at"].is<double>() ? doc["expires_at"].as<double>() : 0.0;
+    n.seq = ++this->notice_seq_;
+    this->notices_[id] = n;
+    if (this->notices_.size() > 16) {  // never a pile: the oldest goes
+      auto oldest = this->notices_.begin();
+      for (auto it = this->notices_.begin(); it != this->notices_.end(); ++it)
+        if (it->second.seq < oldest->second.seq)
+          oldest = it;
+      this->notices_.erase(oldest);
+    }
+    this->changed_();
+  } else if (t == "notice.close") {
+    if (this->notices_.erase(str(doc["id"])) > 0)
+      this->changed_();
+  } else if (t == "doorbell") {
+    this->doorbell_(now);
   } else if (t == "sound.play") {
     std::optional<int> vol;
     std::optional<double> minutes;
@@ -482,9 +507,48 @@ void Satellite::chime_() {
   this->mixer_.add_cue(std::move(pcm), volume_gain(this->config_.wake_volume));
 }
 
+void Satellite::doorbell_(double now) {
+  this->doorbell_until_ = now + kDoorbellS;
+  // a chime: the bell, twice (whatever the wake sound is set to)
+  for (int i = 0; i < 2; i++) {
+    auto pcm = this->assets_.decode("wake_bell");
+    if (!pcm.empty())
+      this->mixer_.add_cue(std::move(pcm), 0.6f, i == 0 ? 0 : kSampleRate / 3);
+  }
+  this->io_.log(1, "doorbell");
+  this->changed_();
+}
+
+std::string Satellite::urgent_alert(double now) const {
+  const double n = now + this->clock_offset_;
+  std::string best;
+  uint32_t seq = 0;
+  for (const auto &kv : this->notices_) {
+    const Notice &x = kv.second;
+    if (x.severity != "urgent" || (x.expires_at > 0 && x.expires_at <= n))
+      continue;
+    if (best.empty() || x.seq > seq) {
+      best = kv.first;
+      seq = x.seq;
+    }
+  }
+  return best;
+}
+
 void Satellite::action_press(double now) {
+  const std::string alert = this->ringing(now) ? std::string() : this->urgent_alert(now);
   if (this->ringing(now)) {
     this->stop_alert_(now);
+  } else if (!alert.empty() && !this->turn_) {
+    // the button takes an urgent alert down, everywhere it shows (as "OK" would)
+    JsonDocument m;
+    m["t"] = "notice.ack";
+    m["id"] = alert;
+    if (this->send_(to_json(m))) {
+      this->notices_.erase(alert);
+      this->io_.log(1, "alert acknowledged (button)");
+      this->changed_();
+    }
   } else if (this->turn_) {
     this->cancel_turn_(now);
   } else if (!this->mute_) {
@@ -757,6 +821,10 @@ LedState Satellite::led_state(double now) const {
   }
   if (this->waking_until_ > now)
     return LedState::WAKING;
+  if (this->doorbell_until_ > now)
+    return LedState::DOORBELL;
+  if (!this->urgent_alert(now).empty())
+    return LedState::ALERT;
   if (this->mute_)
     return LedState::MUTED;
   return LedState::IDLE;

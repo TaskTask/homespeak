@@ -33,6 +33,8 @@ enum class LedState : uint8_t {
   THINKING,
   SPEAKING,
   RINGING,    // a timer or alarm rings
+  DOORBELL,   // the doorbell rang: one white sweep (kDoorbellS)
+  ALERT,      // an urgent alert is up (protocol 1.7 `notice`): a red glow until "OK" or the button (#95)
   ERROR,      // turn_error, for 2 s
   MUTED,
 };
@@ -114,6 +116,7 @@ class Satellite {
   // hello; without it the device has no pre-roll (no caps.preroll, the mic opens at turn_start, as before 1.4).
   static constexpr size_t kPreSamples = 24000;
   static constexpr double kErrorS = 2.0;
+  static constexpr double kDoorbellS = 2.5;  // the doorbell's sweep
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
 
@@ -161,6 +164,8 @@ class Satellite {
 
   // ---- for the LEDs and the YAML
   LedState led_state(double now) const;
+  // The urgent alert up on this device (the newest), or "" (protocol 1.7: alerts for the LED ring, #95).
+  std::string urgent_alert(double now) const;
   bool turn_open() const { return this->turn_.has_value(); }
   Phase phase() const { return this->phase_; }
   bool ringing(double now) const { return !this->ringing_ids(now).empty() || this->mixer_.ringing(now); }
@@ -227,6 +232,16 @@ class Satellite {
   double waking_until_ = 0.0;
   bool chimed_ = false;  // this wake already chimed
   double error_until_ = 0.0;
+
+  struct Notice {
+    std::string severity;
+    double expires_at = 0.0;  // server clock, 0: none
+    uint32_t seq = 0;         // the order they came in
+  };
+  std::map<std::string, Notice> notices_;
+  uint32_t notice_seq_ = 0;
+  double doorbell_until_ = 0.0;
+  void doorbell_(double now);
 
   std::map<std::string, TimerInfo> timers_;
   std::vector<std::string> timer_order_;

@@ -161,7 +161,9 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
 | Speaking | their replying |
 | Timer ringing | their timer ring |
 | Error (turn failed, or a wake with no link) | their error, 2 s |
-| Timer running | their timer tick (the first timer's progress) |
+| Doorbell (protocol 1.7 `doorbell`, #95) | one white sweep round the ring, 1.2 s, with the bell twice |
+| Urgent alert up (1.7 `notice`, #95) | a slow red glow until "OK" or the Action button (one press acknowledges it everywhere; a ring is stopped first). Normal and info alerts show nothing |
+| Timer running | their timer tick (the first timer's progress); its last minute, the arc pulsing |
 | Muted | their muted |
 
 ## Decisions

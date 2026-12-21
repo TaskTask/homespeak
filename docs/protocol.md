@@ -62,7 +62,8 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.6 (1.6 added the screen's `show`, `hide`
+a minor change, since both sides ignore what they don't know. This document is 1.7 (1.7 added a voice device's `caps.notices`: alerts
+and `doorbell` for its LED ring; 1.6 added the screen's `show`, `hide`
 and `view`, for the built-in timer view; 1.5 added the screen's `notice`,
 `notice.close` and `notice.ack`, for alerts; 1.4 added the wake pre-roll:
 `wake`'s `pre_ms`, turn-0 mic frames after a wake, `caps.preroll` and `turn_reject`'s `low_score`, [The
@@ -171,7 +172,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 | t | Fields | Meaning |
 |---|---|---|
-| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
+| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?, notices?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `notices: true` (1.7): it shows alerts and the doorbell on its LED ring (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
 | `wake` | `word`, `score` 0–1, `at` (ms, device clock), `pre_ms`? (1.4) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared: a push-to-talk press wins, then the highest `wake_priority` (devices.yaml), then the highest score, then the last room used. A wake gets `turn_reject` at once when another device's wake opened a turn less than `late_wake_ms` (1500) before, or another device in the same room is in a turn; push-to-talk is never rejected for these ([config.md](config.md#the-config-directory), #83). |
 | `mute` | `state` | Hardware mute switch. Muting ends any turn. |
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
@@ -370,7 +371,13 @@ alert up on the screens its `to` names (device IDs from the hardware, the paired
 every screen). "Got it", "OK" or "dismiss the alert" said to a voice device while an urgent or normal alert is up on
 its screen (sent to it on its link now) acknowledges the one shown, urgent before normal and then the newest, by the server without the model (`dismiss_alert`); with a ring on that device,
 "stop" and "OK" stop the ring first. The alert's text never reaches the model. A voice device that shows its own UI (`caps.display`) gets
-`notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there. A screen that doesn't take
+`notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there; so does one with an LED
+ring (`caps.notices`, 1.7, #95), which glows red while an urgent alert is up, shows nothing for normal and info
+ones, and sends `notice.ack` when its button is pressed (a ring is stopped first). "OK" said to such a device
+acknowledges what its own ring shows as well as what its screen shows. The server sends what is up after `welcome`
+(the device forgets what it had at `welcome`). A device with `caps.notices` also gets `doorbell` (no fields) when the
+doorbell rings: a chime and one white sweep round its ring. The screen engine tells the voice engine
+(`POST /doorbell {skip}` on its control port), once a ring, skipping a `quiet: always` device at night. A screen that doesn't take
 an alert message within 2 s is skipped until it links again (it gets what is up then); the screens are sent to at once, so the API call answers within about 2 s.
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:

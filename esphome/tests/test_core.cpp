@@ -533,7 +533,7 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 4);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 7);
   CHECK(hello["caps"]["preroll"].as<bool>());
   CHECK(io.mic);  // the mic runs while linked and unmuted: the pre-roll ring needs it
   CHECK(hello["board"].isNull());  // no board set: not sent
@@ -899,6 +899,61 @@ static void test_satellite_without_psram() {
   CHECK_EQ(io.big_allocs, 1);  // tried once, not at every link
 }
 
+// Alerts and the doorbell on the LED ring (protocol 1.7, #95).
+static void test_ring_alerts_and_doorbell() {
+  std::vector<int16_t> beep(800, 1000);
+  auto bundle = make_bundle({{"wake_bell", make_nsnd(beep, 16000, "wake_bell")}});
+  Assets assets;
+  assets.set(bundle.data(), bundle.size());
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.link_up(1000);
+  CHECK(io.last("hello")["caps"]["notices"].as<bool>());
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":7},"server_time":5000,"config":{},"timers":[]})",
+                  1000);
+  // info and normal alerts show nothing; an urgent one glows until it goes
+  sat.handle_text(R"({"t":"notice","id":"i1","severity":"info","title":"Laundry"})", 1001);
+  sat.handle_text(R"({"t":"notice","id":"n1","severity":"normal","title":"Garage"})", 1001);
+  CHECK(sat.led_state(1001) == LedState::IDLE);
+  sat.handle_text(R"({"t":"notice","id":"u1","severity":"urgent","title":"Wind","expires_at":5100})", 1002);
+  CHECK(sat.led_state(1002) == LedState::ALERT);
+  CHECK_EQ(sat.urgent_alert(1002), std::string("u1"));
+  CHECK(sat.led_state(1100) == LedState::IDLE);  // expired (server 5100)
+  sat.handle_text(R"({"t":"notice.close","id":"u1"})", 1002);
+  sat.handle_text(R"({"t":"notice","id":"u2","severity":"urgent","title":"Flood"})", 1003);
+  sat.handle_text(R"({"t":"notice.close","id":"u2"})", 1004);
+  CHECK(sat.led_state(1004) == LedState::IDLE);  // acknowledged elsewhere
+  // the button acknowledges it, before push to talk
+  sat.handle_text(R"({"t":"notice","id":"u3","severity":"urgent","title":"Flood"})", 1005);
+  io.sent.clear();
+  sat.action_press(1006);
+  CHECK_EQ(std::string(io.last("notice.ack")["id"] | ""), std::string("u3"));
+  CHECK(io.last("wake").isNull());
+  CHECK(sat.led_state(1006) == LedState::IDLE);
+  sat.action_press(1007);  // nothing up now: talk
+  CHECK_EQ(std::string(io.last("wake")["word"] | ""), std::string("push_to_talk"));
+  sat.handle_text(R"({"t":"turn_end","reason":"cancelled"})", 1007);
+  // a reconnect: the server sends again what is up, so the old ones go
+  sat.handle_text(R"({"t":"notice","id":"u4","severity":"urgent","title":"Flood"})", 1008);
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":7},"server_time":5010,"config":{},"timers":[]})",
+                  1010);
+  CHECK(sat.led_state(1010) == LedState::IDLE);
+  // the doorbell: a chime and one sweep, then back
+  sat.handle_text(R"({"t":"doorbell"})", 1020);
+  CHECK(sat.led_state(1020) == LedState::DOORBELL);
+  CHECK(mixer.cue_playing());
+  CHECK(sat.led_state(1023) == LedState::IDLE);
+  // a ring is above the alert
+  sat.handle_text(R"({"t":"notice","id":"u5","severity":"urgent","title":"Flood"})", 1030);
+  sat.handle_text(R"({"t":"timers","list":[{"id":"t1","kind":"timer","name":"tea","duration_s":5,"ends_at":6000,)"
+                  R"("ringing":true}]})", 1030);
+  sat.tick(1031);
+  CHECK(sat.led_state(1031) == LedState::RINGING);
+  sat.action_press(1032);  // stops the ring first
+  CHECK(sat.led_state(1032) == LedState::ALERT);
+}
+
 static void test_hello_diag() {
   Assets assets;
   Mixer mixer(16000, 4);
@@ -991,6 +1046,7 @@ int main() {
   test_mixer();
   test_satellite();
   test_satellite_without_psram();
+  test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_fw_offer();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

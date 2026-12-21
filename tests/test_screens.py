@@ -303,6 +303,37 @@ async def test_a_nightstand_stays_dark_for_the_doorbell_at_night_and_keeps_a_chi
     assert eng.live["voice_dev"]["page"] == "door"
 
 
+async def test_a_ring_tells_the_voice_devices_once_and_skips_quiet_ones_at_night(tmp_path):
+    """#95: the voice devices' LED rings show the doorbell (a chime and one sweep); a `quiet: always` device's
+    names are skipped at night only. Once a ring, however many screens show it."""
+    import asyncio
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '22:30', end: '06:30' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"},
+        "kitchen": {"capabilities": ["display"]}}}))
+    doc = sample()
+    write_screen(tmp_path, {**doc, "topic": "kitchen", "paired_voice": ""}, name="kitchen")
+    eng, bus = engine(tmp_path, doc, now=NIGHT)
+    rang = []
+
+    async def voice(skip):
+        rang.append(skip)
+    eng.voice_doorbell = voice
+    for n in ("voice_dev", "kitchen"):
+        await eng.on_result(n, "event,startup,55,eu,device=sunton,fw=1")
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    await asyncio.sleep(0)
+    assert rang == [["voice-left", "voice_dev"]]
+    eng._now = lambda: WHEN                                   # by day nobody is skipped
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    await asyncio.sleep(0)
+    assert rang[1] == []
+    await eng.consider_doorbell("binary_sensor.doorbell", "on", "on")      # no ring: nothing
+    await asyncio.sleep(0)
+    assert len(rang) == 2
+
+
 def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
     from homespeak.screens.engine import _house
     assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "quiet": set(), "tz": "UTC"}

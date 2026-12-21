@@ -129,6 +129,10 @@ class ScreenEngine:
         # Puts an event up through the voice engine (POST /events on its control API; service.Control sets it):
         # the doorbell's morning chip on a nightstand (#93). None: no chip.
         self.post_event: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
+        # The doorbell rang: the voice engine's /doorbell, for the voice devices' LED rings (#95); its argument is
+        # the quiet devices to skip (at night)
+        self.voice_doorbell: Callable[[list[str]], Awaitable[Any]] | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
         self.house: dict[str, Any] = _house(self.root)
         self.docs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}
@@ -490,6 +494,12 @@ class ScreenEngine:
                     continue
                 if not fresh:   # a ring: the night and the quiet devices as saved now (Settings saves voice.yaml)
                     self.house, fresh = _house(self.root), True
+                    if self.voice_doorbell is not None:   # once a ring, whatever the screens do
+                        skip = sorted(self.house["quiet"]) if self._night_now() else []
+                        # not awaited: a slow voice engine never holds the screens' doorbell up
+                        task = asyncio.create_task(self._voice_doorbell(skip))
+                        self._tasks.add(task)
+                        task.add_done_callback(self._tasks.discard)
                 if self.quiet_now(name, doc):
                     # A nightstand at night (`quiet: always` in devices.yaml, voice.yaml's night:) stays dark and
                     # keeps a chip for the morning (D105); other screens show the doorbell as by day.
@@ -501,11 +511,20 @@ class ScreenEngine:
                     continue
                 await self.show(name, page["id"], force=True)
 
+    async def _voice_doorbell(self, skip: list[str]) -> None:
+        try:
+            await self.voice_doorbell(skip)            # type: ignore[misc]
+        except Exception:  # noqa: BLE001 - the screens still show it
+            log.warning("doorbell to the voice devices failed", exc_info=True)
+
     def quiet_now(self, name: str, doc: dict[str, Any]) -> bool:
         """Is it night and is this screen (or the voice device it is paired with) set never to break quiet?"""
         quiet = self.house["quiet"]
         if name not in quiet and str(doc.get("paired_voice") or "") not in quiet:
             return False
+        return self._night_now()
+
+    def _night_now(self) -> bool:
         from ..voice.sounds.wake import is_night       # the voice engine's own test: equal ends are no night
         return is_night(self._house_time().timestamp(), *self.house["night_min"], self.house.get("tz") or "UTC")
 

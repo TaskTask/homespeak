@@ -9,6 +9,49 @@ globals:
   - id: !extend first_active_timer
     type: homespeak::LedTimer
 
+# Homespeak's own LED effects (#95), added to FutureProofHomes' ring.
+light:
+  - id: !extend voice_assistant_leds
+    effects:
+      - addressable_lambda:
+          name: "Homespeak Sweep"
+          update_interval: 20ms
+          lambda: |-
+            // one bright head going round once in about 1.2 s with a fading tail, then dark
+            static uint32_t start = 0;
+            if (initial_run) start = millis();
+            const int n = it.size();
+            const float pos = (millis() - start) * n / 1200.0f;  // LEDs since the start: once round in 1.2 s
+            const float tail = n / 4.0f;
+            auto c = id(voice_assistant_leds).current_values;
+            Color color(c.get_red() * 255, c.get_green() * 255, c.get_blue() * 255);
+            for (int i = 0; i < n; i++) {
+              const float behind = pos - i;
+              it[i] = (behind >= 0.0f && behind < tail && pos < n + tail)
+                          ? color * uint8_t(255.0f * (1.0f - behind / tail))
+                          : Color::BLACK;
+            }
+      - pulse:
+          name: "Homespeak Glow"
+          transition_length: 1s
+          update_interval: 1s
+          min_brightness: 25%
+          max_brightness: 80%
+      - addressable_lambda:
+          name: "Homespeak Last Minute"
+          update_interval: 50ms
+          lambda: |-
+            // the first timer's arc (as "Timer Tick"), its brightness pulsing once a second
+            auto c = id(led_ring).current_values;
+            Color color(c.get_red() * 255, c.get_green() * 255, c.get_blue() * 255);
+            const int n = it.size();
+            const float ratio = float(n) * id(first_active_timer).seconds_left /
+                                max(id(first_active_timer).total_seconds, static_cast<uint32_t>(1));
+            const float pulse = 0.35f + 0.65f * (0.5f + 0.5f * cosf(millis() * 6.2832f / 1000.0f));
+            for (int i = 0; i < n; i++) {
+              it[i] = i <= ratio ? color * uint8_t(255.0f * pulse * min(ratio - i, 1.0f)) : Color::BLACK;
+            }
+
 # Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), already mixed by the component at
 # 16 kHz mono, goes into the board's mixer as one more input beside FutureProofHomes' announcement and media inputs.
 speaker:
@@ -236,6 +279,8 @@ script:
             id(control_leds_homespeak_offline).execute();
           } else if (led == LedState::RINGING) {
             id(control_leds_timer_ringing).execute();
+          } else if (led == LedState::DOORBELL) {
+            id(control_leds_homespeak_doorbell).execute();
           } else if (led == LedState::WAKING) {
             id(control_leds_voice_assistant_waiting_for_command_phase).execute();
           } else if (led == LedState::LISTENING) {
@@ -246,6 +291,10 @@ script:
             id(control_leds_voice_assistant_replying_phase).execute();
           } else if (led == LedState::ERROR) {
             id(control_leds_voice_assistant_error_phase).execute();
+          } else if (led == LedState::ALERT) {
+            id(control_leds_homespeak_alert).execute();
+          } else if (id(is_timer_active) && id(first_active_timer).seconds_left < 60) {
+            id(control_leds_homespeak_timer_last_minute).execute();
           } else if (id(is_timer_active)) {
             id(control_leds_timer_ticking).execute();
           } else if (id(master_mute_switch).state || led == LedState::MUTED) {
@@ -255,6 +304,36 @@ script:
           } else {
             id(control_leds_voice_assistant_idle_phase).execute();
           }
+
+  # The doorbell (#95): one white sweep round the ring, with the chime the component plays.
+  - id: control_leds_homespeak_doorbell
+    then:
+      - light.turn_on:
+          brightness: 100%
+          red: 100%
+          green: 100%
+          blue: 100%
+          id: voice_assistant_leds
+          effect: "Homespeak Sweep"
+
+  # An urgent alert (#95): a slow red glow until "OK" or the button.
+  - id: control_leds_homespeak_alert
+    then:
+      - light.turn_on:
+          brightness: 80%
+          red: 100%
+          green: 0%
+          blue: 0%
+          id: voice_assistant_leds
+          effect: "Homespeak Glow"
+
+  # A timer's last minute (#95): its arc, pulsing.
+  - id: control_leds_homespeak_timer_last_minute
+    then:
+      - light.turn_on:
+          brightness: !lambda return min ( max( id(led_ring).current_values.get_brightness() , 0.2f ) + 0.1f , 1.0f );
+          id: voice_assistant_leds
+          effect: "Homespeak Last Minute"
 
   # Pairing: amber twinkle while the code waits for approval on Homespeak's Devices page.
   - id: control_leds_homespeak_pairing
