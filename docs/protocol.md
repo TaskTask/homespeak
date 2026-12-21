@@ -225,7 +225,9 @@ rang leaves the list):
 - **The Mac app**: its hotkey, a click on its icon or its talk button while ringing (`timer.stop`), Stop next to a
   ringing timer (`timer.stop{ids}`), or Snooze (`timer.snooze`).
 - **The screen**: `timer.cancel{id}` or `timer.stop`, and any screen in the house with `timer.stop{ids}` (from its `rings`).
-- **Another voice device**: "stop the timer" there stops a ring on another device when nothing rings on its own (`stop_timer_alert`).
+- **Another voice device**: "stop the timer" (a stop phrase that names the ring: timer, alarm, ringing) said there stops
+  the rings on other devices when nothing rings on its own, by the server without asking the model
+  (`stops_a_ring_elsewhere`, logged as `stop_timer_alert`). A bare "stop" or "OK" still only ends the conversation there.
 - **A tool**: `cancel_timer` (by label, by original duration, or all) and `stop_timer_alert`.
 
 The alert sound: three two-tone notes (1.2 s), then 2.8 s of quiet, repeating, distinct from the turn sounds.

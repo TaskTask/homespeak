@@ -45,7 +45,7 @@ from ..cal import CalendarReader, FakeCalendarSource
 from ..reminders.chime import reminder_text
 from ..reminders.store import ReminderStore
 from ..timers.clock import say_when
-from ..timers.alert import is_snooze_phrase, is_stop_phrase
+from ..timers.alert import is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
 from ..timers.store import TimerStore
 from ..tools.base import Conversation, DeviceContext, ToolContext, keep_for_history
 from ..tools.phone import remember_reply
@@ -267,10 +267,12 @@ async def setup_timers(timers: TimerStore, case: Case, tz: str) -> None:
         if t.get("alarm"):
             c = parse_clock(str(t["alarm"]))
             ts, hour = next_occurrence(c, timers.now(), tz)
-            tm = await timers.add(case.device, ts - timers.now(), t.get("label", ""), kind="alarm",
-                                  clock=say_clock(hour, c.minute))
+            tm = await timers.add(str(t.get("device") or case.device), ts - timers.now(), t.get("label", ""),
+                                  kind="alarm", clock=say_clock(hour, c.minute))
         else:
-            tm = await timers.add(case.device, float(t.get("seconds", 0)) + 60 * float(t.get("minutes", 0)),
+            # `device:` puts it on another voice device in the house (stopping a ring from elsewhere, D104)
+            tm = await timers.add(str(t.get("device") or case.device),
+                                  float(t.get("seconds", 0)) + 60 * float(t.get("minutes", 0)),
                                   t.get("label", ""))
         if t.get("ringing"):
             await timers.start_ringing([tm])
@@ -459,6 +461,9 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         "stop"). None: the model gets them."""
         ringing = timers.ringing(case.device)
         ends = ending(text)
+        if not ringing and stops_a_ring_elsewhere(text) and timers.ringing():
+            return "stop_timer_alert", {}, {"ok": True, "stopped": [
+                t.name for t in await timers.dismiss_ids([t.id for t in timers.ringing()])]}
         if ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
             if any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text):
                 return "snooze_alarm", {}, {"ok": True, "snoozed": [t.name for t in await snooze(timers, case.device)]}
@@ -568,6 +573,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
                             timers=len(timers.of_kind(case.device, "timer")),
                             alarms=len(timers.of_kind(case.device, "alarm")),
                             ringing=len(timers.ringing(case.device)),
+                            ringing_house=len(timers.ringing()),
                             timer_list=[{"name": t.name, "kind": t.kind, "ringing": t.ringing,
                                          "remaining_s": round(t.remaining(clock())),
                                          "ends": dt.datetime.fromtimestamp(t.ends_at, ZoneInfo(cfg.timezone))

@@ -30,7 +30,7 @@ from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
-from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase
+from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
 from ..tools.timer_tools import snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
@@ -1205,13 +1205,23 @@ class Hub:
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
                 ringing = self.services.timers.ringing(sat.name) if text else []
+                # nothing rings here but "stop the timer" was said: stop the house's rings elsewhere (D104)
+                elsewhere = (self.services.timers.ringing()
+                             if text and not ringing and stops_a_ring_elsewhere(text) else [])
                 snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
                 ends = ending(text) if text else None
                 enroll = dc.conv.enroll if sp is not None else None
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
-                if ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
+                if elsewhere:
+                    cancel.set()
+                    at.closing = True
+                    name, result = "stop_timer_alert", {"ok": True, "stopped": [
+                        t.name for t in await self.services.timers.dismiss_ids([t.id for t in elsewhere])]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
                     # "stop" / "OK" / "snooze" while something rings: handle it here, without asking the model, and
                     # end the conversation. "snooze" with only a timer ringing stops it (a timer can't come back)
                     cancel.set()

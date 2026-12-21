@@ -765,3 +765,31 @@ async def test_extend_refuses_an_alarm_and_silly_amounts(services, clock):
     assert await services.timers.extend(tea.id, 0) is None
     assert await services.timers.extend(tea.id, 7200) is None
     assert await services.timers.extend("nope", 60) is None
+
+
+def test_stop_phrases_that_name_a_ring():
+    from homespeak.voice.timers.alert import stops_a_ring_elsewhere
+    for t in ("stop the timer", "turn off the alarm", "OK stop the timers", "stop that timer please"):
+        assert stops_a_ring_elsewhere(t), t
+    for t in ("stop", "OK", "stop the rain", "stop the kitchen music", "set a timer"):
+        assert not stops_a_ring_elsewhere(t), t
+
+
+async def test_stop_the_timer_said_here_stops_a_ring_on_another_device(alert_hub, services, clock):
+    hub = alert_hub("Stop the timer.")
+    sat, link = await connect(hub)
+    other = await services.timers.add("voice-other", 5, "pasta")
+    clock.t += 5
+    await services.timers.start_ringing([other])
+    hub.turn_done.clear()
+    await hub.start_turn(sat, tap=True)
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn is None or sat.turn.phase == "listening")
+    if sat.turn:
+        sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []
+    assert hub.brain.llm.requests == []      # the server's, not the model's
+    rec = [r for r in hub.turnlog.recent(5) if r.heard == "Stop the timer."][0]
+    assert rec.tool_calls[0]["name"] == "stop_timer_alert" and rec.tool_calls[0]["result"]["stopped"] == ["pasta timer"]

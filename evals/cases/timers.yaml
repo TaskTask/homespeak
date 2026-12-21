@@ -132,3 +132,9 @@
     - text: how much time is left
       advance_s: 60
       expect: { tools: [list_timers], reply_any: ["29", "twenty-nine", "twenty nine", "half an hour", "30"] }
+# ---- a ring on another device in the house: "stop the timer" here stops it there (D104)
+- id: timer-stop-other-device
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true, label: pasta, device: voice-mac }]
+  text: stop the timer
+  expect: { tools: [stop_timer_alert], by_server: stop_timer_alert, ringing_house: 0 }
