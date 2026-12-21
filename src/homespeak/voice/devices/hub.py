@@ -57,8 +57,15 @@ def _image_id(value: Any) -> str:
 # Reply audio is paced to stay this far ahead of real time on the device (docs/protocol.md, "Speaker frames"). A device
 # that says how much it can hold (hello caps.playout_s, 1.3) gets up to half of it, at most MAX_LEAD_S, so a Wi-Fi
 # stall shorter than that doesn't break up the reply.
+# A reply starts with the lead's worth of frames sent back to back. The Satellite1 queues at most DEVICE_EVENT_QUEUE
+# events between its WebSocket task and its main loop (kMaxEvents, esphome/components/homespeak/ws_link.cpp) and
+# drops the oldest audio past that, so the first burst (MAX_LEAD_S / 20 ms + 1 frames) stays EVENT_MARGIN short of
+# it, for the control messages that share the queue.
 LEAD_S = 0.4
-MAX_LEAD_S = 2.0
+MAX_LEAD_S = 1.5
+FRAME_S = 0.02
+DEVICE_EVENT_QUEUE = 96
+EVENT_MARGIN = 16
 
 
 def lead_for(playout_s: Any) -> float:
@@ -1252,7 +1259,7 @@ class Hub:
             await self.to_screen(sat, "recipe", **r)
 
     async def _send_speaker(self, at: ActiveTurn, pcm: bytes, clock: dict[str, float]) -> None:
-        """Send reply audio in 20 ms frames, paced to stay at most the device's lead (0.4 s, or up to 2 s for a device
+        """Send reply audio in 20 ms frames, paced to stay at most the device's lead (0.4 s, or up to 1.5 s for a device
         that can hold more: hello caps.playout_s) ahead of real time."""
         lead = at.sat.lead_s
         for f in frames(pcm):

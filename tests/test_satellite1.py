@@ -79,11 +79,11 @@ def test_the_hello_health_is_checked_and_said_in_one_line():
 def test_reply_audio_runs_further_ahead_only_on_a_device_that_holds_it():
     from homespeak.voice.devices.hub import LEAD_S, lead_for
     assert lead_for(None) == LEAD_S == 0.4          # a device that doesn't say: as before
-    assert lead_for(4) == 2.0                        # the Satellite1 (4 s of reply speech): 2 s ahead
-    assert lead_for(60) == 2.0                       # never more than 2 s
+    assert lead_for(4) == 1.5                        # the Satellite1 (4 s of reply speech): 1.5 s ahead
+    assert lead_for(60) == 1.5                       # never more than 1.5 s
     assert lead_for(0.5) == LEAD_S and lead_for("x") == LEAD_S and lead_for(float("nan")) == LEAD_S
     hello = json.loads((ROOT / "esphome" / "tests" / "fixtures" / "device_hello.json").read_text())
-    assert lead_for(hello["caps"]["playout_s"]) == 2.0
+    assert lead_for(hello["caps"]["playout_s"]) == 1.5
 
 
 def test_the_satellite1_boosts_its_mic_with_the_limiter_not_gain_factor():
@@ -98,3 +98,49 @@ def test_the_satellite1_keeps_wifi_out_of_modem_sleep():
     """ESPHome's ESP32 default (LIGHT) holds traffic to the next beacon: replies stalled past the play-out buffer."""
     conf = yaml.safe_load((ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text().replace("!", ""))
     assert str(conf["wifi"]["power_save_mode"]).lower() == "none"
+
+
+def test_the_device_queue_depth_matches_the_firmware():
+    """DEVICE_EVENT_QUEUE is the firmware's kMaxEvents: change one, change both."""
+    from homespeak.voice.devices.hub import DEVICE_EVENT_QUEUE
+    src = (ROOT / "esphome" / "components" / "homespeak" / "ws_link.cpp").read_text()
+    m = re.search(r"kMaxEvents\s*=\s*(\d+)", src)
+    assert m and int(m.group(1)) == DEVICE_EVENT_QUEUE
+
+
+def test_a_reply_never_bursts_more_frames_than_the_device_can_queue():
+    """The first burst of a reply at the longest lead fits the device's link queue, with room for control messages
+    (Codex on #78: 2 s allowed about 101 back-to-back frames into a 96-event queue that drops the oldest audio)."""
+    import asyncio
+    import types
+
+    from homespeak.voice.devices import hub as hub_mod
+
+    now = [1000.0]
+    bursts: list[int] = []
+    run = [0]
+
+    class Link:
+        async def send_bytes(self, _b: bytes) -> None:
+            run[0] += 1
+
+    async def fake_sleep(s: float) -> None:
+        bursts.append(run[0])
+        run[0] = 0
+        now[0] += s
+
+    sat = types.SimpleNamespace(lead_s=hub_mod.lead_for(60), link=Link())
+    at = types.SimpleNamespace(sat=sat, number=1, spk_seq=0, cancelled=asyncio.Event(),
+                               exchange_cancel=asyncio.Event())
+    pcm = b"\0\0" * 16000 * 6  # 6 s of reply speech, all ready at once
+    clock = {"start": now[0], "samples": 0}
+    orig_mono, orig_sleep = hub_mod.time.monotonic, hub_mod.asyncio.sleep
+    hub_mod.time.monotonic, hub_mod.asyncio.sleep = (lambda: now[0]), fake_sleep
+    try:
+        asyncio.run(hub_mod.Hub._send_speaker(None, at, pcm, clock))
+    finally:
+        hub_mod.time.monotonic, hub_mod.asyncio.sleep = orig_mono, orig_sleep
+    bursts.append(run[0])
+    assert clock["samples"] == 16000 * 6                       # all of it went
+    assert max(bursts) <= hub_mod.DEVICE_EVENT_QUEUE - hub_mod.EVENT_MARGIN
+    assert max(bursts) >= int(hub_mod.MAX_LEAD_S / hub_mod.FRAME_S)  # and the lead is still used
