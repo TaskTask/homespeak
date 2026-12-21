@@ -538,8 +538,6 @@ class Hub:
 
     async def _timers_changed(self, device: str) -> None:
         self._ring_event(device).set()
-        if self.services.timer_publisher is not None:
-            self.services.timer_publisher.changed(device)
         sat = self.satellites.get(device)
         lst = self.timers_payload(device)
         if sat:
@@ -548,8 +546,6 @@ class Hub:
         await self._rings_changed()
 
     async def _timer_rang(self, t) -> None:
-        if self.services.timer_publisher is not None:
-            self.services.timer_publisher.rang(t)
         sat = self.satellites.get(t.device)
         if sat:
             await self._maybe_alert(sat)

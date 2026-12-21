@@ -303,7 +303,7 @@ when the device has a paired screen, and the `view`-based endings next to `close
 
 Decided by Ryan on 2026-12-20: every recommendation, except 11, which he changed ("Google timers don't count up,
 just show the timer that ended"), and 7, which he widened ("we also need to be able to stop a timer from a different
-screen").
+screen"), and 9, which he dropped on 2026-12-21 (timers are not published to HA).
 
 | # | Question | Decided |
 |---|---|---|
@@ -315,7 +315,7 @@ screen").
 | 6 | At night on a nightstand: what lights the dark screen? | **Only rings on its own device and urgent alerts.** The doorbell stays dark on a nightstand (a chip in the morning) and shows silently on other screens. |
 | 7 | Which screens show a voice device's timers? | **Its paired screen shows them all; every screen can see and stop a ringing one** (Ryan widened this: "we also need to be able to stop a timer from a different screen"). See [Rings on every screen](#rings-on-every-screen). |
 | 8 | Alarm buttons. | **Snooze 9 min as the big accent button, Stop beside it.** Timers get Stop and +1 min, no snooze. |
-| 9 | HA's timer list. | **Publish Homespeak's timers and alarms to HA**; don't show HA's own satellites' timers on our screens yet. |
+| 9 | HA's timer list. | **Don't publish Homespeak's timers and alarms to HA** (Ryan dropped the recommendation: "I don't think putting our timers into HA adds anything"); don't show HA's own satellites' timers on our screens yet. |
 | 10 | How long an asked-for timer view stays. | **15 s over a page or a recipe; for good over idle.** |
 | 11 | A ringing timer: count the overrun up or show 0:00? | **0:00**: the ended timer with its name, no count-up (Ryan's change). |
 | 12 | Urgent alerts: must they be acknowledged, or can they time out? | **Acknowledged** (or expired). Normal ones collapse after 60 s; info ones never take over. |
@@ -336,8 +336,8 @@ Opened 2026-12-20; being built in the order below. Voice parts carry `voice-assi
 | [#93](https://github.com/TaskTask/homespeak/issues/93) | The doorbell as a built-in takeover, dark on a nightstand at night | Screen engine, events |
 | [#94](https://github.com/TaskTask/homespeak/issues/94) | The timer view as the idle screen instead of the photos; the next alarm on the clock | Screen engine, firmware |
 | [#95](https://github.com/TaskTask/homespeak/issues/95) | The LED ring on the Satellite1 and the Voice PE | ESPHome devices |
-| [#96](https://github.com/TaskTask/homespeak/issues/96) | Publish Homespeak's timers and alarms to HA as a timer list | HA integration |
-| [#97](https://github.com/TaskTask/homespeak/issues/97) | The NSPanel's side, in the GPL add-on fork | rgregg/nspanel-lovelace-ui |
+| [#96](https://github.com/TaskTask/homespeak/issues/96) | ~~Publish Homespeak's timers and alarms to HA as a timer list~~ Dropped (decision 9) | Not planned |
+| [#97](https://github.com/TaskTask/homespeak/issues/97) | The NSPanels' rings and alerts, built when the NSPanels move over to Homespeak (Homespeak's `/api/timers` and ack API are in) | Homespeak |
 
 A suggested order: #87, #91 and #88 (the screen's half), then #89 and #90 (voice), then #92 and #93 (events),
-then #94, #95, #96 and #97.
+then #94, #95 and #97.
