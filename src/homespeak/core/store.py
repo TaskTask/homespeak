@@ -90,6 +90,18 @@ def _entity_now(raw: Any) -> str:
         return now if ENTITY_ID.match(now) else text
     return text
 
+
+def _firmware_blocks(text: str | None) -> dict[str, Any]:
+    """Each device's `firmware:` block in devices.yaml text ({} for none, or text that doesn't parse)."""
+    try:
+        doc = yaml.safe_load(text or "") or {}
+    except yaml.YAMLError:
+        return {}
+    devs = doc.get("devices") if isinstance(doc, dict) else None
+    if not isinstance(devs, dict):
+        return {}
+    return {str(k): v.get("firmware") for k, v in devs.items() if isinstance(v, dict) and v.get("firmware")}
+
 class StoreError(ValueError):
     pass
 
@@ -756,11 +768,15 @@ class Store:
             _, _, disabled_exists = self._screen_summary(disabled_screen) if disabled_screen else (None, "", False)
             board = (sdoc.get("board") if sdoc else "") or str(dev.get("board") or shadow_dev.get("board") or "")
 
+            fws = dev.get("firmware") if isinstance(dev.get("firmware"), dict) else {}
             out.append({
                 "id": key,
                 "name": name,
                 "area": area,
                 "note": note,
+                # updates from Homespeak (core/firmware_updates.py): off until turned on; a locked device needs its
+                # name typed for every update
+                "firmware_settings": {"updates": fws.get("updates") is True, "locked": fws.get("locked") is True},
                 "voice": {
                     "enabled": has_voice,
                     "id": voice_id,
@@ -796,6 +812,7 @@ class Store:
                 "name": sname,
                 "area": "",
                 "note": "",
+                "firmware_settings": {"updates": False, "locked": False},
                 "voice": {
                     "enabled": False,
                     "id": "",
@@ -1166,6 +1183,34 @@ class Store:
         d["devices"] = {**devs, target_key: dev}
         return self.commit({str(DEVICES_FILE): _dump_devices(d)}, who, f"{device} uses {agent or 'the default agent'}")
 
+    def set_device_firmware(self, device: str, who: str, *, updates: bool | None = None,
+                            locked: bool | None = None) -> dict[str, Any]:
+        """devices.yaml `<device>: firmware: {updates, locked}` (firmware updates from the Devices page)."""
+        d = self.devices_doc()
+        devs = d.get("devices") or {}
+        changes: dict[str, str | None] = {}
+        if device not in devs:
+            # A screen set up only in screens/<name>.yaml: give it its devices.yaml entry first, as saving it on the
+            # page would.
+            if not any(r["id"] == device and r["from_screen_only"] for r in self.logical_devices()):
+                raise StoreError(f"no device {device!r}")
+            changes, _ = self._build_device_changes(device, {}, creating=False)
+            d = yaml.safe_load(changes[str(DEVICES_FILE)] or "") or {}
+            devs = d.get("devices") or {}
+        dev = dict(devs[device] or {})
+        fw = dict(dev.get("firmware") or {}) if isinstance(dev.get("firmware"), dict) else {}
+        what = []
+        if updates is not None:
+            fw["updates"] = bool(updates)
+            what.append(f"updates {'on' if updates else 'off'}")
+        if locked is not None:
+            fw["locked"] = bool(locked)
+            what.append("locked" if locked else "unlocked")
+        dev["firmware"] = fw
+        d["devices"] = {**devs, device: dev}
+        changes[str(DEVICES_FILE)] = _dump_devices(d)
+        return self.commit(changes, who, f"{device} firmware: {', '.join(what) or 'no change'}")
+
     def set_default_agent(self, agent: str, who: str) -> dict[str, Any]:
         self._name(agent)
         d = self.devices_doc()
@@ -1286,4 +1331,9 @@ class Store:
             raise StoreError("people are changed on the web page only, signed in")
         if not people and "photos.yaml" in after:
             raise StoreError("the photo server is changed on the web page only, signed in")
+        if not people and str(DEVICES_FILE) in after and \
+                _firmware_blocks(after[str(DEVICES_FILE)]) != _firmware_blocks(self._read(DEVICES_FILE)):
+            # Updates on or off and the lock are set signed in only (D98): an older devices.yaml put back by a token
+            # must not unlock a device or turn its updates on.
+            raise StoreError("a device's firmware settings are changed on the web page only, signed in")
         return self.commit(after, who, f"restore {e['when']} ({e['what']})")

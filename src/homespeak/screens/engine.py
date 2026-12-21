@@ -216,9 +216,10 @@ class ScreenEngine:
                         # what the screen itself said it is (its hello), for the device page's Screen model
                         "reported_board": (live.get("announcement") or {}).get("board") or "",
                         "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
+                        "doorbell": _is_doorbell(doc, live.get("page")),
                         "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc),
                         **(self.cards.status(name) if self.cards is not None else {})})
-        return {"ok": True, "screens": out, "ha": bool(self.ha and getattr(self.ha, "connected", False)),
+        return {"ok": True, "screens": out, "doorbell_at": getattr(self, "doorbell_at", None), "ha": bool(self.ha and getattr(self.ha, "connected", False)),
                 "mqtt": mqtt_configured(), "credentials": CREDENTIALS}
 
     async def reload(self) -> dict[str, Any]:
@@ -318,6 +319,8 @@ class ScreenEngine:
         entering = (page_by_id(doc, page_id) or {}).get("type") == "doorbell"
         if entering and previous not in ("", "screensaver", page_id) and not _is_doorbell(doc, previous):
             live["doorbell_from"] = previous
+        if entering:
+            self.doorbell_at = time.time()       # firmware updates wait a while after any ring (core/firmware_updates.py)
         if _is_doorbell(doc, previous) and previous != page_id:
             live["doorbell_from"] = ""
         if page_id != previous:

@@ -248,6 +248,8 @@ class Hub:
         self._ring_events: dict[str, asyncio.Event] = {}
         self._announced: dict[str, set[str]] = {}    # device -> ringing timer ids an alert turn has already named
         self._brief_tasks: set[asyncio.Task] = set()
+        self.firmware: Any = None              # voice/firmware.py FirmwareRelay, set by the server
+        self.turn_ended_at: dict[str, float] = {}   # satellite -> monotonic time its last turn ended
         services.timers.on_change = self._timers_changed
         services.timers.on_ring = self._timer_rang
         services.sounds.send = self._send_to_device
@@ -391,6 +393,8 @@ class Hub:
         t = m["t"]
         if not sat.helloed and t not in ("hello", "ping", "pong"):
             raise Refused(CLOSE_HELLO_FIRST, f"hello must come first (got {t[:40]!r})")
+        if t.startswith("fw.") and self.firmware is not None and self.firmware.on_message("voice", sat.name, m):
+            return
         if t == "hello":
             sat.proto = check_proto(m)          # raises Refused on another major
             if sat.proto is None and not sat.helloed:
@@ -526,6 +530,8 @@ class Hub:
         sat.turn_no = sat.turn_no % 255 + 1          # 1..255; 0 is for announcements
         at = ActiveTurn(number=sat.turn_no, sat=sat, tap=tap, wake=wake or {}, alert=alert)
         sat.turn = at
+        if self.firmware is not None:          # never update during a voice turn: stop a download under way
+            await self.firmware.turn_started(sat.name, self.display_screen_for(sat.name))
         if alert:
             at.phase = "alert"
             await sat.send(msg("turn_start", turn=at.number, alert=True))
@@ -546,6 +552,7 @@ class Hub:
         if at is None:
             return
         sat.turn = None
+        self.turn_ended_at[sat.name] = time.monotonic()
         at.end_reason = reason
         dc = self.convs.get(sat.name)
         if dc is not None:
@@ -1339,6 +1346,8 @@ class Hub:
                      "%d.%d" % v if v else "unversioned")
             return
         if t == "pong":
+            return
+        if t.startswith("fw.") and self.firmware is not None and self.firmware.on_message("screen", scr.name, m):
             return
         if t == "reading":
             scr.reading = bool(m.get("on"))

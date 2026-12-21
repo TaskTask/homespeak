@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -299,8 +300,35 @@ class FirmwareFeed:
                     if im["board"] == board and im["variant"] == variant:
                         out.append({**im, "source": source, "build": m["build"], "commit": m.get("commit", ""),
                                     "built_at": m.get("built_at", ""), "tag": rel.get("tag", ""),
-                                    "url": rel["urls"].get(im["file"], "")})
+                                    "url": rel["urls"].get(im["file"], ""), "manifest_raw": rel["raw"],
+                                    "sig": rel["sig"]})
         return sorted(out, key=lambda i: i["build"])
+
+    async def fetch_image(self, image: dict[str, Any]) -> Path:
+        """The image of a verified release, downloaded once into data/firmware/images/<sha256>.bin and checked against
+        the signed manifest's size and sha256 (an image that doesn't match is never kept)."""
+        if self.root is None:
+            raise FirmwareError("no firmware directory")
+        sha, size = image["sha256"], int(image["size"])
+        path = self.root / "images" / f"{sha}.bin"
+        if path.exists():
+            data = path.read_bytes()
+            if len(data) == size and hashlib.sha256(data).hexdigest() == sha:
+                return path
+        if not image.get("url"):
+            raise FirmwareError("the release has no file for this image")
+        status, data = await self._get(image["url"])
+        if status != 200:
+            raise FirmwareError(f"GitHub answered {status} for the image")
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            raise FirmwareError("the downloaded image doesn't match the signed manifest")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in sorted(path.parent.glob("*.bin"), key=lambda p: p.stat().st_mtime)[:-5]:
+            old.unlink(missing_ok=True)          # the last few images are enough
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        return path
 
     def newest(self, board: str, variant: str) -> dict[str, Any] | None:
         images = self._images(board, variant)

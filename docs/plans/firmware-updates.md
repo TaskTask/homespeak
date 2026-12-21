@@ -3,8 +3,8 @@
 
 # Plan: firmware updates from the Devices page
 
-A plan; **steps 1 and 2 are built** (2026-12-20, [As built](#as-built-steps-1-and-2)), not yet deployed; the rest
-is not. Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is
+A plan; **steps 1 and 2 are live** (sha-cb19125), and **steps 3 to 4 are built** (2026-12-20,
+[As built](#as-built-steps-3-and-4); [steps 1 and 2](#as-built-steps-1-and-2)), with steps 5 and 6 to come. Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is
 out-of-date and there is newer firmware available and allow me to OTA update it from there". Issue
 [#53](https://github.com/TaskTask/homespeak/issues/53). This is step 6 of
 [screen-protocol-2-only.md](../screen-protocol-2-only.md) ("OTA through Homespeak"), widened to the Satellite1.
@@ -229,6 +229,41 @@ build offered, and updates off per device (D88).
 - **Differences from the design above:** the public key is in the code, not `firmware/keys.yaml` (it is the
   project's key, not house config). Core doesn't download images yet; that comes with step 3, when one is offered.
   The Board choice already existed (a screen's Board type), so nothing was added for it.
+
+## As built (steps 3 and 4)
+
+Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Decision D98.
+
+- **Homespeak, core** (`core/firmware_updates.py`). A job is `waiting → offered → downloading → restarting → trial
+  → confirmed`, or `rolled_back`, `failed`, `expired` or `cancelled`. Jobs are kept in `data/firmware/jobs.json`.
+  - `POST /api/firmware/update {device, version, confirm}` starts one. It refuses an API token (only a signed-in
+    person approves). It also refuses a device with updates off, a locked device unless `confirm` is its name,
+    any version but the newest, an image without app rollback (screens), and a second job while one is active.
+  - Core downloads the image into `data/firmware/images/<sha256>.bin` and checks its size and sha256.
+  - A job waits up to 30 minutes for the device to be idle. It restarts that wait while the doorbell is up or
+    rang in the last 2 minutes.
+  - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
+    new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
+  - `PUT /api/firmware/settings {device, updates?, locked?}` sets the device's `firmware:` block in devices.yaml.
+    API tokens can't reach any `/api/firmware/` path (`TOKEN_DENIED`).
+- **Homespeak, voice** (`voice/firmware.py`).
+  - The relay sends `fw.offer` and `fw.cancel` and serves `/v1/firmware/<offer>.bin` ([protocol](../protocol.md#firmware-updates)).
+  - It works out what blocks an offer: a turn, the minute after one, a ringing timer or one due within 15
+    minutes, a sleep sound.
+  - It cancels an offer when a turn starts on that device.
+- **The Devices page.** Under Hardware → Firmware:
+  - an **Update to <version>** button (a confirm, or for a locked device a dialog that needs its name typed);
+  - the job's progress line, with **Stop**;
+  - the toggles **Updates from Homespeak** and **Locked**.
+- **Screens** (homespeak-hardware ab7c0df and f1d95f1, `docs/ota-rollback.md` "Updates from Homespeak").
+  - `core/fw_offer` checks the offer (Monocypher Ed25519, vendored).
+  - The image comes over the link's pinned https: a PSRAM-stack task downloads, and the loop task writes flash.
+    The board marker and sha256 are checked before `Update.end()`.
+  - The restart goes through the existing pending-verify or app-level trial.
+  - The screen refuses a build at or below the last one it wrote.
+  - The CrowPanel image is at 96.9 % of its slot.
+- **Still to come:** the Satellite1 handler (step 5, after #78), then the rollout (step 6): one device at a
+  time, the spare screen first.
 
 ## Risks
 
