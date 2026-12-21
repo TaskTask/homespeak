@@ -381,22 +381,23 @@ class Hub:
         """Called by the store under its lock. Returns which linked screens took it and which didn't."""
         if replaced is not None:
             await self._events_closed([replaced])
-        sent: list[str] = []
-        failed: list[str] = []
-        for name, link in list(self.displays().items()):
-            if self.event_for_screen(ev, name):
-                (sent if await self._show_notice(link, ev) else failed).append(name)
+        # to every display at once, so stalled ones cost 2 s in all, not 2 s each (core gives the call 10 s)
+        to = [(name, link) for name, link in self.displays().items() if self.event_for_screen(ev, name)]
+        took = await asyncio.gather(*(self._show_notice(link, ev) for _, link in to))
+        sent = [name for (name, _), ok in zip(to, took) if ok]
+        failed = [name for (name, _), ok in zip(to, took) if not ok]
         log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
                  f"; not taken by {', '.join(failed)}" if failed else "")
         return {"delivered": sent, "failed": failed}
 
     async def _events_closed(self, gone: list[Event]) -> None:
         """Closes each on the screens that took it (not recomputed from `to`: a screen's area may have changed)."""
-        for ev in gone:
-            for link in list(self.displays().values()):
+        async def close_on(link: Any) -> None:   # one display's closes in order; the displays at once
+            for ev in gone:
                 if ev.id in link.notices_shown:
                     link.notices_shown.discard(ev.id)
                     await self._send_notice(link, msg("notice.close", id=ev.id))
+        await asyncio.gather(*(close_on(link) for link in list(self.displays().values())))
 
     async def events_watch(self) -> None:
         """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""

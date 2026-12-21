@@ -297,6 +297,23 @@ async def test_a_stalled_screen_doesnt_hold_up_the_others(hub, monkeypatch):
     assert [m["t"] for m in notices(ok)] == ["notice", "notice.close"]
 
 
+async def test_many_stalled_screens_cost_one_wait_not_one_each(hub, monkeypatch):
+    import homespeak.voice.devices.hub as hubmod
+    monkeypatch.setattr(hubmod, "NOTICE_SEND_S", 0.2)
+    h = hub()
+
+    class Stalled(FakeLink):
+        async def send_str(self, s):
+            await asyncio.sleep(10)
+    from homespeak.voice.devices.hub import Screen
+    for i in range(6):
+        h.screens[f"panel-{i}"] = Screen(f"panel-{i}", "", Stalled())
+    t0 = asyncio.get_running_loop().time()
+    _, shown = await h.events.put(ev())
+    assert asyncio.get_running_loop().time() - t0 < 0.6       # 6 x 0.2 s if sent one after another
+    assert shown == {"delivered": [], "failed": [f"panel-{i}" for i in range(6)]}
+
+
 async def test_a_screen_that_links_never_gets_an_alert_closed_meanwhile(hub):
     h = hub()
     a, b = ev(title="A"), ev(title="B")
