@@ -35,6 +35,7 @@ class Case:
     latency_max_s: float | None = None   # reply budget per step; default by kind (LATENCY_BUDGET_S in runner)
     ha_data: dict[str, Any] = field(default_factory=dict)      # replaces parts of evals/ha/fixtures.yaml
     reminders: list[dict[str, Any]] = field(default_factory=list)   # {text, time, day?} set before the first step
+    alerts: list[dict[str, Any]] = field(default_factory=list)   # /api/events bodies up on the screens at the start
     ha_down: bool = False
     calendar_down: bool = False                                # the calendar server can't be reached
     travel_down: bool = False                                  # the routing provider doesn't answer (#30)
@@ -71,7 +72,7 @@ def parse_case(d: dict[str, Any], file: str) -> Case:
             raise ValueError(f"{file}:{d['id']}: each step needs exactly one of text, say, audio")
     known = {"id", "steps", "text", "say", "audio", "expect", "device", "state", "sound", "holds", "timers", "ha_down", "calendar_down", "travel_down",
              "fetch_fails", "sound_server_down", "background", "tags", "must_pass", "note", "now", "ref",
-             "latency_max_s", "ha_data", "reminders", "speaker", "identity"}
+             "latency_max_s", "ha_data", "reminders", "speaker", "identity", "alerts"}
     unknown = set(d) - known
     if unknown:
         raise ValueError(f"{file}:{d['id']}: unknown keys {sorted(unknown)}")
@@ -85,7 +86,7 @@ def parse_case(d: dict[str, Any], file: str) -> Case:
     return Case(id=d["id"], file=file, steps=steps, device=d.get("device", "voice-jordan"), state=d.get("state") or {},
                 sound=d.get("sound") or {}, holds=d.get("holds"), timers=d.get("timers") or [], now=d.get("now"),
                 latency_max_s=d.get("latency_max_s"), ha_data=d.get("ha_data") or {},
-                reminders=list(d.get("reminders") or []),
+                reminders=list(d.get("reminders") or []), alerts=list(d.get("alerts") or []),
                 ha_down=bool(d.get("ha_down")), calendar_down=bool(d.get("calendar_down")),
                 travel_down=bool(d.get("travel_down")), fetch_fails=bool(d.get("fetch_fails")),
                 sound_server_down=bool(d.get("sound_server_down")), background=d.get("background"),

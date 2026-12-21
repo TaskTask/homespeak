@@ -46,6 +46,8 @@ from ..reminders.chime import reminder_text
 from ..reminders.store import ReminderStore
 from ..timers.clock import say_when
 from ..timers.alert import is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
+from ...events import EventStore, parse_event
+from ...events.ack import is_ack_phrase
 from ..timers.store import TimerStore
 from ..tools.base import Conversation, DeviceContext, ToolContext, keep_for_history
 from ..tools.phone import remember_reply
@@ -408,6 +410,9 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
     reminders.on_due = lambda dev, rs: spoken.append(
         cfg.agent().line("reminder", reminder_text([r.text for r in rs]))) or True    # in the agent's words
     await setup_reminders(reminders, case, cfg.timezone)
+    alerts = EventStore(None, now=clock)   # alerts up on the screens (every screen: the case's device's included)
+    for body in case.alerts:
+        await alerts.add(parse_event(body, "api:home-assistant", clock()))
     brief_on = {"v": False}
 
     async def alarm_stopped(dev, stopped):           # the hub's morning brief, said where evals can check it
@@ -455,12 +460,17 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
 
     async def server_handles(text: str, turn_id: str) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
         """What the hub does itself with these words before the model is asked (devices/hub.py, _exchange; keep
-        the two in step): "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe,
+        the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe,
         "learn my voice" and "who am I?" (speaker recognition: what is said next depends on the voice, so a text
         eval checks only that the server takes them), and the endings ("stop listening", "never mind", a bare
         "stop"). None: the model gets them."""
         ringing = timers.ringing(case.device)
         ends = ending(text)
+        acks = [e for e in reversed(alerts.active()) if e.severity != "info"][:1] \
+            if not ringing and is_ack_phrase(text) and dev_cfg.screen else []
+        if acks:
+            return "dismiss_alert", {}, {"ok": True, "dismissed": [
+                e.title for e in await alerts.close([e.id for e in acks], "acked", by=case.device)]}
         if not ringing and stops_a_ring_elsewhere(text) and timers.ringing():
             return "stop_timer_alert", {}, {"ok": True, "stopped": [
                 t.name for t in await timers.dismiss_ids([t.id for t in timers.ringing()])]}
@@ -573,7 +583,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
                             timers=len(timers.of_kind(case.device, "timer")),
                             alarms=len(timers.of_kind(case.device, "alarm")),
                             ringing=len(timers.ringing(case.device)),
-                            ringing_house=len(timers.ringing()),
+                            ringing_house=len(timers.ringing()), alerts_up=len(alerts.active()),
                             timer_list=[{"name": t.name, "kind": t.kind, "ringing": t.ringing,
                                          "remaining_s": round(t.remaining(clock())),
                                          "ends": dt.datetime.fromtimestamp(t.ends_at, ZoneInfo(cfg.timezone))

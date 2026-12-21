@@ -31,6 +31,8 @@ from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
 from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
+from ...events import Event, EventStore
+from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
@@ -279,6 +281,11 @@ class Hub:
         services.sounds.on_state = self._sound_state_changed
         services.reminders.on_due = self._reminders_due
         services.timers.on_stopped = self._alarm_stopped
+        if services.events is None:
+            services.events = EventStore(None, services.now)
+        self.events: EventStore = services.events
+        self.events.on_shown = self._event_shown
+        self.events.on_closed = self._events_closed
         services.screen_for_device = self.display_screen_for
 
     # ------------------------------------------------------------------ helpers
@@ -291,6 +298,56 @@ class Hub:
     def screen_for(self, sat: str) -> Screen | None:
         name = self.display_screen_for(sat)
         return self.screens.get(name) if name else None
+
+    # ------------------------------------------------------------------ alerts (events/, protocol 1.5 `notice`)
+    def _screen_area(self, name: str) -> str:
+        """A screen's area: its own device's room, else the room of the voice device it is paired with."""
+        for d in (self.cfg.device(name), self.cfg.device(self.cfg.screens.get(name) or "")):
+            if d is not None and d.room:
+                return d.room.strip().lower()
+        return ""
+
+    def event_for_screen(self, ev: Event, name: str) -> bool:
+        """`to` names device IDs (the screen's, or its voice device's) or areas; empty is every screen."""
+        if not ev.to:
+            return True
+        want = {t.strip().lower() for t in ev.to}
+        sat = (self.cfg.screens.get(name) or "").lower()
+        return name.lower() in want or (sat and sat in want) or (self._screen_area(name) in want)
+
+    def alerts_for_device(self, device: str) -> list[Event]:
+        """The alerts up on this voice device's paired screen, newest first."""
+        scr = self.display_screen_for(device)
+        if not scr:
+            return []
+        return [e for e in reversed(self.events.active()) if self.event_for_screen(e, scr)]
+
+    async def _event_shown(self, ev: Event, replaced: Event | None) -> list[str]:
+        if replaced is not None:
+            await self._events_closed([replaced])
+        sent = []
+        for scr in list(self.screens.values()):
+            if self.event_for_screen(ev, scr.name) and await scr.send(msg("notice", **ev.notice())):
+                sent.append(scr.name)
+        log.info("alert %s (%s) shown on %s", ev.id, ev.severity, ", ".join(sent) or "no screen")
+        return sent
+
+    async def _events_closed(self, gone: list[Event]) -> None:
+        for ev in gone:
+            for scr in list(self.screens.values()):
+                if self.event_for_screen(ev, scr.name):
+                    await scr.send(msg("notice.close", id=ev.id))
+
+    async def events_watch(self) -> None:
+        """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""
+        while True:
+            nxt = self.events.next_expiry()
+            wait = 30.0 if nxt is None else min(max(nxt - self.services.now(), 0.5), 30.0)
+            await asyncio.sleep(wait)
+            try:
+                await self.events.expire()
+            except Exception:  # noqa: BLE001 - keep watching
+                log.exception("events: expiry failed")
 
     async def to_screen(self, sat: str, t: str, **fields: Any) -> None:
         """To the device's paired screen, and to the device itself if it shows its own UI (caps.display)."""
@@ -1205,16 +1262,26 @@ class Hub:
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
                 ringing = self.services.timers.ringing(sat.name) if text else []
+                # nothing rings here and an alert is up on this device's screen: "got it" / "OK" acknowledges it
+                acks = ([e for e in self.alerts_for_device(sat.name) if e.severity != "info"][:1]
+                        if text and not ringing and is_ack_phrase(text) else [])
                 # nothing rings here but "stop the timer" was said: stop the house's rings elsewhere (D104)
                 elsewhere = (self.services.timers.ringing()
-                             if text and not ringing and stops_a_ring_elsewhere(text) else [])
+                             if text and not ringing and not acks and stops_a_ring_elsewhere(text) else [])
                 snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
                 ends = ending(text) if text else None
                 enroll = dc.conv.enroll if sp is not None else None
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
-                if elsewhere:
+                if acks:
+                    cancel.set()
+                    at.closing = True
+                    name, result = "dismiss_alert", {"ok": True, "dismissed": [
+                        e.title for e in await self.events.close([e.id for e in acks], "acked", by=sat.name)]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif elsewhere:
                     cancel.set()
                     at.closing = True
                     name, result = "stop_timer_alert", {"ok": True, "stopped": [
@@ -1647,6 +1714,9 @@ class Hub:
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
         async with self._rings_lock:  # in order with the broadcasts
             await scr.send(msg("rings", list=self.rings_payload()))
+        for ev in self.events.active():
+            if self.event_for_screen(ev, name):
+                await scr.send(msg("notice", **ev.notice()))
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:
@@ -1676,6 +1746,10 @@ class Hub:
             # The screen's mute button (protocol 1.1): mutes its satellite from the server side, whatever the
             # device's own switch says; kept while the device reconnects.
             await self.apply_screen_mute(scr.satellite, bool(m.get("state")))
+            return
+        if t == "notice.ack" and m.get("id"):
+            # Got it on any screen takes the alert down everywhere it was shown (even a display-only screen)
+            await self.events.close([str(m["id"])], "acked", by=scr.name)
             return
         if t == "timer.stop" and m.get("ids"):
             # Stop on any screen stops those rings whatever device they are on (D104), even a display-only screen

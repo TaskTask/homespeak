@@ -953,6 +953,8 @@ async def build(cfg: Config) -> Server:
                         searcher=OpenRouterSearcher(), timezone=cfg.timezone, features=cfg.features,
                         reminders=ReminderStore(cfg.data_dir / "reminders.sqlite"),
                         calendar=make_calendar(cfg.features, cfg.timezone, ha=ha))
+    from ..events import EventStore
+    services.events = EventStore(cfg.data_dir / "events.jsonl")
     from .screen_relay import show_picture
     from .travel import make_provider
     services.travel = make_provider(cfg.features.travel)
@@ -997,6 +999,7 @@ async def build(cfg: Config) -> Server:
         await srv.mdns.start()
     asyncio.create_task(_housekeeping(cfg, turnlog))
     srv.night_task = asyncio.create_task(hub.night_watch())
+    srv.events_task = asyncio.create_task(hub.events_watch())
     return srv
 
 

@@ -239,6 +239,42 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             return web.json_response({"ok": False, "error": str(e)[:300] or type(e).__name__}, status=502)
         return web.Response(body=wav, content_type="audio/wav")
 
+    # ------------------------------------------------------------------ events (core's /api/events, events/)
+    async def events_post(req: web.Request) -> web.Response:
+        """{"via": who sent it (core sets it from the token or the person), "event": the caller's body}."""
+        from ..events import EventError, parse_event
+        try:
+            b = await req.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "body must be JSON"}, status=400)
+        hub = server.hub
+        try:
+            ev = parse_event((b or {}).get("event"), str((b or {}).get("via") or ""), server.services.now())
+        except EventError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422)
+        delivered = [n for n in hub.screens if hub.event_for_screen(ev, n)]
+        await hub.events.add(ev)
+        return web.json_response({"ok": True, "id": ev.id, "delivered": delivered, "queued": []}, status=202)
+
+    async def events_get(req: web.Request) -> web.Response:
+        hub = server.hub
+        if req.query.get("active") in ("1", "true", "yes"):
+            return web.json_response({"ok": True, "events": [e.as_dict() for e in hub.events.active()]})
+        return web.json_response({"ok": True, "events": hub.events.history()})
+
+    async def events_delete(req: web.Request) -> web.Response:
+        eid = req.match_info.get("eid") or ""
+        events = server.hub.events
+        if eid:
+            gone = await events.close([eid], "deleted")
+        elif req.query.get("dedupe"):
+            gone = await events.close_dedupe(req.query["dedupe"])
+        else:
+            return web.json_response({"ok": False, "error": "name an event id or ?dedupe="}, status=422)
+        if not gone:
+            return web.json_response({"ok": False, "error": "no such event up"}, status=404)
+        return web.json_response({"ok": True, "closed": [e.id for e in gone]})
+
     async def screen_mute(req: web.Request) -> web.Response:
         """Mute a satellite from a protocol 1.0 mute tile. `state` null toggles the screen's own bit."""
         body = await req.json()
@@ -529,6 +565,10 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_post("/speak", speak)
     app.router.add_post("/speak/preview", speak_preview)
     app.router.add_post("/screen-mute", screen_mute)
+    app.router.add_post("/events", events_post)
+    app.router.add_get("/events", events_get)
+    app.router.add_delete("/events", events_delete)
+    app.router.add_delete("/events/{eid}", events_delete)
     app.router.add_get("/pair/pending", pair_pending)
     app.router.add_get("/pair/slots", pair_slots)
     app.router.add_post("/pair/{rid}/approve", pair_approve)

@@ -347,7 +347,9 @@ Two ways in, same API:
   server keeps only SHA-256 hashes, in the secret `API_TOKENS="name=<sha256>,..."` (an environment variable, like
   `DEVICE_TOKENS`). Make one with `homespeak api-token NAME` (prints the token and its entry), or hash a token you
   made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
-  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings. History records the
+  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings. `--scope events` is
+  only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
+  name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant". History records the
   save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
   falls back to the cookie.
 * **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has
