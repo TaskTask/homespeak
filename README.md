@@ -133,7 +133,7 @@ Dec 17 2026:
 - Picking the nearest device by speech over noise when several hear a wake (#83 step 2, added Dec 20 2026;
   [plan](docs/plans/2026-12-20-wake-continue-arbitration.md); live since Dec 20 2026, `sha-da00ff0`)
 - Built-in screens: timers and alarms full screen and as chips, ringing views, takeover priorities, the doorbell and
-  text alerts (#87 to #97, [design](docs/ux/2026-12-20-screen-builtins.md), decided Dec 20 2026; added Dec 20 2026)
+  text alerts (#87 to #97, [design](docs/ux/2026-12-20-screen-builtins.md), D103 to D106; added Dec 20 2026)
 
 The voice assistant's own issues moved here from nightstand-voice on Dec 17 2026 (#1; nightstand-voice is archived
 and its issue links redirect): [voice-assistant issues](https://github.com/TaskTask/homespeak/issues?q=is%3Aopen+label%3Avoice-assistant).

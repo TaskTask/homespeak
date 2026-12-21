@@ -214,18 +214,18 @@ void alarm_ringing() {
   button(l, X(12) + S(272) + S(12), y, S(172), h, 0, "Stop", false, type::kTitle);
 }
 
-// ---- a timer ringing, by day: the ring full and the overrun counting up ----
+// ---- a timer ringing, by day: the ring full, the ended timer at 0:00 (no count-up) ----
 void timer_ringing() {
   lv_obj_t* l = layer(theme_bg());
   chrome(l, false);
   const int d = S(206);
   lv_obj_t* a = arc(l, d, 100, theme_accent(), theme_line());
   lv_obj_align(a, LV_ALIGN_TOP_MID, 0, S(16));
-  lv_obj_t* name = text(l, ui_font_medium(S(type::kLabel)), theme_accent(), "Tea is done");
+  lv_obj_t* name = text(l, ui_font_medium(S(type::kLabel)), theme_accent(), "Tea");
   lv_obj_align_to(name, a, LV_ALIGN_CENTER, 0, -S(46));
-  lv_obj_t* t = text(l, ui_font_medium(S(64)), theme_text(), "-0:42");
+  lv_obj_t* t = text(l, ui_font_medium(S(64)), theme_text(), "0:00");
   lv_obj_align_to(t, a, LV_ALIGN_CENTER, 0, S(6));
-  lv_obj_t* of = text(l, ui_font(S(type::kCaption)), theme_text_faint(), "4 min timer");
+  lv_obj_t* of = text(l, ui_font(S(type::kCaption)), theme_text_faint(), "4 min timer is done");
   lv_obj_align_to(of, a, LV_ALIGN_CENTER, 0, S(52));
   const int y = S(242), h = S(60);
   button(l, kDisplayWidth / 2 - S(200) - S(6), y, S(200), h, icon::kStop, "Stop", true, type::kTitle);

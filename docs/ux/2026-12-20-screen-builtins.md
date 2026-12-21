@@ -1,9 +1,10 @@
 # Built-in screens: timers, alarms, the doorbell and text alerts
 
-A design proposal, 2026-12-20. Nothing here is built. It covers the screens Homespeak draws itself, as opposed to
+A design, 2026-12-20; **decided** the same day (Ryan accepted every recommendation, and changed decision 11: a
+ringing timer shows 0:00, no count-up). Being built from the issues below. It covers the screens Homespeak draws itself, as opposed to
 the pages people make in the Screen Designer: how timers and alarms look, what takes over the screen and what
 gives it back, what happens at night, and how other screens and devices with no screen do the same jobs. The
-[decisions for Ryan](#decisions-for-ryan) are at the end, each with a recommendation. The build pieces are
+[decisions](#decisions) are at the end. The build pieces are
 [issues](#build-pieces-issues).
 
 **Mockups** are real renders. The firmware's own UI code (TaskTask/homespeak-hardware `fbf707f`, its `src/ui`
@@ -61,7 +62,7 @@ The **header band** (the top 32 EU px, already kept clear by the voice overlay) 
 holds **chips**: one per running timer (name and time left), one per alert that collapsed, mute and voice offline.
 Chips stay in the order they came, never re-sorted by time left, severity or ringing (the rule that screen lists keep
 their order). **A tap on a chip brings that thing back full screen**; it never cancels anything (today's firmware
-cancels; see [decision 2](#decisions-for-ryan)). Where chips don't fit, the last chip is "+2".
+cancels; [decision 2](#decisions)). Where chips don't fit, the last chip is "+2".
 
 ### Several at once: priorities
 
@@ -120,7 +121,7 @@ the timer asked about. The spoken words aren't also printed: the view is the ans
 
 **Ringing** ([timer](2026-12-20-screen-builtins/800x480/04b-timer-ringing.png),
 [alarm at night](2026-12-20-screen-builtins/800x480/04-alarm-ringing-night.png)): a takeover. A timer shows its
-full ring, "Tea is done" and how long it has been done (-0:42, counting up), with **Stop** (the accent) and
+full ring, its name and the ended timer at **0:00** (no count-up; decision 11), with **Stop** (the accent) and
 **+1 min**. An alarm shows the time it was set for, its name, which device rings it, and **Snooze 9 min** (the big
 accent button: a half-asleep hand finds it) beside **Stop**. A tap anywhere else does nothing, so a ring is never
 stopped by accident. Voice works as now ("stop", "snooze"), plus "add a minute".
@@ -238,7 +239,7 @@ Content-Type: application/json
   automation when the warning is cancelled. `GET /api/events?active=1` lists what is up and who acknowledged it.
 - `to.screens` takes **device IDs, which come from the hardware** (`nightstand-` and the MAC's last six hex
   digits, D83's rule), or area names; never the editable friendly name.
-- On the screen link (protocol 1.3; a screen that doesn't know them ignores them): `notice{id, kind, severity,
+- On the screen link (protocol 1.5; a screen that doesn't know them ignores them): `notice{id, kind, severity,
   title, text, icon, category, source, expires_at, ack}` and `notice.close{id}` as events.md has them, and the screen
   sends `notice.ack{id}`. A 1.0 screen gets the notification pop-up instead.
 
@@ -247,10 +248,11 @@ From Home Assistant, until the integration's `notify` entities exist (D54):
 ```yaml
 rest_command:
   homespeak_alert:
-    url: "http://homespeak.lan:8780/api/events"
+    url: "https://homespeak.lan:8780/api/events"
     method: POST
     headers:
       Authorization: !secret homespeak_events_auth   # "Bearer ..."
+    verify_ssl: false   # or trust Homespeak's own certificate; core serves HTTPS only by default
     content_type: "application/json"
     payload: >-
       {"kind": "alert", "severity": "{{ severity }}", "title": {{ title | tojson }},
@@ -272,12 +274,15 @@ rest_command:
 Server: an `extend_timer` tool ("add two minutes to the pasta"), `show` sent after `list_timers` and `set_timer`
 when the device has a paired screen, and the `view`-based endings next to `closes_screen`.
 
-## Decisions for Ryan
+## Decisions
 
-| # | Decision | Recommendation |
+Decided by Ryan on 2026-12-20: every recommendation, except 11, which he changed ("Google timers don't count up,
+just show the timer that ended").
+
+| # | Question | Decided |
 |---|---|---|
 | 1 | While a timer runs, is the idle screen the timer view (Google Home) or the photos with a chip? | **The timer view**; photos come back when the last timer ends. |
-| 2 | A tap on a timer chip: open the timer, or cancel it (today)? | **Open it.** Cancelling from a 26 px chip is too easy to do by mistake. |
+| 2 | A tap on a timer chip: open the timer, or cancel it (before)? | **Open it.** Cancelling from a 26 px chip is too easy to do by mistake. |
 | 3 | Cancel by touch: one tap, a second tap to confirm, or a long press? | **A second tap** ("Tap again to cancel", 3 s). A long press isn't discoverable. |
 | 4 | Takeover order. | **Urgent alert, doorbell, alarm, timer, normal alert.** The doorbell is above a ringing alarm because it lasts 30 s and the alarm keeps ringing underneath. |
 | 5 | Alert severity: events.md's info / normal / urgent, or a new four-level scale like the weather service's? | **events.md's three.** The sender maps (an NWS Extreme or Severe warning is `urgent`, a Moderate one `normal`, an advisory `info`). |
@@ -286,13 +291,13 @@ when the device has a paired screen, and the `view`-based endings next to `close
 | 8 | Alarm buttons. | **Snooze 9 min as the big accent button, Stop beside it.** Timers get Stop and +1 min, no snooze. |
 | 9 | HA's timer list. | **Publish Homespeak's timers and alarms to HA**; don't show HA's own satellites' timers on our screens yet. |
 | 10 | How long an asked-for timer view stays. | **15 s over a page or a recipe; for good over idle.** |
-| 11 | A ringing timer: count the overrun up (-0:42) or show 0:00? | **Count up**, as Google does; it answers "how long has that been going?". |
+| 11 | A ringing timer: count the overrun up or show 0:00? | **0:00**: the ended timer with its name, no count-up (Ryan's change). |
 | 12 | Urgent alerts: must they be acknowledged, or can they time out? | **Acknowledged** (or expired). Normal ones collapse after 60 s; info ones never take over. |
 | 13 | A missed ring (it ran out with no one there). | **A dim chip for 30 minutes** ("Tea done 4:56"). |
 
 ## Build pieces (issues)
 
-Opened 2026-12-20; none started until Ryan answers the decisions above. Voice parts carry `voice-assistant`.
+Opened 2026-12-20; being built in the order below. Voice parts carry `voice-assistant`.
 
 | Issue | Piece | Where |
 |---|---|---|
