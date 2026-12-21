@@ -34,7 +34,8 @@ END = ["stop listening", "you can stop listening", "stop talking", "never mind",
 CLOSE = ["close", "close it", "close that", "close this", "close the screen", "close the recipe",
          "close the instructions", "close the steps", "done", "i'm done", "all done", "we're done", "i'm finished",
          "finished", "i'm finished with it", "done with it", "i'm done with it", "dismiss", "dismiss it",
-         "dismiss that", "hide it", "hide that", "clear the screen", "you can close it", "you can close that"]
+         "dismiss that", "hide it", "hide that", "clear the screen", "you can close it", "you can close that",
+         "close the timer", "close the timers", "hide the timer", "hide the timers", "hide timers"]
 # filler allowed around and between them; never enough on its own ("okay" alone, "no" alone go to the model)
 FILLER = ["ok", "okay", "kay", "alright", "all right", "oh", "um", "umm", "uh", "hmm", "well", "actually", "no",
           "nah", "nope", "hey", "jarvis", "hey jarvis", "so", "and", "just", "please", "you can", "then", "for now",
