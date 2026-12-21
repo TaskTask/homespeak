@@ -274,7 +274,7 @@ async def test_screen_stops_alert(alert_hub, services, clock):
     hub.turn_done.clear()
     await hub.screen_message(s, {"t": "timer.stop"})
     await asyncio.wait_for(hub.turn_done.wait(), 2)
-    assert services.timers.list() == [] and scr.text[-1]["t"] in ("timers", "state")
+    assert services.timers.list() == [] and scr.text[-1]["t"] in ("timers", "state", "rings")
 
 
 async def test_device_rang_marks_ringing_and_reconnect_resumes_alert(alert_hub, services, clock):
@@ -679,3 +679,89 @@ async def test_snooze_button_message(alert_hub, services, clock):
     left = services.timers.list()
     assert [(t.name, t.ringing) for t in left] == [("8 AM alarm", False)]
     assert left[0].ends_at == pytest.approx(clock.t + 9 * 60)
+
+
+# ------------------------------------------------------------------ screens: set order, rings everywhere, +1 min
+async def test_screen_timers_keep_the_order_they_were_set(alert_hub, services, clock):
+    hub = alert_hub()
+    await services.timers.add("voice-left", 600, "pasta")
+    await services.timers.add("voice-left", 120, "tea")
+    assert [t["label"] for t in hub.timers_payload("voice-left")] == ["pasta", "tea"]
+    assert [t.label for t in services.timers.list("voice-left")] == ["tea", "pasta"]  # spoken soonest first
+
+
+async def test_a_ring_shows_on_every_screen_and_any_screen_stops_it(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    own, other = FakeLink(), FakeLink()
+    await hub.screen_connected("nightstand-left", own)
+    s_other = await hub.screen_connected("kitchen", other)  # a screen with no voice of its own
+    assert other.text[-1] == {"t": "rings", "list": []}
+    t = await services.timers.add("voice-left", 20, "pasta")
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    rings = [m for m in other.text if m["t"] == "rings"][-1]["list"]
+    assert [(r["id"], r["name"], r["device"]) for r in rings] == [(t.id, "pasta timer", "voice-left")]
+    assert [m for m in own.text if m["t"] == "rings"][-1]["list"] == rings
+    hub.turn_done.clear()
+    await hub.screen_message(s_other, {"t": "timer.stop", "ids": [t.id]})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []
+    assert [m for m in other.text if m["t"] == "rings"][-1]["list"] == []
+    assert [m for m in link.text if m["t"] == "timers"][-1]["list"] == []  # the ringing device stops too
+
+
+async def test_stop_the_timer_on_another_device_stops_a_ring_elsewhere(toolset, ctx, services, clock):
+    await services.timers.add("voice-other", 5, "tea")
+    clock.t += 5
+    await services.timers.fire_due()
+    assert (await call(toolset, ctx, "stop_timer_alert"))["stopped"] == ["tea timer"]
+    assert services.timers.list() == []
+
+
+async def test_plus_one_minute_from_the_screen(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    run = await services.timers.add("voice-left", 600, "pasta")
+    await hub.screen_message(s, {"t": "timer.extend", "id": run.id, "s": 60})
+    got = services.timers.get(run.id)
+    assert got.ends_at == pytest.approx(clock.t + 660) and got.duration_s == 660
+    ring = await services.timers.add("voice-left", 20, "tea")
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await hub.screen_message(s, {"t": "timer.extend", "id": ring.id})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    tea = [t for t in services.timers.list() if t.label == "tea"]
+    assert len(tea) == 1 and tea[0].id != ring.id and not tea[0].ringing
+    assert tea[0].ends_at == pytest.approx(clock.t + 60)
+
+
+async def test_snooze_from_the_screen(alert_hub, services, clock):
+    hub = alert_hub()
+    sat, link = await connect(hub)
+    scr = FakeLink()
+    s = await hub.screen_connected("nightstand-left", scr)
+    await services.timers.add("voice-left", 60, kind="alarm", clock="8 AM")
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await hub.screen_message(s, {"t": "timer.snooze"})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    left = services.timers.list()
+    assert [(t.name, t.ringing) for t in left] == [("8 AM alarm", False)]
+    assert left[0].ends_at == pytest.approx(clock.t + 9 * 60)
+
+
+async def test_extend_refuses_an_alarm_and_silly_amounts(services, clock):
+    alarm = await services.timers.add("voice-left", 60, kind="alarm", clock="8 AM")
+    tea = await services.timers.add("voice-left", 60, "tea")
+    assert await services.timers.extend(alarm.id, 60) is None
+    assert await services.timers.extend(tea.id, 0) is None
+    assert await services.timers.extend(tea.id, 7200) is None
+    assert await services.timers.extend("nope", 60) is None

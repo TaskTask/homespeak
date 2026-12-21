@@ -97,9 +97,12 @@ class TimerStore:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
 
-    def list(self, device: str | None = None) -> list[Timer]:
+    def list(self, device: str | None = None, order: str = "ends") -> list[Timer]:
+        """Soonest first (`ends`, for speaking them), or in the order they were set (`set`, for screens: a list on
+        a screen keeps its order and is never re-sorted by time left or ringing)."""
         q = f"SELECT {COLS} FROM timers"
-        rows = self._db.execute(q + (" WHERE device = ?" if device else "") + " ORDER BY ends_at, rowid",
+        by = " ORDER BY rowid" if order == "set" else " ORDER BY ends_at, rowid"
+        rows = self._db.execute(q + (" WHERE device = ?" if device else "") + by,
                                 (device,) if device else ()).fetchall()
         return [Timer(*r[:5], bool(r[5]), r[6], r[7]) for r in rows]
 
@@ -150,6 +153,30 @@ class TimerStore:
             if not snooze:
                 await self._stopped(device, gone)
         return gone
+
+    async def dismiss_ids(self, ids: list[str]) -> list[Timer]:
+        """Stop these ringing timers whatever device they are on (Stop on any screen). Returns the ones stopped."""
+        devices = dict.fromkeys(t.device for t in self.ringing() if t.id in ids)
+        gone: list[Timer] = []
+        for dev in devices:
+            gone += await self.dismiss(dev, ids)
+        return gone
+
+    async def extend(self, timer_id: str, seconds: float) -> Timer | None:
+        """Add time to a timer (+1 min). A running one ends later (same id); a ringing one stops and runs again
+        for `seconds` as a new timer with the same name (a new id, as a snooze, so a device that rang the old id
+        stops). Alarms aren't extended: they snooze. Returns the timer now running, or None."""
+        t = self.get(timer_id)
+        if t is None or t.kind != "timer" or not 1 <= seconds <= 3600:
+            return None
+        if not t.ringing:
+            self._db.execute("UPDATE timers SET ends_at = ends_at + ?, duration_s = duration_s + ? WHERE id = ?",
+                             (seconds, seconds, timer_id))
+            self._db.commit()
+            await self._changed(t.device)
+            return self.get(timer_id)
+        await self.dismiss(t.device, [t.id], snooze=True)
+        return await self.add(t.device, seconds, t.label or t.name.removesuffix(" timer"), kind="timer")
 
     async def _stopped(self, device: str, gone: list[Timer]) -> None:
         if self.on_stopped:

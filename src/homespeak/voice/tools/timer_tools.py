@@ -191,7 +191,11 @@ def _alarm_hm(a, tz: str) -> tuple[int, int]:
 
 
 async def stop_timer_alert(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    stopped = await ctx.services.timers.dismiss(ctx.device.name)
+    store = ctx.services.timers
+    stopped = await store.dismiss(ctx.device.name)
+    if not stopped:
+        # nothing rings here: "stop the timer" stops a ring on another device in the house (D104)
+        stopped = await store.dismiss_ids([t.id for t in store.ringing()])
     if not stopped:
         return {"error": "nothing is ringing"}
     return {"ok": True, "stopped": [t.name for t in stopped], "say": "Say nothing, or at most 'OK'."}

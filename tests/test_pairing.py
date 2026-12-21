@@ -66,7 +66,7 @@ class Stack:
             if m.type != aiohttp.WSMsgType.TEXT:
                 return {"closed": ws.close_code, "type": m.type}
             d = json.loads(m.data)
-            if d.get("t") != "ping":
+            if d.get("t") not in ("ping", "rings"):  # background: pings, and the house's ringing list
                 return d
 
     async def approve(self, rid, **body):
