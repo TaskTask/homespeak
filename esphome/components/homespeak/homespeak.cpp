@@ -589,6 +589,12 @@ void HomespeakComponent::fetch_sound(const std::string &id, const std::string &u
 
 void HomespeakComponent::generate_sound(const std::string &id) { this->post_job_(Job{Job::GENERATE, id, "", ""}); }
 
+// PSRAM only: internal RAM is what Wi-Fi, TLS and the audio tasks live on (about 38 KB free once linked), and a
+// plain new/malloc of the 48 KB pre-roll ring came from there and aborted (build d1d1b49).
+void *HomespeakComponent::alloc_big(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
+void HomespeakComponent::free_big(void *p) { heap_caps_free(p); }
+
 void HomespeakComponent::set_mic(bool on) {
   if (on == this->mic_on_.load())
     return;

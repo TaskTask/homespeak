@@ -159,6 +159,13 @@ struct FakeIO : SatelliteIO {
   std::vector<std::string> fetches, generates;
   bool linked = true;
   bool mic = false;
+  bool no_psram = false;  // alloc_big fails, as on a board without the memory
+  int big_allocs = 0;
+  void *alloc_big(size_t bytes) override {
+    big_allocs++;
+    return no_psram ? nullptr : std::malloc(bytes);
+  }
+  std::vector<std::string> logs;
   bool send_text(const std::string &json) override {
     if (!linked)
       return false;
@@ -174,7 +181,7 @@ struct FakeIO : SatelliteIO {
   }
   void generate_sound(const std::string &id) override { generates.push_back(id); }
   void set_mic(bool on) override { mic = on; }
-  void log(int, const std::string &) override {}
+  void log(int, const std::string &m) override { logs.push_back(m); }
   // the last message of type t, or an empty document
   JsonDocument last(const std::string &t) {
     for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
@@ -566,7 +573,16 @@ static void test_satellite() {
     CHECK_EQ(sample(0), static_cast<int16_t>((30000 - 24000) % 1000));
     CHECK(parse_frame(io.frames[74].data(), io.frames[74].size(), f));
     CHECK_EQ(sample(319), static_cast<int16_t>(29999 % 1000));
+    // every sample in order across the ring's wrap (sent in two pieces, no copy)
+    bool in_order = true;
+    for (size_t k = 0; k < 75; k++) {
+      CHECK(parse_frame(io.frames[k].data(), io.frames[k].size(), f));
+      for (size_t i = 0; i < 320; i++)
+        in_order = in_order && sample(i) == static_cast<int16_t>((6000 + k * 320 + i) % 1000);
+    }
+    CHECK(in_order);
   }
+  CHECK_EQ(io.big_allocs, 1);  // the ring, once, before the first hello
   std::vector<int16_t> live(320, 7);
   sat.mic(live.data(), live.size());  // live audio follows as turn 0 until turn_start
   CHECK_EQ(io.frames.size(), 76u);
@@ -851,6 +867,38 @@ struct DiagIO : FakeIO {
   }
 };
 
+// A board without PSRAM for the 48 KB ring: no pre-roll, never an abort. The mic opens at turn_start (as before 1.4).
+static void test_satellite_without_psram() {
+  Assets assets;
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  io.no_psram = true;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-test");
+  sat.set_wake_words({"hey_jarvis"});
+  sat.link_up(1000);
+  CHECK(!sat.has_preroll());
+  CHECK(io.last("hello")["caps"]["preroll"].isNull());
+  CHECK(!io.logs.empty() && io.logs.back().find("pre-roll off") != std::string::npos);
+  CHECK(!io.mic);
+  std::vector<int16_t> idle(30000, 3);
+  sat.mic(idle.data(), idle.size());  // a frame that slips through before the mic stops: dropped
+  sat.wake("Hey Jarvis", 1001);
+  CHECK(io.last("wake")["pre_ms"].isNull());
+  CHECK(io.frames.empty());
+  sat.handle_text(R"({"t":"turn_start","turn":2})", 1002);
+  CHECK(io.mic);
+  std::vector<int16_t> mic(640, 5);
+  sat.mic(mic.data(), mic.size());
+  CHECK_EQ(io.frames.size(), 2u);
+  CHECK_EQ(io.frames[0][1], 2);
+  sat.handle_text(R"({"t":"turn_end","turn":2,"reason":"done"})", 1003);
+  CHECK(!io.mic);
+  sat.link_down(1004);
+  sat.link_up(1005);
+  CHECK_EQ(io.big_allocs, 1);  // tried once, not at every link
+}
+
 static void test_hello_diag() {
   Assets assets;
   Mixer mixer(16000, 4);
@@ -942,6 +990,7 @@ int main() {
   test_micgain();
   test_mixer();
   test_satellite();
+  test_satellite_without_psram();
   test_hello_diag();
   test_fw_offer();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

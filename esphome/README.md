@@ -131,8 +131,11 @@ reset (hold the Action button 22 s) erases the token too; the device ID stays.
 The speech channel (XMOS channel 0, echo cancelled) runs whenever the link is up and the device isn't muted: the last
 1.5 s is kept in a 48 KB ring in PSRAM and sent with a wake, then the live mic, before the server opens the turn, so
 "hey Jarvis, what time is it?" works in one breath (protocol 1.4, [the pre-roll](../docs/protocol.md#the-pre-roll),
-#82). Nothing leaves the device until a wake. To check on the hardware: the channel 0 source left running beside
-the wake word, and the ring landing in PSRAM.
+#82). Nothing leaves the device until a wake. The ring is taken from PSRAM once, before the first hello
+(`heap_caps_malloc(MALLOC_CAP_SPIRAM)`; internal RAM has about 38 KB free once linked, and build d1d1b49, which took
+it from there, aborted at every boot). The log says which: "pre-roll on: a 1.5 s ring (48 KB) in PSRAM", or
+"pre-roll off: no PSRAM for its 48 KB ring", and then the device sends no `caps.preroll` and opens the mic only at
+`turn_start`, as before 1.4. The same holds for the Voice PE (the same component).
 
 Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. Sleep sounds come
 from `sound.fetch` (same origin, same pinned TLS, hash checked) or are generated on the device (surf, fan, brown,

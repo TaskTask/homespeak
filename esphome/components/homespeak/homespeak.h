@@ -86,6 +86,8 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void set_mic(bool on) override;
   void log(int level, const std::string &msg) override;
   bool diag(::hs_core::DeviceDiag &out) override;
+  void *alloc_big(size_t bytes) override;
+  void free_big(void *p) override;
 
  protected:
   enum class Phase : uint8_t {
