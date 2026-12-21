@@ -13,8 +13,9 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Awaitable, Callable
 
 from . import p2
@@ -125,6 +126,10 @@ class ScreenEngine:
         self.bus = bus if bus is not None else MemoryBus()
         self._now = now or (lambda: datetime.now(timezone.utc))
         self.voice_mute = voice_mute
+        # Puts an event up through the voice engine (POST /events on its control API; service.Control sets it):
+        # the doorbell's morning chip on a nightstand (#93). None: no chip.
+        self.post_event: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
+        self.house: dict[str, Any] = _house(self.root)
         self.docs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}
         self.actions: list[dict[str, Any]] = []
@@ -156,6 +161,7 @@ class ScreenEngine:
 
     def load(self) -> None:
         self.docs = load_dir(self.root)
+        self.house = _house(self.root)
         if self.photos is None:
             from ..paths import data_dir
             from ..photos.service import Photos
@@ -471,6 +477,7 @@ class ScreenEngine:
 
     async def consider_doorbell(self, entity: str, previous: str | None, current: str | None) -> None:
         """A state change. A binary sensor rings on off→on; an event rings when its timestamp changes to a recent one."""
+        fresh = False
         for name, doc in self.docs.items():
             if not doc["enabled"]:
                 continue
@@ -481,10 +488,53 @@ class ScreenEngine:
                     continue
                 if page["popup"] == "never":
                     continue
+                if not fresh:   # a ring: the night and the quiet devices as saved now (Settings saves voice.yaml)
+                    self.house, fresh = _house(self.root), True
+                if self.quiet_now(name, doc):
+                    # A nightstand at night (`quiet: always` in devices.yaml, voice.yaml's night:) stays dark and
+                    # keeps a chip for the morning (D105); other screens show the doorbell as by day.
+                    log.info("%s doorbell at night on a quiet device: a chip for the morning", name)
+                    await self._doorbell_chip(name, doc, page)
+                    continue
                 if page["popup"] == "quietHours" and in_quiet_hours(page, local_now(doc, self.now())):
                     log.info("%s doorbell during quiet hours; leaving the screen as it is", name)
                     continue
                 await self.show(name, page["id"], force=True)
+
+    def quiet_now(self, name: str, doc: dict[str, Any]) -> bool:
+        """Is it night and is this screen (or the voice device it is paired with) set never to break quiet?"""
+        quiet = self.house["quiet"]
+        if name not in quiet and str(doc.get("paired_voice") or "") not in quiet:
+            return False
+        from ..voice.sounds.wake import is_night       # the voice engine's own test: equal ends are no night
+        return is_night(self._house_time().timestamp(), *self.house["night_min"], self.house.get("tz") or "UTC")
+
+    def _house_time(self) -> datetime:
+        now = self.now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        return now.astimezone(ZoneInfo(self.house.get("tz") or "UTC"))
+
+    async def _doorbell_chip(self, name: str, doc: dict[str, Any], page: dict[str, Any]) -> None:
+        """An info alert to this screen alone: a chip that doesn't light the room, up until the morning is well
+        under way (the night's end and 4 hours). Rings in one night are one chip, with the last ring's time."""
+        if self.post_event is None:
+            return
+        house = self._house_time()          # the night ends in the house's time; the ring's time is the screen's
+        end_h, end_m = (int(x) for x in self.house["night"][1].split(":"))
+        until = house.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+        if until <= house:
+            until += timedelta(days=1)
+        at = local_now(doc, self.now()).strftime("%I:%M %p").lstrip("0")
+        title = str(page.get("title") or "Doorbell")
+        try:
+            await self.post_event({
+                "severity": "info", "title": f"{title} rang {at}", "text": f"The doorbell rang at {at}.",
+                "icon": "mdi:doorbell", "category": "doorbell", "source_label": "Doorbell",
+                "to": {"screens": [name]}, "dedupe": _night_key(name),
+                "expires_at": (until + timedelta(hours=4)).isoformat()})
+        except Exception as e:      # the voice engine down: the ring is only logged
+            log.warning("doorbell chip for %s: %s", name, e)
 
     async def on_ha(self, entity: str, previous: str | None, current: str | None) -> None:
         """A Home Assistant state change: ring a doorbell on the rising edge, then refresh a page that shows it."""
@@ -1312,6 +1362,54 @@ class ScreenEngine:
             log.warning("doorbell camera frame is %d bytes; the panel drops anything over 60KB", len(raw))
             return None
         return fitted
+
+
+def _night_key(name: str) -> str:
+    """The morning chip's dedupe key: the screen's name, or a hash of it when that would pass the 64 the API takes."""
+    key = f"doorbell-night:{name}"
+    if len(key) > 64:
+        import hashlib
+        key = "doorbell-night:" + hashlib.sha1(name.encode()).hexdigest()[:24]
+    return key
+
+
+def _house(root: Path) -> dict[str, Any]:
+    """What the screens take from the voice config: the night (voice.yaml `night:`, 21:00 to 07:00 when unset) and
+    the devices set never to break quiet (`quiet: always` in devices.yaml: a nightstand), with their screens."""
+    import yaml
+
+    from ..voice.config import DEVICES_FILE, VOICE_FILE
+
+    def read(path: Path) -> dict[str, Any]:
+        try:
+            data = yaml.safe_load(path.read_text()) if path.exists() else {}
+        except (OSError, yaml.YAMLError) as e:
+            log.warning("screens: %s: %s", path.name, e)
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    from ..voice.sounds.wake import WakeSoundError, clock_minutes
+    voice = read(Path(root) / VOICE_FILE)
+    night = voice.get("night") or {}
+    tz = str(voice.get("timezone") or "UTC")      # the house's, as the voice engine reads it
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("screens: voice.yaml timezone %r isn't known; using UTC", tz)
+        tz = "UTC"
+    try:   # as the voice engine reads it: an unquoted 22:30 is YAML's 1350 (base 60)
+        a = clock_minutes(night.get("start", "21:00"), "night.start")
+        b = clock_minutes(night.get("end", "07:00"), "night.end")
+    except WakeSoundError as e:
+        log.warning("screens: voice.yaml %s; using 21:00 to 07:00", e)
+        a, b = 21 * 60, 7 * 60
+    start, end = f"{a // 60:02d}:{a % 60:02d}", f"{b // 60:02d}:{b % 60:02d}"
+    quiet: set[str] = set()
+    for dev_name, dev in (read(Path(root) / DEVICES_FILE).get("devices") or {}).items():
+        if isinstance(dev, dict) and str(dev.get("quiet") or "").strip().lower() == "always":
+            # every name it goes by, as voice/config.py resolves them: its key, its voice_id, its screen
+            quiet.update(str(v).strip() for v in (dev_name, dev.get("voice_id"), dev.get("screen")) if v)
+    return {"night": (start, end), "night_min": (a, b), "quiet": quiet, "tz": tz}
 
 
 def in_hours(minute: int, start: str, end: str) -> bool:

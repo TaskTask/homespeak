@@ -97,7 +97,8 @@ devices:
 - `wake_bias_db:` on a device (dB, -20 to 20, 0 by default) is added to its speech over noise, for a mic that is
   louder or quieter than the others; `earshot:` (a group name) makes devices in different rooms count as one room
   for the rules below (a laptop that hears the bedroom). Both are devices.yaml only for now (a save on the page keeps
-  them). A wake on a ringing device stops the ring there and sends `timer.stop` instead; another device in the same
+  them). `quiet: always` on a device (a nightstand, or its screen) never breaks the night: its screen stays dark for
+  the doorbell then and keeps a chip for the morning ([screens](screens.md), #93). A wake on a ringing device stops the ring there and sends `timer.stop` instead; another device in the same
   room or group then opens no turn from a wake for `late_wake_ms`.
 - `turns.priority_wait_ms` (400): if the window's winner has an idle, unmuted device with a higher priority in its
   room that hasn't woken, the winner waits this much longer for it. Only a winner that holds its audio from the

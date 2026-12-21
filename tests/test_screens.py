@@ -258,6 +258,105 @@ async def test_taps_call_home_assistant_and_the_doorbell_respects_quiet_hours(tm
     assert eng.live["voice_dev"]["page"] == "home"
 
 
+async def test_a_nightstand_stays_dark_for_the_doorbell_at_night_and_keeps_a_chip_for_the_morning(tmp_path):
+    """D105 (#93): `quiet: always` (devices.yaml) at night (voice.yaml night:): no doorbell page, an info chip on
+    that screen alone; by day, and on other screens at night, the doorbell shows as before."""
+    from homespeak.events import parse_event
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '22:30', end: '06:30' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"},
+        "kitchen": {"capabilities": ["display"]}}}))
+    doc = sample()
+    doc["pages"][2]["popup"] = "always"
+    write_screen(tmp_path, {**doc, "topic": "kitchen", "paired_voice": ""}, name="kitchen")
+    eng, bus = engine(tmp_path, doc, now=NIGHT)          # 23:30 UTC, the screens' time zone
+    posted = []
+
+    async def post(ev):
+        posted.append(ev)
+    eng.post_event = post
+    for n in ("voice_dev", "kitchen"):
+        await eng.on_result(n, "event,startup,55,eu,device=sunton,fw=1")
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] != "door"            # the nightstand stays as it was
+    assert eng.live["kitchen"]["page"] == "door"                          # the kitchen shows it
+    assert len(posted) == 1
+    ev = parse_event(posted[0], "", NIGHT.timestamp())
+    assert ev.severity == "info" and ev.to == ["voice_dev"] and ev.title == "Door rang 11:30 PM"
+    assert ev.expires_at == datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc).timestamp()   # 06:30 + 4 h
+    assert ev.dedupe == "doorbell-night:voice_dev" and ev.source == "Doorbell"
+    # the night changed in Settings (voice.yaml saved) applies at the next ring, with no reload
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '23:45', end: '06:30' }\n")
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] == "door" and len(posted) == 1
+    await eng.on_result("voice_dev", "event,buttonPress2,bExit,bExit")
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '22:30', end: '06:30' }\n")
+    # by day the nightstand shows it as before
+    eng._now = lambda: WHEN
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] == "door" and len(posted) == 1
+    # a test ring is deliberate: it shows at night too
+    eng._now = lambda: NIGHT
+    await eng.on_result("voice_dev", "event,buttonPress2,bExit,bExit")
+    await eng.ring("voice_dev")
+    assert eng.live["voice_dev"]["page"] == "door"
+
+
+def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
+    from homespeak.screens.engine import _house
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "quiet": set(), "tz": "UTC"}
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 22:30, end: '06:45' }\n")   # YAML's 1350
+    assert _house(tmp_path)["night"] == ("22:30", "06:45")
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: 'late', end: '07:00' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "screen-left": {"capabilities": ["display"], "quiet": "always"}, "voice-mac": {"quiet": "silent"},
+        "bedside": {"capabilities": ["voice", "display"], "voice_id": "nightstand-123456", "quiet": "always"}}}))
+    assert _house(tmp_path) == {"night": ("21:00", "07:00"), "night_min": (1260, 420), "tz": "UTC",
+                                "quiet": {"screen-left", "bedside", "nightstand-123456"}}
+
+
+def test_the_night_chip_key_fits_the_api_and_equal_night_ends_are_no_night(tmp_path):
+    from homespeak.events import parse_event
+    from homespeak.screens.engine import _night_key
+    assert _night_key("voice_dev") == "doorbell-night:voice_dev"
+    long = "n" * 64
+    key = _night_key(long)
+    assert len(key) <= 64 and key != _night_key("m" * 64)
+    assert parse_event({"title": "x", "dedupe": key}, "", 0).dedupe == key
+    # night: 07:00 to 07:00 is no night for the voice engine (sounds/wake.py is_night), so none here either
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("night: { start: '07:00', end: '07:00' }\n")
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"}}}))
+    eng, _ = engine(tmp_path, sample(), now=NIGHT)
+    assert not eng.quiet_now("voice_dev", eng.docs["voice_dev"])
+
+
+async def test_the_doorbell_night_is_the_houses_time_zone_not_the_screens(tmp_path):
+    """voice.yaml's timezone decides the night; a screen left on UTC doesn't move it."""
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("timezone: America/Los_Angeles\n")      # night 21:00 to 07:00
+    (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
+        "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"}}}))
+    doc = sample()                                      # time_zone UTC
+    doc["pages"][2]["popup"] = "always"
+    eleven_pm_la = datetime(2026, 12, 15, 7, 0, tzinfo=timezone.utc)   # 07:00 UTC is 23:00 the night before in LA
+    eng, _ = engine(tmp_path, doc, now=eleven_pm_la)
+    posted = []
+
+    async def post(ev):
+        posted.append(ev)
+    eng.post_event = post
+    await eng.on_result("voice_dev", "event,startup,55,eu,device=sunton,fw=1")
+    await eng.consider_doorbell("binary_sensor.doorbell", "off", "on")
+    assert eng.live["voice_dev"]["page"] != "door" and len(posted) == 1
+    # the chip stays until 4 h after 07:00 in LA (15:00 UTC); the ring time is the screen's (UTC)
+    assert posted[0]["expires_at"].startswith("2026-12-15T11:00:00-08:00")
+    assert posted[0]["title"] == "Door rang 7:00 AM"
+
+
 async def test_navigation_opens_the_thermostat(tmp_path):
     eng, bus = engine(tmp_path, sample())
     await eng.on_result("voice_dev", "event,startup,55,eu,device=sunton,fw=1")
