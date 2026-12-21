@@ -247,6 +247,44 @@ async def test_alert_announces_and_voice_stop(alert_hub, services, clock):
     assert link.text[-1]["t"] == "turn_end"
 
 
+@pytest.mark.parametrize("text,secs", [("add a minute", 60), ("one more minute", 60), ("another minute please", 60),
+                                       ("give me two more minutes", 120), ("plus 5 minutes", 300), ("+1 min", 60),
+                                       ("five more minutes", 300), ("add 10 minutes to the timer", 600)])
+def test_extend_phrases(text, secs):
+    from homespeak.voice.timers.alert import extend_phrase_s
+    assert extend_phrase_s(text) == secs
+    assert not is_stop_phrase(text)
+
+
+@pytest.mark.parametrize("text", ["add milk", "add twenty minutes", "add 30 minutes", "what time is it", "stop",
+                                  "add a minute and a half", "how many more minutes", "minute",
+                                  "add 1.5 minutes", "add 0.5 minutes", "add 2,5 minutes", "add half a minute",
+                                  "add 2 3 minutes", "add two or three minutes",
+                                  "add a minute to the five minute timer", "add one minute to the 2 minute timer"])
+def test_not_extend_phrases(text):
+    from homespeak.voice.timers.alert import extend_phrase_s
+    assert extend_phrase_s(text) is None
+
+
+async def test_add_a_minute_while_a_timer_rings_runs_it_again_without_the_model(alert_hub, services, clock):
+    """#90: the alert turn takes "add a minute" as it takes "stop": the ring stops and the timer runs a minute more
+    under its own name."""
+    hub = alert_hub("Add a minute.")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20, "pasta")
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    [t] = services.timers.list("voice-left")
+    assert t.name == "pasta timer" and not t.ringing and t.remaining(clock()) == 60
+    assert hub.brain.llm.requests == []
+    rec = [r for r in hub.turnlog.recent(10) if r.heard == "Add a minute."][0]
+    assert rec.tool_calls[0]["name"] == "extend_timer" and rec.tool_calls[0]["result"]["added"] == "1 minute"
+
+
 async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
     hub = alert_hub("OK")
     sat, link = await connect(hub)

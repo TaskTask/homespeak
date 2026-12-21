@@ -30,10 +30,11 @@ from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
-from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
+from ..timers.alert import (announcement, extend_phrase_s, is_snooze_phrase, is_stop_phrase,
+                           stops_a_ring_elsewhere)
 from ...events import Event, EventStore, to_acknowledge
 from ...events.ack import is_ack_phrase
-from ..tools.timer_tools import snooze
+from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
 from ..turnlog.store import Recorder, TurnLog, TurnRecord
@@ -1345,6 +1346,9 @@ class Hub:
                 elsewhere = (self.services.timers.ringing()
                              if text and not ringing and not acks and stops_a_ring_elsewhere(text) else [])
                 snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
+                # "add a minute" while a timer rings here: it runs again for that long (#90); an alarm snoozes
+                ringing_timers = [t for t in ringing if t.kind == "timer"]
+                extend_s = extend_phrase_s(text) if ringing_timers and not snoozing else None
                 ends = ending(text) if text else None
                 enroll = dc.conv.enroll if sp is not None else None
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
@@ -1362,6 +1366,15 @@ class Hub:
                     at.closing = True
                     name, result = "stop_timer_alert", {"ok": True, "stopped": [
                         t.name for t in await self.services.timers.dismiss_ids([t.id for t in elsewhere])]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif extend_s:
+                    cancel.set()
+                    at.closing = True
+                    for t in ringing_timers:
+                        await self.services.timers.extend(t.id, extend_s)
+                    name, result = "extend_timer", {"ok": True, "extended": [t.name for t in ringing_timers],
+                                                    "added": say_duration(extend_s)}
                     recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
                     recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
                 elif ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):

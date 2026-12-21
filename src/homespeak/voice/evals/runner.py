@@ -45,14 +45,14 @@ from ..cal import CalendarReader, FakeCalendarSource
 from ..reminders.chime import reminder_text
 from ..reminders.store import ReminderStore
 from ..timers.clock import say_when
-from ..timers.alert import is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
+from ..timers.alert import extend_phrase_s, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
 from ...events import EventStore, parse_event, to_acknowledge
 from ...events.ack import is_ack_phrase
 from ..timers.store import TimerStore
 from ..tools.base import Conversation, DeviceContext, ToolContext, keep_for_history
 from ..tools.phone import remember_reply
 from ..tools.recipe import normalize_recipe
-from ..tools.timer_tools import snooze
+from ..tools.timer_tools import say_duration, snooze
 from ..tools.web_search import FakeSearcher, OpenRouterSearcher
 from ..turnlog.store import Recorder, TurnRecord
 from .cases import Case
@@ -481,8 +481,16 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         if not ringing and stops_a_ring_elsewhere(text) and timers.ringing():
             return "stop_timer_alert", {}, {"ok": True, "stopped": [
                 t.name for t in await timers.dismiss_ids([t.id for t in timers.ringing()])]}
+        ringing_timers = [t for t in ringing if t.kind == "timer"]
+        snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
+        extend_s = extend_phrase_s(text) if ringing_timers and not snoozing else None
+        if extend_s:
+            for t in ringing_timers:
+                await timers.extend(t.id, extend_s)
+            return "extend_timer", {}, {"ok": True, "extended": [t.name for t in ringing_timers],
+                                        "added": say_duration(extend_s)}
         if ringing and (is_snooze_phrase(text) or is_stop_phrase(text) or ends == "stop"):
-            if any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text):
+            if snoozing:
                 return "snooze_alarm", {}, {"ok": True, "snoozed": [t.name for t in await snooze(timers, case.device)]}
             return "stop_timer_alert", {}, {"ok": True, "stopped": [t.name for t in await timers.dismiss(case.device)]}
         cmd = voice_command(text)

@@ -88,3 +88,10 @@
     - text: snooze
       advance_s: 70
       expect: { tools: [snooze_alarm], alarms: 1, ringing: 0, timer_list: [{ kind: alarm, remaining_s: 540 }] }
+- id: alarm-five-more-minutes-snoozes
+  must_pass: true
+  timers: [{ alarm: "10:31 PM" }]
+  steps:
+    - text: five more minutes
+      advance_s: 70
+      expect: { tools: [snooze_alarm], not_tools: [extend_timer], alarms: 1, ringing: 0 }
