@@ -1,0 +1,15 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# The default for every build, and the only one CI makes: no ESPHome native OTA. The vendors' configs (FutureProofHomes'
+# and Nabu Casa's) each add `ota_esphome`, which listens on the LAN and takes firmware with a password built into the
+# image; it is taken out here, so a published image holds no OTA password and nothing on the LAN can push firmware to
+# the device. `platform: homespeak` stands in for it (components/homespeak/ota.py): ESPHome builds its OTA backend
+# only when `ota:` has a platform, and FutureProofHomes' XMOS flasher needs that backend; it opens no port and has no
+# password. Updates come by the signed pull path instead (docs/plans/firmware-updates.md); USB flashing is unaffected
+# (it goes through the ESP32-S3's ROM bootloader).
+ota:
+  - platform: esphome
+    id: !remove ota_esphome
+  - platform: homespeak
+    id: ota_backend_only

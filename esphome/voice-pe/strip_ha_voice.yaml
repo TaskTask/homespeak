@@ -1,0 +1,69 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# Takes Home Assistant's voice assistant and Sendspin out of Nabu Casa's Voice PE config (esphome/voice-pe.yaml),
+# and empties the automations that used them, so voice-pe/homespeak.yaml can put Homespeak's in their place. The
+# same approach as the Satellite1's homespeak/strip_ha_voice.yaml (read it for how `!remove` and `!extend` merge).
+#
+# Kept as they are: the hardware (XMOS through voice_kit, mics, the AIC3204 DAC, the amp, the jack detect), the LED
+# ring and its effects, the dial's volume and colour, the mute switch, the media player (Home Assistant can still
+# play music over HTTP), the wake-word sensitivity select and the API (Home Assistant still gets the entities).
+#
+# Sendspin is taken out as on the Satellite1 (Ryan, Dec 19 2026): it lets anything on the network stream to the
+# speaker with no pairing.
+
+voice_assistant: !remove
+sendspin: !remove
+
+media_source:
+  - platform: sendspin
+    id: !remove sendspin_media_source
+
+media_player:
+  - platform: sendspin
+    id: !remove sendspin_group_media_player
+  - platform: speaker_source
+    id: !extend external_media_player
+    on_state: !remove
+    media_pipeline:
+      sources: !remove
+
+# wifi's on_connect also switched Sendspin's delay for the jack: it is replaced in homespeak.yaml (a mapping, since
+# it isn't in a list item with an ID).
+
+binary_sensor:
+  - platform: gpio
+    id: !extend center_button
+    on_multi_click: !remove
+  # Their jack actions also switched Sendspin's delay.
+  - platform: gpio
+    id: !extend jack_plugged
+    on_press: !remove
+    on_release: !remove
+
+# The dial also set Sendspin's group volume.
+sensor:
+  - platform: rotary_encoder
+    id: !extend dial
+    on_clockwise: !remove
+    on_anticlockwise: !remove
+
+# Their timer ring played through the media player and was turned on by the voice assistant; Homespeak rings timers
+# itself.
+switch:
+  - platform: template
+    id: !extend timer_ringing
+    on_turn_on: !remove
+    on_turn_off: !remove
+
+script:
+  - id: !remove control_group_volume
+  - id: !remove activate_stop_word_once
+  - id: !extend control_leds
+    then: !remove
+  - id: !extend fetch_first_active_timer
+    then: !remove
+  - id: !extend check_if_timers_active
+    then: !remove
+  - id: !extend apply_wake_word_sensitivity
+    then: !remove

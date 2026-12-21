@@ -36,8 +36,8 @@ def test_release_key_is_the_same_in_both_places():
 
 
 def _image(folder: Path, name: str, board: str, variant: str, version: str, extra: bytes = b"") -> None:
-    marker = b"" if board == "satellite1" else f"NSBOARD={board};NSAPPROLLBACK=1;".encode()
-    embedded = version.removeprefix("satellite1-").encode()
+    marker = b"" if board in release.COMPONENT_BOARDS else f"NSBOARD={board};NSAPPROLLBACK=1;".encode()
+    embedded = version.removeprefix(board + "-").encode()
     (folder / name).write_bytes(b"\xe9" + marker + embedded + extra + bytes(100))
     (folder / f"{name}.json").write_text(json.dumps({"board": board, "variant": variant, "version": version}))
 
@@ -136,11 +136,47 @@ def test_cache_drops_a_source_no_longer_polled(tmp_path):
     ("9a567cc+never-healthy", "", "9a567cc", "std", False),
     ("satellite1-dev", "", "", "std", False),
     ("satellite1-1a2b3c4", "satellite1", "1a2b3c4", "std", True),
+    ("voice-pe-dev", "", "", "std", False),
+    ("voice-pe-1a2b3c4", "voice-pe", "1a2b3c4", "std", True),
+    ("voice-pe-1a2b3c4", "", "1a2b3c4", "std", True),
+    ("voice-pe-8mb-1a2b3c4", "voice-pe-8mb", "1a2b3c4", "std", True),
+    ("voice-pe-8mb-1a2b3c4", "", "1a2b3c4", "std", True),
     ("", "", "", "std", False),
 ])
 def test_parse_fw(fw, board, commit, variant, rel):
     r = parse_fw(fw, board)
     assert (r.commit, r.variant, r.release) == (commit, variant, rel)
+
+
+@pytest.mark.parametrize("fw,board", [
+    ("satellite1-1a2b3c4", "satellite1"),
+    ("voice-pe-1a2b3c4", "voice-pe"),
+    ("voice-pe-8mb-1a2b3c4", "voice-pe-8mb"),   # the longest match, not voice-pe
+    ("voice-pe-8mb-dev", "voice-pe-8mb"),
+    ("9a567cc", ""),
+    ("", ""),
+])
+def test_board_from_fw(fw, board):
+    assert fwmod.board_from_fw(fw) == board
+
+
+def test_the_component_boards_are_the_same_everywhere():
+    assert release.COMPONENT_BOARDS == fwmod.COMPONENT_BOARDS
+    assert set(fwmod.COMPONENT_BOARDS) == set(fwmod.SOURCES[SAT])
+    init = (Path(__file__).resolve().parents[1] / "esphome" / "components" / "homespeak" / "__init__.py").read_text()
+    for board in fwmod.COMPONENT_BOARDS:
+        assert f'"{board}":' in init
+
+
+def test_the_release_script_takes_voice_pe_images(tmp_path, monkeypatch):
+    _image(tmp_path, "voice-pe-std.bin", "voice-pe", "std", "voice-pe-1a2b3c4")
+    _image(tmp_path, "voice-pe-8mb-std.bin", "voice-pe-8mb", "std", "voice-pe-8mb-1a2b3c4")
+    monkeypatch.setenv("FIRMWARE_SIGNING_KEY", PEM)
+    monkeypatch.setattr(release, "RELEASE_KEY", PUB)
+    assert release.main([str(tmp_path), "--source", SAT, "--build", "7", "--commit", "1a2b3c4" + "0" * 33]) == 0
+    m = json.loads((tmp_path / "manifest.json").read_text())
+    assert {(i["board"], i["version"]) for i in m["images"]} == {
+        ("voice-pe", "voice-pe-1a2b3c4"), ("voice-pe-8mb", "voice-pe-8mb-1a2b3c4")}
 
 
 class FakeGitHub:

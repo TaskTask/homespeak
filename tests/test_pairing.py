@@ -221,6 +221,7 @@ async def test_a_satellite1_pairs_and_connects_with_the_firmwares_own_hellos(sta
 def test_parse_hello_model():
     h = parse_hello({"hw": "satellite1-a1b2c3", "kind": "voice", "model": "Satellite1"})
     assert h["model"] == "satellite1"
+    assert parse_hello({"hw": "voice-pe-a1b2c3", "kind": "voice", "model": "voice-pe-8mb"})["model"] == "voice-pe-8mb"
     assert parse_hello({"hw": "abcd1234", "kind": "voice"})["model"] == ""
     for junk in ("../x", "x" * 33, "two words", "-lead"):
         assert parse_hello({"hw": "abcd1234", "kind": "voice", "model": junk})["model"] == ""

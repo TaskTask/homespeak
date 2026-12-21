@@ -5,6 +5,8 @@ audio HAT) into a Homespeak voice device: it pairs on the Devices page like the 
 wss:// with the server's certificate pin built in, and does wake words, turns, replies, timers, the wake chime and
 sleep sounds through its own speaker. Not tried on the hardware yet (see [Status](#status)).
 
+The Home Assistant Voice PE is built the same way from the same component: [README-voice-pe.md](README-voice-pe.md).
+
 How it is put together (path B of the Satellite1 research, #49): FutureProofHomes' own ESPHome config,
 pinned to a release, drives the hardware (and flashes the XMOS firmware on first boot); their Home Assistant voice
 assistant is taken out; and our ESPHome component, `components/homespeak`, speaks Homespeak's protocol
@@ -25,9 +27,25 @@ ESPHome 2026.10.2 (the version FutureProofHomes' v0.2.2 pins). From this directo
 
 ```bash
 pip install esphome==2026.10.2
-echo 'ota_password: "<a long random string>"' > secrets.yaml     # never committed (.gitignore)
 esphome compile satellite1.yaml
 ```
+
+### OTA
+
+No build has ESPHome native OTA unless you ask for it, and CI never does (`ota/off.yaml`, the default
+`homespeak_ota`): a password built into a published image could be read by anyone who downloads it and used to push
+firmware to the device over the LAN. CI checks every image for that (`tools/firmware/check_no_ota.py`: a canary
+password, and ESPHome's OTA code). Updates move to the signed pull path
+([docs/plans/firmware-updates.md](../docs/plans/firmware-updates.md)); until then a device on a CI build is updated
+over USB. For a build of your own with native OTA, the password comes from the environment, and the image is then
+yours alone (never publish it):
+
+```bash
+HOMESPEAK_OTA_PASSWORD='<a long random string>' esphome -s homespeak_ota ota/local.yaml run satellite1.yaml
+```
+
+USB flashing doesn't use OTA (it goes through the ESP32-S3's ROM bootloader), so it works the same with or without
+it.
 
 The firmware is `.esphome/build/satellite1/build/firmware.factory.bin` (first flash) and `firmware.ota.bin`
 (updates). CI builds it on every change under `esphome/` (`.github/workflows/satellite1.yml`, GitHub-hosted runners
@@ -56,13 +74,15 @@ device says `fw: satellite1-<commit>` and `board: satellite1` in its hello (prot
 3. **Wi-Fi first, nothing else**: give it Wi-Fi with Improv, over USB serial right after flashing
    (`esphome run` asks) or over Bluetooth (the ring breathes blue; press the Action button to allow it). No Wi-Fi
    is in the YAML.
-4. Then pairing ([below](#pairing)). Updates after that go over the air with `ota_password`.
+4. Then pairing ([below](#pairing)). Updates after that: over USB the same way (`--device /dev/ttyACM0`; without
+   `--device`, `esphome run` would try OTA, which a CI build doesn't have), or OTA with a local build ([OTA](#ota)).
 
 FutureProofHomes' Sendspin (Music Assistant's streaming) is taken out: it let anything on the network play through
 the speaker with no pairing. Home Assistant can still play through the media player over the API.
 
 ESPHome's native API stays on (FutureProofHomes' sensors, the radar, Home Assistant if you want them there). Its key
-can be provisioned at runtime only in the first 15 minutes after a boot (`provisioning:`), since it also guards OTA.
+can be provisioned at runtime only in the first 15 minutes after a boot (`provisioning:`), since on a build with
+native OTA it also guards OTA.
 
 ## Pairing
 

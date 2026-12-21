@@ -1,9 +1,11 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-name: Satellite1 firmware
+name: ESPHome firmware
 
-# The FutureProofHomes Satellite1 as a Homespeak voice device (esphome/README.md): the component's host tests, then
-# the firmware built with the pinned ESPHome. GitHub-hosted runners only: this runs on pull requests from forks.
+# The ESPHome voice devices (the Satellite1, esphome/README.md; the Voice PE, esphome/README-voice-pe.md): the
+# component's host tests, then each board's firmware built with the pinned ESPHome, then on main one signed release
+# with every board's image. GitHub-hosted runners only: this runs on pull requests from forks. The file keeps its
+# old name so the run numbers, and with them the release tags (firmware-<run>-<attempt>), carry on.
 on:
   push:
     branches: [main]
@@ -16,9 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  firmware:
+  host-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: esphome
@@ -26,6 +28,25 @@ jobs:
       - uses: actions/checkout@v4
       - name: Host tests (pairing, frames, mixer, sounds, satellite)
         run: tests/run.sh
+
+  firmware:
+    needs: host-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # board: what the device says in its hello and the release feed's board; config: the top-level YAML;
+        # name: ESPHome's device name (the build folder).
+        include:
+          - {board: satellite1, config: satellite1.yaml, name: satellite1}
+          - {board: voice-pe, config: voice-pe.yaml, name: voice-pe}
+          - {board: voice-pe-8mb, config: voice-pe-8mb.yaml, name: voice-pe}
+    defaults:
+      run:
+        working-directory: esphome
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install esphome==2026.10.2
@@ -35,33 +56,50 @@ jobs:
             ~/.cache/esphome
             ~/.cache/Espressif
             ~/.platformio
-          key: esphome-2026.10.2-${{ hashFiles('esphome/satellite1.yaml') }}
-          restore-keys: esphome-2026.10.2-
-      # A throwaway OTA password for the build only; a real device's comes from your own secrets.yaml.
-      - name: secrets.yaml for the build
+          key: esphome-2026.10.2-${{ matrix.board }}-${{ hashFiles(format('esphome/{0}', matrix.config)) }}
+          restore-keys: |
+            esphome-2026.10.2-${{ matrix.board }}-
+            esphome-2026.10.2-
+      # No build here has ESPHome native OTA (esphome/ota/off.yaml): a password built into a published image is
+      # readable by anyone who downloads it. A throwaway canary is set as every OTA password a build could read
+      # (secrets.yaml, HOMESPEAK_OTA_PASSWORD), and "No OTA in the image" fails if it, or native OTA, gets in.
+      - name: The OTA password canary
         run: |
-          echo "ota_password: \"ci-$(openssl rand -hex 12)\"" > secrets.yaml
+          OTA_CANARY="ci-ota-canary-$(openssl rand -hex 12)"
+          echo "OTA_CANARY=$OTA_CANARY" >> "$GITHUB_ENV"
+          echo "HOMESPEAK_OTA_PASSWORD=$OTA_CANARY" >> "$GITHUB_ENV"
+          echo "ota_password: \"$OTA_CANARY\"" > secrets.yaml
+      # The merged config (after every vendor package): ota: only the listener-free homespeak platform, nothing
+      # else that takes firmware from outside, whatever a vendor bump adds.
       - name: Validate the config
-        run: esphome config satellite1.yaml > /dev/null
-      # The version the device reports (`satellite1-<commit>` in hello), and the one the release manifest names.
+        run: |
+          esphome config ${{ matrix.config }} > "$RUNNER_TEMP/merged.yaml"
+          python ../tools/firmware/check_no_ota.py --config "$RUNNER_TEMP/merged.yaml"
+      # The version the device reports (`<board>-<commit>` in hello), and the one the release manifest names.
       - name: Build
         run: |
           FW_VERSION="$(git rev-parse --short=7 HEAD)"
           echo "FW_VERSION=$FW_VERSION" >> "$GITHUB_ENV"
-          esphome -s homespeak_fw_version "$FW_VERSION" compile satellite1.yaml
+          esphome -s homespeak_fw_version "$FW_VERSION" compile ${{ matrix.config }}
       - name: Collect the firmware
+        env:
+          BOARD: ${{ matrix.board }}
+          BUILD: .esphome/build/${{ matrix.name }}/build
         run: |
           mkdir -p "$RUNNER_TEMP/fw"
-          cp .esphome/build/satellite1/build/firmware.factory.bin .esphome/build/satellite1/build/firmware.ota.bin "$RUNNER_TEMP/fw/"
+          cp "$BUILD/firmware.factory.bin" "$BUILD/firmware.ota.bin" "$RUNNER_TEMP/fw/"
           ls -l "$RUNNER_TEMP/fw"
           # The image the release feed offers (tools/firmware/release.py reads the sidecar).
           mkdir -p "$RUNNER_TEMP/release"
-          cp .esphome/build/satellite1/build/firmware.ota.bin "$RUNNER_TEMP/release/satellite1-std.bin"
-          printf '{"board": "satellite1", "variant": "std", "version": "satellite1-%s"}\n' "$FW_VERSION" \
-            > "$RUNNER_TEMP/release/satellite1-std.bin.json"
+          cp "$BUILD/firmware.ota.bin" "$RUNNER_TEMP/release/$BOARD-std.bin"
+          printf '{"board": "%s", "variant": "std", "version": "%s-%s"}\n' "$BOARD" "$BOARD" "$FW_VERSION" \
+            > "$RUNNER_TEMP/release/$BOARD-std.bin.json"
+      # Before anything is uploaded or published: no OTA password and no native OTA in any image.
+      - name: No OTA in the image
+        run: python ../tools/firmware/check_no_ota.py --canary "$OTA_CANARY" "$RUNNER_TEMP"/fw/*.bin "$RUNNER_TEMP"/release/*.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: satellite1-homespeak-firmware
+          name: ${{ matrix.board }}-homespeak-firmware
           path: ${{ runner.temp }}/fw/
           if-no-files-found: error
       # The release job's manifest with a throwaway key, so every run shows it would work; the real key is only
@@ -75,7 +113,7 @@ jobs:
           cat "$RUNNER_TEMP/release-check/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: satellite1-release-image
+          name: ${{ matrix.board }}-release-image
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
 
@@ -92,9 +130,11 @@ jobs:
     concurrency: {group: satellite1-release, cancel-in-progress: false}
     steps:
       - uses: actions/checkout@v4
+      # Every board's image in one release, so one manifest names them all.
       - uses: actions/download-artifact@v4
         with:
-          name: satellite1-release-image
+          pattern: "*-release-image"
+          merge-multiple: true
           path: ${{ runner.temp }}/release
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
@@ -111,7 +151,7 @@ jobs:
         run: |
           tag="firmware-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Satellite1 firmware ${GITHUB_SHA::7} (build $GITHUB_RUN_NUMBER)" \
+            --title "ESPHome firmware ${GITHUB_SHA::7} (build $GITHUB_RUN_NUMBER)" \
             --notes "Built by CI from ${GITHUB_SHA}. Homespeak reads manifest.json (signed: manifest.json.sig)." \
             "$RUNNER_TEMP"/release/manifest.json "$RUNNER_TEMP"/release/manifest.json.sig "$RUNNER_TEMP"/release/*.bin
           gh release list --limit 100 --json tagName,createdAt \

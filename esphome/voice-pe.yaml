@@ -1,0 +1,80 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# The Home Assistant Voice Preview Edition as a Homespeak voice device (esphome/README-voice-pe.md).
+#
+# Nabu Casa's own ESPHome config (esphome/home-assistant-voice-pe, pinned to a release) drives the hardware: the XMOS
+# XU316 and its firmware (flashed by the ESP32 when the version differs), the mics, the AIC3204 DAC, the speaker amp
+# and the 3.5 mm jack, the LED ring, the dial, the center button and the mute switch. Their Home Assistant voice
+# assistant and Sendspin are taken out (voice-pe/strip_ha_voice.yaml) and the homespeak component
+# (components/homespeak) speaks Homespeak's own protocol instead, as on the Satellite1.
+#
+#   esphome compile esphome/voice-pe.yaml                    # the 16 MB unit; voice-pe-8mb.yaml for the 8 MB one
+#   esphome run esphome/voice-pe.yaml --device /dev/ttyACM0  # first flash, by USB
+#
+# Wi-Fi comes from Improv (over USB serial, or Bluetooth with the center button), never from this file.
+
+substitutions:
+  name: voice-pe
+  friendly_name: Voice PE
+  board: voice-pe
+  # The Homespeak server's certificate pin (as in satellite1.yaml): built in, not secret.
+  homespeak_pin: "577fea773c74f5fa9ee89f43b9c62a610663e11d9745d66f7a3f0c8e9bb61578"
+  # Optional: wss://<host>:8766 when the device can't see Homespeak's mDNS advert (another VLAN). Empty: discover.
+  homespeak_server: ""
+  homespeak_fw_version: dev
+  # ESPHome native OTA: off (ota/off.yaml) in every build CI makes. A local build can turn it on with a password
+  # from the environment: -s homespeak_ota ota/local.yaml (esphome/README.md, "OTA").
+  homespeak_ota: ota/off.yaml
+  # The Voice PE release this build takes the hardware support from. 26.11.0 is the newest that allows ESPHome
+  # 2026.10.2 (the Satellite1's); 26.12.0 needs 2026.12.
+  voice_pe_ref: "26.11.0"
+  # Their sound files, from the same release instead of their dev branch.
+  vpe_sounds: https://github.com/esphome/home-assistant-voice-pe/raw/26.11.0/sounds
+  jack_connected_sound_file: ${vpe_sounds}/jack_connected.flac
+  jack_disconnected_sound_file: ${vpe_sounds}/jack_disconnected.flac
+  mute_switch_on_sound_file: ${vpe_sounds}/mute_switch_on.flac
+  mute_switch_off_sound_file: ${vpe_sounds}/mute_switch_off.flac
+  timer_finished_sound_file: ${vpe_sounds}/timer_finished.flac
+  wake_word_triggered_sound_file: ${vpe_sounds}/wake_word_triggered.flac
+  center_button_press_sound_file: ${vpe_sounds}/center_button_press.flac
+  center_button_double_press_sound_file: ${vpe_sounds}/center_button_double_press.flac
+  center_button_triple_press_sound_file: ${vpe_sounds}/center_button_triple_press.flac
+  center_button_long_press_sound_file: ${vpe_sounds}/center_button_long_press.flac
+  factory_reset_initiated_sound_file: ${vpe_sounds}/factory_reset_initiated.mp3
+  factory_reset_cancelled_sound_file: ${vpe_sounds}/factory_reset_cancelled.mp3
+  factory_reset_confirmed_sound_file: ${vpe_sounds}/factory_reset_confirmed.mp3
+  easter_egg_tick_sound_file: ${vpe_sounds}/easter_egg_tick.mp3
+  easter_egg_tada_sound_file: ${vpe_sounds}/easter_egg_tada.mp3
+  error_cloud_expired_sound_file: ${vpe_sounds}/error_cloud_expired.mp3
+
+esphome:
+  name: ${name}
+  name_add_mac_suffix: true
+  friendly_name: ${friendly_name}
+
+packages:
+  voice_pe:
+    url: https://github.com/esphome/home-assistant-voice-pe
+    ref: ${voice_pe_ref}
+    refresh: 1d
+    files: [home-assistant-voice.yaml]
+  # Order matters: the first takes out what Home Assistant's voice assistant needed, the second puts Homespeak in.
+  strip_ha_voice: !include voice-pe/strip_ha_voice.yaml
+  homespeak: !include voice-pe/homespeak.yaml
+  ota: !include ${homespeak_ota}
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [homespeak]
+  # Their 26.11.0 takes api, micro_wake_word and voice_assistant from an ESPHome dev commit (wake word audio for
+  # Home Assistant's verification), which needs a newer ESPHome than 2026.10.2. Homespeak doesn't use that, so this
+  # build takes them back from the ESPHome release it is built with (keep the ref in step with the pinned ESPHome).
+  # The last source listed wins.
+  - source: github://esphome/esphome@2026.10.2
+    components: [api, micro_wake_word, voice_assistant]
+  # Their config takes voice_kit from their dev branch, unpinned; this pins it to the same release.
+  - source: github://esphome/home-assistant-voice-pe@${voice_pe_ref}
+    components: [voice_kit]

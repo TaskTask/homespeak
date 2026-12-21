@@ -1,0 +1,433 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# Homespeak on the Voice PE (esphome/voice-pe.yaml): the homespeak component, where its audio goes, and the
+# automations voice-pe/strip_ha_voice.yaml emptied (wake word, center button, dial, jack, LED ring, ducking), now
+# driven by Homespeak. The button timings and the factory reset follow Nabu Casa's config (MIT, see NOTICE).
+
+globals:
+  # The "Timer tick" LED effect reads seconds_left and total_seconds of this; homespeak fills it.
+  - id: !extend first_active_timer
+    type: homespeak::LedTimer
+  # Whether microWakeWord has been started (at the end of start-up, below).
+  - id: homespeak_wake_words_started
+    type: bool
+    restore_value: no
+    initial_value: "false"
+
+# Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), mixed by the component at 16 kHz
+# mono, goes into the board's mixer as a third input beside their announcement and media inputs. The DAC sends the
+# mix to the speaker or, when a plug is in, the 3.5 mm jack.
+speaker:
+  - platform: resampler
+    id: homespeak_resampling_speaker
+    output_speaker: homespeak_mixing_input
+    sample_rate: 48000
+    bits_per_sample: 16
+  - platform: mixer
+    id: !extend mixing_speaker
+    source_speakers:
+      - id: homespeak_mixing_input
+        timeout: never
+
+homespeak:
+  id: hs
+  board: ${board}
+  pin: ${homespeak_pin}
+  server: ${homespeak_server}
+  firmware_version: ${homespeak_fw_version}
+  # Channel 0 is the XMOS's processed speech (echo cancelled against what the board plays, noise suppressed);
+  # channel 1 is the wake-word tap.
+  microphone:
+    microphone: i2s_mics
+    channels: 0
+  speaker: homespeak_resampling_speaker
+  wake_words: [okay_nabu, hey_jarvis, hey_mycroft]
+  # The side mute switch or the "Mute" switch in Home Assistant (master_mute_switch covers both).
+  muted: !lambda return id(master_mute_switch).state;
+  on_state_change:
+    - lambda: |-
+        // The stop word stops a ringing timer, or a reply, without the wake word.
+        if (id(hs).wants_stop_word()) id(stop).enable(); else id(stop).disable();
+    - if:
+        condition:
+          lambda: return id(hs).wants_duck();
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 20
+              duration: 0s
+        else:
+          - if:
+              condition:
+                not:
+                  media_player.is_announcing: external_media_player
+              then:
+                - mixer_speaker.apply_ducking:
+                    id: media_mixing_input
+                    decibel_reduction: 0
+                    duration: 1s
+    - script.execute: control_leds
+
+micro_wake_word:
+  on_wake_word_detected:
+    then:   # a mapping, so it replaces their list (strip_ha_voice.yaml)
+      - homespeak.wake:
+          id: hs
+          word: !lambda return wake_word;
+
+switch:
+  - platform: template
+    id: !extend timer_ringing
+    on_turn_on:
+      - script.execute: control_leds
+    on_turn_off:
+      - script.execute: control_leds
+
+media_player:
+  - platform: speaker_source
+    id: !extend external_media_player
+    # Their HTTP source only: Sendspin is taken out (strip_ha_voice.yaml).
+    media_pipeline:
+      sources: [http_media_source]
+    on_state:
+      - if:
+          condition:
+            and:
+              - lambda: return !id(hs).wants_duck();
+              - not:
+                  media_player.is_announcing: external_media_player
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 0
+                duration: 1s
+
+binary_sensor:
+  - platform: gpio
+    id: !extend center_button
+    on_multi_click:
+      # One press: stop a ringing timer, else cancel the open turn, else talk (push to talk).
+      - timing:
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress) && !id(color_changed) && !id(disable_buttons).state;
+              then:
+                - homespeak.action_press: hs
+      # Two presses: snooze a ringing alarm (a ringing timer just stops).
+      - timing:
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress) && !id(color_changed) && !id(disable_buttons).state;
+              then:
+                - event.trigger:
+                    id: button_press_event
+                    event_type: "double_press"
+                - homespeak.snooze: hs
+      # Three presses: only the Home Assistant event, as before.
+      - timing:
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at most 0.25s
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress) && !id(color_changed) && !id(disable_buttons).state;
+              then:
+                - event.trigger:
+                    id: button_press_event
+                    event_type: "triple_press"
+      # A long press (1 to 10 s): say the pairing code again while pairing.
+      - timing:
+          - ON for at least 1s
+        then:
+          - if:
+              condition:
+                lambda: return !id(init_in_progress) && !id(color_changed) && !id(disable_buttons).state;
+              then:
+                - event.trigger:
+                    id: button_press_event
+                    event_type: "long_press"
+                - homespeak.say_pairing_code: hs
+      # Factory reset, as theirs: a warning at 10 s, then at 22 s the reset is armed and happens on release (their
+      # on_release). It erases the Homespeak token too, so the device pairs again.
+      - timing:
+          - ON for at least 10s
+        then:
+          - if:
+              condition:
+                lambda: return !id(dial_touched);
+              then:
+                - light.turn_on:
+                    brightness: 100%
+                    id: voice_assistant_leds
+                    effect: "Factory Reset Coming Up"
+                - script.execute:
+                    id: play_sound
+                    priority: true
+                    sound_file: "factory_reset_initiated_sound"
+                - wait_until:
+                    binary_sensor.is_off: center_button
+                - if:
+                    condition:
+                      lambda: return !id(factory_reset_requested);
+                    then:
+                      - light.turn_off: voice_assistant_leds
+                      - script.execute:
+                          id: play_sound
+                          priority: true
+                          sound_file: "factory_reset_cancelled_sound"
+      - timing:
+          - ON for at least 22s
+        then:
+          - if:
+              condition:
+                lambda: return !id(dial_touched);
+              then:
+                - script.execute:
+                    id: play_sound
+                    priority: true
+                    sound_file: "factory_reset_confirmed_sound"
+                - light.turn_on:
+                    brightness: 100%
+                    red: 100%
+                    green: 0%
+                    blue: 0%
+                    id: voice_assistant_leds
+                    effect: "none"
+                - lambda: id(factory_reset_requested) = true;
+  # The 3.5 mm jack: their LED flash and sound, without the Sendspin delay switch.
+  - platform: gpio
+    id: !extend jack_plugged
+    on_press:
+      - lambda: id(jack_plugged_recently) = true;
+      - script.execute: control_leds
+      - delay: 200ms
+      - script.execute:
+          id: play_sound
+          priority: false
+          sound_file: "jack_connected_sound"
+      - delay: 800ms
+      - lambda: id(jack_plugged_recently) = false;
+      - script.execute: control_leds
+    on_release:
+      - lambda: id(jack_unplugged_recently) = true;
+      - script.execute: control_leds
+      - delay: 200ms
+      - script.execute:
+          id: play_sound
+          priority: false
+          sound_file: "jack_disconnected_sound"
+      - delay: 800ms
+      - lambda: id(jack_unplugged_recently) = false;
+      - script.execute: control_leds
+
+# The dial: volume; with the center button held, the LED ring's colour (their scripts).
+sensor:
+  - platform: rotary_encoder
+    id: !extend dial
+    on_clockwise:
+      - lambda: id(dial_touched) = true;
+      - if:
+          condition:
+            and:
+              - binary_sensor.is_off: center_button
+              - switch.is_off: disable_buttons
+          then:
+            - script.execute:
+                id: control_volume
+                increase_volume: true
+          else:
+            - script.execute:
+                id: control_hue
+                increase_hue: true
+    on_anticlockwise:
+      - lambda: id(dial_touched) = true;
+      - if:
+          condition:
+            and:
+              - binary_sensor.is_off: center_button
+              - switch.is_off: disable_buttons
+          then:
+            - script.execute:
+                id: control_volume
+                increase_volume: false
+          else:
+            - script.execute:
+                id: control_hue
+                increase_hue: false
+
+script:
+  - id: !extend check_if_timers_active
+    then:
+      - lambda: id(is_timer_active) = id(hs).timer_active();
+  - id: !extend fetch_first_active_timer
+    then:
+      - lambda: id(first_active_timer) = id(hs).first_timer();
+
+  # Their sensitivity select, without the lower cutoffs they used while Home Assistant verified the wake word.
+  - id: !extend apply_wake_word_sensitivity
+    then:
+      - lambda: |-
+          const auto sensitivity = id(wake_word_sensitivity).current_option();
+          if (sensitivity == "Slightly sensitive") {
+            id(okay_nabu).set_probability_cutoff(217);    // 0.85
+            id(hey_jarvis).set_probability_cutoff(247);   // 0.97
+            id(hey_mycroft).set_probability_cutoff(253);  // 0.99
+          } else if (sensitivity == "Moderately sensitive") {
+            id(okay_nabu).set_probability_cutoff(176);    // 0.69
+            id(hey_jarvis).set_probability_cutoff(235);   // 0.92
+            id(hey_mycroft).set_probability_cutoff(242);  // 0.95
+          } else if (sensitivity == "Very sensitive") {
+            id(okay_nabu).set_probability_cutoff(143);    // 0.56
+            id(hey_jarvis).set_probability_cutoff(212);   // 0.83
+            id(hey_mycroft).set_probability_cutoff(237);  // 0.93
+          }
+
+  # The LED ring from Homespeak's state, with their effects (esphome/README-voice-pe.md, "The LED ring").
+  - id: !extend control_leds
+    then:
+      - lambda: |-
+          using homespeak::LedState;
+          if (id(voice_kit_component).is_failed()) {
+            id(control_leds_voice_kit_startup_failed).execute();
+            return;
+          }
+          id(check_if_timers_active).execute();
+          if (id(is_timer_active)) {
+            id(fetch_first_active_timer).execute();
+          }
+          const LedState led = id(hs).led_state();
+          if (id(improv_ble_in_progress)) {
+            id(control_leds_improv_ble_state).execute();
+          } else if (id(init_in_progress)) {
+            id(control_leds_init_state).execute();
+          } else if (!id(wifi_id).is_connected()) {
+            id(control_leds_no_ha_connection_state).execute();
+          } else if (id(center_button).state) {
+            id(control_leds_center_button_touched).execute();
+          } else if (id(jack_plugged_recently)) {
+            id(control_leds_jack_plugged_recently).execute();
+          } else if (id(jack_unplugged_recently)) {
+            id(control_leds_jack_unplugged_recently).execute();
+          } else if (id(dial_touched)) {
+            id(control_leds_dial_touched).execute();
+          } else if (led == LedState::PAIRING) {
+            id(control_leds_homespeak_pairing).execute();
+          } else if (led == LedState::OFFLINE) {
+            id(control_leds_homespeak_offline).execute();
+          } else if (led == LedState::RINGING) {
+            id(control_leds_timer_ringing).execute();
+          } else if (led == LedState::WAKING) {
+            id(control_leds_voice_assistant_waiting_for_command_phase).execute();
+          } else if (led == LedState::LISTENING) {
+            id(control_leds_voice_assistant_listening_for_command_phase).execute();
+          } else if (led == LedState::THINKING) {
+            id(control_leds_voice_assistant_thinking_phase).execute();
+          } else if (led == LedState::SPEAKING) {
+            id(control_leds_voice_assistant_replying_phase).execute();
+          } else if (led == LedState::ERROR) {
+            id(control_leds_voice_assistant_error_phase).execute();
+          } else if (id(is_timer_active)) {
+            id(control_leds_timer_ticking).execute();
+          } else if (id(master_mute_switch).state || led == LedState::MUTED) {
+            id(control_leds_muted_or_silent).execute();
+          } else if (id(external_media_player).volume == 0.0f || id(external_media_player).is_muted()) {
+            id(control_leds_muted_or_silent).execute();
+          } else {
+            id(control_leds_voice_assistant_idle_phase).execute();
+          }
+
+  # Pairing: amber twinkle while the code waits for approval on Homespeak's Devices page.
+  - id: control_leds_homespeak_pairing
+    then:
+      - light.turn_on:
+          brightness: 66%
+          red: 100%
+          green: 55%
+          blue: 0%
+          id: voice_assistant_leds
+          effect: "Twinkle"
+
+  # No link to Homespeak (Wi-Fi is up): purple twinkle until it reconnects.
+  - id: control_leds_homespeak_offline
+    then:
+      - light.turn_on:
+          brightness: 50%
+          red: 60%
+          green: 0%
+          blue: 100%
+          id: voice_assistant_leds
+          effect: "Twinkle"
+
+# Wi-Fi over Bluetooth (Improv; press the center button to authorise) or USB serial, as their factory build.
+# Bluetooth is switched off once Wi-Fi is up, to leave the memory to TLS.
+esp32_ble:
+  name: voice-pe
+
+improv_ble:
+  authorizer: center_button
+  on_start:
+    - lambda: id(improv_ble_in_progress) = true;
+    - script.execute: control_leds
+  on_provisioned:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+  on_stop:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+
+improv_serial:
+
+# No modem sleep, as on the Satellite1 (esphome/homespeak/homespeak.yaml has the measurements): ESPHome's default
+# holds every packet to the next beacon, about 100 ms, longer than a reply's play-out buffer. It is mains powered.
+# No mic_gain: their XMOS image runs AGC on channel 0, unlike the Satellite1's; set one if the room shows it quiet.
+wifi:
+  power_save_mode: none
+  on_connect:
+    then:   # a mapping, so it replaces their list (it also switched Sendspin's delay)
+      - lambda: id(improv_ble_in_progress) = false;
+      - script.execute: control_leds
+      - delay: 5s  # time for Improv's result to reach the phone
+      - ble.disable:
+  on_disconnect:
+    - ble.enable:
+
+# Start-up: their init ended when Home Assistant connected, and only then started the wake words. Here it ends once
+# Homespeak has been tried (voice_kit has already updated the XMOS by then: it holds the other components' setup
+# until it is done). The wake words start then too, tracked on their own: their 10-minute timeout can end the init
+# first (no Wi-Fi for that long), and the wake words must still start when Homespeak is tried later.
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: return !id(homespeak_wake_words_started) && id(hs).started();
+          then:
+            - lambda: |-
+                id(homespeak_wake_words_started) = true;
+                id(init_in_progress) = false;
+            - script.execute: apply_wake_word_sensitivity
+            - micro_wake_word.start:
+            - script.execute: control_leds
+
+# Home Assistant is optional here: the API would otherwise reboot the device after 15 minutes without a Home
+# Assistant connection, cutting a turn, a ringing timer or a sleep sound short.
+api:
+  reboot_timeout: 0s
+
+# Home Assistant can set the API's encryption key (it then also authenticates OTA uploads) only in the first
+# 15 minutes after a boot, so nobody on the network can take the device over later. Restart it to adopt it.
+provisioning:
+  timeout: 15min

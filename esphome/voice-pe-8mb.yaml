@@ -1,0 +1,15 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+#
+# The 8 MB Voice PE (sold as ha-voice-8mb): the same build as voice-pe.yaml with the smaller flash. Its own board
+# (voice-pe-8mb) so the release feed never offers it an image built for the 16 MB layout; the device ID's prefix is
+# the same (voice-pe-).
+
+packages:
+  voice_pe: !include
+    file: voice-pe.yaml
+    vars:
+      board: voice-pe-8mb
+
+esp32:
+  flash_size: 8MB
