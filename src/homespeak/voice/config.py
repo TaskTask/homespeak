@@ -477,6 +477,7 @@ class Config:
     tls: TlsConfig = field(default_factory=TlsConfig)
     agents: Agents = field(default_factory=lambda: Agents(DEFAULT_AGENT, {DEFAULT_AGENT: Agent()}))
     raw: dict[str, Any] = field(default_factory=dict)
+    screen_areas: dict[str, str] = field(default_factory=dict)  # display screen id -> its area (display-only ones too)
 
     def agent(self, name: str | None = None) -> Agent:
         return self.agents.agents[name or self.agents.default]
@@ -613,6 +614,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
     raw["agent"] = d.get("default_agent") or DEFAULT_AGENT
     devices: dict[str, Any] = {}
     display_screens: list[str] = []
+    display_areas: dict[str, str] = {}
     for name, dev in (d.get("devices") or {}).items():
         dev = dev or {}
         caps = device_capabilities(name, dev)
@@ -620,6 +622,9 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
             sid = str(dev.get("screen") or name).strip()
             if sid:
                 display_screens.append(sid)
+                area = dev.get("area") if dev.get("area") is not None else dev.get("room")
+                if area not in (None, ""):
+                    display_areas[sid] = str(area)
         if "voice" not in caps:
             continue
         vid = str(dev.get("voice_id") or name).strip()
@@ -645,6 +650,8 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
     raw["devices"] = devices
     if display_screens:
         raw["_display_screens"] = display_screens
+    if display_areas:
+        raw["_display_areas"] = display_areas
     return raw
 
 
@@ -797,4 +804,5 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         tls=tls,
         agents=agents,
         raw=data,
+        screen_areas={str(k): str(v) for k, v in (data.get("_display_areas") or {}).items()},
     )

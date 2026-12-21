@@ -1,6 +1,45 @@
 # Design: events coming in
 
-A plan (2026-12-17); not built. Part of the [roadmap](../roadmap.md).
+A plan (2026-12-17). The first kind, **`alert`**, is built (#92, below); the rules, quiet hours and the other kinds
+are not yet. Part of the [roadmap](../roadmap.md).
+
+## Alerts (built)
+
+Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-builtins.md#3-text-alerts) decided:
+
+- `POST /api/events` on core (a token of scope `events`, or a signed-in person) with `kind: alert`, `severity`,
+  `title`, `text`, `icon`, `category`, `source_label`, `expires_at` (ISO 8601 with its offset, or epoch s) or
+  `expires_s` (default 4 hours, at most 7 days), `ack` (`required` by default for urgent), `to: {screens: "all" |
+  [device IDs or areas]}` and `dedupe`. It answers `202 {"id", "delivered", "queued", "failed"}`: the linked
+  screens that took it, the known screens offline now (they get it when they link, while it is up), and linked ones
+  that didn't take it within 2 s (they get it when they relink). A bad payload is a 422 that says what is wrong.
+- `DELETE /api/events/<id>` or `DELETE /api/events?dedupe=<key>` takes it down; `GET /api/events?active=1` lists
+  what is up, `GET /api/events` the last 7 days (who acknowledged each, and why it went).
+- The voice engine keeps them (`homespeak/events/`, `data/events.jsonl`; one that is up stays up through a
+  restart), sends `notice` / `notice.close` to the screens ([protocol 1.5](../protocol.md#alerts)) and takes them
+  down on Got it from any screen (`notice.ack`), "got it" / "OK" / "dismiss the alert" said to a voice device whose
+  screen shows it, expiry, `DELETE`, or a newer one with the same `dedupe`.
+- The source line is Homespeak's: the payload's `source_label`, then "via" and the token's name. Title and text
+  are shown as they are and never reach a model.
+- Not yet: the rules below (every alert goes where its `to` says), quiet hours and night (#93 and the night
+  rules), sounds, 1.0 screens (the picture pop-up path), voice devices without a screen.
+
+From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`):
+
+```yaml
+rest_command:
+  homespeak_alert:
+    url: "https://homespeak.lan:8780/api/events"
+    method: POST
+    headers:
+      Authorization: !secret homespeak_events_auth   # "Bearer ..."
+    verify_ssl: false   # or trust Homespeak's own certificate
+    content_type: "application/json"
+    payload: >-
+      {"kind": "alert", "severity": "{{ severity }}", "title": {{ title | tojson }},
+       "text": {{ text | tojson }}, "category": "weather", "source_label": "National Weather Service",
+       "expires_at": "{{ expires }}", "dedupe": "{{ key }}"}
+```
 
 ## Goals
 

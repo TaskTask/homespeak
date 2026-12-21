@@ -68,7 +68,7 @@ SECURITY_HEADERS = {
 }
 
 
-_SCOPES = {"screens", "agents"}
+_SCOPES = {"screens", "agents", "events"}
 
 
 def split_token_scope(raw: str) -> tuple[str, set[str]]:
@@ -107,7 +107,7 @@ def _is_token(req: web.Request) -> bool:
 def scope_allows(scopes: set[str], method: str, path: str) -> bool:
     """A token with no scope (`*`) can call anything except the paths in TOKEN_DENIED, which the guard checks
     first. `screens` is the screen API, screen history and reading devices. `agents` is the voice-agent API and
-    voice access (which HA entities voice can use)."""
+    voice access (which HA entities voice can use). `events` is /api/events (alerts on the screens)."""
     if "*" in scopes:
         return True
     allowed = False
@@ -122,6 +122,8 @@ def scope_allows(scopes: set[str], method: str, path: str) -> bool:
             allowed = True
         elif path.startswith("/api/history/") and path.endswith("/restore") and method == "POST":
             allowed = True
+    if "events" in scopes and (path == "/api/events" or path.startswith("/api/events/")):
+        allowed = True    # alerts for the screens (an HA rest_command, D54): post, list and take them down
     if "agents" in scopes:
         if path.startswith("/api/agents") or path == "/api/default-agent" or path.startswith("/api/devices") or path == "/api/tts-voices":
             allowed = True
@@ -1395,6 +1397,32 @@ class Core:
         flag = str(req.query.get("dry_run") or "").lower()
         return flag in ("1", "true", "yes") or bool(body.get("dry_run"))
 
+    # ------------------------------------------------------------------ events (alerts on screens, events/)
+    async def post_event(self, req: web.Request) -> web.Response:
+        """An alert from an automation or a script. The voice engine checks and delivers it; `via` (who sent it,
+        from the token or the person, never the payload) makes the alert's source line."""
+        body = await _json_object(req)
+        status, data = await self._control_json("POST", "/events", {"via": str(req["user"] or ""), "event": body}, 10)
+        if status < 300:
+            log.info("event %s from %s", data.get("id"), req["user"])
+        return web.json_response(data, status=status)
+
+    async def list_events(self, req: web.Request) -> web.Response:
+        q = "?active=1" if req.query.get("active") in ("1", "true", "yes") else ""
+        status, data = await self._control_json("GET", "/events" + q, None, 10)
+        return web.json_response(data, status=status)
+
+    async def delete_event(self, req: web.Request) -> web.Response:
+        eid = req.match_info.get("eid") or ""
+        if eid:
+            path = "/events/" + quote(eid, safe="")
+        elif req.query.get("dedupe"):
+            path = "/events?" + urlencode({"dedupe": req.query["dedupe"]})
+        else:
+            raise web.HTTPUnprocessableEntity(text="name an event id or ?dedupe=")
+        status, data = await self._control_json("DELETE", path, None, 10)
+        return web.json_response(data, status=status)
+
     async def screens(self, req: web.Request) -> web.Response:
         from ..screens.model import ScreenError, load_text
         folder = self.store.root / "screens"
@@ -1695,6 +1723,10 @@ class Core:
         r.add_get("/api/voice-access", self.voice_access)
         r.add_put("/api/voice-access", self.save_voice_access)
         r.add_get("/api/voice-access/import", self.voice_access_import)
+        r.add_post("/api/events", self.post_event)
+        r.add_get("/api/events", self.list_events)
+        r.add_delete("/api/events", self.delete_event)
+        r.add_delete("/api/events/{eid}", self.delete_event)
         r.add_get("/api/screens", self.screens)
         r.add_get("/api/screens/{name}", self.screen_doc)
         r.add_put("/api/screens/{name}", self.save_screen_doc)

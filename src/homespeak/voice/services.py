@@ -42,6 +42,7 @@ class Services:
     screen_for_device: Callable[[str], str] | None = None
     speakers: Any = None                                      # speakers.Speakers: who is talking (#14), when set up
     wake_check: Any = None                                    # wakecheck.WakeCheck: the wake word's second check (#81)
+    events: Any = None                                        # events.EventStore: alerts that are up (the hub's if unset)
     resolver: Resolver = field(init=False)
 
     def __post_init__(self) -> None:

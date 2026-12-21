@@ -31,6 +31,8 @@ from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
 from ..timers.alert import announcement, is_snooze_phrase, is_stop_phrase, stops_a_ring_elsewhere
+from ...events import Event, EventStore, to_acknowledge
+from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
@@ -161,6 +163,8 @@ class Satellite:
     last_seen: float = field(default_factory=time.monotonic)
     wake_words: list[str] = field(default_factory=list)
     display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
+    notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
+    notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
@@ -183,6 +187,8 @@ class Satellite:
             return False
 
 
+NOTICE_SEND_S = 2.0   # an alert message to one screen: longer and it is skipped (Hub._send_notice)
+
 # Screen messages a display device (caps.display) doesn't need: it gets `timers` and knows its own link and mute.
 NOT_FOR_DISPLAY = {"timers", "satellite", "mute", "recipe"}
 
@@ -194,6 +200,8 @@ class Screen:
     link: Any
     secure: bool = False
     reading: bool = False       # it holds a long reply (instructions) on screen: "close" / "done" close it
+    notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
+    notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
 
     async def send(self, m: str) -> bool:
         try:
@@ -279,6 +287,11 @@ class Hub:
         services.sounds.on_state = self._sound_state_changed
         services.reminders.on_due = self._reminders_due
         services.timers.on_stopped = self._alarm_stopped
+        if services.events is None:
+            services.events = EventStore(None, services.now)
+        self.events: EventStore = services.events
+        self.events.on_shown = self._event_shown
+        self.events.on_closed = self._events_closed
         services.screen_for_device = self.display_screen_for
 
     # ------------------------------------------------------------------ helpers
@@ -291,6 +304,111 @@ class Hub:
     def screen_for(self, sat: str) -> Screen | None:
         name = self.display_screen_for(sat)
         return self.screens.get(name) if name else None
+
+    # ------------------------------------------------------------------ alerts (events/, protocol 1.5 `notice`)
+    def _screen_area(self, name: str) -> str:
+        """A screen's area: its own device's room, else the room of the voice device it is paired with."""
+        own = (getattr(self.cfg, "screen_areas", None) or {}).get(name)
+        if own:
+            return own.strip().lower()
+        for d in (self.cfg.device(name), self.cfg.device(self.cfg.screens.get(name) or "")):
+            if d is not None and d.room:
+                return d.room.strip().lower()
+        return ""
+
+    def event_for_screen(self, ev: Event, name: str) -> bool:
+        """`to` names device IDs (the screen's, or its voice device's) or areas; empty is every screen."""
+        if not ev.to:
+            return True
+        want = {t.strip().lower() for t in ev.to}
+        sat = (self.cfg.screens.get(name) or "").lower()
+        return name.lower() in want or (sat and sat in want) or (self._screen_area(name) in want)
+
+    def alerts_for_device(self, device: str) -> list[Event]:
+        """The alerts up on this voice device's paired screen, newest first: only those the screen took on its link
+        now, so an alert queued for a screen that is offline is never acknowledged by an "OK" it couldn't show."""
+        scr = self.display_screen_for(device)
+        link = self.displays().get(scr) if scr else None
+        if link is None:
+            return []
+        return [e for e in reversed(self.events.active()) if e.id in link.notices_shown]
+
+    def displays(self) -> dict[str, Any]:
+        """Where alerts go: every linked screen, and every linked voice device that shows its own UI
+        (caps.display; its screen is itself)."""
+        out: dict[str, Any] = dict(self.screens)
+        for n, sat in self.satellites.items():
+            if sat.display and n not in out:
+                out[n] = sat
+        return out
+
+    @staticmethod
+    async def _send_notice(link: Any, m: str) -> bool:
+        """The store delivers under its lock (so a close never overtakes its notice): a screen that doesn't take a
+        message within 2 s is skipped from then on until it links again (it gets what is up then), so a stalled
+        link holds the lock at most 2 s once."""
+        if link.notice_stalled:
+            return False
+        try:
+            return await asyncio.wait_for(link.send(m), NOTICE_SEND_S)
+        except asyncio.TimeoutError:
+            link.notice_stalled = True
+            log.warning("alert: %s didn't take a message in %.0f s; skipped until it links again", link.name,
+                        NOTICE_SEND_S)
+            return False
+
+    async def _show_notice(self, link: Any, ev: Event) -> bool:
+        ok = await self._send_notice(link, msg("notice", **ev.notice()))
+        if ok:
+            link.notices_shown.add(ev.id)
+        return ok
+
+    async def _replay_notices(self, name: str, link: Any) -> None:
+        """What is up for this display, as it links: under the store's lock, in order with the alerts' changes, so
+        one closed meanwhile is never sent again."""
+        async with self.events.lock:
+            link.notices_shown.clear()
+            for ev in self.events.active():
+                if self.event_for_screen(ev, name) and not await self._show_notice(link, ev):
+                    return   # stalled: it gets them all when it links again
+
+    def known_screens(self) -> list[str]:
+        """Every screen devices.yaml knows (paired or display-only), and any linked now."""
+        return sorted({d.screen for d in self.cfg.devices.values() if d.screen}
+                      | {s for s in self.cfg.screens if s} | set(self.screens))
+
+    async def _event_shown(self, ev: Event, replaced: Event | None) -> dict[str, list[str]]:
+        """Called by the store under its lock. Returns which linked screens took it and which didn't."""
+        if replaced is not None:
+            await self._events_closed([replaced])
+        # to every display at once, so stalled ones cost 2 s in all, not 2 s each (core gives the call 10 s)
+        to = [(name, link) for name, link in self.displays().items() if self.event_for_screen(ev, name)]
+        took = await asyncio.gather(*(self._show_notice(link, ev) for _, link in to))
+        sent = [name for (name, _), ok in zip(to, took) if ok]
+        failed = [name for (name, _), ok in zip(to, took) if not ok]
+        log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
+                 f"; not taken by {', '.join(failed)}" if failed else "")
+        return {"delivered": sent, "failed": failed}
+
+    async def _events_closed(self, gone: list[Event]) -> None:
+        """Closes each on the screens that took it (not recomputed from `to`: a screen's area may have changed)."""
+        async def close_on(link: Any) -> None:   # one display's closes in order; the displays at once
+            for ev in gone:
+                if ev.id in link.notices_shown:
+                    link.notices_shown.discard(ev.id)
+                    await self._send_notice(link, msg("notice.close", id=ev.id))
+        await asyncio.gather(*(close_on(link) for link in list(self.displays().values())))
+
+    async def events_watch(self) -> None:
+        """Takes alerts down when they expire (the screens also drop them at `expires_at`)."""
+        while True:
+            nxt = self.events.next_expiry()
+            wait = 30.0 if nxt is None else min(max(nxt - self.services.now(), 0.5), 30.0)
+            await asyncio.sleep(wait)
+            try:
+                await self.events.expire()
+            except Exception:  # noqa: BLE001 - keep watching
+                log.exception("events: expiry failed")
 
     async def to_screen(self, sat: str, t: str, **fields: Any) -> None:
         """To the device's paired screen, and to the device itself if it shows its own UI (caps.display)."""
@@ -485,6 +603,7 @@ class Hub:
                 await scr.send(self.sounds_msg(sat.name))
             if sat.display:
                 await sat.send(self.sounds_msg(sat.name))
+                await self._replay_notices(sat.name, sat)
             await self._maybe_alert(sat)
             self.services.reminders.poke()
         elif t == "wake":
@@ -536,6 +655,8 @@ class Hub:
             self.services.sounds.device_fetched(sat.name, m)
         elif t == "sound.dropped":
             self.services.sounds.device_dropped(sat.name, m)
+        elif t == "notice.ack" and m.get("id"):
+            await self.events.close([str(m["id"])], "acked", by=sat.name)   # Got it on its own display
         elif t == "timer.rang":
             if m.get("id"):
                 await self.services.timers.rang(str(m["id"]))
@@ -1205,16 +1326,26 @@ class Hub:
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
                 ringing = self.services.timers.ringing(sat.name) if text else []
+                # nothing rings here and an alert is up on this device's screen: "got it" / "OK" acknowledges it
+                acks = (to_acknowledge(self.alerts_for_device(sat.name))
+                        if text and not ringing and is_ack_phrase(text) else [])
                 # nothing rings here but "stop the timer" was said: stop the house's rings elsewhere (D104)
                 elsewhere = (self.services.timers.ringing()
-                             if text and not ringing and stops_a_ring_elsewhere(text) else [])
+                             if text and not ringing and not acks and stops_a_ring_elsewhere(text) else [])
                 snoozing = any(t.kind == "alarm" for t in ringing) and is_snooze_phrase(text)
                 ends = ending(text) if text else None
                 enroll = dc.conv.enroll if sp is not None else None
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
-                if elsewhere:
+                if acks:
+                    cancel.set()
+                    at.closing = True
+                    name, result = "dismiss_alert", {"ok": True, "dismissed": [
+                        e.title for e in await self.events.close([e.id for e in acks], "acked", by=sat.name)]}
+                    recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
+                    recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif elsewhere:
                     cancel.set()
                     at.closing = True
                     name, result = "stop_timer_alert", {"ok": True, "stopped": [
@@ -1647,6 +1778,7 @@ class Hub:
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
         async with self._rings_lock:  # in order with the broadcasts
             await scr.send(msg("rings", list=self.rings_payload()))
+        await self._replay_notices(name, scr)
         return scr
 
     def screen_disconnected(self, scr: Screen) -> None:
@@ -1676,6 +1808,10 @@ class Hub:
             # The screen's mute button (protocol 1.1): mutes its satellite from the server side, whatever the
             # device's own switch says; kept while the device reconnects.
             await self.apply_screen_mute(scr.satellite, bool(m.get("state")))
+            return
+        if t == "notice.ack" and m.get("id"):
+            # Got it on any screen takes the alert down everywhere it was shown (even a display-only screen)
+            await self.events.close([str(m["id"])], "acked", by=scr.name)
             return
         if t == "timer.stop" and m.get("ids"):
             # Stop on any screen stops those rings whatever device they are on (D104), even a display-only screen

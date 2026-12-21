@@ -472,7 +472,7 @@ async def test_reload_adds_new_devices_and_screens_without_a_restart(cfgdir):
     r = await srv.reload(load_home(cfgdir, env=ENV))
     assert r["restart_needed_for"] == []
     assert cfg.device("voice-new") is not None and cfg.device("voice-new").room == "bedroom"
-    assert "panel-new" in cfg.screens
+    assert "panel-new" in cfg.screens and cfg.screen_areas["panel-new"] == "kitchen"
     # a screen given to a voice device that had none applies now too; a room change still needs a restart
     d["devices"]["voice-new"]["screen"] = "voice-new-screen"
     d["devices"]["voice-new"]["capabilities"] = ["voice", "display"]

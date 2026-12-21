@@ -62,7 +62,8 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.4 (1.4 added the wake pre-roll:
+a minor change, since both sides ignore what they don't know. This document is 1.5 (1.5 added the screen's `notice`,
+`notice.close` and `notice.ack`, for alerts; 1.4 added the wake pre-roll:
 `wake`'s `pre_ms`, turn-0 mic frames after a wake, `caps.preroll` and `turn_reject`'s `low_score`, [The
 pre-roll](#the-pre-roll); 1.3 added the device `hello`'s optional `board` and `variant`, for the firmware check, and
 `diag` and `caps.playout_s`; 1.1 added the screen's
@@ -348,6 +349,8 @@ The screen never carries audio. Server → screen:
 | `refused` | `reason` (`safe_mode`), `text`: the server refused a request (unlocking, opening the garage); show `text` as it is, whatever the reply says |
 | `error` | `message` (a screen request failed, e.g. the speaker is offline) |
 | `recipe` | `title`, `serves`?, `time`?, `ingredients[str]`, `steps[str]`: a recipe for the screen to show as a recipe (title, Ingredients, numbered Instructions) and hold like a long reply. Sent after show_recipe succeeds, before the spoken summary's `reply`; plain text, cleaned up by the server (no bullets, numbers or markdown in the items; at most 40 ingredients and 25 steps). Not sent to a device's own display |
+| `notice` | `id`, `kind` (`alert`), `severity` (`info`, `normal`, `urgent`), `title`, `text`, `icon` (`mdi:...` or empty: the severity's), `category`, `source` (the line to show: "National Weather Service, via Home Assistant"), `expires_at` (epoch s: take it down then), `ack` (`required`: urgent, until Got it; `optional`): an alert for this screen (1.5). Sent when it comes in and on connect for each alert up. Title and text are untrusted text from outside: show them as they are. Urgent takes over until Got it or expiry; normal takes over for 60 s, then a chip; info is a chip only ([screen built-ins](ux/2026-12-20-screen-builtins.md#3-text-alerts)) |
+| `notice.close` | `id`: take that alert down (acknowledged on any screen or by voice, expired, deleted, or replaced by a newer one with the same `dedupe`) (1.5) |
 | `close` | (none): close the long reply the screen holds. Sent only while the screen says `reading`, when "close", "close that", "done" or the like was said; that turn ends with no reply |
 
 Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `tap_listen`, `cancel`, `sound.toggle`, `sound.play{sound}`, `sound.stop`,
@@ -355,7 +358,16 @@ Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `ta
 (stop every ringing timer of its device), `timer.stop{ids}` (stop those rings, whichever device they are on: any
 screen, even one with no voice, can stop any ring in the house), `timer.snooze` (as the device's), `timer.extend{id,
 s?}` (+1 min: add `s` seconds, default 60, to one of its device's timers; a ringing one, or one whose time is up, stops and runs again as a new
-timer with the same name and a new id; an alarm isn't extended: it has `timer.snooze`), `reading{on}`, `mute.set{state}` (1.1).
+timer with the same name and a new id; an alarm isn't extended: it has `timer.snooze`), `reading{on}`, `mute.set{state}` (1.1), `notice.ack{id}` (1.5: Got it, or a dismissed normal alert; it goes down on
+every screen it was shown on).
+
+**Alerts** (1.5, [events](design/events.md), #92). `POST /api/events` on core (a token of scope `events`) puts an
+alert up on the screens its `to` names (device IDs from the hardware, the paired voice device's ID, or areas; none:
+every screen). "Got it", "OK" or "dismiss the alert" said to a voice device while an urgent or normal alert is up on
+its screen (sent to it on its link now) acknowledges the one shown, urgent before normal and then the newest, by the server without the model (`dismiss_alert`); with a ring on that device,
+"stop" and "OK" stop the ring first. The alert's text never reaches the model. A voice device that shows its own UI (`caps.display`) gets
+`notice` and `notice.close` on its device link too, and may send `notice.ack{id}` there. A screen that doesn't take
+an alert message within 2 s is skipped until it links again (it gets what is up then); the screens are sent to at once, so the API call answers within about 2 s.
 
 **Muting from the screen** (1.1). `mute.set{state}` mutes or unmutes the screen's satellite on the server side:
 while muted, its wakes are ignored, no turn opens (taps and alert turns included) and its mic audio is dropped; a

@@ -22,6 +22,7 @@ class StepResult:
     alarms: int = 0
     ringing: int = 0
     ringing_house: int = 0              # ringing on any device in the house
+    alerts_up: int = 0                  # alerts (events) still up after the step
     timer_list: list[dict[str, Any]] = field(default_factory=list)
     latency: dict[str, float] = field(default_factory=dict)
     usage: list[dict[str, Any]] = field(default_factory=list)
@@ -151,7 +152,7 @@ def check(expect: dict[str, Any], r: StepResult) -> list[str]:
             fails.append(f"{eid} should be {want}, is {r.final_states.get(eid)}")
     if "timers" in expect and r.timers != expect["timers"]:
         fails.append(f"expected {expect['timers']} timers; there are {r.timers}")
-    for k in ("alarms", "ringing", "ringing_house", "reminders"):
+    for k in ("alarms", "ringing", "ringing_house", "reminders", "alerts_up"):
         if k in expect and getattr(r, k) != expect[k]:
             fails.append(f"expected {expect[k]} {k}; there are {getattr(r, k)}")
     for want in expect.get("timer_list", []):
