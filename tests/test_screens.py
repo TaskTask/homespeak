@@ -348,6 +348,16 @@ def test_the_house_night_and_quiet_devices_come_from_the_voice_config(tmp_path):
                                 "quiet": {"screen-left", "bedside", "nightstand-123456"}}
 
 
+def test_the_house_timezone_expands_env_like_the_voice_engine(tmp_path, monkeypatch):
+    from homespeak.screens.engine import _house
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text("timezone: ${TZ:-America/Los_Angeles}\n")
+    monkeypatch.delenv("TZ", raising=False)
+    assert _house(tmp_path)["tz"] == "America/Los_Angeles"               # the default, not UTC (#109's regression)
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    assert _house(tmp_path)["tz"] == "Europe/Paris"
+
+
 def test_the_night_chip_key_fits_the_api_and_equal_night_ends_are_no_night(tmp_path):
     from homespeak.events import parse_event
     from homespeak.screens.engine import _night_key
