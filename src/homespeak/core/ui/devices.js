@@ -250,7 +250,11 @@ function firmwareBox({ h, api, toast, ask, dev }) {
       fw = res.device.firmware;
       settings = { ...(res.device.firmware_settings || settings) };
       draw();
-    } catch { /* keep what we had */ }
+    } catch {
+      // Keep what we had, and try again: one failed request mustn't stop the progress line.
+      clearTimeout(timer);
+      if (box.isConnected) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 3000);
+    }
   };
   const saveSettings = async (change) => {
     try {

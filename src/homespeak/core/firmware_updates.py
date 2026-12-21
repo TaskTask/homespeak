@@ -148,7 +148,13 @@ class FirmwareUpdates:
             if job is None or job["state"] not in ("waiting", "offered", "downloading"):
                 raise UpdateRefused("no update to stop (once the device is restarting it can't be stopped)")
             if job.get("offer"):
-                await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": f"stopped by {who}"})
+                res = await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": f"stopped by {who}"})
+                if res is None:
+                    raise UpdateRefused("the voice engine didn't answer; the update may still be going, try again")
+                if not res.get("ok"):
+                    # The offer had already ended: written (the device is restarting into it), failed, or expired.
+                    # The next tick reads which; the job stays until then.
+                    raise UpdateRefused("too late to stop it: the device has already finished with the offer")
             self._set(job, "cancelled", f"stopped by {who}")
             return job
 
@@ -207,9 +213,10 @@ class FirmwareUpdates:
                         self._set(job, "failed", "no answer from the device (the voice engine isn't answering)")
                     return
                 if doorbell and offer.get("state") in ("offered", "downloading"):
-                    await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": doorbell})
-                    self._set(job, "cancelled", f"{doorbell}; approve it again later")
-                    return
+                    res = await self.control("POST", "/firmware/cancel", {"id": job["offer"], "why": doorbell})
+                    if res and res.get("ok"):
+                        self._set(job, "cancelled", f"{doorbell}; approve it again later")
+                    return   # not cancelled (already written, or no answer): the next tick sees what it is
                 o = offer.get("state")
                 if o == "written":
                     self._set(job, "restarting", "written and checked; restarting", pct=100)

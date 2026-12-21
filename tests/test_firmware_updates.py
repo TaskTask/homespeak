@@ -142,7 +142,10 @@ class Engines:
             self.offers["o1"] = {"id": "o1", "state": "offered", "pct": 0, "updated": 1000.0}
             return {"ok": True, "offer": self.offers["o1"]}
         if path == "/firmware/cancel":
-            self.offers[body["id"]]["state"] = "cancelled"
+            o = self.offers[body["id"]]
+            if o["state"] not in ("offered", "downloading"):
+                return {"ok": False}
+            o["state"] = "cancelled"
             return {"ok": True}
         return None
 
@@ -329,3 +332,15 @@ async def test_an_abandoned_offer_does_not_block_the_next(tmp_path):
     assert relay.active("screen", "s1") is None
     await relay.offer("screen", "s1", img, SHA, len(IMAGE), "v2", "sunton-4.3", "std", b"{}", "c2ln")
     assert len([m for m in sent if m["t"] == "fw.offer"]) == 2
+
+
+async def test_stop_after_the_image_is_written_keeps_following_the_job(jobs):
+    u, eng, clock = jobs
+    job = await u.approve(_dev(), "1a2b3c4", "ryan")
+    await u.tick()
+    eng.offers["o1"]["state"] = "written"      # the device finished before core's next tick
+    with pytest.raises(UpdateRefused, match="too late"):
+        await u.cancel(job["id"], "ryan")
+    assert u.active() is job
+    await u.tick()
+    assert job["state"] == "restarting"
