@@ -162,31 +162,6 @@ the Talk page that person is who "me" is, typed or spoken ([speakers.md](speaker
 **Only a listed sign-in is a person** (D61): a person without `logins:` is no one's sign-in, even one equal to their
 key. The local `admin` login is nobody (D62) and API tokens can't be listed. A sign-in can belong to one person only.
 
-### Timers and alarms in Home Assistant
-
-The voice engine publishes each voice device's timers and alarms to Home Assistant (#96, D106) through its own HA
-link, with nothing to install or turn on. `sensor.homespeak_<device>_timers` (`voice-left` gives
-`sensor.homespeak_voice_left_timers`; a device keeps the id it was given (the voice data directory's
-`ha_timer_entities.json`), and one whose ID would share another's, such as `voice_left` paired after `voice-left`,
-gets a short hash added) has how many it has as its state, and attributes `timers` (each one's `id`,
-`kind` timer or alarm, `name`, `label`, `clock`, `duration_s`, `ends_at`, `ringing`), `next_ends_at`, `ringing`
-(the names), `device` and `room`. When one starts ringing, HA's bus gets `homespeak_timer_finished` with `device`,
-`room`, `id`, `kind`, `name`, `label` and `clock`. Homespeak stays the only owner: HA can't start or cancel them
-this way (a Homespeak integration with a timer list entity is the follow-up, taking over the same entity ids). HA
-drops these states when it restarts; the voice engine publishes again when it reconnects, and tries a failed update
-again after 1, 2, 4 ... seconds (at most a minute). Setting a state and firing
-an event need the token's user to be an HA administrator; without that it logs one warning and timers go on as
-before.
-
-```yaml
-automation:
-  - alias: Tell my phone when a timer is done
-    triggers: [{ trigger: event, event_type: homespeak_timer_finished }]
-    actions:
-      - action: notify.mobile_app_alex_phone
-        data: { message: "{{ trigger.event.data.name | capitalize }} is done ({{ trigger.event.data.room }})" }
-```
-
 ### Calendars
 
 ```yaml
@@ -377,7 +352,7 @@ Two ways in, same API:
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen
-  Homespeak doesn't draw: the NSPanel add-on, #97); `--scope events+timers` for both. History records the
+  Homespeak doesn't draw: the NSPanels once they move over, #97); `--scope events+timers` for both. History records the
   save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
   falls back to the cookie.
 * **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has

@@ -46,7 +46,6 @@ class HAClient:
         self._runner: asyncio.Task | None = None
         self._connected = asyncio.Event()
         self.on_state: Callable[[str, dict[str, Any] | None], None] | None = None
-        self.on_connect: Callable[[], None] | None = None   # after each (re)connect: timers/publish.py republishes
         self.home: Home | None = None       # town/city level only; see home.py
         self._home_exact: tuple[float, float] | None = None   # travel times only (#30): never logged or prompted
         self.unit_system = ""               # "°C" or "°F" from get_config, for screens that omit it per entity
@@ -154,8 +153,6 @@ class HAClient:
             await self.command({"type": "subscribe_events", "event_type": "entity_registry_updated"})
         self._connected.set()
         log.info("connected to Home Assistant (%d states)", len(self._states))
-        if self.on_connect is not None:
-            self.on_connect()
 
     async def run(self) -> None:
         """Stay connected, reconnecting with backoff."""
@@ -215,32 +212,12 @@ class HAClient:
         res = await self.command(p)
         return (res or {}).get("response") if return_response else None
 
-    def _base(self) -> str:
-        return self.ws_url.split("/api/websocket")[0].replace("ws://", "http://").replace("wss://", "https://")
-
-    async def publish_state(self, entity_id: str, state: str, attributes: dict[str, Any]) -> None:
-        """Set an entity's state that Homespeak owns (REST `POST /api/states`; an administrator's token). HA keeps it
-        until it restarts; the owner publishes again on reconnect."""
-        if self._session is None or not self.connected:
-            raise HAUnavailable("not connected to Home Assistant")
-        async with self._session.post(f"{self._base()}/api/states/{entity_id}",
-                                      json={"state": state, "attributes": attributes},
-                                      headers={"Authorization": f"Bearer {self._token}"},
-                                      timeout=aiohttp.ClientTimeout(total=8)) as resp:
-            if resp.status not in (200, 201):
-                raise HAUnavailable(f"{entity_id}: HTTP {resp.status}")
-
-    async def fire_event(self, event_type: str, data: dict[str, Any]) -> None:
-        """Fire an event on HA's bus (the `fire_event` command; an administrator's token)."""
-        if not self.connected:
-            raise HAUnavailable("not connected to Home Assistant")
-        await self.command({"type": "fire_event", "event_type": event_type, "event_data": data})
-
     async def camera_jpeg(self, entity_id: str) -> bytes:
         """One baseline JPEG from Home Assistant's camera proxy. The screen engine publishes it."""
         if self._session is None:
             raise HAUnavailable("not connected to Home Assistant")
-        url = f"{self._base()}/api/camera_proxy/{entity_id}"
+        base = self.ws_url.split("/api/websocket")[0].replace("ws://", "http://").replace("wss://", "https://")
+        url = f"{base}/api/camera_proxy/{entity_id}"
         async with self._session.get(url, headers={"Authorization": f"Bearer {self._token}"},
                                      timeout=aiohttp.ClientTimeout(total=8)) as resp:
             if resp.status != 200:

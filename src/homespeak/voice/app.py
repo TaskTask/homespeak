@@ -168,9 +168,6 @@ class Server:
                 if n not in old_devs:
                     self.cfg.devices[n] = new.devices[n]
                     restart.remove(n)
-                    pub = getattr(self.services, "timer_publisher", None)
-                    if pub is not None:
-                        pub.changed(n)              # its Home Assistant timers sensor, at 0, from the start
                 elif n in new_devs and old_devs[n][0] == new_devs[n][0] and old_devs[n][1] is None:
                     self.cfg.devices[n].screen = new.devices[n].screen
                     restart.remove(n)
@@ -980,10 +977,6 @@ async def build(cfg: Config) -> Server:
     brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
     timers.start()
-    from .timers.publish import TimerPublisher
-    services.timer_publisher = TimerPublisher(ha, timers, cfg, cfg.data_dir / "ha_timer_entities.json")
-    ha.on_connect = services.timer_publisher.all          # HA forgets them when it restarts
-    services.timer_publisher.start()
     services.reminders.start()
     from .pairing import Pairing, TokenStore
     tokens = TokenStore(cfg.data_dir / "device_tokens.json")
