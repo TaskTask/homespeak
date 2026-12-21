@@ -476,6 +476,7 @@ class ScreenEngine:
 
     async def consider_doorbell(self, entity: str, previous: str | None, current: str | None) -> None:
         """A state change. A binary sensor rings on off→on; an event rings when its timestamp changes to a recent one."""
+        fresh = False
         for name, doc in self.docs.items():
             if not doc["enabled"]:
                 continue
@@ -486,6 +487,8 @@ class ScreenEngine:
                     continue
                 if page["popup"] == "never":
                     continue
+                if not fresh:   # a ring: the night and the quiet devices as saved now (Settings saves voice.yaml)
+                    self.house, fresh = _house(self.root), True
                 if self.quiet_now(name, doc):
                     # A nightstand at night (`quiet: always` in devices.yaml, voice.yaml's night:) stays dark and
                     # keeps a chip for the morning (D105); other screens show the doorbell as by day.
@@ -1369,13 +1372,15 @@ def _house(root: Path) -> dict[str, Any]:
             return {}
         return data if isinstance(data, dict) else {}
 
+    from ..voice.sounds.wake import WakeSoundError, clock_minutes
     night = read(Path(root) / VOICE_FILE).get("night") or {}
-    start, end = str(night.get("start") or "21:00"), str(night.get("end") or "07:00")
-    try:
-        in_hours(0, start, end)
-    except (ValueError, IndexError):
-        log.warning("screens: voice.yaml night: %s to %s isn't HH:MM; using 21:00 to 07:00", start, end)
-        start, end = "21:00", "07:00"
+    try:   # as the voice engine reads it: an unquoted 22:30 is YAML's 1350 (base 60)
+        a = clock_minutes(night.get("start", "21:00"), "night.start")
+        b = clock_minutes(night.get("end", "07:00"), "night.end")
+    except WakeSoundError as e:
+        log.warning("screens: voice.yaml %s; using 21:00 to 07:00", e)
+        a, b = 21 * 60, 7 * 60
+    start, end = f"{a // 60:02d}:{a % 60:02d}", f"{b // 60:02d}:{b % 60:02d}"
     quiet: set[str] = set()
     for dev_name, dev in (read(Path(root) / DEVICES_FILE).get("devices") or {}).items():
         if isinstance(dev, dict) and str(dev.get("quiet") or "").strip().lower() == "always":
