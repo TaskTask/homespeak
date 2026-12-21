@@ -90,7 +90,9 @@ devices:
 
 - `turns.arbitration_ms` (150): wakes within this long of the first are compared.
 - `turns.priority_wait_ms` (400): if the window's winner has an idle, unmuted device with a higher priority in its
-  room that hasn't woken, the winner waits this much longer for it.
+  room that hasn't woken, the winner waits this much longer for it. Only a winner that holds its audio from the
+  wake on (the pre-roll, protocol 1.4) waits; any other opens its mic at `turn_start`, and the wait would cut the
+  start of the request.
 - `turns.late_wake_ms` (1500): a wake this soon after another device's wake opened a turn is the same words heard
   late, and loses (`turn_reject`). 0 turns it off.
 - While a device is in a turn (its follow-up and alert turns too), another device in the **same room** can't open

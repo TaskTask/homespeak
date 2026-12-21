@@ -417,7 +417,7 @@ async def test_winner_waits_for_a_preferred_device_in_its_room(hub_factory):
     left, ll = await connect(hub, "voice-left")
     right, rl = await connect(hub, "voice-right")
     hub.cfg.device("voice-left").wake_priority = 1
-    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99, "pre_ms": 1500})
     await asyncio.sleep(0.06)                      # after the 30 ms window, inside the wait
     assert right.turn is None
     await hub.satellite_message(left, {"t": "wake", "score": 0.9})
@@ -426,8 +426,15 @@ async def test_winner_waits_for_a_preferred_device_in_its_room(hub_factory):
     await hub.cancel_turn(left)
     hub._last_win = None
     await asyncio.sleep(0.01)
-    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99, "pre_ms": 1500})
     await asyncio.sleep(0.2)
+    assert right.turn is not None
+    await hub.cancel_turn(right)
+    hub._last_win = None
+    await asyncio.sleep(0.01)
+    # a device that doesn't hold its audio (no pre_ms) never waits: its mic opens only at turn_start
+    await hub.satellite_message(right, {"t": "wake", "score": 0.99})
+    await asyncio.sleep(0.06)
     assert right.turn is not None
     await hub.cancel_turn(right)
 

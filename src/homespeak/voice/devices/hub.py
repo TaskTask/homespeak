@@ -450,7 +450,8 @@ class Hub:
                 log.info("%s: wake %r at score %.3f rejected: %s", sat.name, str(m.get("word") or "")[:40], score, why)
                 await sat.send(msg("turn_reject", reason="other_device"))
                 return
-            self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now}
+            self._wakes[sat.name] = {"word": m.get("word"), "score": score, "at": m.get("at"), "rx": now,
+                                     **({"pre_ms": m["pre_ms"]} if "pre_ms" in m else {})}
             if self._arbiter is None or self._arbiter.done():
                 self._arbiter = asyncio.create_task(self._arbitrate())
         elif t == "mute":
@@ -561,7 +562,10 @@ class Hub:
     async def _arbitrate(self) -> None:
         await asyncio.sleep(self.cfg.turns.arbitration_ms / 1000)
         top = self._rank(self._wakes)[0] if self._wakes else None
-        if top and self.cfg.turns.priority_wait_ms > 0 and self._wakes[top].get("word") != "push_to_talk" and \
+        # only a winner that holds its audio (it sent pre_ms, protocol 1.4) can wait: anything else opens its mic
+        # at turn_start, and the wait would cut the start of the request
+        if top and self.cfg.turns.priority_wait_ms > 0 and "pre_ms" in self._wakes[top] and \
+                self._wakes[top].get("word") != "push_to_talk" and \
                 self._preferred_idle(top, set(self._wakes)):
             await asyncio.sleep(self.cfg.turns.priority_wait_ms / 1000)
         wakes, self._wakes = self._wakes, {}
