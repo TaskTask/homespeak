@@ -812,6 +812,7 @@ class Store:
                 "name": sname,
                 "area": "",
                 "note": "",
+                "firmware_settings": {"updates": False, "locked": False},
                 "voice": {
                     "enabled": False,
                     "id": "",
@@ -1187,8 +1188,15 @@ class Store:
         """devices.yaml `<device>: firmware: {updates, locked}` (firmware updates from the Devices page)."""
         d = self.devices_doc()
         devs = d.get("devices") or {}
+        changes: dict[str, str | None] = {}
         if device not in devs:
-            raise StoreError(f"no device {device!r}")
+            # A screen set up only in screens/<name>.yaml: give it its devices.yaml entry first, as saving it on the
+            # page would.
+            if not any(r["id"] == device and r["from_screen_only"] for r in self.logical_devices()):
+                raise StoreError(f"no device {device!r}")
+            changes, _ = self._build_device_changes(device, {}, creating=False)
+            d = yaml.safe_load(changes[str(DEVICES_FILE)] or "") or {}
+            devs = d.get("devices") or {}
         dev = dict(devs[device] or {})
         fw = dict(dev.get("firmware") or {}) if isinstance(dev.get("firmware"), dict) else {}
         what = []
@@ -1200,7 +1208,8 @@ class Store:
             what.append("locked" if locked else "unlocked")
         dev["firmware"] = fw
         d["devices"] = {**devs, device: dev}
-        return self.commit({str(DEVICES_FILE): _dump_devices(d)}, who, f"{device} firmware: {', '.join(what) or 'no change'}")
+        changes[str(DEVICES_FILE)] = _dump_devices(d)
+        return self.commit(changes, who, f"{device} firmware: {', '.join(what) or 'no change'}")
 
     def set_default_agent(self, agent: str, who: str) -> dict[str, Any]:
         self._name(agent)

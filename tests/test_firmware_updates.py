@@ -344,3 +344,21 @@ async def test_stop_after_the_image_is_written_keeps_following_the_job(jobs):
     assert u.active() is job
     await u.tick()
     assert job["state"] == "restarting"
+
+
+def test_a_screen_only_device_takes_update_settings(tmp_path):
+    import shutil
+    from homespeak.core.store import Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    import yaml
+    from homespeak.core.store import default_screen_doc
+    name = "nightstand-0000aa"   # a screen file no device lists (a screen-only row on the Devices page)
+    (tmp_path / "config" / "screens").mkdir(exist_ok=True)
+    (tmp_path / "config" / "screens" / f"{name}.yaml").write_text(yaml.safe_dump(default_screen_doc(name)))
+    row = next(r for r in st.logical_devices() if r["id"] == name)
+    assert row["firmware_settings"] == {"updates": False, "locked": False}
+    st.set_device_firmware(name, "ryan", updates=True)
+    row = next(r for r in st.logical_devices() if r["id"] == name)
+    assert row["firmware_settings"] == {"updates": True, "locked": False} and not row["from_screen_only"]
+    assert row["display"]["enabled"] and row["display"]["screen_id"] == name
