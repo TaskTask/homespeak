@@ -3,10 +3,10 @@
 
 # Plan: firmware updates from the Devices page
 
-A plan; **steps 1 and 2 are live** (sha-cb19125), and **steps 3 to 4 are built** (2026-12-20,
-[As built](#as-built-steps-3-and-4); [steps 1 and 2](#as-built-steps-1-and-2)), with steps 5 and 6 to come. Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is
-out-of-date and there is newer firmware available and allow me to OTA update it from there". Issue
-[#53](https://github.com/TaskTask/homespeak/issues/53). This is step 6 of
+A plan; **steps 1 and 2 are live** (sha-cb19125), and **steps 3 to 5 are built** (2026-12-20,
+[As built](#as-built-steps-3-to-5); [steps 1 and 2](#as-built-steps-1-and-2)), with step 6 (the rollout) to come.
+Asked for by Ryan on 2026-12-19: "Shouldn't Homespeak show me that the device is out-of-date and there is newer
+firmware available and allow me to OTA update it from there". Issue [#53](https://github.com/TaskTask/homespeak/issues/53). This is step 6 of
 [screen-protocol-2-only.md](../screen-protocol-2-only.md) ("OTA through Homespeak"), widened to the Satellite1.
 
 **The goal:** the Devices page shows each device's running firmware next to the newest build for its board, and has
@@ -230,7 +230,7 @@ build offered, and updates off per device (D88).
   project's key, not house config). Core doesn't download images yet; that comes with step 3, when one is offered.
   The Board choice already existed (a screen's Board type), so nothing was added for it.
 
-## As built (steps 3 and 4)
+## As built (steps 3 to 5)
 
 Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Decision D98.
 
@@ -262,8 +262,15 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
   - The restart goes through the existing pending-verify or app-level trial.
   - The screen refuses a build at or below the last one it wrote.
   - The CrowPanel image is at 96.9 % of its slot.
-- **Still to come:** the Satellite1 handler (step 5, after #78), then the rollout (step 6): one device at a
-  time, the spare screen first.
+- **The Satellite1** (step 5, `esphome/components/homespeak/fw_offer.*` and `homespeak.cpp`; esphome/README.md
+  "Updates from Homespeak").
+  - The same offer check as the screens.
+  - The pinned https download goes straight into the OTA slot with `esp_ota_*` from the worker (internal-RAM stack),
+    so there is no ESPHome OTA and no password.
+  - The component turns on bootloader rollback itself and confirms after 60 s connected, or rolls back at 5 min.
+    That works with or without ESPHome's `ota:`, which #80 removes from the published builds.
+  - The same build floor (NVS) as the screens.
+- **Still to come:** the rollout (step 6): one device at a time, the spare screen first.
 
 ## Risks
 

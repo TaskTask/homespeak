@@ -24,6 +24,7 @@
 #include "micgain.h"
 #include "mixer.h"
 #include "pairing.h"
+#include "fw_offer.h"
 #include "satellite.h"
 #include "sounds.h"
 #include "esphome/components/microphone/microphone_source.h"
@@ -104,8 +105,9 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
     uint16_t port;
   };
   struct Job {
-    enum Type { MDNS, FETCH, GENERATE } type;
+    enum Type { MDNS, FETCH, GENERATE, FIRMWARE } type;
     std::string id, url, hash;
+    std::string auth;  // FIRMWARE: the device's token
   };
   struct Result {
     Job::Type type;
@@ -115,6 +117,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
     std::shared_ptr<uint8_t> blob;
     size_t len = 0;
     std::shared_ptr<int16_t> pcm;
+    std::string error;  // FIRMWARE: why it failed
   };
 
   double now_() const;
@@ -137,6 +140,12 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   static void audio_task_(void *arg);
   Result run_job_(const Job &j);
   void notify_state_();
+  // Firmware updates from Homespeak (docs/protocol.md "Firmware updates"): fw.offer checked here (fw_offer.h), the
+  // image downloaded and written by the worker, the restart and the trial left to ESP-IDF's rollback and safe_mode.
+  void firmware_message_(const std::string &json, double now);
+  void firmware_loop_(double now);
+  Result run_firmware_(const Job &j);
+  std::string fw_state_() const;
 
   // configuration
   std::string prefix_, model_, pin_, server_, fw_ = "dev";
@@ -169,6 +178,19 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   uint32_t seen_revision_ = 0;
   LedState seen_led_ = LedState::STARTING;
   bool seen_duck_ = false, seen_stop_ = false;
+
+  // a firmware update: one at a time; the worker reads fw_offer_ and writes fw_pct_ while fw_active_
+  bool fw_active_ = false;
+  ::hs_core::FwOffer fw_offer_;
+  std::atomic<bool> fw_cancel_{false};
+  std::atomic<int> fw_pct_{0};
+  int fw_pct_sent_ = -1;
+  double fw_restart_at_ = 0.0;
+  double fw_state_due_ = 0.0;
+  std::string fw_state_sent_;
+  std::string fw_rolled_back_from_;  // read at boot: the version that failed to confirm, if a rollback brought us here
+  bool fw_on_trial_ = false;         // this image boots unconfirmed (pending verify): confirm it, or roll back
+  double fw_healthy_since_ = -1.0;
 
   // mic samples from the mic task, read by the main loop
   std::mutex mic_lock_;

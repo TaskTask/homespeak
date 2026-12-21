@@ -23,6 +23,8 @@ substitutions:
   # Optional: wss://<host>:8766 when the device can't see Homespeak's mDNS advert (another VLAN). Empty: discover.
   homespeak_server: ""
   homespeak_fw_version: dev
+  # The CI run number (the release's build): updates from Homespeak must be newer than this. 0 for a local build.
+  homespeak_fw_build: "0"
   # ESPHome native OTA: off (ota/off.yaml) in every build CI makes. A local build can turn it on with a password
   # from the environment: -s homespeak_ota ota/local.yaml (esphome/README.md, "OTA").
   homespeak_ota: ota/off.yaml

@@ -106,9 +106,9 @@ Dec 17 2026:
 - Phase 2.5: screen protocol 2 (live on voice_dev; left: the bedroom and the lab wall; [plan](docs/screen-protocol-2.md))
 - Voice board firmware: play the wake sound from `config.wake_sound` (added Dec 18 2026)
 - Firmware updates from the Devices page (#53, [plan](docs/plans/firmware-updates.md)): the read-only check is live
-  (steps 1 and 2). The Update button, the screens pulling the signed image over their pinned link, the per-device
-  lock and Ryan's approval are built (steps 3 and 4, D98). The Satellite1's handler (step 5) and the rollout, spare
-  screen first (step 6), are not (added Dec 20 2026)
+  (steps 1 and 2). The Update button, the screens and the Satellite1 pulling the signed image over their pinned
+  link, the per-device lock and Ryan's approval are built (steps 3 to 5, D98). The rollout, spare screen first
+  (step 6), is not (added Dec 20 2026)
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech

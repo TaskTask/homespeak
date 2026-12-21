@@ -54,7 +54,26 @@ On main it also publishes the OTA image as a signed GitHub release (`firmware-<r
 that Homespeak's Devices page compares each device's firmware with
 ([docs/plans/firmware-updates.md](../docs/plans/firmware-updates.md)). CI builds with the commit as the version, so the
 device says `fw: satellite1-<commit>` and `board: satellite1` in its hello (protocol 1.3); a local build says
-`satellite1-dev` (`-s homespeak_fw_version <v>` to set it).
+`satellite1-dev` (`-s homespeak_fw_version <v>` to set it). CI also builds in its run number
+(`-s homespeak_fw_build <n>`, 0 locally): an update from Homespeak must come from a later build.
+
+**Updates from Homespeak** (Devices page → Firmware → Update, approved by Ryan; [protocol](../docs/protocol.md#firmware-updates)):
+- **The offer.** Homespeak sends `fw.offer` on the device link. `fw_offer.cpp` checks the release manifest's
+  Ed25519 signature with the release key in the firmware (Monocypher, vendored), finds the `satellite1`/`std`
+  image in it, and requires the offer to name exactly that image.
+- **When it refuses.** During a turn or a ringing timer, while the running image is on trial, and for a build at or
+  below the last one written or this image's own (NVS `hs_fw`).
+- **The download.** The worker fetches the image from the link's own server over the same pinned TLS, with the
+  device's token. It writes the image into the other OTA slot with ESP-IDF's `esp_ota_*`, not ESPHome's `ota:`, so
+  it needs no OTA password. It checks the signed sha256 before the image becomes bootable. A turn, a ringing timer,
+  `fw.cancel` or the link dropping stops it.
+- **The trial.** The new image boots unconfirmed: the component turns on the bootloader's rollback itself
+  (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). It confirms the image after 60 s connected to Homespeak, and rolls it
+  back at 5 minutes if that hasn't happened. A crash before then also rolls back. `fw.state` tells Homespeak which
+  happened. ESPHome's safe_mode is told to wait 6 minutes and not to count a clean restart as a good boot, so it
+  never confirms an image that can't reach Homespeak.
+- **Older bootloaders.** A Satellite1 whose bootloader was built without rollback needs one USB flash of a build
+  with this component first.
 
 - **The certificate pin** (`homespeak_pin`) is the full SHA-256 of Homespeak's certificate, the one every client
   pins. It is not secret (the server logs it and `/healthz` shows it). To build for another Homespeak:

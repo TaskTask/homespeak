@@ -80,7 +80,7 @@ jobs:
         run: |
           FW_VERSION="$(git rev-parse --short=7 HEAD)"
           echo "FW_VERSION=$FW_VERSION" >> "$GITHUB_ENV"
-          esphome -s homespeak_fw_version "$FW_VERSION" compile ${{ matrix.config }}
+          esphome -s homespeak_fw_version "$FW_VERSION" -s homespeak_fw_build "$GITHUB_RUN_NUMBER" compile ${{ matrix.config }}
       - name: Collect the firmware
         env:
           BOARD: ${{ matrix.board }}

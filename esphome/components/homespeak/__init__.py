@@ -25,6 +25,7 @@ CONF_BOARD = "board"
 CONF_PIN = "pin"
 CONF_SERVER = "server"
 CONF_FIRMWARE_VERSION = "firmware_version"
+CONF_FIRMWARE_BUILD = "firmware_build"
 CONF_WAKE_WORDS = "wake_words"
 CONF_MUTED = "muted"
 CONF_AEC = "aec"
@@ -82,6 +83,8 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_PIN): _pin,
         cv.Optional(CONF_SERVER, default=""): _server,
         cv.Optional(CONF_FIRMWARE_VERSION, default="dev"): cv.string_strict,
+        # The CI run that built it (the release manifest's `build`): an update from Homespeak must be newer.
+        cv.Optional(CONF_FIRMWARE_BUILD, default=0): cv.int_range(min=0, max=999999999),
         cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(
             min_bits_per_sample=16, max_bits_per_sample=16, min_channels=1, max_channels=1
         ),
@@ -138,6 +141,10 @@ async def to_code(config):
     cg.add(var.set_pin(config[CONF_PIN]))
     cg.add(var.set_server(config[CONF_SERVER]))
     cg.add(var.set_firmware_version(config[CONF_FIRMWARE_VERSION]))
+    cg.add_define("HOMESPEAK_FW_BUILD", cg.RawExpression(f"{config[CONF_FIRMWARE_BUILD]}u"))
+    # Updates from Homespeak go on trial: the bootloader boots an unconfirmed image once, and the component confirms
+    # it (or rolls it back) itself, so this holds without ESPHome's ota: and safe_mode (which builds may leave out).
+    esp32.add_idf_sdkconfig_option("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", True)
     cg.add(var.set_aec(config[CONF_AEC]))
     cg.add(var.set_mic_gain(config[CONF_MIC_GAIN]))
     for w in config[CONF_WAKE_WORDS]:
