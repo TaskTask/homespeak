@@ -226,7 +226,9 @@ class ActiveTurn:
     closing: bool = False        # this exchange ends the conversation ("stop listening", "never mind", "stop")
     preroll: bool = False        # opened from a wake with a pre-roll: turn-0 frames still belong to it ...
     numbered: bool = False       # ... until the first frame with its own number comes
-    wake_pcm: bytes = b""        # the pre-roll's wake word (cut from the STT audio): for who is talking
+    wake_pcm: bytearray = field(default_factory=bytearray)   # the pre-roll's wake word (not for the STT): who
+    pre_seen: int = 0            # turn-0 frames of the wake so far (the pre-roll may still be arriving)
+    pre_cut: int = 0             # the first pre_cut of them are the wake word: they go to wake_pcm
 
 
 @dataclass
@@ -522,13 +524,23 @@ class Hub:
                 if sat.pending is not None and len(sat.pending) < PENDING_MAX_FRAMES:
                     sat.pending.append(pcm)
                 return
-            if not at.preroll or at.numbered:
-                return
+            if at.preroll and not at.numbered:
+                self._preroll_frame(at, pcm)
+            return
         elif at is None or (turn & 0xFF) != (at.number & 0xFF):
             return
         else:
             at.numbered = True
         self._mic_frame(at, pcm)
+
+    def _preroll_frame(self, at: ActiveTurn, pcm: bytes) -> None:
+        """A turn-0 frame of the wake that opened this turn: the wake word's part is kept for who is talking, the
+        rest (the margin and what followed) goes on like any mic frame."""
+        at.pre_seen += 1
+        if at.pre_seen <= at.pre_cut:
+            at.wake_pcm.extend(pcm)
+        else:
+            self._mic_frame(at, pcm)
 
     def _mic_frame(self, at: ActiveTurn, pcm: bytes) -> None:
         """One 20 ms frame of the open turn: the recording, the VAD, and the STT queue or the pre-speech ring."""
@@ -646,11 +658,11 @@ class Hub:
         if pending is not None and not tap and wake and "pre_ms" in wake:
             # the wake's audio so far: the wake word is kept for who is talking and cut from what the STT hears,
             # all but its last PREROLL_MARGIN_FRAMES (a request said straight after it keeps its first word)
+            # The pre-roll may still be uploading (a slow link): its frames that come later are split the same way
             at.preroll = True
-            cut = max(0, min(len(pending), sat.pending_pre) - PREROLL_MARGIN_FRAMES)
-            at.wake_pcm = b"".join(pending[:cut])
-            for f in pending[cut:]:
-                self._mic_frame(at, f)
+            at.pre_cut = max(0, sat.pending_pre - PREROLL_MARGIN_FRAMES)
+            for f in pending:
+                self._preroll_frame(at, f)
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
         await sat.send(msg("listening"))
         await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
@@ -1090,7 +1102,7 @@ class Hub:
                     # that nobody is (a Speaker: line every turn). Never used for security checks.
                     m, unchecked = None, self.unchecked()
                     if sp is not None and sp.active:
-                        voice = (at.wake_pcm if index == 0 else b"") + bytes(heard_pcm)   # the wake word too
+                        voice = (bytes(at.wake_pcm) if index == 0 else b"") + bytes(heard_pcm)   # the wake word too
                         dev.speaker_task = asyncio.create_task(sp.identify(voice))
                         unchecked = "the voice check didn't finish in time"
                         try:

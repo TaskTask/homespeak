@@ -955,6 +955,28 @@ async def test_held_wake_audio_never_reaches_a_later_turn(hub_factory):
     await hub.cancel_turn(sat)
 
 
+async def test_preroll_still_uploading_when_the_turn_opens_is_split_the_same_way(cfg, services, toolset):
+    """Review on #102: on a slow link only part of the pre-roll is in when arbitration ends. The rest, as it comes,
+    still goes to the wake word's audio, not the STT."""
+    from homespeak.voice.devices.hub import PREROLL_MARGIN_FRAMES
+    stt = RecordingSTT(["What time is it?"])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Ten."), DONE]])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 1000})
+    for i in range(20):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    at = sat.turn
+    assert at is not None and len(at.wake_pcm) == 20 * 640
+    for i in range(20, 55):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    assert len(at.wake_pcm) == (50 - PREROLL_MARGIN_FRAMES) * 640
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert [int.from_bytes(f[0:2], "little", signed=True) for f in stt.got[0]] == \
+        list(range(50 - PREROLL_MARGIN_FRAMES, 55))
+
+
 async def test_second_wake_in_the_window_keeps_the_first_wakes_audio(cfg, services, toolset):
     """Review on #100: a device sends no second pre-roll for a second wake; the first wake's audio still opens
     the turn."""
