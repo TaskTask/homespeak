@@ -1146,6 +1146,30 @@ async def test_wake_check_recorded_when_nobody_speaks(cfg, services, toolset, tm
     assert not list((tmp_path / "audio").glob("*.wav"))
 
 
+async def test_wake_check_waits_for_the_whole_preroll(cfg, services, toolset, tmp_path):
+    """Review on #102: on a slow link the pre-roll is still uploading when the turn opens. The check runs on all
+    of it once it is in, not on the part that came before arbitration ended."""
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(True)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(tmp_path / "t.sqlite", tmp_path / "audio"))
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(20):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    assert sat.turn is not None and services.wake_check.calls == []
+    for i in range(20, 50):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.02)
+    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(llm.requests) == 1
+
+
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
     cfg.turns.wake_verify = "enforce"
     services.wake_check = FakeWakeCheck(False)
