@@ -26,6 +26,7 @@ from ..brief import is_morning_alarm, morning_brief
 from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.controller import SoundError
+from ..sounds.cue import missed_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
@@ -246,6 +247,7 @@ class ActiveTurn:
     verify_pcm: bytearray = field(default_factory=bytearray)  # the pre-roll, for the check
     verify: asyncio.Future | None = None   # the wake check's verdict on the pre-roll (#81), while it runs
     false_wake: bool = False     # the wake check rejected it (turns.wake_verify: enforce): the turn ends quietly
+    missed: bool = False         # its first exchange heard words but got no reply: the cue plays after it (#70)
 
 
 @dataclass
@@ -1074,6 +1076,8 @@ class Hub:
                     break       # nothing said or done (noise, echo), or they ended it: no follow-up window
             if not at.cancelled.is_set():
                 await self._end_turn(sat, "false_wake" if at.false_wake else "done" if exchange else "timeout")
+                if at.missed:
+                    await self._missed_cue(sat)
         except asyncio.CancelledError:
             pass
         except Exception as e:  # noqa: BLE001
@@ -1543,6 +1547,9 @@ class Hub:
             if verdict is not None:
                 # log mode: the verdict is only written into the turn log, so the turn never waits on it
                 await asyncio.wait({verdict}, timeout=VERIFY_WAIT_S)
+            if self._missed(at, index, rec, spoke["any"] or bool(voice_act)):
+                at.missed = True
+                rec.wake = {**rec.wake, "missed_cue": True}
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
                 await sat.send(msg("stop_playback", turn=at.number))
             await self._log_speaker(dev, rec, wait=not at.cancelled.is_set())
@@ -1554,6 +1561,27 @@ class Hub:
             if left > 0:
                 await asyncio.sleep(left)
         return spoke["any"] or bool(rec.tool_calls)
+
+    @staticmethod
+    def _missed(at: ActiveTurn, index: int, rec: TurnRecord, answered: bool) -> bool:
+        """#70: the device was woken for this (the wake word or a tap; not an alert turn or a follow-up), words were
+        heard, and nothing came of them: no reply, no tool, no error, not cut short. A wake the check rejected (even
+        in log mode) gets no cue: that was most likely not someone talking to it."""
+        return (index == 0 and not at.alert and not answered and not at.closing and bool(rec.heard.strip())
+                and not rec.reply.strip() and not rec.tool_calls and not rec.error
+                and not at.exchange_cancel.is_set() and not at.cancelled.is_set()
+                and (rec.wake.get("verify") or {}).get("passed") is not False)
+
+    async def _missed_cue(self, sat: Satellite) -> None:
+        """The soft "didn't catch that" cue as turn-0 audio, at the device's wake sound volume for this time of day
+        (night_volume at night; none when that is off or 0). Not while a timer rings there."""
+        if sat.turn is not None or self.services.timers.ringing(sat.name):
+            return
+        dev = self._dev(sat.name)
+        pcm = missed_pcm((dev.wake_sound if dev else WakeSound()).at(self.night_now())["volume"])
+        if pcm:
+            log.info("%s: no reply to what was heard; the missed cue plays", sat.name)
+            await self._send_unprompted(sat, pcm)
 
     def _say(self, person: str) -> str:
         sp = self.services.speakers

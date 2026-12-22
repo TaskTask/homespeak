@@ -58,9 +58,9 @@ MAX_SPEAK_CHARS = 1500
 MAX_PREVIEW_CHARS = 300          # the agent editor's voice preview: a sentence or two
 # Tools that act on the device asked (its timers, its speaker, its screen) or on the bedroom as a routine: a browser
 # has none of that.
-DEVICE_TOOLS = {"set_timer", "cancel_timer", "list_timers", "set_alarm", "cancel_alarm", "stop_timer_alert",
-                "snooze_alarm", "play_sound", "stop_sound", "set_sound_volume", "set_sleep_timer", "set_reminder",
-                "list_reminders", "edit_reminder", "delete_reminder", "show_recipe", "good_night"}
+DEVICE_TOOLS = {"set_timer", "cancel_timer", "extend_timer", "list_timers", "set_alarm", "cancel_alarm",
+                "stop_timer_alert", "snooze_alarm", "play_sound", "stop_sound", "set_sound_volume", "set_sleep_timer",
+                "set_reminder", "list_reminders", "edit_reminder", "delete_reminder", "show_recipe", "good_night"}
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 

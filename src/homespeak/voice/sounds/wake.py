@@ -66,7 +66,11 @@ def render(sound: str, rate: int = RATE) -> np.ndarray:
     """The chime as float32 in -1..1 at full volume (PEAK at its loudest), starting and ending at zero."""
     if sound not in SOUNDS:
         raise WakeSoundError(f"no wake sound {sound!r} (have {', '.join(SOUNDS)})")
-    parts = SOUNDS[sound][1]
+    return render_parts(SOUNDS[sound][1], rate)
+
+
+def render_parts(parts: tuple[tuple[float, float, float, float, float], ...], rate: int = RATE) -> np.ndarray:
+    """Partials (start s, frequency Hz, level, decay per s, length s) as float32 with PEAK at the loudest sample."""
     n = int(round(max(s + length for s, _, _, _, length in parts) * rate))
     out = np.zeros(n, dtype=np.float64)
     for start, hz, level, decay, length in parts:

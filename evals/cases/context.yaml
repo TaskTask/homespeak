@@ -10,3 +10,12 @@
       expect: {}
     - text: What time is it?
       expect: { reply_any: ["10:30", "ten thirty", "half past ten"], reply_none: [eye, catch, "didn't hear"] }
+- id: earlier-tool-call-not-rerun
+  must_pass: true
+  note: "#71, from a live run (Dec 20). After a weather and drive-time question, 'play ocean sounds' also called
+        get_travel_time again for the earlier question. Only the newest request is acted on."
+  steps:
+    - text: what's the weather tomorrow and how long to drive to Maple Middle School
+      expect: { tools: [get_weather, { get_travel_time: { destination: "re:maple" } }] }
+    - text: play ocean sounds
+      expect: { device: [{ t: sound.play, sound: ocean }], not_tools: [get_travel_time, get_weather] }

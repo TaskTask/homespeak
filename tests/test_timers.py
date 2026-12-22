@@ -189,6 +189,40 @@ async def test_cancel_or_stop_while_ringing(toolset, ctx, services, clock):
     assert [t.name for t in services.timers.list()] == ["10 minute timer"]
 
 
+async def test_extend_timer_tool(toolset, ctx, services, clock):
+    """#90: "add two minutes to the pasta timer" while nothing rings; by label or original duration."""
+    assert (await call(toolset, ctx, "extend_timer", minutes=2))["error"] == "there are no timers running"
+    await call(toolset, ctx, "set_timer", minutes=10, label="pasta")
+    await call(toolset, ctx, "set_timer", minutes=5)
+    clock.t += 60
+    r = await call(toolset, ctx, "extend_timer", minutes=2, label="the pasta timer")
+    assert r == {"ok": True, "extended": "pasta timer", "added": "2 minutes", "remaining": "11 minutes"}
+    r = await call(toolset, ctx, "extend_timer", minutes=1, timer_minutes=5)
+    assert r["extended"] == "5 minute timer" and r["remaining"] == "5 minutes"     # now named "6 minute timer"
+    assert (await call(toolset, ctx, "extend_timer", minutes=1))["error"] == "ambiguous"
+    assert "error" in await call(toolset, ctx, "extend_timer", minutes=1, label="eggs")
+    assert "error" in await call(toolset, ctx, "extend_timer", label="pasta")          # no time to add
+    assert "error" in await call(toolset, ctx, "extend_timer", hours=2, label="pasta")
+    pasta = next(t for t in services.timers.list() if t.label == "pasta")
+    assert pasta.remaining(clock.t) == 11 * 60 and len(services.timers.list()) == 2
+
+
+async def test_extend_timer_tool_ringing_runs_again(toolset, ctx, services, clock):
+    await call(toolset, ctx, "set_timer", seconds=20, label="tea")
+    await call(toolset, ctx, "set_timer", minutes=10)
+    clock.t += 20
+    await services.timers.fire_due()
+    r = await call(toolset, ctx, "extend_timer", minutes=3)          # the ringing one, with nothing named
+    assert r["extended"] == "tea timer" and r["remaining"] == "3 minutes"
+    assert services.timers.ringing(ctx.device.name) == []
+    assert sorted(t.name for t in services.timers.list()) == ["10 minute timer", "tea timer"]
+
+
+async def test_extend_timer_leaves_alarms_alone(toolset, ctx):
+    await call(toolset, ctx, "set_alarm", time="7:00 AM")
+    assert (await call(toolset, ctx, "extend_timer", minutes=5))["error"] == "there are no timers running"
+
+
 # ------------------------------------------------------------------ the hub: alert turns
 @pytest.fixture
 def alert_hub(cfg, services, toolset):
@@ -911,3 +945,22 @@ async def test_stop_the_timer_said_here_stops_a_ring_on_another_device(alert_hub
     assert hub.brain.llm.requests == []      # the server's, not the model's
     rec = [r for r in hub.turnlog.recent(5) if r.heard == "Stop the timer."][0]
     assert rec.tool_calls[0]["name"] == "stop_timer_alert" and rec.tool_calls[0]["result"]["stopped"] == ["pasta timer"]
+
+
+def test_extend_timer_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):
+    """#90's eval cases against the real tool and the runner's timers, with the model's part scripted."""
+    from scripted_cases import run_cases, turn
+    answers = {
+        "add two minutes to the pasta timer": turn("Pasta timer, 12 minutes left.",
+                                                   ("extend_timer", {"minutes": 2, "label": "pasta"})),
+        "add five more minutes to my timer": turn("15 minutes left.", ("extend_timer", {"minutes": 5})),
+        "add a minute to the timer": turn("The pasta timer or the tea timer?"),
+    }
+    ids = ["timer-add-two-minutes-to-pasta", "timer-add-five-minutes-only-one", "timer-add-time-which-one"]
+    for rid, r in run_cases(monkeypatch, tmp_path, answers, ids).items():
+        assert r.passed, (rid, r.fails)
+    # cancelling and setting it again instead fails the case
+    answers["add two minutes to the pasta timer"] = turn("Done.", ("cancel_timer", {"label": "pasta"}),
+                                                         ("set_timer", {"minutes": 12, "label": "pasta"}))
+    r = run_cases(monkeypatch, tmp_path, answers, ["timer-add-two-minutes-to-pasta"])["timer-add-two-minutes-to-pasta"]
+    assert not r.passed

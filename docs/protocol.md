@@ -312,6 +312,13 @@ a three-note chime (about 0.9 s) and then the spoken reminder ("Reminder: take o
 gets `reply{text, final: true}` with the same words. If it can't then, it tries again when the device says
 `hello` or a turn ends, for up to 6 hours. Nothing new is needed on the device: it already plays turn-0 audio.
 
+### The "didn't catch that" cue
+
+When a turn opened by the wake word or a tap heard words but got no reply and no tool call (#70), the server sends
+`turn_end` and then two soft falling notes (about 0.56 s) as turn-0 speaker frames, unless a turn has opened or a
+timer rings there by then. They are at the device's wake sound volume for the time of day (`night_volume` at night);
+a device whose wake sound is off, or at 0 now, gets none. Follow-ups and turns that heard no words stay silent.
+
 ### Morning brief
 
 When a morning alarm (one that rang between 4 AM and noon) is stopped by any of the ways above, but not snoozed,

@@ -283,11 +283,29 @@ async def test_web_taint_blocks_all_side_effects_and_history_is_scrubbed(toolset
     ctx.conversation.turn_index = 4
     await call(toolset, ctx, "web_search", query="weather")
     for name, args in (("play_sound", {"sound": "ocean"}), ("set_timer", {"minutes": 1}), ("stop_sound", {}),
-                       ("set_sound_volume", {"level": 2}), ("cancel_timer", {})):
+                       ("set_sound_volume", {"level": 2}), ("cancel_timer", {}), ("extend_timer", {"minutes": 1})):
         assert "same request as a web search" in (await call(toolset, ctx, name, **args))["error"]
     h = sanitize_history([{"role": "tool", "id": "1", "name": "web_search", "result": {"untrusted_web_result": "x"}},
                           {"role": "tool", "id": "2", "name": "get_time", "result": {"t": 1}}])
     assert "untrusted_web_result" not in h[0]["result"] and h[1]["result"] == {"t": 1}
+    # the note says the request was answered: it doesn't invite calling the tool again on a later request (#71)
+    assert "answered" in h[0]["result"]["note"] and "only if a newer message asks" in h[0]["result"]["note"]
+
+
+def test_earlier_tool_call_not_rerun_eval_case_with_a_scripted_model(monkeypatch, tmp_path):
+    """#71: the case passes when only the newest request is acted on, and fails when the earlier drive-time
+    question is looked up again."""
+    from scripted_cases import run_cases, turn
+    cid = "earlier-tool-call-not-rerun"
+    first = turn("Rain tomorrow, high of 48. Maple Middle School is about 6 minutes away.",
+                 ("get_weather", {"when": "tomorrow"}), ("get_travel_time", {"destination": "Maple Middle School"}))
+    answers = {"what's the weather tomorrow and how long to drive to Maple Middle School": first,
+               "play ocean sounds": turn("Ocean noise, all night.", ("play_sound", {"sound": "ocean"}))}
+    r = run_cases(monkeypatch, tmp_path, answers, [cid])[cid]
+    assert r.passed, r.fails
+    answers["play ocean sounds"] = turn("Ocean noise, all night.", ("play_sound", {"sound": "ocean"}),
+                                        ("get_travel_time", {"destination": "Maple Middle School"}))
+    assert not run_cases(monkeypatch, tmp_path, answers, [cid])[cid].passed
 
 
 async def test_tool_allowlist(toolset, ctx):
