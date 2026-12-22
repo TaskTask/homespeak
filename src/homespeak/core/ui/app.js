@@ -10,6 +10,7 @@ import { mountAddIntegration, mountIntegration, renderIntegrations } from "./int
 import { installCombos } from "./combo.js";
 import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
+import { restartText } from "./restart.js";
 
 // An agent's form is redrawn from the server when you pick another agent or leave the page: ask first when it has
 // unsaved changes. (A device's unsaved draft is kept while you move around, so it needs no question.)
@@ -64,7 +65,8 @@ function reloadNote(res) {
   if (res.saved && res.saved.unchanged) return "Nothing changed.";
   if (r.ok === false) return `Saved, but the voice engine didn't reload: ${r.error}`;
   if (r.pending) return "Saved. It applies when the conversation under way ends.";
-  const more = (r.restart_needed_for || []).length ? ` Restart the voice engine for ${r.restart_needed_for.join(", ")}.` : "";
+  const more = (r.restart_needed_for || []).length
+    ? ` Restart the voice engine for ${r.restart_needed_for.join(", ")} (Settings › Advanced › System).` : "";
   return "Saved and live: the next turn uses it." + more;
 }
 
@@ -896,7 +898,7 @@ async function showSettings() {
       systemLoaded = true;
       systemStatus(system);
     } },
-    h("summary", {}, h("strong", {}, "Advanced"), h("span", { class: "hint" }, " · screens over MQTT, device and API tokens, system status")),
+    h("summary", {}, h("strong", {}, "Advanced"), h("span", { class: "hint" }, " · screens over MQTT, device and API tokens, system status, restart")),
     ...rows([...ADVANCED, ...others]),
     h("h3", {}, "System"), system),
   );
@@ -946,10 +948,39 @@ async function systemStatus(box) {
       ...fact("Voice engine", !!v, v ? `Running · up ${up(v.uptime_s || 0)}` : "Not answering"),
       ...fact("Home Assistant", !!v?.ha, v?.ha ? `Connected · ${v.entities} entities` : v ? "Not connected" : "Unknown (the voice engine isn't answering)"),
       ...fact("Screen engine", !!d.screens_engine, d.screens_engine ? "Running" : "Not answering"),
-      ...(v?.tls_pin ? [h("dt", {}, "Certificate pin"), h("dd", {}, h("code", {}, v.tls_pin))] : [])));
+      ...(v?.tls_pin ? [h("dt", {}, "Certificate pin"), h("dd", {}, h("code", {}, v.tls_pin))] : [])),
+      restartVoice(box, v));
   } catch (x) {
     box.replaceChildren(h("p", {}, h("span", { class: "dot bad" }), x.message));
   }
+}
+
+// Restart the voice engine (#3): a key or a device change it reads only at start. It waits until no device has a
+// conversation under way or a timer or alarm ringing, then the supervisor starts it again.
+function restartVoice(box, v) {
+  const note = h("p", { class: "hint", role: "status", "aria-live": "polite" });
+  const btn = h("button", { type: "button", disabled: !v, onclick: async () => {
+    if (!await ask({ title: "Restart the voice engine?",
+      text: "It waits until no device is in a conversation and no timer or alarm is ringing, then restarts. Devices and screens reconnect on their own.",
+      ok: "Restart" })) return;
+    btn.disabled = true;
+    let res;
+    try { res = await api("POST", "api/voice-engine/restart"); }
+    catch (x) { toast(x.message, true); btn.disabled = false; return; }
+    note.textContent = restartText(res);
+    const before = v.uptime_s || 0, t0 = Date.now();
+    // back when it answers again with a fresh uptime; give up after the longest wait (an alarm rings up to 10 minutes)
+    const poll = async () => {
+      if (!box.isConnected) return;
+      let now = null;
+      try { now = (await api("GET", "api/devices")).voice; } catch { /* restarting */ }
+      if (now && (now.uptime_s || 0) < before + (Date.now() - t0) / 1000 - 5) { toast("The voice engine restarted."); systemStatus(box); return; }
+      if (Date.now() - t0 > 12 * 60 * 1000) { note.textContent = "The voice engine hasn't restarted yet. Check the server's log."; btn.disabled = false; return; }
+      setTimeout(poll, 3000);
+    };
+    setTimeout(poll, 3000);
+  } }, "Restart the voice engine");
+  return h("div", { class: "actions" }, btn, note);
 }
 
 // ------------------------------------------------------------------ routing

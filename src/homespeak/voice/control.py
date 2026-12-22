@@ -4,7 +4,8 @@
 to the run directory. Core calls POST /reload after it saves an agent or a device's agent; GET /status feeds its
 Devices page; POST /chat, /chat/audio, /speak and /speak/preview (the agent editor's voice preview) carry the page's chat with the agents (webchat.py), and the
 websocket GET /chat/stream its tap to talk (the mic streamed in, the turn's events out); /voices lists,
-enrolls and deletes voiceprints (speakers/); /pair/* lists, approves and rejects pairing requests and lists and
+enrolls and deletes voiceprints (speakers/); /restart stops it between turns and rings for the supervisor to
+start again; /pair/* lists, approves and rejects pairing requests and lists and
 revokes paired devices' tokens (pairing.py). Nothing here is reachable from the LAN."""
 from __future__ import annotations
 
@@ -62,7 +63,10 @@ def read_token(path: Path | None = None) -> str:
         return ""
 
 
-RESTART_WAIT_S = 300.0
+# A restart waits for turns and rings to end: an alarm nobody stops rings for ALARM_RING_MAX_S (10 minutes), so wait a
+# little longer than that, then restart anyway.
+RESTART_WAIT_S = 660.0
+RESTART_POLL_S = 0.25
 
 
 def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Application:
@@ -89,20 +93,26 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     restart_tasks: set[asyncio.Task[None]] = set()
 
     async def restart(req: web.Request) -> web.Response:
-        """A key or a calendar changed under Integrations: the environment and the services are read at start, so
-        the voice engine stops (between turns: it waits for any under way, up to a few minutes) and the supervisor
-        starts it again, with the new keys. Devices relink on their own."""
+        """A key or a calendar changed under Integrations, or Restart the voice engine on the web page (#3): the
+        environment and the services are read at start, so the voice engine stops and the supervisor starts it again,
+        with the new keys. It stops between turns: it waits while any device has a turn under way or a timer or alarm
+        ringing (server.busy()), up to RESTART_WAIT_S. A second press while one waits joins it. Devices relink on
+        their own."""
+        busy = server.busy()
+        if restart_tasks:
+            return web.json_response({"ok": True, "busy": busy, "waiting": bool(busy), "already": True})
+
         async def later() -> None:
-            for _ in range(int(RESTART_WAIT_S / 0.25)):
+            for _ in range(int(RESTART_WAIT_S / RESTART_POLL_S)):
                 if not server.busy():
                     break
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(RESTART_POLL_S)
             log.info("restarting for new settings (asked from the web page)")
             os.kill(os.getpid(), signal.SIGTERM)
         task = asyncio.get_running_loop().create_task(later())
         restart_tasks.add(task)
         task.add_done_callback(restart_tasks.discard)
-        return web.json_response({"ok": True, "busy": server.busy()})
+        return web.json_response({"ok": True, "busy": busy, "waiting": bool(busy)})
 
     async def _chat(req: web.Request, **kw: Any) -> web.StreamResponse:
         """One chat message; its events as NDJSON lines, sent as they happen."""
