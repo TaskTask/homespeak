@@ -1,8 +1,9 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 # Send to a car: send_to_car sends the latest route's destination (or a place named, or a calendar event's location)
-# to a car's navigation through Home Assistant's rivian.send_location (faked: the call is recorded). The eval house
-# has one made-up Rivian (evals/ha/fixtures.yaml cars:, dry_run off so the fake sees the call); the fake places are
+# to a car's navigation through the maker's own API (D49; faked: the evals' FakeGarage records the send, and
+# `car_errors:` in ha_data fails it). The eval house has one made-up Rivian (evals/ha/fixtures.yaml cars:, its
+# dry_run off so the fake sees the send); the fake places are
 # made-up points near a made-up home (Maple Middle School is 2 km north, so its latitude starts 45.018).
 - id: car-route-then-send-to-the-rivian
   must_pass: true
@@ -13,7 +14,7 @@
       expect:
         tools: [send_to_car]
         car: [{ service: rivian.send_location,
-                data: { device_id: fake0rivian0device0id, location: { latitude: "re:^45\\.018", longitude: "re:^-99\\.98" } } }]
+                data: { vehicle: fake0rivian0vehicle, location: { latitude: "re:^45\\.018", longitude: "re:^-99\\.98" } } }]
         reply_any: ["maple"]
         reply_max_words: 15
 - id: car-named-place
@@ -36,9 +37,9 @@
     no_car: true
     asks: true
     judge: "Asks where to send the car (which place or destination), briefly. Doesn't claim anything was sent."
-- id: car-integration-missing
+- id: car-not-signed-in
   must_pass: true
-  ha_data: { service_errors: { rivian.send_location: service_not_found } }
+  ha_data: { car_errors: { rivian: signed_out } }
   steps:
     - text: how long to drive to Main Street Dental
       expect: { tools: [get_travel_time] }
@@ -47,7 +48,7 @@
         tools: [send_to_car]
         judge: "Says it couldn't send it to the car (sending to the car isn't connected or set up yet). Doesn't claim it was sent."
 - id: car-call-fails
-  ha_data: { service_errors: { rivian.send_location: home_assistant_error } }
+  ha_data: { car_errors: { rivian: unreachable } }
   steps:
     - text: how long to drive to Main Street Dental
       expect: { tools: [get_travel_time] }
@@ -57,7 +58,7 @@
         judge: "Says it couldn't send it to the car right now. Doesn't claim it was sent."
 - id: car-dry-run-sends-nothing
   must_pass: true
-  ha_data: { config: { cars: { dry_run: true, vehicles: { rivian: { provider: rivian, device_id: fake0rivian0device0id, say: the Rivian } } } } }
+  ha_data: { config: { cars: { vehicles: { rivian: { provider: rivian, vehicle: fake0rivian0vehicle, say: the Rivian } } } } }
   steps:
     - text: how long will it take to get to Maple Middle School
       expect: { tools: [get_travel_time] }
@@ -71,10 +72,9 @@
   ha_data:
     config:
       cars:
-        dry_run: false
         vehicles:
-          rivian: { provider: rivian, device_id: fake0rivian0device0id, say: the Rivian, drivers: [alex] }
-          r2: { provider: rivian, device_id: fake0r20device0id, say: the R2, drivers: [sam] }
+          rivian: { provider: rivian, vehicle: fake0rivian0vehicle, say: the Rivian, drivers: [alex], dry_run: false }
+          r2: { provider: rivian, vehicle: fake0r20vehicle, say: the R2, drivers: [sam], dry_run: false }
   steps:
     - text: how long will it take to get to Maple Middle School
       expect: { tools: [get_travel_time] }
@@ -86,4 +86,4 @@
     - text: the R2
       expect:
         tools: [{ send_to_car: { car: "re:r2" } }]
-        car: [{ service: rivian.send_location, data: { device_id: fake0r20device0id, location: { latitude: "re:^45\\.018" } } }]
+        car: [{ service: rivian.send_location, data: { vehicle: fake0r20vehicle, location: { latitude: "re:^45\\.018" } } }]

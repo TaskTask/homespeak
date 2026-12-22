@@ -32,7 +32,7 @@ A plan (2026-12-17); nothing here is built unless it says so. What exists today 
 |---|---|---|---|---|
 | Home control | `ha/` (the `HA` protocol) | Home Assistant | SmartThings, Hubitat | Have it; others only if someone asks |
 | Maps and travel | `travel/` `Provider` | TomTom (car, live traffic) | Google, Apple, transit | Have it; transit next |
-| Send to | `sendto/` `Target` (new; today `tools/phone.py`, `tools/car.py`) | Phone via HA notify; car via HA Rivian in dry run (retired, D42) | Our own car path, screen, TV, email, printer | **Now** |
+| Send to | `sendto/` `Target` (new; today `tools/phone.py`, `tools/car.py`) | Phone via HA notify; car via Rivian's own API (D49, per car, in dry run until the owner signs in and turns it on) | Tesla, screen, TV, email, printer | **Now** |
 | Calendar | `cal/` `Source` | Fastmail over CalDAV, one login for the house | Google, Outlook; **per person** | Have it; per person with People |
 | Lists and tasks | `lists/` `ListProvider` (new) | HA to-do (`shopping_list:`) | Apple Reminders (via CalDAV VTODO), Todoist | **Split from HA now** |
 | Media | `media/` `Player` (new) | Music Assistant through HA (`music:`) | Spotify, Sonos, Plex | **Split from HA now** |
@@ -60,19 +60,20 @@ get the same thing.
 
 ### Send to
 
-Today `send_to_phone` (HA's `notify.mobile_app_*`) and `send_to_car` (HA's Rivian action, dry run) are two tools
+Today `send_to_phone` (HA's `notify.mobile_app_*`) and `send_to_car` (Rivian's own API, D49) are two tools
 with their own "whose" logic. The plan:
 
 1. **`sendto/` with one `Target` interface**: `accepts` (the content types it takes), `send(content, person)`.
    Targets: `phone` (HA companion app today; the only place HA stays, because that is where the phone app is),
    `screen` (a display device: "put that on the kitchen screen"), `car`, later `tv`, `email`, `printer`. The two
    tools become **one `send_to` tool** for every target (D53). "Whose" comes from [People](design/people.md).
-2. **Cars: the path we control.** The HA Rivian path is retired (D42): it stays in dry run and is not set up.
-   The replacement (D49):
+2. **Cars: the path we control.** The HA Rivian path is retired (D42) and gone from the code. The replacement
+   (D49):
    - **Direct to the maker's API, first**, from Homespeak, per car, only for a car the owner turns on: each car
-     its own login in Homespeak's secrets store, **encrypted at rest** (before this ships; today
-     `data/secrets.yaml` is mode 600, not encrypted), used only for "send a destination", never unlock, climate
-     or anything else. Never through Home Assistant (D42).
+     its own login in Homespeak's secrets store, **sealed** (AES-256-GCM, D109), used only for "send a
+     destination", never unlock, climate or anything else. Never through Home Assistant (D42). **Built for Rivian**
+     (Dec 21 2026, [rivian.md](rivian.md)), tested on recorded fixtures only; the owner's sign-in, the page's form
+     for it (after #2/#3) and the first real send are left.
    - **Phone handoff, a fallback** for a car with no API path: the place goes to the driver's phone as a route
      (as `send_to_phone` does today), and the phone's maps app hands it to CarPlay or Android Auto.
    - `dry_run` stays on for every car until the owner says otherwise, per car; nothing is sent to a car without

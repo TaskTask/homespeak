@@ -17,12 +17,12 @@ morning_brief: { enabled: false }
 #   people:
 #     alex: { notify: mobile_app_alex_phone, platform: ios }
 #     sam: { notify: mobile_app_sam_phone, platform: android }
-# "send that to the Rivian": each car's make and Home Assistant device (docs/config.md). dry_run (on unless set to
-# false) only logs what it would send, so nothing reaches a car until it is turned off.
+# "send that to the Rivian": each car's make, through the maker's own API (docs/config.md, docs/rivian.md). Each
+# car's dry_run (on unless set to false for it) only logs what it would send, so nothing reaches a car until the
+# car is signed in on the page and its dry_run is turned off.
 # cars:
-#   dry_run: true
 #   vehicles:
-#     rivian: { provider: rivian, device_id: 0123456789abcdef0123456789abcdef, say: the Rivian, drivers: [alex] }
+#     rivian: { provider: rivian, say: the Rivian, drivers: [alex], dry_run: true }
 
 brain: chain-haiku
 fallback_brain: chain-sonnet

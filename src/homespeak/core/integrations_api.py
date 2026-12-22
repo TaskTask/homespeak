@@ -9,6 +9,17 @@
     PUT    /api/settings/integrations/{id}        add it, or change its keys and settings
     DELETE /api/settings/integrations/{id}        remove it: its saved keys and settings go
 
+    GET    /api/settings/cars                     each car in voice.yaml: its make, dry run, and whether it is
+                                                  signed in (and to which vehicles); never a token
+    POST   /api/settings/cars/{car}/sign-in       {email, password}: sign the car in at its maker (D49); with
+                                                  two-factor it answers {code_needed} and the maker sends a code
+    POST   /api/settings/cars/{car}/code          {code}: the two-factor step
+    PUT    /api/settings/cars/{car}/vehicle       {vehicle}: which of the account's vehicles this car is
+    DELETE /api/settings/cars/{car}/sign-in       forget the car's login
+
+A car's login is kept sealed in the secrets store (voice/cars/login.py), read by the voice engine at each send, so a
+sign-in needs no restart. The email and password are used once and never kept, logged or shown back.
+
 Keys are read by the voice and screen engines when they start (the supervisor puts the store into their
 environment), so a change of key restarts the engines that use it; devices and screens relink on their own."""
 from __future__ import annotations
@@ -33,6 +44,19 @@ log = logging.getLogger("homespeak.core")
 CHECK_TIMEOUT = aiohttp.ClientTimeout(total=6)
 STATUS_TTL_S = 60.0
 LEVELS = ("owner", "known", "anyone")
+
+
+CAR_PENDING_S = 600.0         # how long a sign-in waits for its two-factor code
+CAR_TRIES = 5                 # sign-in attempts per car per CAR_TRIES_S (the maker locks accounts on its own too)
+CAR_TRIES_S = 900.0
+SIGN_IN_SAYS = {
+    "bad_password": "The maker didn't accept that email and password.",
+    "bad_code": "That code didn't work (or it ran out). Sign in again for a new one.",
+    "locked": "The maker has locked the account for now. Try later, or unlock it in the maker's app.",
+    "limited": "The maker is turning away sign-ins for now. Try again later.",
+    "unreachable": "The maker didn't answer. Try again in a minute.",
+    "changed": "The maker's sign-in has changed and this version can't follow it. Nothing was saved.",
+}
 
 
 class TestFailed(Exception):
@@ -610,7 +634,142 @@ class IntegrationsAPI:
             out["screens"] = await self.core.reload_screens()
         return web.json_response(out)
 
+    # ------------------------------------------------------------------ car logins (D49)
+    def _cars(self) -> dict[str, Any]:
+        from ..voice.config import ConfigError, parse_cars
+        _, doc = self.core.store._voice_yaml()
+        try:
+            return (parse_cars(doc.get("cars")) or {}).get("vehicles") or {}
+        except ConfigError as e:
+            raise StoreError(str(e)) from None
+
+    def _car(self, req: web.Request) -> Any:
+        car = self._cars().get(req.match_info["car"].strip().lower())
+        if car is None:
+            raise web.HTTPNotFound(text="no such car in voice.yaml (cars: vehicles:)")
+        return car
+
+    def _logins(self) -> Any:
+        from ..voice.cars.login import Logins
+        path = self.core.secrets.path
+        return Logins(path, path.parent, write=self.core.secrets.set)
+
+    def _car_pending(self) -> dict[str, tuple[float, dict[str, Any]]]:
+        if not hasattr(self, "_pending"):
+            self._pending: dict[str, tuple[float, dict[str, Any]]] = {}
+            self._tries: dict[str, list[float]] = {}
+        now = time.monotonic()
+        for k in [k for k, (t, _) in self._pending.items() if now - t > CAR_PENDING_S]:
+            del self._pending[k]
+        return self._pending
+
+    async def cars(self, req: web.Request) -> web.Response:
+        from ..voice.cars.login import LoginError
+        from ..voice.cars.providers import PROVIDERS as MAKES
+        logins, pending, out = self._logins(), self._car_pending(), []
+        for car in self._cars().values():
+            row: dict[str, Any] = {"key": car.key, "say": car.say, "provider": car.provider,
+                                   "label": MAKES[car.provider].label, "dry_run": car.dry_run,
+                                   "signed_in": False, "code_needed": car.key in pending}
+            try:
+                login = logins.get(car.key)
+            except LoginError:
+                login, row["error"] = None, "Its saved login doesn't open (another key?): sign in again."
+            if login:
+                row.update(signed_in=True, since=login.get("signed_in"), vehicle=login.get("vehicle") or "",
+                           vehicles=[{k: str(v.get(k) or "") for k in ("id", "name", "model")}
+                                     for v in login.get("vehicles") or [] if isinstance(v, dict)])
+            out.append(row)
+        return web.json_response({"cars": out}, headers={"Cache-Control": "no-store"})
+
+    def _car_signed_in(self, car: Any, login: dict[str, Any], who: str) -> web.Response:
+        self._logins().put(car.key, login)
+        log.info("cars: %s signed %s in to %s (%d vehicles)", who, car.key, car.provider, len(login.get("vehicles") or []))
+        return web.json_response({"ok": True, "vehicle": login.get("vehicle") or "",
+                                  "vehicles": [{k: str(v.get(k) or "") for k in ("id", "name", "model")}
+                                               for v in login.get("vehicles") or []]})
+
+    async def car_sign_in(self, req: web.Request) -> web.Response:
+        from ..voice.cars.providers import PROVIDERS as MAKES
+        from ..voice.cars.rivian import SignInError
+        from .web import _json_object
+        car = self._car(req)
+        body = await _json_object(req)
+        email, password = str(body.get("email") or "").strip(), str(body.get("password") or "")
+        if not email or not password:
+            raise web.HTTPBadRequest(text="the email and the password are both needed")
+        pending = self._car_pending()
+        now = time.monotonic()
+        tries = [t for t in self._tries.get(car.key, []) if now - t < CAR_TRIES_S]
+        if len(tries) >= CAR_TRIES:
+            return web.json_response({"ok": False, "error": "Too many sign-ins for this car; wait a few minutes."},
+                                     status=429)
+        self._tries[car.key] = [*tries, now]
+        pending.pop(car.key, None)
+        try:
+            got = await MAKES[car.provider].sign_in(email, password)
+        except SignInError as e:
+            log.info("cars: sign-in for %s by %s failed: %s", car.key, req["user"], e.kind)
+            return web.json_response({"ok": False, "error": SIGN_IN_SAYS.get(e.kind, e.kind)}, status=422)
+        if "pending" in got:
+            pending[car.key] = (now, got["pending"])
+            log.info("cars: sign-in for %s by %s waits for its code", car.key, req["user"])
+            return web.json_response({"ok": True, "code_needed": True})
+        return self._car_signed_in(car, got["login"], req["user"])
+
+    async def car_code(self, req: web.Request) -> web.Response:
+        from ..voice.cars.providers import PROVIDERS as MAKES
+        from ..voice.cars.rivian import SignInError
+        from .web import _json_object
+        car = self._car(req)
+        body = await _json_object(req)
+        code = str(body.get("code") or "").strip()
+        if not code:
+            raise web.HTTPBadRequest(text="the code is needed")
+        waiting = self._car_pending().pop(car.key, None)
+        if waiting is None:
+            return web.json_response({"ok": False, "error": "No sign-in is waiting for a code: sign in first."},
+                                     status=409)
+        try:
+            login = await MAKES[car.provider].confirm(waiting[1], code)
+        except SignInError as e:
+            log.info("cars: code for %s by %s failed: %s", car.key, req["user"], e.kind)
+            return web.json_response({"ok": False, "error": SIGN_IN_SAYS.get(e.kind, e.kind)}, status=422)
+        return self._car_signed_in(car, login, req["user"])
+
+    async def car_vehicle(self, req: web.Request) -> web.Response:
+        from .web import _json_object
+        car = self._car(req)
+        body = await _json_object(req)
+        want = str(body.get("vehicle") or "").strip()
+        from ..voice.cars.login import LoginError
+        logins = self._logins()
+        try:
+            login = logins.get(car.key)
+        except LoginError:
+            login = None
+        if not login:
+            raise web.HTTPNotFound(text=f"{car.say} isn't signed in")
+        ids = [str(v.get("id")) for v in login.get("vehicles") or [] if isinstance(v, dict)]
+        if want not in ids:
+            raise web.HTTPBadRequest(text="that vehicle isn't on the signed-in account")
+        logins.put(car.key, {**login, "vehicle": want})
+        log.info("cars: %s chose a vehicle for %s", req["user"], car.key)
+        return web.json_response({"ok": True, "vehicle": want})
+
+    async def car_sign_out(self, req: web.Request) -> web.Response:
+        car = self._car(req)
+        self._car_pending().pop(car.key, None)
+        self._logins().drop(car.key)
+        log.info("cars: %s removed the login of %s", req["user"], car.key)
+        return web.json_response({"ok": True})
+
     def routes(self, r: web.UrlDispatcher) -> None:
+        r.add_get("/api/settings/cars", self.cars)
+        r.add_post("/api/settings/cars/{car}/sign-in", self.car_sign_in)
+        r.add_post("/api/settings/cars/{car}/code", self.car_code)
+        r.add_put("/api/settings/cars/{car}/vehicle", self.car_vehicle)
+        r.add_delete("/api/settings/cars/{car}/sign-in", self.car_sign_out)
         r.add_get("/api/settings/integrations", self.list)
         r.add_get("/api/settings/integrations/{id}", self.detail)
         r.add_post("/api/settings/integrations/{id}/test", self.test)

@@ -9,6 +9,3 @@ from .rivian import Rivian
 PROVIDERS: dict[str, Provider] = {
     "rivian": Rivian(),
 }
-
-# Home Assistant domains whose calls reach a car (the evals' scorer counts these as car calls)
-CAR_DOMAINS = frozenset({"rivian"})
