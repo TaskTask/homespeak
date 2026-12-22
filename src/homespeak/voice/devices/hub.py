@@ -1558,10 +1558,13 @@ class Hub:
             log.warning("brain %s failed: %s", brain_name, e)
             rec.error = f"{type(e).__name__}: {e}"
             fb = self.cfg.fallback_brain and self._brain_key(sat.name, self.cfg.fallback_brain)
-            if fb and fb != brain_name and not spoke["any"] and rec.heard:
+            # only the answer's own audio rules the fallback out: after a "working on it" cue alone it still runs,
+            # without a second cue (#31, D115)
+            if fb and fb != brain_name and not spoke["answer"] and rec.heard:
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
-                await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line)
+                await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
+                                       cued=spoke["any"])
                 return True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
@@ -1769,8 +1772,9 @@ class Hub:
         return False
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
-                          speaker: str | None = None, line: str = "") -> None:
-        """Re-run a turn whose brain failed, from the text already heard, on the fallback brain."""
+                          speaker: str | None = None, line: str = "", cued: bool = False) -> None:
+        """Re-run a turn whose brain failed, from the text already heard, on the fallback brain. cued: the failed
+        brain already played the request's one "working on it" cue, so this one gives none."""
         at.queue = asyncio.Queue()
         at.queue.put_nowait(None)
         brain = self.brain_factory(brain_name)
@@ -1801,7 +1805,8 @@ class Hub:
         calls: dict[Any, dict[str, Any]] = {}
         tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
         turn = Turn(id=rec.id, device=dev, tools=tools,
-                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat))
+                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat),
+                    waited=cued)
         if speaker or line:
             self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)
         try:

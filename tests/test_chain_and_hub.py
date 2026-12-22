@@ -626,6 +626,39 @@ async def test_brain_error_uses_fallback(cfg, services, toolset):
     assert link.audio
 
 
+async def test_fallback_still_runs_after_a_working_cue_alone(cfg, services, toolset):
+    """#31 (Codex review): the primary brain played only the "working on it" filler, then failed: the fallback
+    still answers, and gives no second cue."""
+    cfg.fallback_brain = "other"
+
+    class SlowThenBoom(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": "turn off my lamp"}))
+            await turn.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=b"\0\0" * 320))
+            raise RuntimeError("vendor timed out")
+
+    seen = {}
+
+    class Other(ChainBrain):
+        async def run_turn(self, turn):
+            seen["waited"] = turn.waited
+            return await super().run_turn(turn)
+
+    good = Other("other", "S", ScriptedLLM([[text("Done."), DONE]]), None, FakeTTS())
+    brains = {"test": SlowThenBoom("test", "S", ScriptedLLM([]), None, None), "other": good}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    hub.night_now = lambda: False
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    recs = hub.turnlog.recent(5)
+    assert {r.brain for r in recs} == {"test", "other"}
+    assert any(r.reply == "Done." for r in recs)
+    assert seen["waited"] is True
+
+
 async def test_display_device_gets_the_screen_messages(hub_factory, services):
     # a device that shows its own UI (the Mac app: hello caps.display) gets heard/reply/state/level/refused on its
     # own link, with no screen paired, but not the screen's copies of what it already has (timers, mute)
