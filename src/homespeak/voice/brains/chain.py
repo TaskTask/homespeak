@@ -260,6 +260,7 @@ class ChainBrain:
                         shown = (" " if reply_parts else "") + line["show"]
                         await turn.emit(TurnEvent("reply_text", {"delta": shown}))
                         reply_parts.append(line["show"])
+                        cue.said()                   # answered already: no "one moment" after it (#31)
                         if speaker is not None:
                             await speech_q.put(foreign(line["text"], line["language"]))
                     tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": result}
