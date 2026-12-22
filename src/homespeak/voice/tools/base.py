@@ -136,8 +136,9 @@ def sanitize_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for m in messages:
         if m.get("role") == "tool" and m.get("name") in UNTRUSTED_TOOLS:
-            m = {**m, "result": {"note": f"{m.get('name')} result omitted from history; see the reply that "
-                                         "followed (call the tool again if more is needed)"}}
+            m = {**m, "result": {"note": f"{m.get('name')} result omitted from history; that request was answered in "
+                                         "the reply that followed (call the tool again only if a newer message asks "
+                                         "for it)"}}
         out.append(m)
     return out
 

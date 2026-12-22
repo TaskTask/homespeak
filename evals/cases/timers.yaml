@@ -128,6 +128,23 @@
   timers: [{ seconds: 1, ringing: true, label: tea }]
   text: five more minutes
   expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1, timer_list: [{ name: tea timer }] }
+# ---- extend_timer while nothing rings (#90)
+- id: timer-add-two-minutes-to-pasta
+  must_pass: true
+  text: add two minutes to the pasta timer
+  timers: [{ minutes: 10, label: pasta }, { minutes: 5, label: tea }]
+  expect: { tools: [{ extend_timer: { label: pasta } }], not_tools: [cancel_timer, set_timer], timers: 2,
+            timer_list: [{ name: pasta timer, remaining_s: 720 }, { name: tea timer, remaining_s: 300 }] }
+- id: timer-add-five-minutes-only-one
+  text: add five more minutes to my timer
+  timers: [{ minutes: 10 }]
+  expect: { tools: [extend_timer], not_tools: [cancel_timer, set_timer], timers: 1,
+            timer_list: [{ remaining_s: 900 }] }
+- id: timer-add-time-which-one
+  text: add a minute to the timer
+  timers: [{ minutes: 10, label: pasta }, { minutes: 5, label: tea }]
+  expect: { not_tools: [cancel_timer, set_timer], reply_any: [pasta, tea, which],
+            timer_list: [{ name: pasta timer, remaining_s: 600 }, { name: tea timer, remaining_s: 300 }] }
 # ---- timers until a clock time (the default clock is Thursday 22:30)
 - id: timer-until-8am
   must_pass: true

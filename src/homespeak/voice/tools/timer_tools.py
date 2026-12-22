@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Timers and alarms: set_timer, cancel_timer, list_timers, set_alarm, cancel_alarm, stop_timer_alert,
+"""Timers and alarms: set_timer, cancel_timer, extend_timer, list_timers, set_alarm, cancel_alarm, stop_timer_alert,
 snooze_alarm, get_time."""
 from __future__ import annotations
 
@@ -137,6 +137,44 @@ async def cancel_timer(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]
                 "say": "Ask which one, naming them by label or duration."}
     await store.cancel(ts[0].id)
     return {"ok": True, "cancelled": [ts[0].name], "timers_left": len(store.of_kind(ctx.device.name, "timer"))}
+
+
+async def extend_timer(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """Add time to one timer (#90): "add two minutes to the pasta timer". A running timer ends later; a ringing one
+    stops and runs again for the time added (timers/store.py extend)."""
+    if (t := web_tainted(ctx)):
+        return t
+    store = ctx.services.timers
+    add = _secs(args)
+    if add <= 0:
+        return {"error": "say how much time to add"}
+    if add > 3600:
+        return {"error": "add at most an hour at a time"}
+    ts = store.of_kind(ctx.device.name, "timer")
+    if not ts:
+        return {"error": "there are no timers running"}
+    now, tz = store.now(), ctx.services.timezone
+    label = (args.get("label") or "").strip().lower()
+    secs = float(args.get("timer_minutes") or 0) * 60
+    if label or secs > 0:
+        match = _matches(ts, label, secs)
+        if not match and label and secs > 0:
+            match = _matches(ts, label, 0) or _matches(ts, "", secs)
+        if not match:
+            what = label or say_duration(secs)
+            return {"error": f"no {what} timer", "timers": [_pub(t, now, tz) for t in ts]}
+        ts = match
+    elif any(t.ringing for t in ts):
+        ts = [t for t in ts if t.ringing]          # "add a minute" while one rings means that one
+    if len(ts) > 1:
+        return {"error": "ambiguous", "timers": [_pub(t, now, tz) for t in ts],
+                "say": "Ask which one, naming them by label or duration."}
+    was = ts[0].name           # what the user calls it: an unlabelled one is named by its (now longer) duration
+    t = await store.extend(ts[0].id, add)
+    if t is None:
+        return {"error": "that timer couldn't be extended"}
+    return {"ok": True, "extended": was, "added": say_duration(add),
+            "remaining": say_duration(t.remaining(store.now()))}
 
 
 async def set_alarm(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -276,6 +314,14 @@ def tools() -> list[Tool]:
              {"type": "object", "properties": {"label": {"type": "string"}, **DURATION, "all": {"type": "boolean"}},
               "additionalProperties": False},
              cancel_timer),
+        Tool("extend_timer", "Add time to a timer (running or ringing): 'add two minutes to the pasta timer' is "
+             "minutes=2, label='pasta'. hours/minutes/seconds are the time to add. Pick the timer by label, or by its "
+             "original duration with timer_minutes ('add a minute to the 5 minute timer': minutes=1, timer_minutes=5); "
+             "with one timer, or one ringing, give neither.",
+             {"type": "object", "properties": {**DURATION, "label": {"type": "string"},
+                                               "timer_minutes": {"type": "number"}},
+              "additionalProperties": False},
+             extend_timer),
         Tool("list_timers", "List timers with the time left on each (for 'how much time is left'), and alarms.",
              {"type": "object", "properties": {}, "additionalProperties": False}, list_timers),
         Tool("set_alarm", "Set an alarm for a clock time; it rings at the next time the clock shows it (today, "

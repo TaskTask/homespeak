@@ -525,6 +525,82 @@ async def test_unanswered_follow_up_ends_turn(hub_factory):
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert link.types().count("reply_end") == 1
     assert link.text[-1]["reason"] == "done"
+    assert not await _turn0_audio(link, 0.4)          # a follow-up nobody answered gets no missed cue (#70)
+
+
+async def _turn0_audio(link, wait=3.0):
+    """The speaker audio sent outside any turn (turn 0), once none has come for 0.5 s (it is paced), or after
+    `wait` s."""
+    n, still = -1, 0
+    for _ in range(int(wait / 0.05)):
+        await asyncio.sleep(0.05)
+        got = len([f for f in link.audio if f.turn == 0])
+        still = still + 1 if got == n else 0
+        if got and still >= 10:
+            break
+        n = got
+    return b"".join(f.pcm for f in link.audio if f.turn == 0)
+
+
+async def _empty_reply_turn(hub, tap=False):
+    sat, link = await connect(hub)
+    hub.night_now = lambda: False
+    if tap:
+        await hub.start_turn(sat, tap=True)
+    else:
+        await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+        await asyncio.sleep(0.06)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    return sat, link
+
+
+async def test_missed_cue_after_a_wake_turn_with_no_reply(hub_factory):
+    """#70: woken, words heard ("Flair Russian Noyes."), the model said nothing: a soft cue as turn-0 audio."""
+    from homespeak.voice.sounds.cue import missed_pcm
+    hub = hub_factory([[DONE]], stt_text="Flair Russian Noyes.")
+    sat, link = await _empty_reply_turn(hub)
+    assert "turn_end" in link.types()
+    assert "reply_end" not in link.types()                       # no follow-up window, as before
+    pcm = await _turn0_audio(link)
+    assert pcm == missed_pcm(5)                                   # the day volume (5)
+    assert hub.turnlog.recent(1)[0].wake.get("missed_cue") is True
+    # a tap too
+    hub2 = hub_factory([[DONE]], stt_text="Flair Russian Noyes.")
+    _, link2 = await _empty_reply_turn(hub2, tap=True)
+    assert await _turn0_audio(link2)
+
+
+async def test_no_missed_cue_when_nothing_was_heard_or_answered(hub_factory):
+    hub = hub_factory([[DONE]], stt_text="")                      # heard no words: silent as before
+    _, link = await _empty_reply_turn(hub)
+    assert not await _turn0_audio(link, 0.4)
+    hub = hub_factory([[text("Ten thirty."), DONE]], stt_text="what time is it")
+    _, link = await _empty_reply_turn(hub)
+    assert not await _turn0_audio(link, 0.4)
+
+
+async def test_missed_cue_follows_the_night_volume(hub_factory, cfg, services):
+    import dataclasses
+    from homespeak.voice.sounds.cue import missed_pcm
+    from homespeak.voice.sounds.wake import WakeSound
+    hub = hub_factory([[DONE]], stt_text="Flair Russian Noyes.")
+    sat, link = await connect(hub)
+    hub.night_now = lambda: True
+    dev = dataclasses.replace(hub._dev(sat.name), wake_sound=WakeSound("soft", 5, 2))
+    hub._dev = lambda name: dev
+    await hub._missed_cue(sat)
+    assert await _turn0_audio(link) == missed_pcm(2)              # night: night_volume
+    link.audio.clear()
+    dev = dataclasses.replace(dev, wake_sound=WakeSound("soft", 5, 0))
+    await hub._missed_cue(sat)
+    assert not await _turn0_audio(link, 0.3)                      # wake sound off at night: no cue
+    dev = dataclasses.replace(dev, wake_sound=WakeSound("off", 5, 2))
+    hub.night_now = lambda: False
+    await hub._missed_cue(sat)
+    assert not await _turn0_audio(link, 0.3)
 
 
 async def test_brain_error_uses_fallback(cfg, services, toolset):
