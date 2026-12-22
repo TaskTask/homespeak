@@ -15,7 +15,7 @@ from .reminders.store import ReminderStore
 from .sounds.catalog import Catalog
 from .sounds.controller import SoundController
 from .timers.store import TimerStore
-from .tools import (briefing, calendar_tools, car, good_night, ha_tools, music, phone, recipe, reminder_tools, shopping_list, sound_tools, timer_tools, travel,
+from .tools import (briefing, calendar_tools, car, good_night, ha_tools, music, phone, recipe, reminder_tools, shopping_list, sound_tools, timer_tools, translate, travel,
                     weather, web_search)
 from .tools.base import ToolSet
 from .tools.web_search import Searcher
@@ -73,6 +73,6 @@ def build_toolset(catalog: Catalog) -> ToolSet:
               *weather.tools(), *reminder_tools.tools(), *shopping_list.tools(),
               *calendar_tools.tools(), *good_night.tools(),
               *music.tools(), *briefing.tools(), *recipe.tools(), *travel.tools(),
-              *phone.tools(), *car.tools()]:
+              *phone.tools(), *car.tools(), *translate.tools()]:
         ts.add(t)
     return ts

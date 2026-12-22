@@ -40,6 +40,46 @@ class Filler(str):
     for the answer."""
 
 
+class Foreign(str):
+    """A speech queue item in another language (#36, say_translation's `speak_in`): spoken in a request of its own
+    with the language set, by a voice that takes it (language_tts), and kept out of the English requests'
+    previous_text."""
+
+    language: str = ""
+
+
+def foreign(text: str, language: str) -> Foreign:
+    f = Foreign(text)
+    f.language = language
+    return f
+
+
+def language_tts(tts: Any) -> Any:
+    """The voice a line in another language is spoken with: the agent's if it takes a language (ElevenLabs), else
+    its fallback if that does (a Fish persona voice falls back to the brain's ElevenLabs one), else the agent's as
+    it is."""
+    if getattr(tts, "takes_language", False):
+        return tts
+    fb = getattr(tts, "fallback", None)
+    return fb if getattr(fb, "takes_language", False) else tts
+
+
+def take_speak_in(result: Any) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """A tool result with `speak_in` (say_translation): what the model is told instead (the line was spoken and
+    shown, so it says nothing more), and the line {text, language, show}. Any other result as it is, and None."""
+    if not isinstance(result, dict) or not isinstance(result.get("speak_in"), dict):
+        return result, None
+    line = result["speak_in"]
+    text = str(line.get("text") or "").strip()
+    if not text:
+        return result, None
+    from ..tools.translate import SPOKEN
+    told = {k: v for k, v in result.items() if k != "speak_in"}
+    told["say"] = SPOKEN.format(language=line.get("label") or "the other language")
+    told["spoken"] = True
+    return told, {"text": text, "language": str(line.get("language") or ""), "show": str(line.get("show") or text)}
+
+
 class _Resumable:
     """The turn's audio, readable again after an STT stopped reading it: an STT cancels its sender when it commits,
     which would close the turn's audio generator. Each frames() continues where the last one stopped."""
@@ -137,6 +177,15 @@ class ChainBrain:
                                                           **({"last_round": True} if last else {})}))
                 buf, round_text, calls, usage = "", "", [], {}
                 lead, shown = LeadStrip(), TagStrip()
+                # the reply text so far ends a part (an earlier round's text, a translation's line): the screen
+                # joins the deltas as they come, so this round's first one starts with a space
+                sep = {"pending": bool(reply_parts)}
+
+                def delta(t: str) -> str:
+                    if sep["pending"] and t:
+                        sep["pending"] = False
+                        return " " + t
+                    return t
                 prompt = turn.system_prompt if turn.system_prompt is not None else self.system_prompt
                 # the tools stay in the request (a history holding tool calls needs them) but none may be called
                 extra: dict[str, Any] = {"tool_choice": "none"} if last else {}
@@ -153,7 +202,7 @@ class ChainBrain:
                         text = shown.feed(text)
                         if text:
                             round_text += text
-                            await turn.emit(TurnEvent("reply_text", {"delta": text}))
+                            await turn.emit(TurnEvent("reply_text", {"delta": delta(text)}))
                         sentences, buf = split_sentences(buf)
                         pending["text"] = buf
                         for s in sentences:
@@ -168,7 +217,7 @@ class ChainBrain:
                 rest = shown.feed(rest) + shown.flush()
                 if rest:
                     round_text += rest
-                    await turn.emit(TurnEvent("reply_text", {"delta": rest}))
+                    await turn.emit(TurnEvent("reply_text", {"delta": delta(rest)}))
                 pending["text"] = ""
                 if spoken(buf.strip()):
                     await speech_q.put(spoken(buf.strip()))
@@ -176,7 +225,7 @@ class ChainBrain:
                     calls = []      # a vendor that ignored tool_choice: nothing runs past the last round
                 if last and not round_text.strip() and not turn.cancelled.is_set():
                     round_text = OUT_OF_STEPS
-                    await turn.emit(TurnEvent("reply_text", {"delta": round_text}))
+                    await turn.emit(TurnEvent("reply_text", {"delta": delta(round_text)}))
                     await speech_q.put(round_text)
                 await turn.emit(TurnEvent("llm_response", {"text": round_text, "tool_calls": calls,
                                                            "usage": usage}))
@@ -192,7 +241,16 @@ class ChainBrain:
                         await speech_q.put(Filler(FILLER))
 
                 for c, rec in await run_tool_calls(turn, calls, {t.name for t in tools}, on_slow=filler):
-                    tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": rec.result}
+                    result, line = take_speak_in(rec.result)
+                    if line is not None and not turn.cancelled.is_set():
+                        # a translation (#36): both languages in the reply (the screen shows it), the translated
+                        # line spoken in its own language
+                        shown = (" " if reply_parts else "") + line["show"]
+                        await turn.emit(TurnEvent("reply_text", {"delta": shown}))
+                        reply_parts.append(line["show"])
+                        if speaker is not None:
+                            await speech_q.put(foreign(line["text"], line["language"]))
+                    tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": result}
                     messages.append(tm)
                     added.append(tm)
         finally:
@@ -239,7 +297,7 @@ class ChainBrain:
             if item is None:
                 ended = True
                 return False
-            if isinstance(item, Filler) or isinstance(parts[0], Filler):
+            if isinstance(item, (Filler, Foreign)) or isinstance(parts[0], (Filler, Foreign)):
                 held = item
                 return False
             parts.append(item)
@@ -265,13 +323,19 @@ class ChainBrain:
                     if not take(nxt):
                         break
                 filler = isinstance(s, Filler)
+                other = isinstance(s, Foreign)
                 text = " ".join(str(p) for p in parts)
                 kw: dict[str, str] = {}
-                if context and not filler:
+                tts = self.tts
+                if other:
+                    tts = language_tts(self.tts)
+                    if getattr(tts, "takes_language", False):
+                        kw = {"language": s.language}
+                elif context and not filler:
                     kw = {"previous_text": said, "next_text": "" if ended else _whole_words(upcoming())}
                 data = {"filler": True} if filler else {}
                 carry = b""
-                async for pcm in self.tts.synthesize(text, **kw):
+                async for pcm in tts.synthesize(text, **kw):
                     if turn.cancelled.is_set():
                         return
                     if not clock["start"] or left() <= 0:      # playing from now (the first audio, or after a gap)
@@ -284,7 +348,7 @@ class ChainBrain:
                         audio.put_nowait((pcm[:cut], data))
                 if carry:
                     audio.put_nowait((carry, data))
-                if not filler:
+                if not filler and not other:
                     said = f"{said} {text}".strip()
         finally:
             audio.put_nowait(None)
