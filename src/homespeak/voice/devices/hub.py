@@ -1805,6 +1805,7 @@ class Hub:
                          toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
         recorder = Recorder(rec)
         clock = {"start": time.monotonic(), "samples": 0}
+        answered = {"screen": False}
 
         async def emit(ev: TurnEvent) -> None:
             ev = self._played(sat.name, ev)
@@ -1812,6 +1813,13 @@ class Hub:
                 return
             recorder.event(ev)
             if ev.kind == "reply_audio":
+                if at.phase != "speaking":
+                    at.phase = "speaking"
+                    await sat.send(msg("speaking"))
+                if not ev.data.get("filler") and not answered["screen"]:
+                    # the fallback's answer moves the screen to speaking too (#31, D115), as the first try's would
+                    answered["screen"] = True
+                    await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
                 await self._send_speaker(at, ev.audio, clock)
             elif ev.kind == "reply_done":
                 await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)

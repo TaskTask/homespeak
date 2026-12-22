@@ -649,6 +649,15 @@ async def test_fallback_still_runs_after_a_working_cue_alone(cfg, services, tool
     hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
     hub.night_now = lambda: False
     sat, link = await connect(hub)
+    states = []
+    real_screen = hub.to_screen
+
+    async def to_screen(device, t, **kw):
+        if t == "state":
+            states.append(kw.get("phase"))
+        return await real_screen(device, t, **kw)
+
+    hub.to_screen = to_screen
     await hub.start_turn(sat, tap=True)
     hub.turn_done.clear()
     await feed(hub, sat, [speech_frame()] * 12)
@@ -657,6 +666,7 @@ async def test_fallback_still_runs_after_a_working_cue_alone(cfg, services, tool
     assert {r.brain for r in recs} == {"test", "other"}
     assert any(r.reply == "Done." for r in recs)
     assert seen["waited"] is True
+    assert "speaking" in states                       # the fallback's answer moves the screen on (not only the cue)
 
 
 async def test_display_device_gets_the_screen_messages(hub_factory, services):
