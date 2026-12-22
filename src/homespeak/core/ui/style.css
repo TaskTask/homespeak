@@ -219,6 +219,7 @@ dialog.dialog-wide { width: min(540px, 94vw); }
 .switch-input:checked + .switch-track::after { transform: translateX(1.05rem); }
 .switch-input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch-text { font-weight: 500; }
+.fw-settings { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin-top: .6rem; }
 
 /* Device Editor top bar & sections */
 .editor-topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;

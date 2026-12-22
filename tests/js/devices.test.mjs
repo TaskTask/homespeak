@@ -73,3 +73,30 @@ test("a firmware update in words", async () => {
     "1a2b3c4 didn't confirm, so it went back to 9a567cc");
   assert.equal(jobText({ state: "confirmed", version: "1a2b3c4" }), "Updated to 1a2b3c4");
 });
+
+// A stand-in for the page's h(): nodes whose replaceChildren, like the DOM's, prints a non-node argument as text.
+function fakeH() {
+  const node = (tag, attrs = {}, kids = []) => ({
+    nodeType: 1, tag, attrs, kids,
+    isConnected: false,
+    replaceChildren(...args) { this.kids = args.map((a) => (a && a.nodeType ? a : String(a))); },
+    get text() { return this.kids.map((k) => (typeof k === "string" ? k : k.text)).join(""); },
+  });
+  return (tag, attrs, ...kids) => node(tag, attrs,
+    kids.flat().filter((c) => c !== null && c !== undefined && c !== false).map((c) => (c.nodeType ? c : String(c))));
+}
+
+test("the Firmware box never prints null for a line that isn't there", async () => {
+  const { firmwareBox } = await import("../../src/homespeak/core/ui/devices.js");
+  const newest = { version: "firmware-21-1-1-gd8a7316+p2only", built_at: "2026-12-19T20:00:00Z" };
+  const dev = {
+    id: "homelab-display",
+    firmware: { state: "update_available", running: "firmware-20", live: true, newest, behind_builds: 1, job: null },
+    firmware_settings: { updates: true, locked: false },
+  };
+  const box = firmwareBox({ h: fakeH(), api: async () => ({}), toast: () => {}, ask: async () => false, dev });
+  assert.ok(box.kids.every((k) => typeof k !== "string"), `stray text in the box: ${JSON.stringify(box.kids.filter((k) => typeof k === "string"))}`);
+  assert.doesNotMatch(box.text, /null|undefined|false/);
+  assert.match(box.text, /Update to firmware-21-1-1-gd8a7316\+p2only/);
+  assert.ok(box.kids.some((k) => k.attrs?.class === "fw-settings"));
+});
