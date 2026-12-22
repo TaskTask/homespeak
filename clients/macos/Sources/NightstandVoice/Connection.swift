@@ -33,6 +33,8 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     var onText: (String) -> Void = { _ in }
     var onData: (Data) -> Void = { _ in }
     var onState: (LinkState) -> Void = { _ in }
+    /// The device name the link is for, for messages.
+    var name = legacyDeviceName
 
     private var session: URLSession!
     private var task: URLSessionWebSocketTask?
@@ -138,7 +140,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         if let r = t.response as? HTTPURLResponse {
             switch r.statusCode {
             case 401: return "the server refused the token (401)"
-            case 404: return "the server doesn't know \(deviceName) (404): add it to voice.yaml"
+            case 404: return "the server doesn't know \(name) (404): pair again, or add it to voice.yaml"
             case 403: return "the server refused plain ws:// (403): use its wss:// address and certificate pin"
             case 101: break
             default: return "HTTP \(r.statusCode)"
@@ -173,7 +175,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         open = true
         backoff = 1
         lastHeard = Date()
-        log.info("connected as \(deviceName, privacy: .public)")
+        log.info("connected as \(self.name, privacy: .public)")
         onState(.connected)
     }
 

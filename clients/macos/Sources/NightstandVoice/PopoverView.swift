@@ -48,7 +48,7 @@ struct PopoverView: View {
 
     private var linkText: String {
         switch d.link {
-        case .connected: return "\(deviceName) · connected"
+        case .connected: return "\(model.prefs.deviceName) · connected"
         case .connecting: return "Connecting to \(model.prefs.server)…"
         case let .disconnected(why): return "Offline" + (why.map { ": \($0)" } ?? "")
         }
@@ -192,19 +192,26 @@ struct SettingsView: View {
     var done: () -> Void
     @State private var p = Prefs.load()
     @State private var token = ""
+    @State private var advanced = false
 
     var body: some View {
-        if model.prefs.needsSetup {
-            Text("Enter the server's wss:// address and its certificate pin (from voice-server tls) to connect.")
-                .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        PairSection(model: model)
+        Divider()
+        DisclosureGroup("Advanced: server, pin and token by hand", isExpanded: $advanced) {
+            Form {
+                TextField("Server", text: $p.server, prompt: Text(exampleServer))
+                TextField("Certificate pin", text: $p.tlsPin, prompt: Text("for wss://: sha256 from voice-server tls"))
+                    .disabled(!p.isTLS)
+                Toggle("Allow plain ws:// (unencrypted)", isOn: $p.allowPlain)
+                SecureField("Device token", text: $token,
+                            prompt: Text(model.hasToken ? "saved in the Keychain" : "voice-server token \(legacyDeviceName)"))
+            }
+            .formStyle(.columns)
+            Text("A typed-in token is the device \(legacyDeviceName)'s; pairing doesn't need one.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .font(.callout)
         Form {
-            TextField("Server", text: $p.server, prompt: Text(exampleServer))
-            TextField("Certificate pin", text: $p.tlsPin, prompt: Text("for wss://: sha256 from voice-server tls"))
-                .disabled(!p.isTLS)
-            Toggle("Allow plain ws:// (unencrypted)", isOn: $p.allowPlain)
-            SecureField("Device token", text: $token,
-                        prompt: Text(model.hasToken ? "saved in the Keychain" : "voice-server token \(deviceName)"))
             Picker("Hotkey", selection: $p.hotkey) {
                 ForEach(HotkeyChoice.allCases) { Text($0.label).tag($0) }
             }
@@ -216,7 +223,10 @@ struct SettingsView: View {
             Toggle("Echo cancellation (voice processing)", isOn: $p.voiceProcessing)
         }
         .formStyle(.columns)
-        Text("This Mac is the device \(deviceName). Its token is stored in the Keychain, never in a file or a log.")
+        .onChange(of: model.prefs) { _, new in p = new }      // pairing saved a new server and pin
+        Text(model.hasToken
+             ? "This Mac is the device \(model.prefs.deviceName). Its token is in the Keychain, never in a file or a log."
+             : "Not paired yet.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         HStack {
             if model.hasToken {
@@ -231,6 +241,117 @@ struct SettingsView: View {
             }
             .keyboardShortcut(.defaultAction)
             .disabled(!model.hasToken && token.isEmpty)
+        }
+        .onAppear { advanced = model.hasToken && !model.prefs.paired }      // a typed-in setup from before 0.4
+    }
+}
+
+/// Pair with Homespeak (#38): the servers found on the network, or a typed-in address (the server's mDNS advert
+/// may be off), then the code to approve on the Devices page beside Homespeak's short pin.
+struct PairSection: View {
+    @ObservedObject var model: AppModel
+    @State private var address = ""
+    @State private var pin = ""
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(model.prefs.paired ? "Pair again" : "Pair with Homespeak").font(.headline)
+            if let st = model.pairState {
+                status(st)
+            } else {
+                chooser
+            }
+        }
+        .onAppear { model.startBrowsing() }
+        .onDisappear {
+            model.stopBrowsing()
+            if case .paired = model.pairState { model.cancelPairing() }     // seen: don't show it again
+        }
+    }
+
+    @ViewBuilder private var chooser: some View {
+        if model.servers.isEmpty {
+            Text(model.browseProblem ?? "Looking on this network… If nothing shows up, the server's advert may be off: "
+                 + "type its address below.")
+                .font(.caption).foregroundStyle(model.browseProblem == nil ? Color.secondary : Color.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(model.servers) { s in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.name)
+                    Text("\(s.host):\(s.port) · pin \(Pairing.prettyShort(s.pin))")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Pair") { model.pair(s) }
+            }
+        }
+        HStack {
+            TextField("Address", text: $address, prompt: Text("homespeak.lan or 192.168.1.20"))
+            TextField("Pin", text: $pin, prompt: Text("pin (optional)")).frame(width: 110)
+            Button("Pair") {
+                do {
+                    model.pair(try ServerChoice.typed(address, pin: pin))
+                    problem = nil
+                } catch {
+                    problem = "\(error)"
+                }
+            }
+            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        if let problem {
+            Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func status(_ st: PairSession.State) -> some View {
+        switch st {
+        case .connecting:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Connecting to \(model.pairingWith?.server ?? "the server")…").font(.callout)
+                Spacer()
+                Button("Cancel", action: model.cancelPairing)
+            }
+        case let .waiting(code, shortPin, _):
+            Text(Pairing.prettyCode(code))
+                .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                .textSelection(.enabled)
+            Text("Homespeak's pin: \(Pairing.prettyShort(shortPin))").font(.callout.monospaced())
+            Text("On Homespeak's Devices page, approve this Mac with this code as a voice device. Check that the "
+                 + "page shows the same pin first; if it doesn't, reject it. The code lasts 10 minutes.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", action: model.cancelPairing)
+            }
+        case let .approved(_, _, _, pin):
+            Text("Homespeak sent this Mac its token.").font(.callout)
+            Text("Did you approve it yourself on the Devices page, and did the page show the pin "
+                 + "\(Pairing.prettyShort(pin))?")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                // no default: Return or Escape must never keep a token; Escape refuses
+                Button("No") { model.confirmPairing(false) }.keyboardShortcut(.cancelAction)
+                Button("Yes, keep it") { model.confirmPairing(true) }
+            }
+        case let .paired(_, device, name, _):
+            Label("Paired as \(name) (device \(device)).", systemImage: "checkmark.seal")
+                .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("OK", action: model.cancelPairing)
+            }
+        case let .failed(why):
+            Label(why, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Try again", action: model.cancelPairing)
+            }
         }
     }
 }

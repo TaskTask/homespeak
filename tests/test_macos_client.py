@@ -28,4 +28,4 @@ def test_voice_mac_device_in_voice_yaml():
     cfg = load_config(ROOT / "evals/house/voice.yaml", env={})
     dev = cfg.device("voice-mac")
     assert dev and dev.room == "bedroom" and dev.screen is None
-    assert 'deviceName = "voice-mac"' in (ROOT / "clients/macos/Sources/NightstandVoice/Prefs.swift").read_text()
+    assert 'legacyDeviceName = "voice-mac"' in (ROOT / "clients/macos/Sources/NightstandVoice/Prefs.swift").read_text()

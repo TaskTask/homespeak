@@ -2,14 +2,29 @@
 // SPDX-License-Identifier: MIT
 import Carbon.HIToolbox
 import Foundation
+import IOKit
 import NightstandCore
 import os
 import Security
 
 let log = Logger(subsystem: "com.ryangregg.nightstand-voice", category: "app")
 
-/// This app is its own device in voice.yaml, with its own token. Never another device's.
-let deviceName = "voice-mac"
+/// Before pairing (#38), this app was the device `voice-mac` in voice.yaml, with a typed-in token. A paired Mac is
+/// its hardware id instead (`HardwareID.current`). Never another device's.
+let legacyDeviceName = "voice-mac"
+
+/// This Mac's permanent device ID on Homespeak: `mac-` and the last six hex digits of its hardware UUID
+/// (IOPlatformUUID), as the firmware uses its MAC. Read from the hardware, never typed in.
+enum HardwareID {
+    static let current: String? = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        guard let v = IORegistryEntryCreateCFProperty(service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? String else { return nil }
+        return Pairing.hardwareID(platformUUID: v)
+    }()
+}
 let exampleServer = ServerDefaults.example
 
 /// A few global hotkeys to pick from (Carbon key code + modifiers).
@@ -50,6 +65,9 @@ struct Prefs: Equatable {
     var talkMode: TalkMode
     var clickToTalk: Bool
     var voiceProcessing: Bool
+    /// Paired with a code (#38): the app connects as this Mac's hardware id; otherwise as `voice-mac` with a
+    /// typed-in token.
+    var paired: Bool
 
     static func load() -> Prefs {
         let d = UserDefaults.standard
@@ -60,7 +78,8 @@ struct Prefs: Equatable {
                      hotkey: HotkeyChoice(rawValue: d.string(forKey: "hotkey") ?? "") ?? .optionSpace,
                      talkMode: TalkMode(rawValue: d.string(forKey: "talkMode") ?? "") ?? .pushToTalk,
                      clickToTalk: d.object(forKey: "clickToTalk") as? Bool ?? true,
-                     voiceProcessing: d.object(forKey: "voiceProcessing") as? Bool ?? true)
+                     voiceProcessing: d.object(forKey: "voiceProcessing") as? Bool ?? true,
+                     paired: d.object(forKey: "paired") as? Bool ?? false)
     }
 
     func save() {
@@ -72,7 +91,11 @@ struct Prefs: Equatable {
         d.set(talkMode.rawValue, forKey: "talkMode")
         d.set(clickToTalk, forKey: "clickToTalk")
         d.set(voiceProcessing, forKey: "voiceProcessing")
+        d.set(paired, forKey: "paired")
     }
+
+    /// The name to connect as (`/v1/device?name=`).
+    var deviceName: String { paired ? (HardwareID.current ?? legacyDeviceName) : legacyDeviceName }
 
     var isTLS: Bool { server.trimmingCharacters(in: .whitespaces).hasPrefix("wss://") }
 
@@ -98,10 +121,12 @@ struct Prefs: Equatable {
 /// The device token, as a generic password in the login keychain. Its value never goes to a log.
 enum Keychain {
     static let service = "com.ryangregg.nightstand-voice"
+    /// The item's account: the one token this app holds, paired or typed in (the name it was kept under from 0.1).
+    static let account = legacyDeviceName
 
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-         kSecAttrAccount as String: deviceName]
+         kSecAttrAccount as String: account]
     }
 
     static func token() -> String? {
@@ -121,7 +146,7 @@ enum Keychain {
         guard !t.isEmpty else { return true }
         var q = query
         q[kSecValueData as String] = Data(t.utf8)
-        q[kSecAttrLabel as String] = "Nightstand Voice device token (\(deviceName))"
+        q[kSecAttrLabel as String] = "Nightstand Voice device token"
         let status = SecItemAdd(q as CFDictionary, nil)
         if status != errSecSuccess { log.error("keychain: could not save the token (status \(status))") }
         return status == errSecSuccess

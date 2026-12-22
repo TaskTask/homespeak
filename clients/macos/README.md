@@ -19,9 +19,9 @@ asks for the screen's messages too (`caps.display`), so it shows what the nights
 - **Popover:** connection, the mic level, what was heard as it streams, the reply, safe-mode refusals, running
   timers and alarms with countdowns (Stop on a ringing one, Snooze 9 min on a ringing alarm), and the sleep sound
   with its sleep timer (Stop).
-- **Settings** (gear in the popover): the server URL (`wss://<server>:8766`; no default), the certificate pin
-  for wss:// (no default, below), "Allow plain ws://" (off), the device token (kept in the login
-  Keychain, never in a file or a log), the hotkey and its mode, click-to-talk, and echo cancellation.
+- **Settings** (gear in the popover): Pair with Homespeak (below); under Advanced, the server URL, certificate pin,
+  "Allow plain ws://" (off) and a typed-in device token, for setting it up by hand; the hotkey and its mode,
+  click-to-talk, and echo cancellation. The token is kept in the login Keychain, never in a file or a log.
 - **Protocol:** its hello says protocol 1.0 (`proto`); if the server speaks another major it closes the link and
   the popover says to update the app.
 
@@ -48,12 +48,34 @@ on, which only works while the server keeps plain ws:// open and sends the token
    Security › Open Anyway. (Or `xattr -dr com.apple.quarantine /Applications/NightstandVoice.app`.)
 3. Allow the microphone when asked. Each new build has a new ad-hoc signature, so macOS asks again for the mic and
    the Keychain ("Always Allow") after an update.
-4. Give it its token (below), in the popover's Settings.
+4. Pair it (below), in the popover's Settings.
 
 The mic stays open (the orange dot shows) while the app runs, so voice processing can keep its echo model; audio
 only goes to the server while a turn is open.
 
-## Its device and token
+## Pairing (0.4.0, #38)
+
+Like the firmware ([docs/adding-a-device.md](../../docs/adding-a-device.md)), the app finds the server and pairs
+with a code; no address, pin or token to type:
+
+1. Settings lists the Homespeak servers advertising `_homespeak._tcp` on the network (macOS asks once for Local
+   Network access: allow it). Click **Pair** beside one. If none shows up (the server's advert is off, e.g.
+   `HOMESPEAK_MDNS=off`, or doesn't reach this network), type its address (`homespeak.lan`, `192.168.1.20` or
+   `host:port`; port 8766 by default) and click **Pair**; the pin field is optional.
+2. The app reads the server's certificate. It must match the advert's short pin (or the pin typed in); with
+   neither, the app takes it on first use. It then shows a 6-digit code and Homespeak's short pin.
+3. On Homespeak's Devices page, check the page shows the same pin, then approve the request ("*Mac name* wants to
+   pair") with that code as a voice device (a new one, or an existing device's voice slot).
+4. The app asks whether you approved it yourself and the page showed the same pin; **Yes, keep it** (a server
+   that answered in Homespeak's place could send a token nobody approved, so nothing is kept without this; a full
+   pin typed in skips it).
+5. The app keeps the token in the Keychain and the server and full pin in Settings, and connects as its hardware
+   id: `mac-` and the last six hex digits of the Mac's hardware UUID. Nobody types or changes that ID.
+
+Pairing again replaces the token. A typed-in token (Advanced) is the older `voice-mac` device's and ends the
+pairing.
+
+## Typing it in by hand (before 0.4.0)
 
 `voice-mac` is a device in `voice.yaml` (room bedroom, no screen paired). It has its own token; never
 give it another device's.
@@ -75,7 +97,7 @@ an artifact and, on main, to the release `macos-v<VERSION>`. Locally on a Mac:
 
 ```bash
 cd clients/macos
-swift test                 # protocol encode/decode, audio framing, mixer, .nsnd/ADPCM, timers display, satellite
+swift test                 # protocol encode/decode, audio framing, mixer, .nsnd/ADPCM, timers display, satellite, pairing
 scripts/bundle.sh          # build/NightstandVoice.app and build/NightstandVoice-<version>.zip
 ```
 
@@ -84,6 +106,8 @@ Linux: `docker run --rm -v "$PWD":/src -w /src swift:6.0-jammy swift test`.
 
 Layout: `Sources/NightstandCore` (Wire: frames and JSON; Messages; Satellite: the protocol state machine, ported
 from `src/homespeak/voice/laptop/client.py`; Mixer: from `laptop/mixer.py`; Sounds: `.nsnd`, ADPCM, resampling,
-generated noise, the sound cache; TimerDisplay), `Sources/NightstandVoice` (AppDelegate: menu bar and popover;
-AppModel; AudioIO: the engine; Connection: the WebSocket; Hotkey; Prefs and Keychain; PopoverView), `Support`
+generated noise, the sound cache; TimerDisplay; Pairing: the advert, a typed-in address, pins and the pair link's
+messages), `Sources/NightstandVoice` (AppDelegate: menu bar and popover; AppModel; AudioIO: the engine; Connection:
+the WebSocket; Pair: the Bonjour browser and the pair link; Hotkey; Prefs, Keychain and the hardware id;
+PopoverView), `Support`
 (Info.plist, entitlements), `scripts/bundle.sh`. Bump `VERSION` for a new release tag.
