@@ -218,15 +218,17 @@ class WebChat:
             dc = self._conv(key)
             done: dict[str, Any] = {}
             heard_by: Any = None             # the first try's voice check: a retry of what was said keeps it (D57)
+            waited = False                   # the first try gave the request's one "working on it" cue (#31, D115)
             for i, brain in enumerate(dict.fromkeys([self.brain_key(agent), self.brain_key(agent,
                                                                                          self.cfg.fallback_brain)])):
                 if i and not done.get("retry"):
                     break
                 done = await self._exchange(send, dc, user, agent, conversation, brain, text, pcm, fallback=i > 0,
-                                            listening=listening, heard_by=heard_by)
+                                            listening=listening, heard_by=heard_by, waited=waited)
                 if done.get("retry"):
                     text, pcm, listening = done["heard"], None, None    # the fallback answers what was heard
                     heard_by = done.pop("speaker_task", None)
+                    waited = bool(done.pop("waited", False))
             if done.get("retry"):
                 done = {"t": "error", "message": done.get("error") or "the agent couldn't answer"}
             done.pop("retry", None)
@@ -236,7 +238,8 @@ class WebChat:
 
     async def _exchange(self, send: Send, dc: DeviceConversation, user: str, agent: str, conversation: str,
                         brain_name: str, text: str | None, pcm: bytes | None, fallback: bool,
-                        listening: Listening | None = None, heard_by: Any = None) -> dict[str, Any]:
+                        listening: Listening | None = None, heard_by: Any = None,
+                        waited: bool = False) -> dict[str, Any]:
         """`heard_by`: on a fallback retry of a spoken turn, the first try's speaker recognition, so the words now
         given as text are still taken as whoever said them (a voice that clashed with the sign-in stays nobody's)."""
         brain = self.hub.brain_factory(brain_name)
@@ -327,7 +330,8 @@ class WebChat:
         turn = Turn(id=rec.id, device=dev, tools=await self.hub.services.turn_tools(self.tools, agent),
                     tool_ctx=ToolContext(self.hub.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=audio_in, text=text,
-                    history=list(dc.history), context=describe_web(self.hub.services), cancelled=cancel, speak=False)
+                    history=list(dc.history), context=describe_web(self.hub.services), cancelled=cancel, speak=False,
+                    waited=waited)
         if heard_by is not None:
             dev.speaker_task = heard_by
             m = await speaker_of_match(dev)
@@ -358,7 +362,8 @@ class WebChat:
             rec.error = f"{type(e).__name__}: {e}"
             self.hub.turnlog.save(recorder.finish(), bytes(recorder.mic), b"")
             if state["heard"] and not state["text"] and not fallback:
-                return {"retry": True, "heard": state["heard"], "error": rec.error, "speaker_task": dev.speaker_task}
+                return {"retry": True, "heard": state["heard"], "error": rec.error, "speaker_task": dev.speaker_task,
+                        "waited": turn.waited}
             return {"t": "error", "message": f"the agent couldn't answer ({type(e).__name__})", "turn": rec.id}
         await self.hub._log_speaker(dev, recorder.rec)
         who = await self._who(send, dev, recorder.rec)

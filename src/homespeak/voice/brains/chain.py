@@ -336,6 +336,14 @@ class ChainBrain:
                     if not take(nxt):
                         break
                 filler = isinstance(s, Filler)
+                if filler and turn.cue_pcm is not None:
+                    # night: the hub's soft cue, at once, with no speech fetched for it (D115)
+                    if turn.cue_pcm:
+                        if not clock["start"] or left() <= 0:
+                            clock["start"], clock["samples"] = time.monotonic(), 0
+                        clock["samples"] += len(turn.cue_pcm) // 2
+                        audio.put_nowait((turn.cue_pcm, {"filler": True, "filler_start": True}))
+                    continue
                 other = isinstance(s, Foreign)
                 text = " ".join(str(p) for p in parts)
                 kw: dict[str, str] = {}

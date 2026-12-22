@@ -81,6 +81,35 @@ async def test_a_slow_tool_tells_the_page_to_wait(make_chat, services, monkeypat
     assert chat.tts.spoken == []                      # the page speaks for itself; no filler in the reply
 
 
+async def test_a_fallback_retry_gives_no_second_wait(make_chat, cfg, monkeypatch):
+    """#31 (Codex review): the first brain gave the "working on it" cue, then failed before any words; the fallback
+    answers with the request's cue already used, so the page gets one "wait"."""
+    from homespeak.voice.brains.base import TurnEvent
+    seen = {}
+
+    class CueThenBoom(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": "how do I make banana bread"}))
+            turn.waited = True
+            await turn.emit(TurnEvent("tool_wait", {"names": [], "working": True}))
+            raise RuntimeError("vendor timed out")
+
+    class Fallback(ChainBrain):
+        async def run_turn(self, turn):
+            seen["waited"] = turn.waited
+            return await super().run_turn(turn)
+
+    chat = make_chat([[text("Here's banana bread."), DONE]])
+    cfg.fallback_brain = "fb"
+    first = CueThenBoom("x", "S", ScriptedLLM([]), None, None)
+    fb = Fallback("fb", "S", chat.llm, None, None)
+    chat.hub.brain_factory = lambda n: fb if n == "fb" else first
+    out = Sink()
+    await chat.run(out, user="admin", agent=None, conversation="c1", text="how do I make banana bread")
+    assert out.events[-1]["t"] == "done" and seen["waited"] is True
+    assert out.kinds().count("wait") == 1
+
+
 async def test_safe_mode_refusal_reaches_the_page(make_chat, services):
     chat = make_chat([[tool("ha_control", {"target": "garage door", "action": "open"}), DONE],
                       [text("I can't open that."), DONE]])

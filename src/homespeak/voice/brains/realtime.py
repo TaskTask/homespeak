@@ -135,7 +135,9 @@ class Session:
             async with self.audio_lock:
                 if self.cue.is_said:          # the answer's audio got here first: no cue in front of the rest of it
                     return
-                await self.turn.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=EARCON))
+                pcm = EARCON if self.turn.cue_pcm is None else self.turn.cue_pcm     # the night's cue (D115)
+                if pcm:
+                    await self.turn.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=pcm))
 
     async def send(self, ev: dict[str, Any]) -> None:
         await self.ws.send_str(json.dumps(ev))
@@ -265,8 +267,9 @@ class Session:
                 if t.cancelled.is_set():
                     return
                 async def cue() -> None:
-                    if not self.text_mode and t.speak:
-                        await t.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=EARCON))
+                    pcm = EARCON if t.cue_pcm is None else t.cue_pcm
+                    if not self.text_mode and t.speak and pcm:
+                        await t.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=pcm))
 
                 for c, rec in await run_tool_calls(t, calls, self.allowed, on_slow=cue):
                     args = c["args"]

@@ -1541,7 +1541,8 @@ class Hub:
                     audio_in=tee(self._audio_iter(at, q, endpointed,
                                                   words if getattr(brain, "partials", False) else None, follow_up_end)),
                     history=list(dc.history), context=self._context(sat),
-                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None))
+                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None),
+                    cue_pcm=self._night_cue(sat.name))
         watcher = asyncio.create_task(watch())
         verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
@@ -1598,6 +1599,14 @@ class Hub:
                 and not at.exchange_cancel.is_set() and not at.cancelled.is_set()
                 and (rec.wake.get("verify") or {}).get("passed") is not False)
 
+    def _night_cue(self, device: str) -> bytes | None:
+        """For Turn.cue_pcm: at night the soft "working on it" cue at the device's night wake sound volume (b"" when
+        that is off or 0), so a brain plays it at the deadline without fetching speech it would lose; None by day."""
+        if not self.night_now():
+            return None
+        dev = self._dev(device)
+        return working_pcm((dev.wake_sound if dev else WakeSound()).at(True)["volume"])
+
     def _played(self, device: str, ev: TurnEvent) -> TurnEvent | None:
         """The event as the device will play it, for the turn log too: a night filler carries the soft cue instead
         (_reply_audio), and one that plays as nothing is None."""
@@ -1613,12 +1622,10 @@ class Hub:
         realtime earcon) is, at night, the soft "working on it" cue at the device's night wake sound volume instead,
         or nothing when that is off or 0 (#31, D115): never louder than the wake sound in a dark room. The cue goes
         in at the filler's first chunk (filler_start); the rest of a spoken filler is dropped."""
-        if not ev.data.get("filler") or not self.night_now():
+        cue = self._night_cue(device) if ev.data.get("filler") else None
+        if cue is None:
             return ev.audio
-        if not ev.data.get("filler_start"):
-            return b""
-        dev = self._dev(device)
-        return working_pcm((dev.wake_sound if dev else WakeSound()).at(True)["volume"])
+        return cue if ev.data.get("filler_start") else b""
 
     async def _missed_cue(self, sat: Satellite) -> None:
         """The soft "didn't catch that" cue as turn-0 audio, at the device's wake sound volume for this time of day
@@ -1818,7 +1825,7 @@ class Hub:
         tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
         turn = Turn(id=rec.id, device=dev, tools=tools,
                     tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat),
-                    waited=cued)
+                    waited=cued, cue_pcm=self._night_cue(sat.name))
         if speaker or line:
             self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)
         try:

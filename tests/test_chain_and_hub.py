@@ -977,6 +977,30 @@ async def test_a_slow_reply_gets_the_working_cue_once(ctx, monkeypatch):
     assert FILLER not in " ".join(m.get("text") or "" for m in added)
 
 
+async def test_night_cue_plays_at_once_without_fetching_speech(ctx, monkeypatch):
+    """#31 (Codex review): at night the hub hands the turn its soft cue (Turn.cue_pcm); the filler plays that,
+    so it never waits on (or pays for) a TTS request whose audio would be thrown away. b"": nothing plays."""
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    for cue in (b"\5\0" * 640, b""):
+        llm = PausedLLM([[text("Here's banana bread."), DONE]], {(0, 0): 0.15})
+        tts = FakeTTS()
+        events = []
+
+        async def emit(ev):
+            events.append(ev)
+
+        ctx.conversation.turn_index += 1
+        turn = Turn(id="t", device=ctx.device, tools=slow_toolset(), tool_ctx=ctx, emit=emit, text="bread?",
+                    cue_pcm=cue)
+        await ChainBrain("test", "S", llm, None, tts).run_turn(turn)
+        assert tts.spoken == ["Here's banana bread."]                   # no "One moment." fetched
+        audio = [e for e in events if e.kind == "reply_audio"]
+        fillers = [e for e in audio if e.data.get("filler")]
+        assert [e.audio for e in fillers] == ([cue] if cue else [])
+        assert not audio[-1].data and [e.kind for e in events].count("tool_wait") == 1
+
+
 async def test_no_working_cue_on_a_fast_reply_or_once_words_are_coming(ctx, monkeypatch):
     from homespeak.voice.brains import base as brain_base
     monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)

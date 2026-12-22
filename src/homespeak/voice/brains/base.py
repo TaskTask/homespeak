@@ -46,6 +46,9 @@ class Turn:
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     speak: bool = True                               # False: skip TTS (text-only evals)
     waited: bool = False                             # the slow-tool cue was given this exchange (#59)
+    # The night's "working on it" cue, set by the hub (#31, D115): a filler plays this instead of speech (b"": the
+    # wake sound is 0 now, so nothing plays). None by day: the chain speaks FILLER, the realtime brain its earcon.
+    cue_pcm: bytes | None = None
     # What was heard without a leading wake word (#82; devices/wakewords.py). A brain with its own STT applies it;
     # heard as only the wake word, it listens once more on the same audio.
     clean_text: Callable[[str], str] | None = None
