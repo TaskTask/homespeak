@@ -90,6 +90,7 @@ devices, entities, calendars) is config, kept on the server and out of this repo
 | **Music** | "play Norah Jones on the kitchen speaker", "pause the music", "move the music here" | Home Assistant speakers listed in entities.yaml, through Music Assistant. |
 | **Good night** | "good night" | The routine in voice.yaml: lights off, shades closed, the usual sleep sound; it can only turn off, close and lock. |
 | **Sleep sounds and sleep timer** | "play rain for an hour", "volume 3", "stop the rain in 30 minutes" | Ocean, rain, surf, fan, brown and pink noise, played on the device; fades out. Speech to text is biased toward the sounds' names so "ocean noise" isn't misheard (D97): live since Dec 20 2026 (`sha-93d559e`; the live Scribe session gets the 13 sound names), **not tried in the room**. A downloaded sound is checked against its full SHA-256 and fetched only from the server the device is linked to, on plain ws:// too (protocol 1.8, #26, **not live**; the Satellite1 and Voice PE in the next firmware update). |
+| **Quick translations** | "how do you say where is the train station in Spanish?", "translate good morning to French", "what's thank you in Japanese?", "what does gracias mean?" | One word or a sentence or two (#36, option 1): the model translates (through OpenRouter, as always) and `say_translation` speaks the translated line in that language, in its own ElevenLabs request with the language set (the agent's own model if it speaks that language, else Flash v2.5, else Eleven v4 Turbo; a Fish voice hands the line to its ElevenLabs fallback), and the reply on the paired screen shows both languages ("Spanish: ¿Dónde está la estación de tren? — “Where is the train station?”"), with the romanization for a language the screen's Latin font can't draw. No interpreter mode and no language detection of what you say. **Not live**, **not tried in the room**, eval cases (`translate.yaml`) not recorded yet (G1). |
 | **Recipes and instructions on the screen** | "show me a recipe for chili", then "close" | A recipe card (ingredients, steps) or a long answer stays on the paired screen until closed. |
 | **Ending the conversation** | "stop listening", "never mind", "that's all" | Ends at once, silently, matched by the server before the model. |
 | **Follow-up** | just say the next thing within 5 s | The mic closes by 10 s after a reply unless words were heard. Only the newest request is acted on: a tool call from an earlier one isn't run again (#71, **not live**, eval case not recorded yet). |
@@ -149,7 +150,7 @@ inert, open until the owner enrolls and it is tried in the room); a greeting whe
 presence (#21); the Mac app (#22); every client on wss:// and ws:// off (#23); link takeovers (#24); protocol
 versions (#25); XIAO OTA secrets (#27); Home
 Assistant voice devices on our backend (#29); MiciMike boards (#30); faster recipes (#31); the `cal-this-week` eval
-(#32); travel times and route maps (#33); offline-first voice (#34); translation (#36); local speech-to-text (#37);
+(#32); travel times and route maps (#33); offline-first voice (#34); local speech-to-text (#37);
 the car sign-in form, the owner's Rivian sign-in and the first real send (#123); send to a Tesla (#124).
 
 ## Roadmap

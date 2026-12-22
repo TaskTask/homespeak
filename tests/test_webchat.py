@@ -409,3 +409,30 @@ async def test_control_chat_stream_websocket(stream_chat, aiohttp_client):
     ws = await c2.ws_connect("/chat/stream?user=jordan&agent=nobody", headers={"Authorization": "Bearer tok"})
     msgs = [json.loads(m.data) async for m in ws]
     assert msgs == [{"t": "error", "message": "no agent 'nobody'"}]
+
+
+async def test_speak_says_a_translation_in_its_own_language(make_chat):
+    """#36 (Codex review on #130): "Speak replies" sends the whole reply back; the translation line in it is said as
+    the translated text alone, in its language, and the rest in the agent's voice."""
+    from homespeak.voice.speech.elevenlabs import ElevenLabsTTS
+
+    args = {"text": "Where is the train station?", "language": "Spanish",
+            "translation": "¿Dónde está la estación de tren?"}
+    chat = make_chat([[tool("say_translation", args), DONE], [text("That's the polite form."), DONE]])
+    done = await chat.run(Sink(), user="admin", agent=None, conversation="c1", text="how do you say it in Spanish")
+    assert done["text"] == ("Spanish: ¿Dónde está la estación de tren? — “Where is the train station?” "
+                            "That's the polite form.")
+    await chat.speak(None, done["text"])
+    assert chat.tts.spoken == ["¿Dónde está la estación de tren?", "That's the polite form."]
+
+    calls = []
+
+    class Eleven(ElevenLabsTTS):
+        async def synthesize(self, text, previous_text="", next_text="", language=None):
+            calls.append((text, language))
+            yield b"\x00" * 640
+
+    for b in chat.made.values():
+        b.tts = Eleven(voice="v")
+    await chat.speak(None, "Sure. " + done["text"])
+    assert calls == [("Sure.", None), ("¿Dónde está la estación de tren?", "es"), ("That's the polite form.", None)]

@@ -32,6 +32,7 @@ KEEP_S = 30 * 60             # how long something stays sendable after it was sa
 MAX_BODY = 900               # characters per notification (iOS shows about this much expanded; payloads cap at 4 KB)
 MAX_PARTS = 3                # a longer text is split into this many notifications at most, then cut
 MAX_TITLE = 70
+TRANSLATION = "the translation"   # an answer say_translation kept (tools/translate.py, #36): its line, both languages
 SELF_WORDS = {"", "me", "my", "mine", "myself", "i", "my phone", "me phone", "self", "you", "us", "our"}
 
 NOT_SET_UP = ("Sending to a phone isn't set up here (no phones in the config). Say so in a short sentence; don't "
@@ -73,7 +74,7 @@ def carry_over(old: Conversation | None, new: Conversation) -> None:
 
 def remember_reply(conv: Conversation, added: list[dict[str, Any]]) -> None:
     """After an exchange: its spoken answer becomes what "send that" sends, unless the exchange already left
-    something richer to send (a route, a recipe, a list) or was itself a send."""
+    something richer to send (a route, a recipe, a list, a translation) or was itself a send."""
     text, tools = "", set()
     for m in added:
         if m.get("role") == "assistant":
@@ -82,8 +83,9 @@ def remember_reply(conv: Conversation, added: list[dict[str, Any]]) -> None:
                 text = m["text"].strip()
     if not text or tools & {"send_to_phone", "send_to_car"}:
         return
-    if any(s.turn == conv.turn_index and s.kind != "answer" for s in conv.recent.values()):
-        return
+    if any(s.turn == conv.turn_index and (s.kind != "answer" or s.what == TRANSLATION)
+           for s in conv.recent.values()):
+        return                              # a route, recipe, list or translation from this exchange stays
     question = re.sub(r"\s+", " ", conv.user_text or "").strip()
     title = question[:1].upper() + question[1:] if question else "Your answer"
     remember(conv, Share("answer", _cut(title, MAX_TITLE), text, what="the answer"))

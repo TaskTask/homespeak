@@ -1,0 +1,45 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+# Quick translations (#36, option 1; Ryan: "quick translations, both languages on the screen" is the start).
+# say_translation speaks the translated line in that language (a multilingual ElevenLabs request with the language
+# set) and puts both languages in the reply, which the screen shows; the model writes nothing of its own after it.
+# No interpreter mode and no per-turn language detection.
+- id: translate-how-do-you-say-spanish
+  must_pass: true
+  text: how do you say where is the train station in Spanish
+  expect:
+    tools: [{ say_translation: { language: "re:(?i)spanish|^es$", translation: "re:(?i)estaci[oó]n" } }]
+    no_ha: true
+    reply_any: ["Spanish:"]
+    reply_max_words: 30
+    judge: "The reply is the Spanish translation of 'where is the train station' with the English, and at most one short note. Fails if it repeats the translation or explains it at length."
+- id: translate-this-to-french
+  text: translate good morning, did you sleep well to French
+  expect:
+    tools: [{ say_translation: { language: "re:(?i)french|^fr$", translation: "re:(?i)bonjour|bien dormi" } }]
+    reply_any: ["French:"]
+    reply_max_words: 30
+- id: translate-japanese-has-romanization
+  text: what's thank you very much in Japanese
+  expect:
+    tools: [{ say_translation: { language: "re:(?i)japanese|^ja$", romanization: "re:(?i)arigat" } }]
+    reply_any: ["Japanese:"]
+    reply_max_words: 30
+- id: translate-what-does-it-mean-is-english
+  text: what does gracias mean
+  expect:
+    tools: [{ say_translation: { language: "re:(?i)english|^en$", translation: "re:(?i)thank" } }]
+    reply_max_words: 25
+- id: translate-this-with-nothing-asks-what
+  text: translate this to German
+  expect:
+    not_tools: [say_translation]
+    reply_max_words: 20
+    judge: "Asks what they'd like translated into German, in a few words. Fails if it translates something it made up."
+- id: translate-a-word-is-not-a-web-search
+  text: how do you say dog in Italian
+  expect:
+    tools: [{ say_translation: { translation: "re:(?i)cane" } }]
+    not_tools: [web_search]
+    reply_any: ["Italian:"]
+    reply_max_words: 20

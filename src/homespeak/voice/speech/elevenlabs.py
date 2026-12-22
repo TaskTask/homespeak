@@ -156,6 +156,53 @@ def takes_tags(model: str) -> bool:
     return model.startswith(_TAG_MODELS)
 
 
+# A line in another language (#36, tools/translate.py) is spoken with the language set (`language_code`, ISO 639-1)
+# on the models that take it, which keeps a short phrase ("gracias") from being read with English rules. The
+# multilingual v2 models don't take the code (API reference, changelog 2026-06-29). Each model speaks only its own
+# languages (docs, "Models" and "What languages do you support?"): a line goes to the agent's model if it speaks
+# that language, else to Flash v2.5 if it does, else to Eleven v4 Turbo (the v4 family: 90+ languages).
+_LANGUAGE_CODE_MODELS = ("eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_v3", "eleven_v4")
+_MULTILINGUAL_MODELS = (*_LANGUAGE_CODE_MODELS, "eleven_multilingual")
+LANGUAGE_MODEL = "eleven_flash_v2_5"
+WIDE_LANGUAGE_MODEL = "eleven_v4_turbo"
+V2_LANGUAGES = frozenset("en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk "
+                         "ru".split())
+FLASH_LANGUAGES = V2_LANGUAGES | {"hu", "no", "vi"}            # Flash and Turbo v2.5: 32
+V3_LANGUAGES = FLASH_LANGUAGES | frozenset(
+    "af hy as ast az be bn bs my yue ca ceb ny et gl ka gu ha he is ga jv kn kk ky lv ln lt lb mk ml mt mi mr mn ne "
+    "no oc or ps fa pa sr sd sk sl so sw tg te th ur uz cy yo".split())
+V4_LANGUAGES = V3_LANGUAGES | frozenset(
+    "ace am gcf ba eu ban bci bew bhb bik doi ee fan ff ilo jam kab kam ks km rw kok lo lg luy mak mg mfe ryu pap "
+    "sas sn si ckb suk su tt bo ti tn ug wo zza zu".split()) - {"ny", "ln"}
+
+
+def model_languages(model: str) -> frozenset[str]:
+    """The languages a model speaks (ISO codes); empty for an English-only one."""
+    if model.startswith("eleven_v4"):
+        return V4_LANGUAGES
+    if model.startswith("eleven_v3"):
+        return V3_LANGUAGES
+    if model.startswith(("eleven_flash_v2_5", "eleven_turbo_v2_5")):
+        return FLASH_LANGUAGES
+    if model.startswith("eleven_multilingual"):
+        return V2_LANGUAGES
+    return frozenset()
+
+
+def language_model(model: str, language: str = "") -> str:
+    """The model a line in `language` is spoken with: the voice's own if it speaks it, else the first of Flash v2.5
+    and Eleven v4 Turbo that does. A language with no known code ("") stays on a multilingual model, else Flash."""
+    if not language:
+        return model if model.startswith(_MULTILINGUAL_MODELS) else LANGUAGE_MODEL
+    if language in model_languages(model):
+        return model
+    return LANGUAGE_MODEL if language in FLASH_LANGUAGES else WIDE_LANGUAGE_MODEL
+
+
+def takes_language_code(model: str) -> bool:
+    return model.startswith(_LANGUAGE_CODE_MODELS)
+
+
 async def saved_settings(voice: str) -> dict:
     """The voice's saved settings (GET /v1/voices/{id}/settings), cached for SAVED_TTL_S; {} if they can't be had
     (the agent's own values still go)."""
@@ -195,6 +242,7 @@ class ElevenLabsTTS:
     sentence starting fresh and ending as if it were the last."""
 
     takes_context = True
+    takes_language = True        # synthesize(language=...): a line in another language (#36)
 
     def __init__(self, voice: str, model: str = "eleven_flash_v2_5", speed: float | None = None,
                  stability: float | None = None, similarity_boost: float | None = None, style: float | None = None,
@@ -208,20 +256,26 @@ class ElevenLabsTTS:
                                                    ("style", style), ("speed", speed)) if v not in (None, "")}
         self.tags = bool(tags) and takes_tags(model)       # audio tags reach the model (D96); else they're removed
 
-    async def voice_settings(self) -> dict:
+    async def voice_settings(self, model: str | None = None) -> dict:
         """What goes in voice_settings: nothing when the agent sets nothing (the voice's saved settings apply, as
         the API does without the field); else the agent's values over the voice's saved ones (fetched once), so
-        setting one never resets the others. Eleven v4 takes only stability and similarity."""
+        setting one never resets the others. Eleven v4 takes only stability and similarity. `model`: the model
+        the request goes to, if not the agent's own (a line in another language)."""
         if not self.overrides:
             return {}
         merged = {**await saved_settings(self.voice), **self.overrides}
-        allowed = V4_SETTINGS if self.model.startswith("eleven_v4") else VOICE_SETTINGS
+        allowed = V4_SETTINGS if (model or self.model).startswith("eleven_v4") else VOICE_SETTINGS
         return {k: v for k, v in merged.items() if k in allowed}
 
     def request(self, text: str, previous_text: str = "", next_text: str = "",
-                settings: dict | None = None) -> tuple[str, dict]:
-        """The URL and JSON body for one request."""
-        body: dict = {"text": text, "model_id": self.model}
+                settings: dict | None = None, language: str | None = None) -> tuple[str, dict]:
+        """The URL and JSON body for one request. `language` (#36): the text is a line in another language, so it
+        goes to a multilingual model, with `language_code` where the model takes it; "" when the language's code
+        isn't known (the model detects it). None: the agent's own speech."""
+        model = language_model(self.model, language) if language is not None else self.model
+        body: dict = {"text": text, "model_id": model}
+        if language and takes_language_code(model):
+            body["language_code"] = language
         if settings:
             body["voice_settings"] = settings
         if previous_text:
@@ -229,12 +283,15 @@ class ElevenLabsTTS:
         if next_text:
             body["next_text"] = next_text
         q = {"output_format": "pcm_16000"}
-        if takes_latency_param(self.model):
+        if takes_latency_param(model):
             q["optimize_streaming_latency"] = "3"
         return f"{API}/v1/text-to-speech/{self.voice}/stream?{urlencode(q)}", body
 
-    async def synthesize(self, text: str, previous_text: str = "", next_text: str = "") -> AsyncIterator[bytes]:
-        url, body = self.request(text, previous_text, next_text, await self.voice_settings())
+    async def synthesize(self, text: str, previous_text: str = "", next_text: str = "",
+                         language: str | None = None) -> AsyncIterator[bytes]:
+        """`language`: as request() takes it."""
+        model = language_model(self.model, language) if language is not None else self.model
+        url, body = self.request(text, previous_text, next_text, await self.voice_settings(model), language)
         async with _http().post(url, json=body, headers={"xi-api-key": _key()}) as r:
             if r.status != 200:
                 raise RuntimeError(f"tts {r.status}: {(await r.text())[:200]}")

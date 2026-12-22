@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from .audio import EnergyVAD, wav_bytes
 from .brains.base import Turn, TurnEvent
+from .brains.chain import language_tts, take_speak_in
 from .devices.endings import ending
 from .devices.hub import SPEAKER_PROMPT_WAIT_S, DeviceConversation
 from .speakers import commands
@@ -55,6 +56,7 @@ MAX_CONVS = 20
 MAX_TEXT = 1000
 MAX_AUDIO_BYTES = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16
 MAX_SPEAK_CHARS = 1500
+MAX_TRANSLATIONS = 50
 MAX_PREVIEW_CHARS = 300          # the agent editor's voice preview: a sentence or two
 # Tools that act on the device asked (its timers, its speaker, its screen) or on the bedroom as a routine: a browser
 # has none of that.
@@ -128,12 +130,34 @@ class Listening:
             self.queue.put_nowait(None)
 
 
+def split_translations(text: str, lines: dict[str, tuple[str, str]]) -> list[tuple[str, str | None]]:
+    """`text` as the parts to speak in order: (English, None) and, for each translation line a turn showed (#36),
+    (the translated text, its language) in place of the whole line."""
+    parts: list[tuple[str, str | None]] = []
+    rest = text
+    while rest:
+        found = [(rest.find(show), show) for show in lines if show and show in rest]
+        if not found:
+            break
+        at, show = min(found)
+        if rest[:at].strip():
+            parts.append((rest[:at].strip(), None))
+        parts.append(lines[show])
+        rest = rest[at + len(show):]
+    if rest.strip():
+        parts.append((rest.strip(), None))
+    return parts
+
+
 class WebChat:
     def __init__(self, hub):
         self.hub = hub
         self.convs: OrderedDict[str, DeviceConversation] = OrderedDict()
         self._locks: dict[str, asyncio.Lock] = {}
         self._tools: ToolSet | None = None
+        # the translations this page's turns showed (#36): their shown line -> (the translated text, its language),
+        # so "Speak replies" says only the translation, in its own language, as a nightstand does
+        self._translations: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
     @property
     def cfg(self):
@@ -281,6 +305,11 @@ class WebChat:
                 await send({"t": "wait"})         # a slow tool: the page says so and plays the earcon (#59)
             elif k == "tool_result":
                 r = d.get("result") or {}
+                _, line = take_speak_in(r)
+                if line is not None:
+                    self._translations[line["show"]] = (line["text"], line["language"])
+                    while len(self._translations) > MAX_TRANSLATIONS:
+                        self._translations.popitem(last=False)
                 out: dict[str, Any] = {"t": "tool_result", "name": d.get("name"), "ok": not r.get("error")}
                 if r.get("refused"):
                     out["refused"] = r.get("error") or r["refused"]          # safe mode, in the server's words
@@ -410,8 +439,15 @@ class WebChat:
         if tts is None:
             raise ChatError(f"agent {agent} has no voice")
         pcm = bytearray()
-        async for chunk in tts.synthesize(text):
-            pcm += chunk
+        for part, language in split_translations(text, self._translations):
+            if language is None:
+                async for chunk in tts.synthesize(part):
+                    pcm += chunk
+                continue
+            other = language_tts(tts)
+            kw = {"language": language} if getattr(other, "takes_language", False) else {}
+            async for chunk in other.synthesize(part, **kw):
+                pcm += chunk
         return wav_bytes(bytes(pcm))
 
     async def preview(self, agent: str | None, tts_cfg: dict[str, Any], text: str) -> bytes:
