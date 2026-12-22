@@ -582,7 +582,12 @@ class Hub:
         cfg = self.cfg.device(name)
         if cfg is None:
             return None
+        # The swap happens before any await, so two links upgrading at once can't both replace the same old one and
+        # leave one of them open but not in self.satellites.
+        sat = Satellite(name=name, cfg=cfg, link=link, screen_mute=self._screen_mute.get(name, False),
+                        remote=remote)
         old = self.satellites.get(name)
+        self.satellites[name] = sat
         if old:
             # The new link wins (a device that restarted or lost Wi-Fi is back before its old link is seen dead).
             # From another address it is two devices on one token, or someone else holding it (#24): said loudly,
@@ -598,9 +603,6 @@ class Hub:
                 await old.link.close(code=CLOSE_TAKEN_OVER, message=b"another link for this device took over")
             except Exception:  # noqa: BLE001
                 pass
-        sat = Satellite(name=name, cfg=cfg, link=link, screen_mute=self._screen_mute.get(name, False),
-                        remote=remote)
-        self.satellites[name] = sat
         return sat
 
     async def satellite_disconnected(self, sat: Satellite) -> None:

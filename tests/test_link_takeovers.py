@@ -108,3 +108,20 @@ def test_core_passes_the_link_status_to_the_devices_page():
     assert Core._enrich_device(row, {"devices": {"voice-left": {"links": "junk"}}}, None)["voice"]["links"] == {}
     off = {**row, "voice": {"enabled": False}}
     assert Core._enrich_device(off, st, None)["voice"]["links"] == {}
+
+
+async def test_two_links_at_once_never_leave_one_open_and_unlisted(cfg, services, toolset):
+    from homespeak.voice.devices.hub import Hub
+    from homespeak.voice.turnlog.store import TurnLog
+    hub = Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
+
+    class SlowLink(FakeLink):
+        async def close(self, *, code=1000, message=b""):
+            await asyncio.sleep(0.05)
+            await super().close(code=code, message=message)
+    first, second, third = SlowLink(), FakeLink(), FakeLink()
+    await hub.satellite_connected("voice-left", first, "10.0.0.5")
+    b, c = await asyncio.gather(hub.satellite_connected("voice-left", second, "10.0.0.6"),
+                                hub.satellite_connected("voice-left", third, "10.0.0.7"))
+    assert hub.satellites["voice-left"] is c and first.closed and second.closed and not third.closed
+    assert hub.links.status("voice-left")["takeovers"] == 2
