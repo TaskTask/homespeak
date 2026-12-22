@@ -5,6 +5,7 @@ import base64
 import json
 
 import numpy as np
+import pytest
 from aiohttp import web
 
 from homespeak.voice.brains.base import Turn
@@ -299,28 +300,54 @@ async def test_realtime_transcript_before_audio_does_not_call_off_the_cue(toolse
     assert [e.kind for e in events].count("tool_wait") == 1
 
 
-async def test_realtime_typed_turn_counts_setup_toward_the_cue(toolset, ctx, services, monkeypatch):
-    """#31 (Codex review): a typed realtime turn's deadline starts when the turn reached the brain, before the
-    socket and the session setup, so a slow connection still gets the page its "wait" in time."""
+async def test_realtime_typed_turn_cue_covers_a_slow_handshake(aiohttp_server, toolset, ctx, services, monkeypatch):
+    """#31 (Codex review): a typed realtime turn's watchdog runs before the socket is opened, so a slow handshake
+    still gets the page its "wait" on time (while it is still connecting), and nothing is left running after."""
     import asyncio
-    import time as _time
-    import aiohttp
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.1)
+    when = {}
+
+    async def handler(request):
+        await asyncio.sleep(0.3)                                       # a slow handshake
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for m in ws:
+            if json.loads(m.data).get("type") == "response.create":
+                await ws.send_str(json.dumps({"type": "response.output_text.delta", "delta": "Banana bread."}))
+                await ws.send_str(json.dumps({"type": "response.done", "response": {"status": "completed"}}))
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/v1/realtime", handler)
+    srv = await aiohttp_server(app)
+    b = RealtimeBrain("rt", "S", "openrouter", "text-model", url=str(srv.make_url("/v1/realtime")).replace("http", "ws"),
+                      api_key="k")
+    events = []
+    t0 = asyncio.get_running_loop().time()
+
+    async def emit(ev):
+        events.append(ev)
+        if ev.kind == "tool_wait":
+            when["wait"] = asyncio.get_running_loop().time() - t0
+
+    await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="bread?"))
+    assert [e.kind for e in events].count("tool_wait") == 1 and when["wait"] < 0.25      # during the handshake
+    assert not any(e.kind == "reply_audio" for e in events)
+
+
+async def test_realtime_cue_is_stopped_when_setup_fails(toolset, ctx, services, monkeypatch):
+    """#31 (Codex review): a turn that fails before reading (the socket closed on response.create) leaves no
+    watchdog behind to cue after the turn."""
+    import asyncio
     from homespeak.voice.brains import base as brain_base
     from homespeak.voice.brains.realtime import Session
-    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.5)
-
-    class Msg:
-        def __init__(self, ev):
-            self.type, self.data = aiohttp.WSMsgType.TEXT, json.dumps(ev)
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
 
     class WS:
         async def send_str(self, s):
-            pass
-
-        async def __aiter__(self):
-            await asyncio.sleep(0.1)
-            yield Msg({"type": "response.output_text.delta", "delta": "Here's banana bread."})
-            yield Msg({"type": "response.done", "response": {"status": "completed"}})
+            if json.loads(s).get("type") == "response.create":
+                raise ConnectionResetError("closed")
 
     events = []
 
@@ -328,8 +355,8 @@ async def test_realtime_typed_turn_counts_setup_toward_the_cue(toolset, ctx, ser
         events.append(ev)
 
     b = RealtimeBrain("rt", "S", "openrouter", "text-model", api_key="k")
-    turn = Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="bread?")
-    await Session(b, WS(), turn, True, _time.monotonic() - 0.45).run()       # connecting took 0.45 s
-    waits = [e for e in events if e.kind == "tool_wait"]
-    assert len(waits) == 1 and waits[0].data.get("working")
-    assert not any(e.kind == "reply_audio" for e in events)                    # typed: the page plays its own
+    s = Session(b, WS(), Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="bread?"), True)
+    with pytest.raises(ConnectionResetError):
+        await s.run()
+    await asyncio.sleep(0.1)
+    assert "tool_wait" not in [e.kind for e in events]

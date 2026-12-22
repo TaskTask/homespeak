@@ -104,18 +104,29 @@ class RealtimeBrain:
         if not self.api_key:
             raise RealtimeError(f"no API key for {self.vendor}")
         text_mode = self.text_only or turn.text is not None
-        t0 = time.monotonic()      # a typed turn's cue deadline counts the connection and setup too (#31)
+        # a typed turn's watchdog runs from now, through the connection and setup too (#31); it plays nothing
+        # itself (the page plays its own earcon on the wait event)
+        cue = WorkingCue(turn, _no_audio) if text_mode else None
+        if cue is not None:
+            cue.start()
         url = f"{self.url}?model={self.model}"
-        async with aiohttp.ClientSession() as http:
-            async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
-                                       max_msg_size=16 * 1024 * 1024) as ws:
-                return await Session(self, ws, turn, text_mode, t0).run()
+        try:
+            async with aiohttp.ClientSession() as http:
+                async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
+                                           max_msg_size=16 * 1024 * 1024) as ws:
+                    return await Session(self, ws, turn, text_mode, cue).run()
+        finally:
+            if cue is not None:
+                await cue.stop()
+
+
+async def _no_audio() -> None:
+    """A typed turn's cue: only the wait event, no audio."""
 
 
 class Session:
-    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool, t0: float | None = None):
+    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool, cue: WorkingCue | None = None):
         self.b = brain
-        self.t0 = t0                # when the turn reached the brain, before the socket was opened
         self.ws = ws
         self.turn = turn
         self.text_mode = text_mode
@@ -127,7 +138,9 @@ class Session:
         self.audio_carry = b""
         self.rounds = 0
         self.allowed = {x.name for x in turn.tools.for_brain(brain.name)} if brain.tools_enabled else set()
-        self.cue = WorkingCue(turn, self._earcon)     # nothing heard 2 s after the end of speech: the earcon (#31)
+        # nothing heard 2 s after the end of speech: the earcon (#31); a typed turn's comes from run_turn, started
+        # before the socket was opened
+        self.cue = cue if cue is not None else WorkingCue(turn, self._earcon)
         # the watchdog's earcon comes from its own task: one reply_audio at a time, so it can't interleave with the
         # answer's first frames at the deadline
         self.audio_lock = asyncio.Lock()
@@ -145,6 +158,12 @@ class Session:
         await self.ws.send_str(json.dumps(ev))
 
     async def run(self) -> list[dict[str, Any]]:
+        try:
+            return await self._run()
+        finally:
+            await self.cue.stop()        # whatever failed, no cue is left to play after the turn
+
+    async def _run(self) -> list[dict[str, Any]]:
         t = self.turn
         await self.send({"type": "session.update", "session": self.b.session_config(t, self.text_mode)})
         for m in t.history:      # earlier exchanges in this conversation, as text
@@ -160,7 +179,7 @@ class Session:
             t.conversation.user_text = self.heard
             await self.send({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
-            self.cue.start(self.t0)
+            self.cue.start()            # started already for a typed turn: a no-op
             await self._response()
         else:
             pump = asyncio.create_task(self._pump_audio())
