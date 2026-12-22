@@ -190,14 +190,19 @@ def manual(address: str, pin: str | None = None) -> Found:
         port = u.port or DEFAULT_PORT
     except ValueError:
         raise PairError(f"{address!r}: bad port") from None
-    p = ""
-    if pin:
-        p = pin.replace(":", "").replace(" ", "").strip().lower()
-        if p.startswith("sha256"):
-            p = p[6:]
-        if not re.fullmatch(r"[0-9a-f]{16}|[0-9a-f]{64}", p):
-            raise PairError("--tls-pin must be the server's short pin (16 hex digits) or its full pin (64)")
-    return Found(name=u.hostname, host=u.hostname, port=port, pin=p)
+    return Found(name=u.hostname, host=u.hostname, port=port, pin=given_pin(pin))
+
+
+def given_pin(pin: str | None) -> str:
+    """A pin the person typed: short (16 hex) or full (64 hex), colons allowed; "" for none."""
+    if not pin:
+        return ""
+    p = pin.replace(":", "").replace(" ", "").strip().lower()
+    if p.startswith("sha256"):
+        p = p[6:]
+    if not re.fullmatch(r"[0-9a-f]{16}|[0-9a-f]{64}", p):
+        raise PairError("--tls-pin must be the server's short pin (16 hex digits) or its full pin (64)")
+    return p
 
 
 def pin_matches(full: str, expected: str) -> bool:
@@ -367,7 +372,9 @@ def choose(found: list[Found], ask: Callable[[str], str] = input) -> Found:
 
 async def find_and_pair(address: str | None, tls_pin: str | None, fw: str, label: str | None = None,
                         browse_s: float = 3.0, ask: Callable[[str], str] = input) -> Paired:
-    """`--pair`: the typed-in address if there is one, else the advert; then the pin, the code and the token."""
+    """`--pair`: the typed-in address if there is one, else the advert; then the pin, the code and the token. A
+    `tls_pin` from the person must match the certificate either way, whatever an advert says."""
+    given = given_pin(tls_pin)
     if address:
         server = manual(address, tls_pin)
     else:
@@ -378,10 +385,11 @@ async def find_and_pair(address: str | None, tls_pin: str | None, fw: str, label
                             "does). Type its address instead: voice-laptop --pair --server <host>[:8766]")
         server = choose(found, ask)
     pin = await read_pin(server.host, server.port)
-    vouched = len(server.pin) == 64 and server.pin == pin       # the full pin came from the person, out of band
-    if not pin_matches(pin, server.pin):
-        raise PairError(f"{server.server} shows a certificate with pin {pretty_short(pin)}, not the "
-                        f"{'advertised' if not address else 'given'} {pretty_short(server.pin)}; not pairing")
+    for want, what in ((server.pin, "given" if address else "advertised"), (given, "given")):
+        if not pin_matches(pin, want):
+            raise PairError(f"{server.server} shows a certificate with pin {pretty_short(pin)}, not the {what} "
+                            f"{pretty_short(want)}; not pairing")
+    vouched = len(given) == 64 and given == pin       # the full pin came from the person, out of band
     hw = hardware_id()
     host = socket.gethostname().split(".")[0][:24] or "laptop"
     name = label or f"Laptop ({host})"

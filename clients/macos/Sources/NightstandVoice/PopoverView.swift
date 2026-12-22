@@ -334,8 +334,9 @@ struct PairSection: View {
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("No") { model.confirmPairing(false) }
-                Button("Yes, keep it") { model.confirmPairing(true) }.keyboardShortcut(.defaultAction)
+                // no default: Return or Escape must never keep a token; Escape refuses
+                Button("No") { model.confirmPairing(false) }.keyboardShortcut(.cancelAction)
+                Button("Yes, keep it") { model.confirmPairing(true) }
             }
         case let .paired(_, device, name, _):
             Label("Paired as \(name) (device \(device)).", systemImage: "checkmark.seal")

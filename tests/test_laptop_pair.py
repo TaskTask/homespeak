@@ -252,3 +252,20 @@ async def test_server_text_is_printed_without_control_characters(rogue):
     with pytest.raises(PairError) as e:
         await pair.pair(server, "laptop-aabbcc", "x", "fw", pin, lambda *a: None)
     assert "\x1b" not in str(e.value) and "no[2J way" in str(e.value)
+
+
+async def test_a_given_pin_must_match_an_advertised_server_too(stack, monkeypatch):
+    """--pair --tls-pin with no --server: the advert's pin may match its own certificate, the person's must too."""
+    async def found(seconds=3.0):
+        return [Found("Homespeak", "127.0.0.1", stack.port, stack.pin[:16])]
+    monkeypatch.setattr(pair, "browse", found)
+    with pytest.raises(PairError, match="not the given"):
+        await pair.find_and_pair(None, "f" * 64, "laptop-test")
+    with pytest.raises(PairError, match="short pin"):
+        await pair.find_and_pair(None, "bad", "laptop-test")
+    assert (await (await stack.core.get("/api/pairing")).json())["pending"] == []
+    monkeypatch.setattr(pair, "hardware_id", lambda: "laptop-445566")
+    task = asyncio.create_task(pair.find_and_pair(None, stack.pin, "laptop-test",
+                                                  ask=lambda _: pytest.fail("a full pin needs no confirmation")))
+    await _approve_when_asked(stack, voice=True, new={"name": "Laptop"})
+    assert (await asyncio.wait_for(task, 10)).pin == stack.pin
