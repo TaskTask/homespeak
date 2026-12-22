@@ -1,19 +1,21 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""send_to_car: "send that to the Rivian" sends a destination to a car's navigation through Home Assistant (the car
-make's integration: cars/rivian.py for rivian.send_location).
+"""send_to_car: "send that to the Rivian" sends a destination to a car's navigation through the car maker's own
+API, directly (D49: cars/rivian.py), with the car's own sealed login (cars/login.py). Never through Home Assistant
+(D42).
 
 What is sent: the destination of the latest route (get_travel_time keeps the place it found, with its coordinates,
 in Conversation.recent; tools/phone.py), or a place the user names, found the same way get_travel_time finds one
 (a named place from `travel: places:`, else a search near home; a calendar event's location works the same). The
 model never gives coordinates or an address to send: the server resolves the place, and the reply names it, so a
-wrong match is obvious. Coordinates go to Home Assistant only, never to the model, a log line or the turn log.
+wrong match is obvious. Coordinates go to the maker only, never to the model, a log line or the turn log.
 
 Which car: one the user named ("the Rivian", an alias), else the only car, else the car of who is talking
 (speaker recognition, nightstand-voice #14: speakers.speaker_of(), when the match is clear), else the device's car (`cars:
 devices:`). Otherwise it asks which car.
 
-`cars: dry_run:` (on unless set to false) logs the call it would make instead of making it: nothing reaches a car.
+Each car's `dry_run:` (on unless set to false for that car; `cars: dry_run: true` keeps every car on it) logs what
+it would send instead of sending: nothing reaches a car, and no login is needed.
 
 Not refused after a web search or a calendar read in the same exchange (unlike the house-changing tools): it
 changes nothing in the house, a destination is only a place near home that the server found and the reply names,
@@ -25,9 +27,8 @@ import re
 import time
 from typing import Any
 
-from ..cars.base import Car, Destination
+from ..cars.base import LIMITED, NO_VEHICLE, REJECTED, SIGNED_OUT, Car, CarError, Destination
 from ..cars.providers import PROVIDERS
-from ..ha.base import HAServiceError, HAUnavailable
 from ..speakers.recognizer import speaker_of
 from ..travel.base import Point, TravelError
 from .base import Tool, ToolContext
@@ -41,7 +42,6 @@ SELF_WORDS = {"", "car", "my car", "the car", "our car", "vehicle", "my vehicle"
 
 NOT_SET_UP = ("Sending to a car isn't set up here (no cars in the config). Say so in a short sentence; don't offer "
               "anything else.")
-NO_HA = "Home Assistant isn't answering, so nothing was sent to the car. Say you couldn't send it right now."
 NO_PLACE = ("There's no recent route or place to send. Ask where they want to go, in a few words; then call "
             "send_to_car with destination.")
 NO_TRAVEL = ("Places can't be looked up here (travel times aren't set up), so there's nothing to send the car. Say "
@@ -149,36 +149,42 @@ async def send_to_car(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                                                                (svc.features.phones or {}).get("people") or {})
         if refused:
             return refused
-    provider = PROVIDERS[car.provider]
-    domain, service, data = provider.action(car, dest)
     where = "home" if dest.name == "home" else dest.name
     out: dict[str, Any] = {"place": where, "car": car.say}
     if dest.address:
         out["address"] = dest.address
-    if cars.get("dry_run", True):
-        # the call it would make, without the coordinates (they never go in a log line)
-        log.info("car: DRY RUN, not calling %s.%s: %r (%s) to %s (%s, device %s…, %s)", domain, service, where,
-                 dest.address or "-", car.key, car.provider, car.device_id[:6], how)
-        return {**out, "ok": True, "dry_run": True, "would_call": f"{domain}.{service}", "say": DRY_RUN}
-    if not svc.ha.connected:
-        return {"error": NO_HA}
+    op = f"{car.provider}.send_location"
+    if car.dry_run:
+        # what it would send, without the coordinates (they never go in a log line)
+        log.info("car: DRY RUN, not sending %r (%s) to %s (%s, %s)", where, dest.address or "-", car.key, op, how)
+        return {**out, "ok": True, "dry_run": True, "would_call": op, "say": DRY_RUN}
+    garage = _garage(svc)
     try:
-        await svc.ha.call_service(domain, service, data)
-    except HAServiceError as e:
-        log.warning("car: %s.%s for %s failed: %s %s", domain, service, car.key, e.code or "error", e.key)
-        if e.code == "service_not_found":
-            return {"error": f"Home Assistant can't reach the {provider.label}: {domain}.{service} isn't there (it "
-                             f"needs {provider.install_hint}). Nothing was sent. Say in one short sentence that "
-                             f"sending to {car.say} isn't connected yet."}
-        if provider.rejected(e.code, e.key):
-            return {"error": f"{car.say} didn't accept the destination. Say so in one short sentence."}
-        return {"error": f"Sending to {car.say} didn't go through ({e.code or 'an error'}). Say you couldn't send it "
-                         "to the car right now."}
-    except HAUnavailable as e:
-        log.info("car: %s.%s for %s failed: %s", domain, service, car.key, type(e).__name__)
-        return {"error": NO_HA}
-    log.info("car: sent %r to %s (%s.%s, %s)", where, car.key, domain, service, how)
+        await garage.send(car, dest)
+    except CarError as e:
+        log.warning("car: %s for %s failed: %s", op, car.key, e)
+        return {"error": _failed(e.kind, car)}
+    log.info("car: sent %r to %s (%s, %s)", where, car.key, op, how)
     return {**out, "ok": True, "say": SENT}
+
+
+def _garage(svc: Any) -> Any:
+    """The services' garage (a FakeGarage in the evals), else the data directory's, made once."""
+    if getattr(svc, "cars", None) is None:
+        from ...paths import data_dir
+        from ..cars.garage import Garage
+        svc.cars = Garage.from_data_dir(data_dir())
+    return svc.cars
+
+
+def _failed(kind: str, car: Car) -> str:
+    if kind in (SIGNED_OUT, NO_VEHICLE):
+        return (f"{car.say} isn't connected (its {PROVIDERS[car.provider].label} sign-in is missing or ran out), so "
+                f"nothing was sent. Say in one short sentence that sending to {car.say} isn't connected right now.")
+    if kind == REJECTED:
+        return f"{car.say} didn't accept the destination. Say so in one short sentence."
+    why = "too many tries for now" if kind == LIMITED else "no answer"
+    return f"Sending to {car.say} didn't go through ({why}). Say you couldn't send it to the car right now."
 
 
 def tools() -> list[Tool]:

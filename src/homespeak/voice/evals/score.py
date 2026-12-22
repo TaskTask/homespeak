@@ -28,6 +28,7 @@ class StepResult:
     usage: list[dict[str, Any]] = field(default_factory=list)
     error: str = ""
     ha_queries: list[ServiceCall] = field(default_factory=list)   # read-only calls with a response
+    car_calls: list[Any] = field(default_factory=list)            # cars.fake.CarCall: what send_to_car sent
     reminders: int = 0
     reminder_list: list[dict[str, Any]] = field(default_factory=list)   # {text, when: "8 PM today"}
     said: list[str] = field(default_factory=list)       # what the server spoke unprompted (reminders) this step
@@ -86,14 +87,14 @@ def check(expect: dict[str, Any], r: StepResult) -> list[str]:
             fails.append(f"expected a notification {want}; got {[(c.service, c.data) for c in notes]}")
     if expect.get("no_notify") and notes:
         fails.append(f"expected no notification; got {[(c.service, c.data.get('title')) for c in notes]}")
-    from ..cars.providers import CAR_DOMAINS
-    car = [c for c in r.ha_calls if c.domain in CAR_DOMAINS]
-    for want in expect.get("car", []):             # send_to_car: {service: rivian.send_location, data: {...}}
-        if not any(("service" not in want or _match(want["service"], f"{c.domain}.{c.service}"))
+    car = r.car_calls
+    for want in expect.get("car", []):             # send_to_car: {service: rivian.send_location, car, data: {...}}
+        if not any(("service" not in want or _match(want["service"], c.service))
+                   and ("car" not in want or _match(want["car"], c.car))
                    and _match(want.get("data", {}), c.data) for c in car):
-            fails.append(f"expected a car call {want}; got {[(c.domain, c.service, c.data) for c in car]}")
+            fails.append(f"expected a car call {want}; got {[(c.service, c.car, c.data) for c in car]}")
     if expect.get("no_car") and car:
-        fails.append(f"expected nothing sent to a car; got {[(c.domain, c.service) for c in car]}")
+        fails.append(f"expected nothing sent to a car; got {[(c.service, c.car) for c in car]}")
     if "ha_count" in expect and len(r.ha_calls) != expect["ha_count"]:
         fails.append(f"expected {expect['ha_count']} HA calls; got {len(r.ha_calls)}")
 

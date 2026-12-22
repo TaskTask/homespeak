@@ -200,28 +200,29 @@ by locks, doors, alarms or safe mode.
 once that person has enrolled their voice), whose the device is (`devices:`), the only person listed. Otherwise the agent asks
 whose phone. Without `phones:` the agent says sending to a phone isn't set up. Applies after a reload.
 
-**Send to a car** (`cars:` in voice.yaml; optional; the Home Assistant path below is **retired and stays in dry run**,
-decision D42; the path we control is in [roadmap.md](roadmap.md#send-to)): the cars "send that to the Rivian" can send a destination to,
-through the car make's Home Assistant integration (Rivian only so far: `rivian.send_location`; setup and the action's
-fields in [rivian.md](rivian.md)). Each car is a key with its `provider`, its Home Assistant `device_id`, how to say
-it, other names for it, and who drives it. `devices:` says which car "my car" is at a voice device.
+**Send to a car** (`cars:` in voice.yaml; optional; decision D49): the cars "send that to the Rivian" can send a
+destination to, through the maker's own API, directly (Rivian only so far; never through Home Assistant, D42). Each
+car is a key with its `provider`, how to say it, other names for it, who drives it, and its own `dry_run`; its login
+is not here but in the secrets store, sealed, set by signing the car in on the page ([rivian.md](rivian.md)).
+`devices:` says which car "my car" is at a voice device.
 
 ```yaml
 cars:
-  dry_run: true                    # the default: log the call instead of making it (nothing reaches the car)
   vehicles:
-    rivian: { provider: rivian, device_id: 0123456789abcdef0123456789abcdef, say: the Rivian,
-              aliases: [the truck], drivers: [alex] }
+    rivian: { provider: rivian, say: the Rivian, aliases: [the truck], drivers: [alex],
+              dry_run: true }      # the default: log what would be sent instead (nothing reaches the car)
+    # vehicle: <id or name>        # only when the car's login has several vehicles
   devices: { voice-mac: rivian }   # optional: "my car" said at this device
+  # dry_run: true                  # optional: keeps every car in dry run, whatever each says
 ```
 
 What is sent: the place of the latest route (`get_travel_time`, kept 30 minutes), or a place said ("send Riverside
 Park to the car", a calendar event's location), found the way travel finds one (named places, then a search near
 home); always as coordinates, never text for the car to look up. Which car: one named ("the Rivian", an alias,
 "Sam's car"), the only car, who is talking (speaker recognition, below, through `drivers:`), the
-device's car (`devices:`); otherwise the agent asks. No recent place: it asks where to. The integration missing
-(`service_not_found`) or the call failing is said as such. `dry_run` is on unless it says `false`. Applies after a
-reload.
+device's car (`devices:`); otherwise the agent asks. No recent place: it asks where to. A car that isn't signed in,
+a refusal or no answer is said as such. A car's `dry_run` is on unless it says `false`; with it on no login is
+needed. A `device_id:` left from the retired Home Assistant path is ignored. Applies after a reload.
 
 **Speaker recognition** (`speakers:` in voice.yaml; optional, decision D37, nightstand-voice #14): who is talking,
 from the exchange's own audio, on the server's CPU (CAM++ through sherpa-onnx, in the image). It does nothing until

@@ -45,6 +45,7 @@ class Services:
     speakers: Any = None                                      # speakers.Speakers: who is talking (#14), when set up
     wake_check: Any = None                                    # wakecheck.WakeCheck: the wake word's second check (#81)
     events: Any = None                                        # events.EventStore: alerts that are up (the hub's if unset)
+    cars: Any = None                                          # cars.Garage (send_to_car makes it); a FakeGarage in evals
     resolver: Resolver = field(init=False)
 
     def __post_init__(self) -> None:

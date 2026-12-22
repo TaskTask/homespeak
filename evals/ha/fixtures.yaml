@@ -20,10 +20,9 @@ config:
     people:
       alex: { notify: mobile_app_alex_phone, platform: ios }
       sam: { notify: mobile_app_sam_phone, platform: android }
-  cars:                                 # send_to_car: a made-up Rivian (the fake HA records rivian.send_location)
-    dry_run: false
+  cars:                                 # send_to_car: a made-up Rivian (the evals' FakeGarage records what it sends)
     vehicles:
-      rivian: { provider: rivian, device_id: fake0rivian0device0id, say: the Rivian, aliases: [the truck], drivers: [alex] }
+      rivian: { provider: rivian, vehicle: fake0rivian0vehicle, say: the Rivian, aliases: [the truck], drivers: [alex], dry_run: false }
 media_library:      # what media_player.search_media finds on any speaker
   - { title: Norah Jones, media_class: artist, media_content_type: artist, media_content_id: "library://artist/12" }
   - { title: Come Away with Me, artist: Norah Jones, media_class: album, media_content_type: album, media_content_id: "library://album/34" }

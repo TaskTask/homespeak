@@ -1,0 +1,21 @@
+{
+  "_about": "Rivian GraphQL gateway answers for tests/test_rivian.py, in the shapes bretterer/rivian-python-client's tests record (tests/responses.py, read 2026-12-21). Made-up tokens, ids and names; no real account. Replace with answers recorded at the owner's first sign-in if they differ.",
+  "csrf": {"status": 200, "body": {"data": {"createCsrfToken": {"__typename": "CreateCsrfTokenResponse", "csrfToken": "fake-csrf", "appSessionToken": "fake-app-session"}}}},
+  "csrf_gone": {"status": 400, "body": {"data": null, "errors": [{"message": "Cannot query field \"createCsrfToken\" on type \"Mutation\".", "extensions": {"code": "GRAPHQL_VALIDATION_FAILED"}}]}},
+  "login_mfa": {"status": 200, "body": {"data": {"login": {"__typename": "MobileMFALoginResponse", "otpToken": "fake-otp-token", "targetChannel": {"__typename": "MfaEmailChannel", "mfaId": "email_id", "default": true, "email": "j***@example.com"}, "channels": [{"__typename": "MfaEmailChannel", "mfaId": "email_id", "default": true, "email": "j***@example.com"}]}}}},
+  "login_direct": {"status": 200, "body": {"data": {"login": {"__typename": "MobileLoginResponse", "userSessionToken": "fake-user-session"}}}},
+  "login_bad_password": {"status": 200, "body": {"data": null, "errors": [{"message": "Incorrect email or password for someone@example.com", "extensions": {"code": "BAD_CURRENT_PASSWORD"}}]}},
+  "login_locked": {"status": 200, "body": {"data": null, "errors": [{"message": "Too many attempts", "extensions": {"code": "SESSION_MANAGER_ERROR"}}]}},
+  "otp_ok": {"status": 200, "body": {"data": {"loginWithOTP": {"__typename": "MobileLoginResponse", "userSessionToken": "fake-user-session"}}}},
+  "otp_v1_gone": {"status": 400, "body": {"data": null, "errors": [{"message": "Cannot query field \"loginWithOTP\" on type \"Mutation\".", "extensions": {"code": "GRAPHQL_VALIDATION_FAILED"}}]}},
+  "otp_v2_ok": {"status": 200, "body": {"data": {"loginWithOTPV2": {"__typename": "MobileLoginResponse", "userSessionToken": "fake-user-session-v2"}}}},
+  "otp_invalid": {"status": 200, "body": {"data": null, "errors": [{"message": "Invalid OTP", "extensions": {"code": "BAD_USER_INPUT", "reason": "INVALID_OTP"}}]}},
+  "user_info_one": {"status": 200, "body": {"data": {"currentUser": {"__typename": "User", "id": "fake-user", "vehicles": [{"id": "fake-vehicle-1", "name": "Big Blue", "vehicle": {"__typename": "Vehicle", "model": "R1S", "modelYear": 2025}}]}}}},
+  "user_info_two": {"status": 200, "body": {"data": {"currentUser": {"__typename": "User", "id": "fake-user", "vehicles": [{"id": "fake-vehicle-1", "name": "Big Blue", "vehicle": {"__typename": "Vehicle", "model": "R1S", "modelYear": 2025}}, {"id": "fake-vehicle-2", "name": "Little Green", "vehicle": {"__typename": "Vehicle", "model": "R2", "modelYear": 2026}}]}}}},
+  "send_ok": {"status": 200, "body": {"data": {"parseAndShareLocationToVehicle": {"__typename": "ParseAndShareLocationToVehicleResponse", "publishResponse": {"__typename": "PublishResponse", "result": 0}}}}},
+  "send_refused": {"status": 200, "body": {"data": {"parseAndShareLocationToVehicle": {"__typename": "ParseAndShareLocationToVehicleResponse", "publishResponse": {"__typename": "PublishResponse", "result": 1}}}}},
+  "send_bad_input": {"status": 200, "body": {"data": null, "errors": [{"message": "Could not parse location", "extensions": {"code": "BAD_REQUEST_ERROR"}}]}},
+  "unauthenticated": {"status": 401, "body": {"data": null, "errors": [{"message": "Unauthenticated", "extensions": {"code": "UNAUTHENTICATED"}}]}},
+  "rate_limited": {"status": 429, "body": {"data": null, "errors": [{"message": "Rate limit", "extensions": {"code": "RATE_LIMIT"}}]}},
+  "server_error": {"status": 502, "body": null}
+}

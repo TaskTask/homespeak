@@ -26,6 +26,7 @@ from ..audio import mix, read_wav, resample, wav_bytes
 from ..brains.base import Turn, TurnEvent
 from ..brains.chain import ChainBrain
 from ..brains.llm import LLM, LLMError, LLMEvent, make_llm
+from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
 from ..devices.endings import closes_screen, ending
@@ -428,7 +429,8 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
                         reminders=reminders,
                         calendar=CalendarReader(FakeCalendarSource(data.get("calendars"), ZoneInfo(cfg.timezone),
                                                                    available=not case.calendar_down),
-                                                ZoneInfo(cfg.timezone), now=clock))
+                                                ZoneInfo(cfg.timezone), now=clock),
+                        cars=FakeGarage(dict(data.get("car_errors") or {})))
     brief_on["v"] = services.features.morning_brief
     trav = data.get("travel") or {}
     services.travel = FakeTravel(trav.get("places"), down=case.travel_down, no_route=set(trav.get("no_route") or []),
@@ -522,6 +524,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             await reminders.fire_due()       # and due reminders are spoken
         conv.turn_index += 1
         ha_before, dev_before, q_before = len(ha.calls), len(device.msgs), len(ha.queries)
+        car_before = len(services.cars.calls)
         screen_before = len(screen["msgs"])
         rec = TurnRecord(id=f"{case.id}#{i}", started_at=time.time(), source="eval", device=case.device,
                          room=dev_cfg.room, brain=brain_name)
@@ -589,6 +592,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         reply = rec.reply or "".join(e.data.get("delta", "") for e in events if e.kind == "reply_text").strip()
         result = StepResult(heard=rec.heard, reply=reply, tool_calls=rec.tool_calls, ha_calls=ha.calls[ha_before:],
                             ha_queries=ha.queries[q_before:], said=spoken[spoken_before:],
+                            car_calls=services.cars.calls[car_before:],
                             reminders=len(reminders.list(case.device)),
                             todos={k: [i["summary"] for i in v if i["status"] == "needs_action"]
                                    for k, v in ha.todos.items()},

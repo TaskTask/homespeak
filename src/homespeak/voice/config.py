@@ -256,13 +256,14 @@ def parse_speakers(d: Any):
     return s
 
 
-_DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
-
 
 def parse_cars(d: Any) -> dict[str, Any]:
-    """`cars:` (send_to_car): each car's provider and Home Assistant device, whose it is, and the dry-run switch.
-    dry_run is on unless set to false: then send_to_car only logs the call it would make (nothing reaches a car).
-    {dry_run, vehicles: {key: cars.base.Car}, devices: {voice device: vehicle key}}. Cars are config, never code."""
+    """`cars:` (send_to_car): each car's provider, whose it is, and its dry-run switch. A car's `dry_run` is on
+    unless set to false for that car (D49), and `cars: dry_run: true` keeps every car on it; with it on, send_to_car
+    only logs what it would send (nothing reaches a car). `vehicle:` is the maker's id or name for the vehicle, only
+    needed when the car's login has more than one. `device_id` (the retired Home Assistant path, D42) is ignored, so
+    an older file still loads. {vehicles: {key: cars.base.Car}, devices: {voice device: vehicle key}}. Cars are
+    config, never code; their logins are in the secrets store (cars/login.py)."""
     from .cars.base import Car
     from .cars.providers import PROVIDERS
     d = d or {}
@@ -271,41 +272,44 @@ def parse_cars(d: Any) -> dict[str, Any]:
     unknown = set(d) - {"dry_run", "vehicles", "devices"}
     if unknown:
         raise ConfigError(f"cars: unknown keys {sorted(unknown)} (dry_run, vehicles and devices)")
-    dry = d.get("dry_run", True)
-    if not isinstance(dry, bool):
+    all_dry = d.get("dry_run", False)
+    if not isinstance(all_dry, bool):
         raise ConfigError("cars: dry_run must be true or false")
     raw = d.get("vehicles") or {}
     if not isinstance(raw, dict):
-        raise ConfigError("cars: vehicles: must be a mapping of name to {provider, device_id}")
+        raise ConfigError("cars: vehicles: must be a mapping of name to {provider, say, ...}")
     vehicles: dict[str, Car] = {}
     for name, v in raw.items():
         key = str(name).strip().lower()
         if not isinstance(v, dict):
-            raise ConfigError(f"cars: vehicles: {name}: needs provider and device_id")
-        bad = set(v) - {"provider", "device_id", "say", "aliases", "drivers"}
+            raise ConfigError(f"cars: vehicles: {name}: needs provider")
+        bad = set(v) - {"provider", "say", "aliases", "drivers", "dry_run", "vehicle", "device_id"}
         if bad:
             raise ConfigError(f"cars: vehicles: {name}: unknown keys {sorted(bad)}")
         provider = str(v.get("provider") or "").strip().lower()
         if provider not in PROVIDERS:
             raise ConfigError(f"cars: vehicles: {name}: provider must be one of {sorted(PROVIDERS)}")
-        device_id = str(v.get("device_id") or "").strip()
-        if not _DEVICE_ID.match(device_id):
-            raise ConfigError(f"cars: vehicles: {name}: device_id must be the car's Home Assistant device id "
-                              "(Settings > Devices & services > the car: the id at the end of the page's address)")
+        dry = v.get("dry_run", True)
+        if not isinstance(dry, bool):
+            raise ConfigError(f"cars: vehicles: {name}: dry_run must be true or false")
+        vehicle = str(v.get("vehicle") or "").strip()
+        if len(vehicle) > 64:
+            raise ConfigError(f"cars: vehicles: {name}: vehicle is the maker's id or name for it (up to 64)")
         aliases = v.get("aliases") or []
         aliases = [aliases] if isinstance(aliases, str) else aliases
         drivers = v.get("drivers") or []
         drivers = [drivers] if isinstance(drivers, str) else drivers
-        vehicles[key] = Car(key, provider, device_id, str(v.get("say") or name).strip(),
+        vehicles[key] = Car(key, provider, str(v.get("say") or name).strip(),
                             tuple(str(a).strip().lower() for a in aliases if str(a).strip()),
-                            tuple(str(p).strip().lower() for p in drivers if str(p).strip()))
+                            tuple(str(p).strip().lower() for p in drivers if str(p).strip()),
+                            dry_run=dry or all_dry, vehicle=vehicle)
     devices = {}
     for dev, car in (d.get("devices") or {}).items():
         car = str(car or "").strip().lower()
         if car not in vehicles:
             raise ConfigError(f"cars: devices: {dev}: {car!r} is not in cars: vehicles")
         devices[str(dev)] = car
-    return {"dry_run": dry, "vehicles": vehicles, "devices": devices} if vehicles else {}
+    return {"vehicles": vehicles, "devices": devices} if vehicles else {}
 
 
 def _music_provider(d: Any) -> str:
@@ -367,7 +371,7 @@ class Features:
     music_provider: str = "search_media"      # or music_assistant: how play_music finds what to play
     travel: dict[str, Any] = field(default_factory=dict)       # {provider, key_env?, places, map_timeout_s}
     phones: dict[str, Any] = field(default_factory=dict)       # {people: {key: {notify, platform, say, aliases}}, devices}
-    cars: dict[str, Any] = field(default_factory=dict)         # {dry_run, vehicles: {key: Car}, devices}
+    cars: dict[str, Any] = field(default_factory=dict)         # {vehicles: {key: Car}, devices}
     speakers: Any = None                                       # speakers.recognizer.Settings (None: the defaults)
 
     @classmethod
