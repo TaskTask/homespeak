@@ -297,3 +297,39 @@ async def test_realtime_transcript_before_audio_does_not_call_off_the_cue(toolse
     audio = [e for e in events if e.kind == "reply_audio"]
     assert audio[0].audio == EARCON and audio[0].data.get("filler") and not audio[1].data
     assert [e.kind for e in events].count("tool_wait") == 1
+
+
+async def test_realtime_typed_turn_counts_setup_toward_the_cue(toolset, ctx, services, monkeypatch):
+    """#31 (Codex review): a typed realtime turn's deadline starts when the turn reached the brain, before the
+    socket and the session setup, so a slow connection still gets the page its "wait" in time."""
+    import asyncio
+    import time as _time
+    import aiohttp
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.realtime import Session
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.5)
+
+    class Msg:
+        def __init__(self, ev):
+            self.type, self.data = aiohttp.WSMsgType.TEXT, json.dumps(ev)
+
+    class WS:
+        async def send_str(self, s):
+            pass
+
+        async def __aiter__(self):
+            await asyncio.sleep(0.1)
+            yield Msg({"type": "response.output_text.delta", "delta": "Here's banana bread."})
+            yield Msg({"type": "response.done", "response": {"status": "completed"}})
+
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    b = RealtimeBrain("rt", "S", "openrouter", "text-model", api_key="k")
+    turn = Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="bread?")
+    await Session(b, WS(), turn, True, _time.monotonic() - 0.45).run()       # connecting took 0.45 s
+    waits = [e for e in events if e.kind == "tool_wait"]
+    assert len(waits) == 1 and waits[0].data.get("working")
+    assert not any(e.kind == "reply_audio" for e in events)                    # typed: the page plays its own

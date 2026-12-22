@@ -104,16 +104,18 @@ class RealtimeBrain:
         if not self.api_key:
             raise RealtimeError(f"no API key for {self.vendor}")
         text_mode = self.text_only or turn.text is not None
+        t0 = time.monotonic()      # a typed turn's cue deadline counts the connection and setup too (#31)
         url = f"{self.url}?model={self.model}"
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
                                        max_msg_size=16 * 1024 * 1024) as ws:
-                return await Session(self, ws, turn, text_mode).run()
+                return await Session(self, ws, turn, text_mode, t0).run()
 
 
 class Session:
-    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool):
+    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool, t0: float | None = None):
         self.b = brain
+        self.t0 = t0                # when the turn reached the brain, before the socket was opened
         self.ws = ws
         self.turn = turn
         self.text_mode = text_mode
@@ -158,7 +160,7 @@ class Session:
             t.conversation.user_text = self.heard
             await self.send({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
-            self.cue.start()
+            self.cue.start(self.t0)
             await self._response()
         else:
             pump = asyncio.create_task(self._pump_audio())
