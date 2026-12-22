@@ -154,8 +154,9 @@ class FakeLink:
     async def send_bytes(self, b):
         self.audio.append(protocol.unpack_audio(b))
 
-    async def close(self):
+    async def close(self, *, code=1000, message=b""):
         self.closed = True
+        self.close_code = code
 
     def types(self):
         return [m["t"] for m in self.text]

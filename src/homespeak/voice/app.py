@@ -218,6 +218,7 @@ class Server:
         """For Homespeak core's pages: who is connected and which agent answers each device. A device's `busy` is a
         turn under way ("Talking now" on the Devices page), not a ring."""
         talking = set(self.busy(rings=False))
+        links = getattr(self.hub, "links", None)        # a partial hub (tests) has no link watch
         return {"agent": self.cfg.agents.default, "device_agents": self.cfg.agents.devices,
                 "agents": sorted(self.cfg.agents.agents), "brain": self.cfg.brain, "brains": sorted(self.cfg.brains),
                 "devices": {n: {"room": d.room, "screen": d.screen,
@@ -228,6 +229,7 @@ class Server:
                                 "board": getattr(self.hub.satellites.get(n), "board", "") or "",
                                 "variant": getattr(self.hub.satellites.get(n), "variant", "") or "",
                                 "diag": dict(getattr(self.hub.satellites.get(n), "diag", None) or {}),
+                                "links": links.status(n) if links is not None else {},
                                 "busy": n in talking} for n, d in self.cfg.devices.items()},
                 "screens": sorted(self.hub.screens), "ha": bool(self.services.ha.connected),
                 "ha_version": str(getattr(self.ha_client, "version", "") or ""),
@@ -344,10 +346,14 @@ class Server:
             return self._refuse(req, "satellite", name, 401, "bad device token")
         if not self.cfg.device(name):
             return self._refuse(req, "satellite", name, 404, "unknown device")
+        if not self.hub.links.allow(name):
+            # two devices on one token take the link from each other as fast as they retry (#24): a few links a
+            # minute per device, then 429 until the oldest is a minute old (the Devices page says so)
+            return self._refuse(req, "satellite", name, 429, "too many reconnects; try again in a minute")
         ws = web.WebSocketResponse(heartbeat=None, max_msg_size=1 << 20)
         if not await self._open_link(req, tid, ws):
             return ws
-        sat = await self.hub.satellite_connected(name, ws)
+        sat = await self.hub.satellite_connected(name, ws, req.remote or "")
         sat.secure = req.secure
         # a device downloads sounds from the origin it connected to (protocol 1.8): over the same pinned TLS on wss://
         self.services.sounds.set_base(name, f"{'https' if req.secure else 'http'}://{req.host}")

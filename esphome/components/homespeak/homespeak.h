@@ -125,6 +125,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   };
 
   double now_() const;
+  void sntp_prefer_gateway_();
   void set_phase_(Phase p);
   void after_(double seconds, Phase then);
   void next_step_();

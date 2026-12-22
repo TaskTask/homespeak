@@ -152,7 +152,7 @@ class FakeLink:
     async def send_bytes(self, b):
         pass
 
-    async def close(self):
+    async def close(self, *, code=1000, message=b""):
         pass
 
 

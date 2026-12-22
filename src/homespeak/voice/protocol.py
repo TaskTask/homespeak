@@ -32,6 +32,7 @@ PROTO = {"major": PROTO_MAJOR, "minor": PROTO_MINOR}
 CLOSE_PROTO = 4001          # the device speaks another protocol major
 CLOSE_HELLO_FIRST = 4002    # something other than hello came first
 CLOSE_BAD_FRAME = 4003      # a mic frame that isn't 640 bytes of PCM
+CLOSE_TAKEN_OVER = 4005     # a newer link for the same device name took over (#24)
 
 
 class ProtocolError(ValueError):

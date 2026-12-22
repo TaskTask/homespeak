@@ -141,6 +141,9 @@ export function deviceStatus(dev) {
   if (dev.voice.enabled) links.push(!!dev.voice.connected);
   if (dev.display.enabled) links.push(!!dev.display.online);
   if (!links.length) return { cls: "", text: "Nothing turned on" };
+  if (dev.voice.enabled && (dev.voice.links?.takeovers || dev.voice.links?.held_back)) {
+    return { cls: "attn", text: "Needs attention: another connection is using its voice link" };
+  }
   if (links.every(Boolean)) return { cls: "ok", text: dev.voice.busy ? "Talking now" : "Online" };
   if (links.some(Boolean)) {
     return { cls: "attn", text: dev.voice.enabled && !dev.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" };
@@ -181,6 +184,21 @@ export function healthText(d) {
   }
   const weak = (Number.isFinite(d.rssi) && d.rssi < -70) || ["panic", "task_watchdog", "interrupt_watchdog", "watchdog", "brownout"].includes(d.reset);
   return { cls: weak ? "attn" : "", text: parts.join(" · ") };
+}
+
+// Link takeovers and reconnects held back (#24, voice/devices/links.py), in words; null when there were none in the
+// last hour. A takeover from another address is a second device with this device's token, or someone else holding it.
+export function linkText(l) {
+  if (!l || typeof l !== "object" || !(l.takeovers > 0 || l.held_back > 0)) return null;
+  const parts = [];
+  if (l.takeovers > 0) {
+    parts.push(`In the last hour a connection from another address took its voice link ${l.takeovers}×` +
+      (l.last_from ? ` (last from ${l.last_from}${l.last_was ? `, taking it from ${l.last_was}` : ""})` : ""));
+  }
+  if (l.held_back > 0) parts.push(`${l.held_back} reconnect${l.held_back === 1 ? "" : "s"} held back for coming too fast`);
+  return { cls: "attn", text: parts.join(" · "),
+           hint: "Two devices with one token take the link from each other. Remove the one that shouldn't have it, or " +
+                 "remove this device and pair it again for a new token." };
 }
 
 // The device's firmware against the newest release for its board (core/firmware.py), in words; null when there
@@ -1419,6 +1437,11 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
     if (health) {
       facts.append(h("dt", {}, "Health"), h("dd", { class: health.cls }, health.text,
         h("div", { class: "hint" }, "As the device said when it last connected.")));
+    }
+    const link = dev.voice.enabled ? linkText(dev.voice.links) : null;
+    if (link) {
+      facts.append(h("dt", {}, "Link warning"), h("dd", { class: link.cls }, link.text,
+        h("div", { class: "hint" }, link.hint)));
     }
     const fwText = firmwareText(dev.firmware);
     if (fwText) {

@@ -20,7 +20,8 @@ from .context import describe_now
 from .endings import closes_screen, ending
 from .wakewords import strip_wake
 from ..tools.recipe import normalize_recipe
-from ..protocol import (CLOSE_BAD_FRAME, CLOSE_HELLO_FIRST, FRAME_BYTES, KIND_SPEAKER, PROTO, Refused, check_proto,
+from .links import LinkWatch
+from ..protocol import (CLOSE_BAD_FRAME, CLOSE_HELLO_FIRST, CLOSE_TAKEN_OVER, FRAME_BYTES, KIND_SPEAKER, PROTO, Refused, check_proto,
                         frames, msg, pack_audio)
 from ..brief import is_morning_alarm, morning_brief
 from ..reminders.chime import chime_pcm, reminder_text
@@ -147,7 +148,7 @@ class Link:
 
     async def send_str(self, data: str) -> None: ...
     async def send_bytes(self, data: bytes) -> None: ...
-    async def close(self) -> None: ...
+    async def close(self, *, code: int = 1000, message: bytes = b"") -> None: ...
 
 
 @dataclass
@@ -171,6 +172,7 @@ class Satellite:
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
+    remote: str = ""             # the address the link came from (for the takeover log and the Devices page)
     sent_config: dict[str, Any] | None = None    # the config it was last sent (welcome or config)
     diag: dict[str, Any] = field(default_factory=dict)   # hello `diag` (1.3): its health when it connected, and `at`
     lead_s: float = LEAD_S       # how far ahead reply audio is sent (hello caps.playout_s)
@@ -285,6 +287,7 @@ class Hub:
         self._announced: dict[str, set[str]] = {}    # device -> ringing timer ids an alert turn has already named
         self._brief_tasks: set[asyncio.Task] = set()
         self.firmware: Any = None              # voice/firmware.py FirmwareRelay, set by the server
+        self.links = LinkWatch(now=services.now)    # link takeovers and the reconnect limit (#24)
         self.turn_ended_at: dict[str, float] = {}   # satellite -> monotonic time its last turn ended
         services.timers.on_change = self._timers_changed
         if services.show_view is None:
@@ -575,19 +578,31 @@ class Hub:
                    default=self.services.catalog.default, last=d.last)
 
     # ------------------------------------------------------------------ satellite messages
-    async def satellite_connected(self, name: str, link: Any) -> Satellite | None:
+    async def satellite_connected(self, name: str, link: Any, remote: str = "") -> Satellite | None:
         cfg = self.cfg.device(name)
         if cfg is None:
             return None
+        # The swap happens before any await, so two links upgrading at once can't both replace the same old one and
+        # leave one of them open but not in self.satellites.
+        sat = Satellite(name=name, cfg=cfg, link=link, screen_mute=self._screen_mute.get(name, False),
+                        remote=remote)
         old = self.satellites.get(name)
+        self.satellites[name] = sat
         if old:
+            # The new link wins (a device that restarted or lost Wi-Fi is back before its old link is seen dead).
+            # From another address it is two devices on one token, or someone else holding it (#24): said loudly,
+            # and kept for the Devices page.
+            if self.links.took_over(name, remote, old.remote):
+                log.warning("%s: a link from %s took over the open one from %s (%d from another address in the "
+                            "last hour): two devices with one token?", name, remote or "?", old.remote or "?",
+                            self.links.recent(name))
+            else:
+                log.info("%s: a new link from %s replaced the open one", name, remote or "?")
             await self._end_turn(old, "cancelled", notify=False)
             try:
-                await old.link.close()
+                await old.link.close(code=CLOSE_TAKEN_OVER, message=b"another link for this device took over")
             except Exception:  # noqa: BLE001
                 pass
-        sat = Satellite(name=name, cfg=cfg, link=link, screen_mute=self._screen_mute.get(name, False))
-        self.satellites[name] = sat
         return sat
 
     async def satellite_disconnected(self, sat: Satellite) -> None:
