@@ -92,11 +92,14 @@ test("the Firmware box never prints null for a line that isn't there", async () 
   const dev = {
     id: "homelab-display",
     firmware: { state: "update_available", running: "firmware-20", live: true, newest, behind_builds: 1, job: null },
-    firmware_settings: { updates: true, locked: false },
+    firmware_settings: { updates: true },
   };
   const box = firmwareBox({ h: fakeH(), api: async () => ({}), toast: () => {}, ask: async () => false, dev });
   assert.ok(box.kids.every((k) => typeof k !== "string"), `stray text in the box: ${JSON.stringify(box.kids.filter((k) => typeof k === "string"))}`);
   assert.doesNotMatch(box.text, /null|undefined|false/);
   assert.match(box.text, /Update to firmware-21-1-1-gd8a7316\+p2only/);
-  assert.ok(box.kids.some((k) => k.attrs?.class === "fw-settings"));
+  const settings = box.kids.find((k) => k.attrs?.class === "fw-settings");
+  assert.ok(settings);
+  assert.equal(settings.kids.length, 1, "one toggle: Updates from Homespeak (the lock is gone, D107)");
+  assert.doesNotMatch(box.text, /Locked/);
 });

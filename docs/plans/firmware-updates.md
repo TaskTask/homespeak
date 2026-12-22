@@ -160,30 +160,26 @@ offer fails with `busy`. The download is never worth more than the turn. Only th
 interrupted, and it begins only after the checks pass again. **Update** waits up to 30 minutes for such a moment,
 then gives up and says so.
 
-### 6. Staged, opt-in, locked, and approved by Ryan
+### 6. Staged, opt-in, and approved by Ryan
 
-- **Per-device opt-in.** Each device's settings get `firmware: {updates: off | offer, locked: false}` in its config
+- **Per-device opt-in.** Each device's settings get `firmware: {updates: off | offer}` in its config
   file (written through `Store.commit` like every other setting).
   - The default is `off`: the page still shows *out of date*, but offers no button.
   - Ryan turns on `offer` per device.
 - **One at a time.** Only one update runs in the house at a time. The next can't start until the last is confirmed
   or rolled back.
   - There is no "update all" in this plan. A later batch would still list each device by name in the approval,
-    and never include a locked one.
+    and never include one with updates off.
 - **Every update is Ryan's approval.**
   - The Update button works only for a signed-in owner session on the web page (D45), with the page's CSRF check.
   - Each approval names one device and one version, and expires after 30 minutes.
   - No voice tool, chat agent, agent API, device token or CLI command can create one, and none is added.
   - Each approval and result goes into `data/firmware/log.jsonl`: who, when, the device, from and to, and the
     outcome.
-- **The lock.** `locked: true` is set on nightstand_dev (the bedroom screen) when this ships.
-  - A locked device never gets an offer by itself, and never joins a batch.
-  - Its Update button opens a second confirmation: *"nightstand_dev is locked. Type its name to update it this one
-    time."*
-  - The lock stays on afterwards.
-  - Only the owner session can unlock it, and unlocking is logged too.
-  - Agents working on Homespeak treat a locked device as off limits. They never press its Update button, and they
-    never ask Ryan to unlock it as part of another task.
+- **No lock (D107).** The plan had a per-device `locked: true` that needed the device's name typed for every update.
+  Ryan dropped it on 2026-12-21: **Updates from Homespeak** off is the whole protection. A device with updates off
+  is never updated, by itself, by an API token or by an agent; nightstand_dev keeps them off until Ryan turns them
+  on.
 
 ## Build order and size
 
@@ -194,10 +190,10 @@ availability**, not by the code: in-person steps (USB at hand) can't be 8 am–6
 |---|---|---|---|---|
 | 1 | **Release feed.** homespeak-hardware `firmware.yml`: build the six envs, write the manifest, sign it, publish the release. Homespeak `satellite1.yml`: the same for `satellite1`, plus dropping the esphome OTA platform and the throwaway password (that change lands with step 5's handler, or a CI image can't be updated at all) | both | 3 h | Ryan: make the Ed25519 key and set the two repo secrets (10 min, remote, any time) |
 | 2 | **Read-only status.** Feed ingest and verify, the image store, the hello's optional `board`/`variant`/`ota`, the Board choice in device settings, the status line on the Devices page. Protocol doc for `fw.offer`/`fw.progress`/`fw.result` written here, so steps 4–5 can start | homespeak | 3 h | None. Ryan glances at the page (remote) |
-| 3 | **The update orchestrator.** Offers, the per-offer download URL, the busy checks, one at a time, opt-in, the lock, owner approval with expiry, the log, the progress UI. Tested against a fake device (like `tools/pair_test.py`) for every refusal path | homespeak | 5 h | None |
+| 3 | **The update orchestrator.** Offers, the per-offer download URL, the busy checks, one at a time, opt-in, owner approval with expiry, the log, the progress UI. Tested against a fake device (like `tools/pair_test.py`) for every refusal path | homespeak | 5 h | None |
 | 4 | **Screen firmware: pull OTA.** Offer handler, pinned https download into the slot, sha256 and marker and size checks, its own busy check, progress, `ota.state` in the hello. Publish the `test-never-healthy` and `test-panic` envs to a `test` channel that only a device set to it sees | homespeak-hardware | 5 h | **Round A on voice_dev:** a good image, a never-healthy one and a panic one, each rolling back (1.5 h). In person for the first run, since a brick needs USB; later runs can be remote. Then **round B on the lab-wall CrowPanel** (4 MB, size limit): remote, 45 min. A Waveshare 7B round if one is in service |
 | 5 | **Satellite1 firmware: update handler.** Offer handler on the component's pinned client, the ESPHome OTA backend, the sha256 and project-name checks, rollback through `enable_ota_rollback` and `safe_mode` with our own confirm and deadline, the esphome OTA platform removed, host tests | homespeak | 5 h | **Needs #49's bring-up first** (USB flash, Wi-Fi and pairing: in person). **Round C**: a good image and a never-healthy one, in person, 1.5 h |
-| 6 | **Rollout.** Ryan opts devices in one at a time and approves each update. nightstand_dev goes last: it stays locked, and each update happens only on Ryan's explicit OK at that moment | — | 0.5 h per device | Ryan's click per device (remote). nightstand_dev: only when Ryan says so |
+| 6 | **Rollout.** Ryan opts devices in one at a time and approves each update. nightstand_dev goes last: its updates stay off until Ryan turns them on | — | 0.5 h per device | Ryan's click per device (remote). nightstand_dev: only when Ryan says so |
 
 **Total: about 21 h of worker time and 3–4 hardware rounds** (about 4–5 h of Ryan's time, at least two of them in
 person). Steps 1 and 2 can run in parallel, and step 3 follows step 2. Steps 4 and 5 can run in parallel once
@@ -237,14 +233,14 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
 - **Homespeak, core** (`core/firmware_updates.py`). A job is `waiting → offered → downloading → restarting → trial
   → confirmed`, or `rolled_back`, `failed`, `expired` or `cancelled`. Jobs are kept in `data/firmware/jobs.json`.
   - `POST /api/firmware/update {device, version, confirm}` starts one. It refuses an API token (only a signed-in
-    person approves). It also refuses a device with updates off, a locked device unless `confirm` is its name,
+    person approves). It also refuses a device with updates off,
     any version but the newest, an image without app rollback (screens), and a second job while one is active.
   - Core downloads the image into `data/firmware/images/<sha256>.bin` and checks its size and sha256.
   - A job waits up to 30 minutes for the device to be idle. It restarts that wait while the doorbell is up or
     rang in the last 2 minutes.
   - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
     new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
-  - `PUT /api/firmware/settings {device, updates?, locked?}` sets the device's `firmware:` block in devices.yaml.
+  - `PUT /api/firmware/settings {device, updates}` sets the device's `firmware:` block in devices.yaml.
     API tokens can't reach any `/api/firmware/` path (`TOKEN_DENIED`).
 - **Homespeak, voice** (`voice/firmware.py`).
   - The relay sends `fw.offer` and `fw.cancel` and serves `/v1/firmware/<offer>.bin` ([protocol](../protocol.md#firmware-updates)).
@@ -252,9 +248,9 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
     minutes, a sleep sound.
   - It cancels an offer when a turn starts on that device.
 - **The Devices page.** Under Hardware → Firmware:
-  - an **Update to <version>** button (a confirm, or for a locked device a dialog that needs its name typed);
+  - an **Update to <version>** button (with a confirm);
   - the job's progress line, with **Stop**;
-  - the toggles **Updates from Homespeak** and **Locked**.
+  - the toggle **Updates from Homespeak** (a **Locked** toggle was here until D107).
 - **Screens** (homespeak-hardware ab7c0df and f1d95f1, `docs/ota-rollback.md` "Updates from Homespeak").
   - `core/fw_offer` checks the offer (Monocypher Ed25519, vendored).
   - The image comes over the link's pinned https: a PSRAM-stack task downloads, and the loop task writes flash.
@@ -276,7 +272,7 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
 
 | Risk | Mitigation |
 |---|---|
-| A bad image bricks a board whose rollback can't save it (crash before `setup()` on an app-rollback bootloader) | Offered only with `NSAPPROLLBACK`. nightstand_dev is locked. Round A proves the rollback on voice_dev first, in person |
+| A bad image bricks a board whose rollback can't save it (crash before `setup()` on an app-rollback bootloader) | Offered only with `NSAPPROLLBACK`. nightstand_dev's updates stay off. Round A proves the rollback on voice_dev first, in person |
 | A bedroom device restarts at night | Ryan starts every update. The busy checks block during sleep sounds and before alarms. The restart is under 40 s |
 | The CrowPanel image outgrows its 1.94 MB slot | The hello reports `slot`, and Homespeak never offers an image that doesn't fit. The CI build fails above 98 % |
 | The signing key leaks | It lives only in GitHub secrets. Rotating it means a new key in `firmware/keys.yaml`, and old releases stop being offered |

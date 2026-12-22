@@ -15,7 +15,8 @@ A job goes
     failed, expired, cancelled                                                            (done)
 
 Nothing here can start a job by itself: `approve` is the only way in, and the web page calls it only for a signed-in
-person (never an API token), for a device whose updates are turned on, with the device's name typed when it is locked.
+person (never an API token), for a device whose updates are turned on. Updates off is the whole protection: nothing
+updates such a device, by itself or for a token or an agent (D107 took away the per-device lock).
 """
 from __future__ import annotations
 
@@ -71,6 +72,8 @@ class FirmwareUpdates:
         if p and p.exists():
             try:
                 self.jobs = [j for j in json.loads(p.read_text()) if isinstance(j, dict)]
+                for j in self.jobs:
+                    j.pop("locked", None)       # jobs from before D107 said whether the device was locked
             except (OSError, ValueError) as e:
                 log.warning("firmware: %s unreadable (%s)", p, e)
 
@@ -99,9 +102,9 @@ class FirmwareUpdates:
         self._save()
 
     # ------------------------------------------------------------------ approval
-    async def approve(self, dev: dict[str, Any], version: str, who: str, typed: str = "") -> dict[str, Any]:
+    async def approve(self, dev: dict[str, Any], version: str, who: str) -> dict[str, Any]:
         """Start one update, if every rule allows it. `dev` is the Devices page's row with its `firmware` and its
-        `firmware_settings` ({updates, locked})."""
+        `firmware_settings` ({updates})."""
         async with self._lock:
             settings = dev.get("firmware_settings") or {}
             fw = dev.get("firmware") or {}
@@ -110,8 +113,6 @@ class FirmwareUpdates:
                 raise UpdateRefused("only someone signed in on the page can approve an update")
             if not settings.get("updates"):
                 raise UpdateRefused(f"updates from Homespeak are off for {name}; turn them on first")
-            if settings.get("locked") and typed.strip() != name:
-                raise UpdateRefused(f"{name} is locked: type its name ({name}) to update it this one time")
             if (busy := self.active()) is not None:
                 raise UpdateRefused(f"{busy['device']} is updating now; one device at a time")
             if fw.get("state") != "update_available" or not fw.get("live"):
@@ -136,10 +137,10 @@ class FirmwareUpdates:
                    "board": fw["board"], "variant": fw["variant"], "from": fw.get("running") or "",
                    "version": version, "sha256": image["sha256"], "size": image["size"], "path": str(path),
                    "manifest": image["manifest_raw"], "sig": image["sig"], "approved_by": who,
-                   "approved_at": now, "locked": bool(settings.get("locked")), "created": now, "pct": 0,
+                   "approved_at": now, "created": now, "pct": 0,
                    "offer": "", "blocker": "", "log": []}
             self.jobs.append(job)
-            self._set(job, "waiting", f"approved by {who}" + (" (locked: name typed)" if job["locked"] else ""))
+            self._set(job, "waiting", f"approved by {who}")
             return job
 
     async def cancel(self, job_id: str, who: str) -> dict[str, Any]:
@@ -284,5 +285,5 @@ class FirmwareUpdates:
         if job is None:
             return None
         keep = ("id", "device", "kind", "version", "from", "state", "note", "pct", "blocker", "approved_by",
-                "approved_at", "updated", "locked")
+                "approved_at", "updated")
         return {k: job.get(k) for k in keep} | {"log": job.get("log", [])[-12:]}

@@ -852,7 +852,7 @@ class Core:
             link = {"kind": "voice", "name": voice["id"]}
         else:
             link = {}
-        settings = dev.get("firmware_settings") or {"updates": False, "locked": False}
+        settings = dev.get("firmware_settings") or {"updates": False}
         return {**dev, "firmware": {**info, "live": seen_at is None and bool(fw), "seen_at": seen_at, "link": link,
                                     "updates": "on" if settings.get("updates") else "off",
                                     "job": self.updates.public(self.updates.for_device(dev["id"]))}}
@@ -869,26 +869,25 @@ class Core:
         return who
 
     async def firmware_settings(self, req: web.Request) -> web.Response:
-        """PUT {device, updates?, locked?}: turn updates from Homespeak on or off for a device, or lock it."""
+        """PUT {device, updates}: turn updates from Homespeak on or off for a device."""
         who = self._people_only(req)
         b = await _json_object(req)
         device = str(b.get("device") or "")
         self._device_or_404(device)
         updates = b.get("updates") if isinstance(b.get("updates"), bool) else None
-        locked = b.get("locked") if isinstance(b.get("locked"), bool) else None
-        entry = self.store.set_device_firmware(device, who, updates=updates, locked=locked)
-        log.info("firmware settings for %s by %s: updates %s, locked %s", device, who, updates, locked)
+        entry = self.store.set_device_firmware(device, who, updates=updates)
+        log.info("firmware settings for %s by %s: updates %s", device, who, updates)
         return web.json_response({"ok": True, "saved": entry})
 
     async def firmware_update(self, req: web.Request) -> web.Response:
-        """POST {device, version, confirm?}: Ryan's approval of one update, now (core/firmware_updates.py)."""
+        """POST {device, version}: Ryan's approval of one update, now (core/firmware_updates.py)."""
         who = self._people_only(req)
         b = await _json_object(req)
         row = self._device_or_404(str(b.get("device") or ""))
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
         dev = await self._with_firmware(self._enrich_device(row, voice_st, screens_st))
         try:
-            job = await self.updates.approve(dev, str(b.get("version") or ""), who, str(b.get("confirm") or ""))
+            job = await self.updates.approve(dev, str(b.get("version") or ""), who)
         except UpdateRefused as e:
             return web.json_response({"ok": False, "error": str(e)}, status=409)
         return web.json_response({"ok": True, "job": self.updates.public(job)})
