@@ -381,6 +381,7 @@ class Features:
     phones: dict[str, Any] = field(default_factory=dict)       # {people: {key: {notify, platform, say, aliases}}, devices}
     cars: dict[str, Any] = field(default_factory=dict)         # {vehicles: {key: Car}, devices}
     speakers: Any = None                                       # speakers.recognizer.Settings (None: the defaults)
+    mcp: dict[str, Any] = field(default_factory=dict)          # {server key: mcp.Server} (#84; tokens in the store)
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> "Features":
@@ -411,7 +412,8 @@ class Features:
                    travel=parse_travel(data.get("travel")),
                    phones=parse_phones(data.get("phones")),
                    cars=parse_cars(data.get("cars")),
-                   speakers=parse_speakers(data.get("speakers")))
+                   speakers=parse_speakers(data.get("speakers")),
+                   mcp=_parse_mcp(data.get("mcp")))
 
     def merged(self, data: dict[str, Any]) -> "Features":
         """These features with the keys `data` gives replaced (the evals' fake house names its own entities)."""
@@ -430,10 +432,19 @@ class Features:
                         travel=f.travel if "travel" in data else self.travel,
                         phones=f.phones if "phones" in data else self.phones,
                         cars=f.cars if "cars" in data else self.cars,
-                        speakers=f.speakers if "speakers" in data else self.speakers)
+                        speakers=f.speakers if "speakers" in data else self.speakers,
+                        mcp=f.mcp if "mcp" in data else self.mcp)
 
     def entity_ids(self) -> set[str]:
         return {e for e in (self.weather_entity, self.weather_fallback, self.shopping_list) if e}
+
+
+def _parse_mcp(d: Any) -> dict[str, Any]:
+    from .mcp import McpConfigError, parse_mcp
+    try:
+        return parse_mcp(d)
+    except McpConfigError as e:
+        raise ConfigError(str(e)) from None
 
 
 def _bool(v: Any, default: bool) -> bool:

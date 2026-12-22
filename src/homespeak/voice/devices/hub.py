@@ -1513,7 +1513,8 @@ class Hub:
             await at.exchange_cancel.wait()
             cancel.set()
 
-        turn = Turn(id=rec.id, device=dev, tools=self.toolset,
+        tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
+        turn = Turn(id=rec.id, device=dev, tools=tools,
                     tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=tee(self._audio_iter(at, q, endpointed,
                                                   words if getattr(brain, "partials", False) else None, follow_up_end)),
@@ -1763,8 +1764,9 @@ class Hub:
                 await self._screen_recipe(sat.name, ev, calls)
 
         calls: dict[Any, dict[str, Any]] = {}
-        turn = Turn(id=rec.id, device=dev, tools=self.toolset, tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id),
-                    emit=emit, text=text, history=list(dc.history), context=self._context(sat))
+        tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
+        turn = Turn(id=rec.id, device=dev, tools=tools,
+                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat))
         if speaker or line:
             self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)
         try:

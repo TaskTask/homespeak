@@ -224,6 +224,50 @@ device's car (`devices:`); otherwise the agent asks. No recent place: it asks wh
 a refusal or no answer is said as such. A car's `dry_run` is on unless it says `false`; with it on no login is
 needed. A `device_id:` left from the retired Home Assistant path is ignored. Applies after a reload.
 
+### MCP servers
+
+**Outside tools over MCP** (`mcp:` in voice.yaml; optional; #84, decision D113): remote MCP servers whose tools
+agents may call during a turn. Settings > MCP servers on the web page adds, changes and removes them ("List its tools"
+asks the server what it has); or write it here:
+
+```yaml
+mcp:
+  servers:
+    recipes:                              # a-z, 0-9 and _, at most 24 characters
+      url: https://mcp.example.com/mcp    # streamable HTTP; https (http only for localhost)
+      say: the recipe box                 # optional: how the agent names it
+      agents:                             # per agent, the tools it may use; an agent not listed gets none
+        default: [search_recipes, get_recipe]
+      writes: [add_to_list]               # optional: tools that change something (see below)
+      timeout_s: 8                        # optional, 2 to 30
+```
+
+- **Transport:** streamable HTTP only, both the stateless 2026-07-28 revision and the older ones with an
+  `initialize` handshake and a session (found on the first request, per the spec's fallback). No stdio, and no
+  fallback to the old HTTP+SSE transport (a URL ending in `/sse` is refused). Redirects are not followed.
+- **Token:** `MCP_TOKEN_<SERVER>` in the secrets store (the page's Token field, write-only), sent as
+  `Authorization: Bearer` to that URL only: it is kept bound to the URL it was entered for, so a voice.yaml whose URL
+  changed (an edit, a restore from history) never gets it sent elsewhere, and a changed URL needs the token pasted
+  again. The voice engine reads it from the store at each call, so it is never in a process's environment. Never in
+  voice.yaml, a log or the model.
+- **Who:** only known people. Each call first asks who is present (a recognised voice, or the signed-in person on the
+  web page, as for private calendars) and needs them in people.yaml with a role other than `guest`. Anyone else,
+  unknown voices included, gets "I can only use that for someone I recognise", and nothing is sent to the server.
+  The tool list itself is fetched without anything from a turn (at start, then every 10 minutes behind the turns).
+- **Read-only to start:** a tool is read-only only when the server marks it so (`readOnlyHint`). Any other tool is
+  offered only when named under `writes:` as well as in the agent's list, and each call asks the same person for a
+  spoken yes in the next exchange; never in an exchange that already read untrusted text.
+- **Untrusted:** results are treated like web search results: nothing that changes the house runs in the same
+  exchange, and they are left out of the follow-up history. Descriptions and results are cut short (300 and 2000
+  characters) and cleaned, and input schemas are rebuilt from a strict subset (types, properties, short enums and
+  descriptions), before the model sees them; at most 16 MCP tools per agent.
+- **Nothing private goes out:** a call is refused in an exchange that read a private calendar, a web page, an
+  invitation or another server's answer. Only a run of calls to one server, with no other tool in between, may
+  follow its own answer (search, then the recipe found). An answer is the asking person's, like a private calendar:
+  the reply is withheld from the follow-up history (the next speaker may be a guest) and "send that to my phone"
+  sends it only to them.
+- A server that is down just offers no tools; the turn goes on. Applies after a reload (no restart).
+
 **Speaker recognition** (`speakers:` in voice.yaml; optional, decision D37, nightstand-voice #14): who is talking,
 from the exchange's own audio, on the server's CPU (CAM++ through sherpa-onnx, in the image). It does nothing until
 someone enrolls. The people a voice can belong to are the keys of `phones: people:` and the cars' `drivers:` (a
@@ -463,6 +507,8 @@ Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASS
 `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `FISH_AUDIO_API_KEY`, `TOMTOM_API_KEY`, `HA_TOKEN`, `HA_SCREENS_TOKEN`, `MQTT_HOST`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `DEVICE_TOKENS`, `API_TOKENS`, `FASTMAIL_CALDAV_USERNAME`,
 `FASTMAIL_CALDAV_PASSWORD`, `IMMICH_API_KEY`, `IMMICH_KEY_URL`.
+`MCP_TOKEN_<SERVER>` (one per MCP server, set under Settings > MCP servers) and `CAR_LOGIN_<CAR>` are read from the
+store by the voice engine at each use and never put in an environment ([MCP servers](#mcp-servers)).
 `IMMICH_API_KEY` is Homespeak's own read-only Immich key (`album.read`, `person.read`, `asset.read`, `asset.view`;
 made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Integrations > Immich
 (`PUT api/photos`, signed in), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the

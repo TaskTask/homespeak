@@ -195,6 +195,9 @@ class Server:
             entities = await self.reload_entities(new)
             # who is who (people.yaml or phones: people:, saved on the People page): the services share this object
             self.cfg.features.phones = new.features.phones
+            self.cfg.features.mcp = new.features.mcp        # MCP servers and allow lists (#84): from the next turn
+            if getattr(self.services, "mcp", None) is not None:
+                self.services.mcp.warm()
             clear = getattr(self.hub.brain_factory, "clear", None)
             if clear:
                 clear()
@@ -974,6 +977,10 @@ async def build(cfg: Config) -> Server:
     services.speakers = Speakers(SpeakerStore(cfg.data_dir / "speakers.json"),
                                  lambda: services.features.speakers or SpeakerSettings())
     services.speakers.warm()          # loads the model only if someone is enrolled
+    from .mcp.tools import McpTools, store_token
+    services.mcp = McpTools(lambda: services.features.mcp, store_token,      # core's store, not cfg.data_dir
+                            lambda: (services.features.phones or {}).get("people") or {})
+    services.mcp.warm()
     if cfg.turns.wake_verify != "off":
         from .wakecheck import load as load_wake_check
         services.wake_check = load_wake_check()

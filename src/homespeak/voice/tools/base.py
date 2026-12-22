@@ -50,6 +50,9 @@ class Conversation:
     # that exchange's answer is withheld from the follow-up history and what it left to send is theirs only (D44)
     gated_in: int = -1
     gated_for: str | None = None
+    # the exchange index and server of the last MCP call (voice/mcp/tools.py): its own untrusted text doesn't stop a
+    # next call to the same server in that exchange; any other source's does
+    mcp_in: tuple[int, str] = (-1, "")
 
 
 def web_tainted(ctx: "ToolContext") -> dict[str, Any] | None:
@@ -120,6 +123,12 @@ def keep_for_history(added: list[dict[str, Any]], conv: Conversation) -> list[di
 # so nothing that changes the house runs in the same exchange, and their results are left out of the history.
 UNTRUSTED_TOOLS = {"web_search", "get_calendar_events", "play_music", "whats_playing", "get_briefing",
                    "get_travel_time"}
+# Every tool from a remote MCP server (voice/mcp/, #84) is named with this prefix, and is untrusted the same way.
+MCP_PREFIX = "mcp_"
+
+
+def untrusted(name: Any) -> bool:
+    return name in UNTRUSTED_TOOLS or str(name or "").startswith(MCP_PREFIX)
 
 
 # Tools that only read (the house, the calendar, the web, the clock): when the model asks for several in one round,
@@ -135,7 +144,7 @@ def sanitize_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     and untrusted text must not ride along into later exchanges."""
     out = []
     for m in messages:
-        if m.get("role") == "tool" and m.get("name") in UNTRUSTED_TOOLS:
+        if m.get("role") == "tool" and untrusted(m.get("name")):
             m = {**m, "result": {"note": f"{m.get('name')} result omitted from history; that request was answered in "
                                          "the reply that followed (call the tool again only if a newer message asks "
                                          "for it)"}}

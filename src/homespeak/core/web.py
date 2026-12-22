@@ -1798,6 +1798,8 @@ class Core:
         r.add_delete("/api/settings/voices/{person}", self.voice_delete)
         r.add_put("/api/settings/secrets/{name}", self.set_secret)
         IntegrationsAPI(self).routes(r)
+        from .mcp_api import McpAPI
+        McpAPI(self).routes(r)
         return app
 
 

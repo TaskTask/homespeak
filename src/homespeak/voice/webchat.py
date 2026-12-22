@@ -324,7 +324,7 @@ class WebChat:
                                     words if getattr(brain, "partials", False) else None)
         else:
             audio_in = _frames(pcm, recorder) if pcm is not None else None
-        turn = Turn(id=rec.id, device=dev, tools=self.tools,
+        turn = Turn(id=rec.id, device=dev, tools=await self.hub.services.turn_tools(self.tools, agent),
                     tool_ctx=ToolContext(self.hub.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=audio_in, text=text,
                     history=list(dc.history), context=describe_web(self.hub.services), cancelled=cancel, speak=False)

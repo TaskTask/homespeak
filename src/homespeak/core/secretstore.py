@@ -5,7 +5,8 @@ Environment variables keep working; the store is for values set from the web pag
 
 The supervisor puts the store's values into each process's environment when it starts it (an environment value of
 the same name still wins), so the voice engine reads its keys as it always has. Car logins (`CAR_LOGIN_<CAR>`,
-sealed: voice/cars/login.py) are the exception: never put in an environment, read from the file at each send."""
+sealed: voice/cars/login.py) and MCP servers' tokens (`MCP_TOKEN_<SERVER>`, voice/mcp/) are the exceptions: never
+put in an environment, read from the file at each use."""
 from __future__ import annotations
 
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 import yaml
 
 from ..voice.cars.login import is_login_name
+from ..voice.mcp.settings import is_token_name as is_mcp_token
 
 # The names the app knows; the page shows each as set (environment or store) or missing, never its value.
 KNOWN = {
@@ -69,7 +71,7 @@ class Secrets:
         return out
 
     def set(self, name: str, value: str) -> None:
-        if name not in KNOWN and not is_login_name(name):
+        if name not in KNOWN and not is_login_name(name) and not is_mcp_token(name):
             raise KeyError(name)
         d = self._file()
         if value:
@@ -85,4 +87,5 @@ class Secrets:
 
     def child_env(self) -> dict[str, str]:
         """The store's values for a process's environment, where the environment doesn't already set them."""
-        return {k: v for k, v in self._file().items() if not self.env.get(k) and not is_login_name(k)}
+        return {k: v for k, v in self._file().items()
+                if not self.env.get(k) and not is_login_name(k) and not is_mcp_token(k)}
