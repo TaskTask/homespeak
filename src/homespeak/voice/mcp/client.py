@@ -138,9 +138,11 @@ class McpClient:
         if not isinstance(body, dict):
             raise McpError(f"{self.label} answered HTTP {status} without a JSON-RPC answer")
         if body.get("error") is not None:
+            # only the code: the server's own message could hold anything (a token echoed back), and this goes to
+            # logs, the page and the model
             err = body["error"] if isinstance(body["error"], dict) else {}
-            msg = " ".join(str(err.get("message") or "error").split())[:120]
-            raise McpError(f"{self.label} refused it: {msg}")
+            code = err.get("code") if isinstance(err.get("code"), int) else "?"
+            raise McpError(f"{self.label} refused it (error {code}, HTTP {status})")
         if status >= 400:
             raise McpError(f"{self.label} answered HTTP {status}")
         r = body.get("result")
@@ -177,9 +179,15 @@ class McpClient:
                 if "id" not in msg:              # a notification: 202, nothing to read
                     return r.status, None
                 ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                raw = await r.content.read(MAX_BODY + 1)
-                if len(raw) > MAX_BODY:
-                    raise McpError(f"{self.label} sent more than {MAX_BODY // 1024} KiB")
+                raw = b""
+                async for chunk in r.content.iter_any():      # chunks as they come, until the end or the answer
+                    raw += chunk
+                    if len(raw) > MAX_BODY:
+                        raise McpError(f"{self.label} sent more than {MAX_BODY // 1024} KiB")
+                    if ctype == "text/event-stream":
+                        found = _from_events(raw, msg["id"], whole=False)
+                        if found is not None:
+                            return r.status, found          # a stream left open after its answer isn't waited on
                 if ctype == "text/event-stream":
                     return r.status, _from_events(raw, msg["id"])
                 try:
@@ -197,11 +205,19 @@ class McpClient:
                 await session.close()
 
 
-def _from_events(raw: bytes, want: Any) -> Any:
+def _from_events(raw: bytes, want: Any, whole: bool = True) -> Any:
     """The JSON-RPC answer to request `want` in an SSE body: other events (progress, the server's own notes) are
-    skipped."""
+    skipped. `whole`: the body is all there is (a last event without its blank line counts); else only events
+    already ended by a blank line are read, and a part line at the end waits for more."""
+    text = raw.decode("utf-8", "replace")
+    lines = text.splitlines()
+    if not whole:
+        if not text.endswith(("\n", "\r")):
+            lines = lines[:-1]                  # a line still arriving
+    else:
+        lines.append("")
     data: list[str] = []
-    for line in [*raw.decode("utf-8", "replace").splitlines(), ""]:
+    for line in lines:
         if line.startswith("data:"):
             data.append(line[5:].lstrip(" "))
         elif not line.strip() and data:

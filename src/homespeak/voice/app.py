@@ -977,9 +977,8 @@ async def build(cfg: Config) -> Server:
     services.speakers = Speakers(SpeakerStore(cfg.data_dir / "speakers.json"),
                                  lambda: services.features.speakers or SpeakerSettings())
     services.speakers.warm()          # loads the model only if someone is enrolled
-    from .mcp.tools import McpTools, secrets_token
-    services.mcp = McpTools(lambda: services.features.mcp,
-                            lambda name, url: secrets_token(cfg.data_dir / "secrets.yaml", name, url),
+    from .mcp.tools import McpTools, store_token
+    services.mcp = McpTools(lambda: services.features.mcp, store_token,      # core's store, not cfg.data_dir
                             lambda: (services.features.phones or {}).get("people") or {})
     services.mcp.warm()
     if cfg.turns.wake_verify != "off":

@@ -144,6 +144,13 @@ def secrets_token(path: Path, name: str, url: str) -> str:
     return bound_token(str(d.get(name) or ""), url) if isinstance(d, dict) else ""
 
 
+def store_token(name: str, url: str) -> str:
+    """secrets_token from core's secrets store (`<HOMESPEAK_DATA>/secrets.yaml`; the voice engine's own data
+    directory is `<HOMESPEAK_DATA>/voice`)."""
+    from ...paths import data_dir
+    return secrets_token(data_dir() / "secrets.yaml", name, url)
+
+
 class McpTools:
     """The agents' MCP tools: listed per server (cached), added to a turn's tool set per agent."""
 
@@ -292,7 +299,12 @@ class McpTools:
         except Exception as e:  # noqa: BLE001 - McpError, or an answer of the wrong shape
             e = e if isinstance(e, McpError) else McpError(f"an answer of the wrong shape ({type(e).__name__})")
             log.warning("mcp: %s.%s (%s) failed: %s", s.key, tool, s.host, e)
-            return {"error": f"{s.say} couldn't answer just now." + (" Nothing was changed there." if write else "")}
+            if write:
+                # the request may have gone through before the answer was lost: never say nothing changed
+                return {"error": f"{s.say} didn't confirm whether it was done.",
+                        "say": "Tell the user you couldn't confirm whether it was done, and that they can check "
+                               "there before asking again. Don't call it again in this request."}
+            return {"error": f"{s.say} couldn't answer just now."}
         # the answer is this person's: withheld from the follow-up history (whoever speaks next may be a guest), and
         # what it leaves to send ("send that to my phone") is theirs only, as for a private calendar (D44)
         mark_gated(conv, person)

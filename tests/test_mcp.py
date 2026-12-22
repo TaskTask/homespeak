@@ -19,7 +19,7 @@ from homespeak.voice.config import ConfigError, Features
 from homespeak.voice.mcp.client import MODERN, McpClient, McpError
 from homespeak.voice.mcp.settings import McpConfigError, bound_token, pack_token, parse_mcp, token_name
 from homespeak.voice.mcp.tools import (NOT_KNOWN, McpTools, _schema, known_person, result_text, secrets_token,
-                                       tool_name)
+                                       store_token, tool_name)
 from homespeak.voice.speech.fake import FakeTTS
 from homespeak.voice.tools.base import (Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history,
                                         sanitize_history)
@@ -145,6 +145,14 @@ def test_tokens_live_in_the_store_and_never_in_an_environment(tmp_path):
         sec.set("MCP_TOKEN_lower", "x")
 
 
+def test_the_voice_engine_reads_cores_store_not_its_own_data_directory(tmp_path, monkeypatch):
+    url = "https://mcp.example.com/mcp"
+    Secrets(tmp_path / "secrets.yaml", env={}).set("MCP_TOKEN_RECIPES", pack_token(url, TOKEN))
+    (tmp_path / "voice").mkdir()
+    monkeypatch.setenv("HOMESPEAK_DATA", str(tmp_path))
+    assert store_token("MCP_TOKEN_RECIPES", url) == TOKEN
+
+
 # ------------------------------------------------------------------ the client
 async def test_modern_server_lists_and_calls_statelessly(fake):
     c = McpClient(fake.url, lambda: TOKEN)
@@ -172,6 +180,58 @@ async def test_modern_server_offering_only_legacy_versions_is_spoken_to_in_legac
     fake.era = "legacy_only_versions"
     c = McpClient(fake.url, lambda: TOKEN)
     assert len(await c.list_tools()) == 4 and c.era == "legacy" and c.version == "2025-11-25"
+
+
+async def test_answers_in_pieces_are_read_whole_and_an_open_stream_isnt_waited_on(aiohttp_server):
+    import asyncio
+
+    async def json_in_pieces(req):
+        body = await req.json()
+        r = web.StreamResponse(headers={"Content-Type": "application/json"})
+        await r.prepare(req)
+        text = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": {"tools": TOOLS}}).encode()
+        for i in range(0, len(text), 50):
+            await r.write(text[i:i + 50])
+            await asyncio.sleep(0.01)
+        await r.write_eof()
+        return r
+
+    async def sse_left_open(req):
+        body = await req.json()
+        r = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await r.prepare(req)
+        await r.write(b'data: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\n')
+        await asyncio.sleep(0.05)
+        answer = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": {"content": [
+            {"type": "text", "text": "done"}]}})
+        await r.write(f"data: {answer[:20]}".encode())
+        await asyncio.sleep(0.05)
+        await r.write(f"{answer[20:]}\n\n".encode())
+        await asyncio.sleep(30)                     # never closed
+        return r
+    app = web.Application()
+    app.router.add_post("/json", json_in_pieces)
+    app.router.add_post("/sse", sse_left_open)
+    srv = await aiohttp_server(app)
+    assert len(await McpClient(str(srv.make_url("/json")), lambda: "", timeout_s=5).list_tools()) == 4
+    c = McpClient(str(srv.make_url("/sse")), lambda: "", timeout_s=5)
+    c.era = "modern"
+    assert result_text(await asyncio.wait_for(c.call_tool("x", {}), 3)) == "done"
+
+
+async def test_a_servers_error_text_never_reaches_logs_or_the_model(aiohttp_server):
+    async def echo(req):
+        body = await req.json()
+        return web.json_response({"jsonrpc": "2.0", "id": body["id"], "error": {
+            "code": -32001, "message": f"bad token {req.headers.get('Authorization')}"}})
+    app = web.Application()
+    app.router.add_post("/mcp", echo)
+    srv = await aiohttp_server(app)
+    c = McpClient(str(srv.make_url("/mcp")), lambda: TOKEN)
+    c.era = "modern"
+    with pytest.raises(McpError) as e:
+        await c.list_tools()
+    assert TOKEN not in str(e.value) and "-32001" in str(e.value)
 
 
 async def test_errors_name_no_token_or_path_and_redirects_are_not_followed(fake):
@@ -292,6 +352,16 @@ async def test_a_server_error_is_said_plainly(fake, toolset, services):
     fake.token = "other"
     r = await m.call(s, "search_recipes", False, {}, tctx(services, "alex"))
     assert r["error"] == "recipes couldn't answer just now." and TOKEN not in json.dumps(r)
+    # a write whose answer is lost may still have happened: never "nothing changed"
+    r = await m.call(s, "add_to_list", True, {}, tctx(services, "alex", _confirmed("recipes.add_to_list", {})))
+    assert r["error"] == "recipes didn't confirm whether it was done." and "check" in r["say"]
+
+
+def _confirmed(tool: str, args: dict) -> Conversation:
+    conv = Conversation()
+    conv.pending_confirm = {"mcp": tool, "args": args, "person": "alex"}
+    conv.turn_index, conv.user_text = 1, "yes"
+    return conv
 
 
 async def test_nothing_read_privately_or_from_another_source_is_sent_out(fake, toolset, services):
