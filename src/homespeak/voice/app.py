@@ -146,9 +146,14 @@ class Server:
         return {"ok": exposure is not old, "changed": True, "entities": len(exposure.entities), "error": err}
 
     # ---------------------------------------------------------------- reload (Homespeak core, no redeploy)
-    def busy(self) -> list[str]:
-        """Devices with a turn under way (a conversation, a ringing alert)."""
-        return sorted(n for n, s in self.hub.satellites.items() if s.turn is not None)
+    def busy(self, rings: bool = True) -> list[str]:
+        """Devices with a turn under way (a conversation, an alert turn) and, unless `rings` is off, devices with a
+        timer or alarm ringing, even between its alert turns or with no device linked (a restart must not cut a
+        ring off; a reload carries rings on, so it waits only for turns)."""
+        out = {n for n, s in self.hub.satellites.items() if s.turn is not None}
+        if rings:
+            out |= {t.device for t in self.services.timers.ringing()}
+        return sorted(out)
 
     async def reload(self, new: Config, idle_poll_s: float = 0.25) -> dict[str, Any]:
         """Take the agents, brains, each device's agent and the people from `new`, between turns: wait while any device has a
@@ -157,7 +162,7 @@ class Server:
         paired screen) is reported as needing a restart of the voice engine."""
         async with self._reload_lock:
             waited = time.monotonic()
-            while self.busy():
+            while self.busy(rings=False):
                 await asyncio.sleep(idle_poll_s)
             old_devs = {n: (d.room, d.screen) for n, d in self.cfg.devices.items()}
             new_devs = {n: (d.room, d.screen) for n, d in new.devices.items()}
@@ -207,7 +212,9 @@ class Server:
             return out
 
     def status(self) -> dict[str, Any]:
-        """For Homespeak core's pages: who is connected and which agent answers each device."""
+        """For Homespeak core's pages: who is connected and which agent answers each device. A device's `busy` is a
+        turn under way ("Talking now" on the Devices page), not a ring."""
+        talking = set(self.busy(rings=False))
         return {"agent": self.cfg.agents.default, "device_agents": self.cfg.agents.devices,
                 "agents": sorted(self.cfg.agents.agents), "brain": self.cfg.brain, "brains": sorted(self.cfg.brains),
                 "devices": {n: {"room": d.room, "screen": d.screen,
@@ -218,7 +225,7 @@ class Server:
                                 "board": getattr(self.hub.satellites.get(n), "board", "") or "",
                                 "variant": getattr(self.hub.satellites.get(n), "variant", "") or "",
                                 "diag": dict(getattr(self.hub.satellites.get(n), "diag", None) or {}),
-                                "busy": n in self.busy()} for n, d in self.cfg.devices.items()},
+                                "busy": n in talking} for n, d in self.cfg.devices.items()},
                 "screens": sorted(self.hub.screens), "ha": bool(self.services.ha.connected),
                 "ha_version": str(getattr(self.ha_client, "version", "") or ""),
                 "entities": len(self.services.exposure.entities), "entity_error": self.entity_error,

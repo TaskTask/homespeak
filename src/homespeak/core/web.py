@@ -55,7 +55,8 @@ OPEN = (
 # letting a device in is for a signed-in person too, whatever the token's scope.
 # /api/firmware/: turning updates on, the lock, approving and stopping an update are for a person signed in on the
 # page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
-TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/")
+# A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
+TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -1419,6 +1420,16 @@ class Core:
         status, data = await self._control_json("POST", path, {"by": str(req["user"] or "")}, 10)
         return web.json_response(data, status=status)
 
+    # ------------------------------------------------------------------ the voice engine: restart (#3)
+    async def restart_voice(self, req: web.Request) -> web.Response:
+        """Settings > Advanced > System's Restart: the voice engine stops once no device has a turn under way or a
+        timer or alarm ringing, and the supervisor starts it again. `busy` lists the devices it waits for."""
+        status, data = await self._control_json("POST", "/restart", {}, 5)
+        if status < 300:
+            log.info("voice engine restart asked by %s (waiting for: %s)", req["user"],
+                     ", ".join(data.get("busy") or []) or "nothing")
+        return web.json_response(data, status=status)
+
     async def list_timers(self, req: web.Request) -> web.Response:
         status, data = await self._control_json("GET", "/timers", None, 10)
         return web.json_response(data, status=status)
@@ -1750,6 +1761,7 @@ class Core:
         r.add_delete("/api/events", self.delete_event)
         r.add_delete("/api/events/{eid}", self.delete_event)
         r.add_post("/api/events/{eid}/ack", self.ack_event)
+        r.add_post("/api/voice-engine/restart", self.restart_voice)
         r.add_get("/api/timers", self.list_timers)
         r.add_post("/api/timers/{action}", self.timer_action)
         r.add_get("/api/screens", self.screens)

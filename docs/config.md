@@ -339,7 +339,8 @@ A save is checked first (the voice engine's own loader on a copy of the director
 and then the voice engine is asked to reload: it waits for any turn under way and swaps the agents in, so the next
 turn uses them, and reads entities.yaml again if it changed (what voice can see, D69). No restart, no redeploy. A
 device added, removed or moved to another room or screen needs the
-voice engine to start again (`docker restart homespeak`, or #6).
+voice engine to start again: Settings > Advanced > System > **Restart the voice engine** (#3), which waits until no
+device has a conversation under way and no timer or alarm is ringing, then the supervisor starts it again.
 
 ## API (for agents and scripts)
 
