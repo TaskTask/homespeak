@@ -219,6 +219,35 @@ async def test_answers_in_pieces_are_read_whole_and_an_open_stream_isnt_waited_o
     assert result_text(await asyncio.wait_for(c.call_tool("x", {}), 3)) == "done"
 
 
+async def test_an_endless_run_of_events_is_cut_off(aiohttp_server):
+    async def chatty(req):
+        r = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await r.prepare(req)
+        await r.write(b'data: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\n' * 1200)
+        await r.write_eof()
+        return r
+    app = web.Application()
+    app.router.add_post("/mcp", chatty)
+    srv = await aiohttp_server(app)
+    c = McpClient(str(srv.make_url("/mcp")), lambda: "")
+    c.era = "modern"
+    with pytest.raises(McpError, match="events"):
+        await c.list_tools()
+
+
+async def test_a_listing_for_old_settings_is_dropped(fake, toolset):
+    import asyncio
+    first = parse_mcp({"servers": {"recipes": {"url": fake.url, "agents": {"default": ["search_recipes"]}}}})
+    second = parse_mcp({"servers": {"recipes": {"url": fake.url + "?v=2", "agents": {"default": ["search_recipes"]}}}})
+    current = {"s": first}
+    m = McpTools(lambda: current["s"], lambda n, u: TOKEN, lambda: PEOPLE)
+    m.warm()                                        # listing for the first URL under way
+    current["s"] = second
+    m.client(second["recipes"])                     # the settings changed before it answered
+    await asyncio.sleep(0.2)
+    assert "recipes" not in m._listed
+
+
 async def test_a_servers_error_text_never_reaches_logs_or_the_model(aiohttp_server):
     async def echo(req):
         body = await req.json()
@@ -425,9 +454,12 @@ async def test_an_answer_of_the_wrong_shape_never_stops_a_turn(fake, toolset, se
         "tools": [{"name": 5, "annotations": "x", "inputSchema": []}, "junk"], "content": 7}}
     m = hub(fake)
     assert await m.toolset(toolset, "default") is toolset
-    s = parse_mcp({"servers": {"recipes": {"url": fake.url, "agents": {"default": ["x"]}}}})["recipes"]
+    s = m._servers()["recipes"]
     r = await m.call(s, "search_recipes", False, {}, tctx(services, "alex"))
-    assert r["error"] == "recipes couldn't answer just now."
+    assert r["error"] == "the recipe box couldn't answer just now."
+    other = parse_mcp({"servers": {"recipes": {"url": fake.url, "agents": {"default": ["x"]}}}})["recipes"]
+    r = await m.call(other, "search_recipes", False, {}, tctx(services, "alex"))
+    assert "settings changed" in r["error"]          # a tool from settings changed mid-turn sends nothing
 
 
 def tool_call(name, args, id="c1"):

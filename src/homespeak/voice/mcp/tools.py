@@ -176,19 +176,29 @@ class McpTools:
             self._clients[s.key] = have
             self._listed.pop(s.key, None)
             self._failed.pop(s.key, None)
+            self._refreshing.pop(s.key, None)     # a listing under way for the old settings is left to be dropped
         return have[1]
 
     async def _list(self, s: Server) -> None:
+        if not self._current(s):
+            return
         try:
-            tools = await self.client(s).list_tools()
+            tools = await self._clients[s.key][1].list_tools()
         except Exception as e:  # noqa: BLE001 - a server's odd answer must never stop a turn
-            self._failed[s.key] = self._now()
+            if self._current(s):
+                self._failed[s.key] = self._now()
             log.warning("mcp: listing %s (%s) failed: %s", s.key, s.host,
                         e if isinstance(e, McpError) else type(e).__name__)
             return
+        if not self._current(s):
+            return                  # the server's settings changed while it was listing: that list isn't theirs
         self._listed[s.key] = (self._now(), tools)
         self._failed.pop(s.key, None)
         log.info("mcp: %s (%s) lists %d tools", s.key, s.host, len(tools))
+
+    def _current(self, s: Server) -> bool:
+        have = self._clients.get(s.key)
+        return have is not None and have[0] == s
 
     def warm(self) -> None:
         """Start listing every server's tools now (at start, after a reload), so no turn waits for it."""
@@ -263,6 +273,8 @@ class McpTools:
         if not known_person(person, self._people()):
             log.info("mcp: %s.%s refused: the speaker isn't someone the house knows", s.key, tool)
             return dict(NOT_KNOWN)
+        if self._servers().get(s.key) != s:
+            return {"error": f"{s.say}'s settings changed just now. Ask the user to say it again."}
         conv = ctx.conversation
         # What a call sends could carry what the exchange read: never after a private calendar, and never after
         # another source's untrusted text (a web page, an invitation, another server) told the model what to send.

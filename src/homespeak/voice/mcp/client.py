@@ -25,6 +25,7 @@ MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26")
 UNSUPPORTED_VERSION = -32022
 MAX_BODY = 1 << 20                 # 1 MiB: a bigger answer is refused, not read
+MAX_EVENTS = 1000                  # SSE events in one answer
 CLIENT_INFO = {"name": "homespeak", "version": "1"}
 
 
@@ -179,17 +180,21 @@ class McpClient:
                 if "id" not in msg:              # a notification: 202, nothing to read
                     return r.status, None
                 ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                raw = b""
+                events = _Events(msg["id"]) if ctype == "text/event-stream" else None
+                raw, size = b"", 0
                 async for chunk in r.content.iter_any():      # chunks as they come, until the end or the answer
-                    raw += chunk
-                    if len(raw) > MAX_BODY:
+                    size += len(chunk)
+                    if size > MAX_BODY:
                         raise McpError(f"{self.label} sent more than {MAX_BODY // 1024} KiB")
-                    if ctype == "text/event-stream":
-                        found = _from_events(raw, msg["id"], whole=False)
-                        if found is not None:
-                            return r.status, found          # a stream left open after its answer isn't waited on
-                if ctype == "text/event-stream":
-                    return r.status, _from_events(raw, msg["id"])
+                    if events is None:
+                        raw += chunk
+                    elif events.feed(chunk):
+                        return r.status, events.answer      # a stream left open after its answer isn't waited on
+                    elif events.count > MAX_EVENTS:
+                        raise McpError(f"{self.label} sent more than {MAX_EVENTS} events")
+                if events is not None:
+                    events.feed(b"\n\n")                    # the last event, if it had no blank line after it
+                    return r.status, events.answer
                 try:
                     return r.status, json.loads(raw) if raw.strip() else None
                 except ValueError:
@@ -205,27 +210,33 @@ class McpClient:
                 await session.close()
 
 
-def _from_events(raw: bytes, want: Any, whole: bool = True) -> Any:
-    """The JSON-RPC answer to request `want` in an SSE body: other events (progress, the server's own notes) are
-    skipped. `whole`: the body is all there is (a last event without its blank line counts); else only events
-    already ended by a blank line are read, and a part line at the end waits for more."""
-    text = raw.decode("utf-8", "replace")
-    lines = text.splitlines()
-    if not whole:
-        if not text.endswith(("\n", "\r")):
-            lines = lines[:-1]                  # a line still arriving
-    else:
-        lines.append("")
-    data: list[str] = []
-    for line in lines:
-        if line.startswith("data:"):
-            data.append(line[5:].lstrip(" "))
-        elif not line.strip() and data:
-            try:
-                m = json.loads("\n".join(data))
-            except ValueError:
-                m = None
-            data = []
-            if isinstance(m, dict) and m.get("id") == want and ("result" in m or "error" in m):
-                return m
-    return None
+class _Events:
+    """An SSE body read as it arrives, each byte once: the JSON-RPC answer to request `want`; other events
+    (progress, the server's own notes) are dropped as they end."""
+
+    def __init__(self, want: Any):
+        self.want = want
+        self.answer: Any = None
+        self.count = 0
+        self._line = b""
+        self._data: list[bytes] = []
+
+    def feed(self, chunk: bytes) -> bool:
+        """True once the answer is in."""
+        lines = (self._line + chunk).split(b"\n")
+        self._line = lines.pop()                      # a line still arriving
+        for line in lines:
+            line = line.rstrip(b"\r")
+            if line.startswith(b"data:"):
+                self._data.append(line[5:].lstrip(b" "))
+            elif not line and self._data:
+                self.count += 1
+                data, self._data = b"\n".join(self._data), []
+                try:
+                    m = json.loads(data)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("id") == self.want and ("result" in m or "error" in m):
+                    self.answer = m
+                    return True
+        return False
