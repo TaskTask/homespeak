@@ -26,16 +26,37 @@ def is_stop_phrase(text: str) -> bool:
 
 
 RING_NOUNS = {"timer", "timers", "alarm", "alert", "ringing", "beeping"}
-STOP_VERBS = {"stop", "silence", "quiet", "shush", "hush", "off"}
+# Verbs that make a ring-naming phrase a request to stop it ("cancel the pasta timer" is a different request).
+STOP_VERBS = {"stop", "silence", "quiet", "shush", "hush", "off", "dismiss"}
+MAX_RING_WORDS = 2      # words naming which ring ("the kitchen timer", "the pasta timer"), just before the noun
 
 
 def stops_a_ring_elsewhere(text: str) -> bool:
-    """A stop phrase that names the ring ("stop the timer", "turn off the alarm") or says stop ("stop", "silence",
-    "turn it off"): with nothing ringing on this device it stops every ring on the other devices in the house
-    (D104). Rings elsewhere are never shown or heard here, so this is the only way to reach them from here; when
-    nothing rings anywhere the words end the conversation as before. "OK", "thanks" or "done" alone don't."""
-    w = re.sub(r"[^a-z' ]+", " ", text.lower()).split()
-    return is_stop_phrase(text) and any(x in RING_NOUNS or x in STOP_VERBS for x in w)
+    """An explicit request to stop a ring, naming it ("stop the timer", "turn off the alarm", "turn off the kitchen
+    timer"): said to a device with nothing ringing on it, it stops every ring on the other devices in the house
+    (D104). A bare "stop" never does: it only does what makes sense on the device it was said to (its own ring,
+    its sound, its reply), as do "OK", "thanks" or "done"."""
+    w = re.sub(r"[^a-z' ]+", " ", text.lower().replace("o.k.", "ok")).split()
+    # one request about one ring: "stop the timer and set another timer" goes to the model, which does both
+    if not w or len(w) > 10 or NUM.search(text) or sum(x in RING_NOUNS for x in w) != 1 or "and" in w:
+        return False
+    if not any(x in STOP_VERBS for x in w):
+        # "enough with the alarm" still names the ring; "cancel the timer" is about timers that run here
+        return "cancel" not in w and is_stop_phrase(text)
+    # words outside the stop vocabulary may only name the ring: at most two, right before a ring noun
+    i, extra = 0, 0
+    while i < len(w):
+        if w[i] in STOP_WORDS or w[i] in FILLER or w[i] in RING_NOUNS:
+            i += 1
+            continue
+        j = i
+        while j < len(w) and not (w[j] in STOP_WORDS or w[j] in FILLER or w[j] in RING_NOUNS):
+            j += 1
+        if j - i > MAX_RING_WORDS or j >= len(w) or w[j] not in RING_NOUNS:
+            return False
+        extra += j - i
+        i = j
+    return extra <= MAX_RING_WORDS
 
 
 SNOOZE = re.compile(r"\bsnooze\b|\b(five|5|nine|9|ten|10) more minutes\b")

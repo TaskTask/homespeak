@@ -159,15 +159,21 @@
     - text: how much time is left
       advance_s: 60
       expect: { tools: [list_timers], reply_any: ["29", "twenty-nine", "twenty nine", "half an hour", "30"] }
-# ---- a ring on another device in the house rings only there; "stop the timer" or "stop" here stops it there (D104)
+# ---- a ring on another device in the house rings only there; "stop the timer" here stops it there, a bare "stop"
+#      only ends the conversation here (D104)
 - id: timer-stop-other-device
   must_pass: true
   timers: [{ seconds: 1, ringing: true, label: pasta, device: voice-mac }]
   text: stop the timer
   expect: { tools: [stop_timer_alert], by_server: stop_timer_alert, ringing_house: 0 }
-- id: timer-bare-stop-stops-every-ring-elsewhere
+- id: timer-explicit-stop-stops-every-ring-elsewhere
   must_pass: true
   timers: [{ seconds: 1, ringing: true, label: pasta, device: voice-mac },
            { seconds: 1, ringing: true, label: tea, device: voice-mac }]
-  text: stop
+  text: turn off the kitchen timer
   expect: { tools: [stop_timer_alert], by_server: stop_timer_alert, ringing_house: 0 }
+- id: timer-bare-stop-leaves-a-ring-elsewhere
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true, label: pasta, device: voice-mac }]
+  text: stop
+  expect: { by_server: end_conversation, silent: true, ringing_house: 1 }

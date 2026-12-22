@@ -2,7 +2,7 @@
 
 A design, 2026-12-20; **decided** the same day (Ryan accepted every recommendation, and changed decision 11: a
 ringing timer shows 0:00, no count-up; and decision 7, corrected on 2026-12-21: a ring shows and sounds only on its own
-device, and "stop" said to any other device stops it). Being built from the issues below. It covers the screens Homespeak draws itself, as opposed to
+device, and an explicit "stop the timer" said to any other device stops it; a bare "stop" never reaches another device). Being built from the issues below. It covers the screens Homespeak draws itself, as opposed to
 the pages people make in the Screen Designer: how timers and alarms look, what takes over the screen and what
 gives it back, what happens at night, and how other screens and devices with no screen do the same jobs. The
 [decisions](#decisions) are at the end. The build pieces are
@@ -144,10 +144,13 @@ first build, #106, showed every ring on every screen).
 
 - The server sends each screen only its own device's rings (`rings{list}`; empty on a screen with no voice
   device), so the ringing takeover, 0:00 and Stop appear only there.
-- **Stop from anywhere, by voice**: "stop the timer", "stop the alarm" or just "stop" said to any other voice
-  device, while nothing rings on that one, stops the rings on the other devices, by the server without the model.
-  **Several ringing at once: it stops them all** (the simplest answer; asking which one would need a second turn
-  for something that is ringing now). "OK", "thanks" or "done" alone don't reach other devices.
+- **Stop from anywhere, by an explicit request**: "stop the timer", "stop the alarm" or "turn off the kitchen timer" (words that name the ring)
+  said to any other voice device, while nothing rings on that one, stops the rings on the other devices, by the
+  server without the model. **Several ringing elsewhere: it stops them all** (the simplest answer; asking which one
+  would need a second turn for something that is ringing now).
+- **A bare "stop" stays on its device** (Ryan, 2026-12-21, correcting #119): it does only what makes sense where it
+  was said (that device's own ring, its sound, its reply) and never stops a ring on another device; nor do "OK",
+  "thanks" or "done".
 - The timers API (`POST /api/timers/stop`, #114) can still stop any ring by id.
 
 ### Home Assistant 2026.12's timer list
@@ -303,8 +306,8 @@ when the device has a paired screen, and the `view`-based endings next to `close
 
 Decided by Ryan on 2026-12-20: every recommendation, except 11, which he changed ("Google timers don't count up,
 just show the timer that ended"), and 7, which he widened ("we also need to be able to stop a timer from a different
-screen", then corrected it on 2026-12-21: a ring shows only on its own device, and "stop" by voice from any other
-device stops it), and 9, which he dropped on 2026-12-21 (timers are not published to HA).
+screen", then corrected it on 2026-12-21: a ring shows only on its own device, and an explicit "stop the timer" by
+voice from any other device stops it; a bare "stop" stays on its device), and 9, which he dropped on 2026-12-21 (timers are not published to HA).
 
 | # | Question | Decided |
 |---|---|---|
@@ -314,7 +317,7 @@ device stops it), and 9, which he dropped on 2026-12-21 (timers are not publishe
 | 4 | Takeover order. | **Urgent alert, doorbell, alarm, timer, normal alert.** The doorbell is above a ringing alarm because it lasts 30 s and the alarm keeps ringing underneath. |
 | 5 | Alert severity: events.md's info / normal / urgent, or a new four-level scale like the weather service's? | **events.md's three.** The sender maps (an NWS Extreme or Severe warning is `urgent`, a Moderate one `normal`, an advisory `info`). |
 | 6 | At night on a nightstand: what lights the dark screen? | **Only rings on its own device and urgent alerts.** The doorbell stays dark on a nightstand (a chip in the morning) and shows silently on other screens. |
-| 7 | Which screens show a voice device's timers? | **Its paired screen only; a ring shows and sounds only on its own device, and "stop the timer", "stop the alarm" or "stop" said to any other voice device stops it (all of them, if several ring)** (Ryan corrected this on 2026-12-21: "Timers and alarms belong to the device they were set on"; it first read "every screen can see and stop a ringing one"). See [Rings on their own device](#rings-on-their-own-device-stop-from-anywhere-by-voice). |
+| 7 | Which screens show a voice device's timers? | **Its paired screen only; a ring shows and sounds only on its own device, and "stop the timer", "stop the alarm" or "turn off the kitchen timer" said to any other voice device stops it (all of them, if several ring); a bare "stop" never reaches another device** (Ryan corrected this on 2026-12-21: "Timers and alarms belong to the device they were set on"; it first read "every screen can see and stop a ringing one"). See [Rings on their own device](#rings-on-their-own-device-stop-from-anywhere-by-voice). |
 | 8 | Alarm buttons. | **Snooze 9 min as the big accent button, Stop beside it.** Timers get Stop and +1 min, no snooze. |
 | 9 | HA's timer list. | **Don't publish Homespeak's timers and alarms to HA** (Ryan dropped the recommendation: "I don't think putting our timers into HA adds anything"); don't show HA's own satellites' timers on our screens yet. |
 | 10 | How long an asked-for timer view stays. | **15 s over a page or a recipe; for good over idle.** |

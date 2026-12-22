@@ -228,9 +228,9 @@ rang leaves the list):
 - **The Mac app**: its hotkey, a click on its icon or its talk button while ringing (`timer.stop`), Stop next to a
   ringing timer (`timer.stop{ids}`), or Snooze (`timer.snooze`).
 - **The screen**: `timer.cancel{id}` or `timer.stop`, or `timer.stop{ids}` (from its `rings`, its own device's only).
-- **Another voice device**: "stop the timer" or a bare "stop" (a stop phrase that names the ring or says stop; not "OK" alone) said there stops
+- **Another voice device**: an explicit request that names the ring ("stop the timer", "stop the alarm" or "turn off the kitchen timer") said there stops
   the rings on other devices when nothing rings on its own, by the server without asking the model
-  (`stops_a_ring_elsewhere`, logged as `stop_timer_alert`). A bare "stop" stops them too (every ring elsewhere at once); "OK" alone, or "stop" with nothing ringing anywhere, still only ends the conversation there.
+  (`stops_a_ring_elsewhere`, logged as `stop_timer_alert`). Several ringing elsewhere are all stopped. A bare "stop", "OK" or "thanks" never reaches another device: it does only what makes sense on the device it was said to (its own ring, its sound, ending the conversation).
 - **A tool**: `cancel_timer` (by label, by original duration, or all) and `stop_timer_alert`.
 
 The alert sound: three two-tone notes (1.2 s), then 2.8 s of quiet, repeating, distinct from the turn sounds.
@@ -345,7 +345,7 @@ The screen never carries audio. Server → screen:
 | `heard` | `text`, `final`. Never sent empty: when nothing is heard (noise opened a follow-up window) the screen gets no `heard` at all, so the answer it shows stays |
 | `reply` | `text`, `final`. A final `reply` with empty text only after words were heard (the model acted and said nothing); none when nothing was heard |
 | `timers` | `list[...]` as above, in the order they were set (a screen never re-sorts them; the device link's `timers` is in the same order) |
-| `rings` | `list[{id,kind,name,label,clock,duration_s,ends_at,device,room}]`: the timers and alarms ringing on the screen's own voice device (empty on a screen with no voice device), sent on connect and whenever it changes. A ring belongs to its device and shows nowhere else (D104, corrected 2026-12-21); other devices stop it by voice |
+| `rings` | `list[{id,kind,name,label,clock,duration_s,ends_at,device,room}]`: the timers and alarms ringing on the screen's own voice device (empty on a screen with no voice device), sent on connect and whenever it changes. A ring belongs to its device and shows nowhere else (D104, corrected 2026-12-21); other devices stop it by an explicit "stop the timer" (never a bare "stop") |
 | `sounds` | `catalog[{id,display,icon,offline}]`, `default`, `last` |
 | `sound` | `playing`, `sound`, `volume`, `ends_at` |
 | `refused` | `reason` (`safe_mode`), `text`: the server refused a request (unlocking, opening the garage); show `text` as it is, whatever the reply says |
