@@ -70,6 +70,8 @@ devices:
   `night_volume: 0` means off at night. Night is `night:` in voice.yaml (`{start: "21:00", end: "07:00"}` by
   default, the house's time zone; the same window as the night reply volumes, which aren't used yet). The voice
   engine tells each device the sound and the volume for now, and tells it again when night starts or ends.
+- The same volume is used by the server's own soft cues on that device: "didn't catch that" (D108) and, at night,
+  the "working on it" chime that replaces a slow reply's spoken "One moment." (D115). At 0 or `off` neither plays.
 - A save on the page reaches a connected device at once (a `config` message, [protocol.md](protocol.md)), no
   restart. Only the defaults? Nothing is written.
 - Which devices play it: the laptop client (`voice-laptop`) now; the nightstand's voice board when its firmware
