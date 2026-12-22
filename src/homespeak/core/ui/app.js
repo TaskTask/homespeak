@@ -7,6 +7,7 @@ import { ELEVEN_KEYS, PREVIEW_MAX_TEXT, aboutForVoice, elevenSettings, previewEr
   sampleText, takesTags } from "./voicepreview.js";
 import { renderPeople } from "./people.js";
 import { mountAddIntegration, mountIntegration, renderIntegrations } from "./integrations.js";
+import { renderMcp } from "./mcp.js";
 import { installCombos } from "./combo.js";
 import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
@@ -884,6 +885,7 @@ async function showSettings() {
 
   const people = h("section", { class: "panel" }, h("h2", {}, "People"), h("p", { class: "hint" }, "Loading…"));
   const integrations = h("section", { class: "panel", id: "integrations-panel" }, h("h2", {}, "Integrations"), h("p", { class: "hint" }, "Checking each one…"));
+  const mcp = h("section", { class: "panel", id: "mcp-panel" }, h("h2", {}, "MCP servers"), h("p", { class: "hint" }, "Loading…"));
   const system = h("div", {}, h("p", { class: "hint" }, "Loading…"));
   let systemLoaded = false;
   main.replaceChildren(
@@ -892,6 +894,7 @@ async function showSettings() {
     household(house),
     people,
     integrations,
+    mcp,
     h("section", { class: "panel" }, h("h2", {}, "Sign-in"), ...rows(SIGNIN)),
     h("details", { class: "panel advanced-panel", ontoggle: (e) => {
       if (!e.target.open || systemLoaded) return;
@@ -904,6 +907,9 @@ async function showSettings() {
   );
   renderIntegrations(integrations, { h, api }).catch((x) => {
     integrations.replaceChildren(h("h2", {}, "Integrations"), h("p", {}, h("span", { class: "dot bad" }), x.message));
+  });
+  renderMcp(mcp, { h, api, toast }).catch((x) => {
+    mcp.replaceChildren(h("h2", {}, "MCP servers"), h("p", {}, h("span", { class: "dot bad" }), x.message));
   });
   renderPeople(people, { h, api, toast, ask, micButton, reloadNote, csrf: () => state.csrf }).catch((x) => {
     people.replaceChildren(h("h2", {}, "People"), h("p", {}, h("span", { class: "dot bad" }), x.message));

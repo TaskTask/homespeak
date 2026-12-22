@@ -3,6 +3,7 @@
 """Everything a tool can reach, in one place, so live server and evals wire the same tools to different backends."""
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -46,6 +47,7 @@ class Services:
     wake_check: Any = None                                    # wakecheck.WakeCheck: the wake word's second check (#81)
     events: Any = None                                        # events.EventStore: alerts that are up (the hub's if unset)
     cars: Any = None                                          # cars.Garage (send_to_car makes it); a FakeGarage in evals
+    mcp: Any = None                                           # mcp.tools.McpTools: the agents' remote MCP tools (#84)
     resolver: Resolver = field(init=False)
 
     def __post_init__(self) -> None:
@@ -61,6 +63,16 @@ class Services:
         if self.screen_for_device is not None:
             return self.screen_for_device(device.name)
         return str(getattr(device, "screen", None) or "")
+
+    async def turn_tools(self, base: ToolSet, agent: str) -> ToolSet:
+        """The tool set for one turn of `agent`: `base`, with the agent's MCP tools when it has any (#84)."""
+        if self.mcp is None:
+            return base
+        try:
+            return await self.mcp.toolset(base, agent)
+        except Exception:  # noqa: BLE001 - a server's odd answer never stops a turn: the turn goes on without it
+            logging.getLogger(__name__).exception("mcp: tools for agent %s failed", agent)
+            return base
 
     def set_exposure(self, exposure: Exposure) -> None:
         self.exposure = exposure
