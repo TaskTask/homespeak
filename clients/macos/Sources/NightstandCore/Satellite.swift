@@ -325,7 +325,8 @@ public final class Satellite {
             mixer.clearSpeech()
             speaker = Resampler(from: Wire.sampleRate, to: mixer.rate)
         case let .timers(list): setTimers(list)
-        case let .soundFetch(id, url, _, hash, thenPlay): fetchSound(id: id, url: url, hash: hash, thenPlay: thenPlay)
+        case let .soundFetch(id, url, _, hash, sha256, thenPlay):
+            fetchSound(id: id, url: url, hash: hash, sha256: sha256, thenPlay: thenPlay)
         case let .soundPlay(p): play(p)
         case .soundStop:
             mixer.stop()
@@ -383,7 +384,8 @@ public final class Satellite {
         reportSound(force: true)
     }
 
-    private func fetchSound(id: String, url: String, hash: String?, thenPlay: SoundPlay?) {
+    /// Protocol 1.8: only from the origin the link is on, and kept only if its sha256 is the one the server sent.
+    private func fetchSound(id: String, url: String, hash: String?, sha256: String?, thenPlay: SoundPlay?) {
         guard sameOrigin(url, serverBase), let u = URL(string: url) else {
             log("refusing to fetch \(url): not the voice server")
             send(.soundFetched(id: id, ok: false))
@@ -394,7 +396,7 @@ public final class Satellite {
             var ok = false
             if case let .success(blob) = result {
                 do {
-                    try self.sounds.save(id: id, blob: blob, wantHash: hash)
+                    try self.sounds.save(id: id, blob: blob, wantHash: hash, wantSHA256: sha256)
                     ok = true
                 } catch {
                     self.log("fetch \(id) failed: \(error)")

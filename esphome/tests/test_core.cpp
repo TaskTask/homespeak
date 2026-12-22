@@ -180,6 +180,11 @@ struct FakeIO : SatelliteIO {
     fetches.push_back(id + " " + url + " " + hash);
   }
   void generate_sound(const std::string &id) override { generates.push_back(id); }
+  // kept across restarts (#28): what was saved, and the wall clock the test sets (none by default)
+  std::vector<std::string> saves;
+  std::optional<double> wall;
+  void save_state(const std::string &blob) override { saves.push_back(blob); }
+  std::optional<double> wall_time() override { return wall; }
   void set_mic(bool on) override { mic = on; }
   void log(int, const std::string &m) override { logs.push_back(m); }
   // the last message of type t, or an empty document
@@ -533,7 +538,7 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 7);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 8);
   CHECK(hello["caps"]["preroll"].as<bool>());
   CHECK(io.mic);  // the mic runs while linked and unmuted: the pre-roll ring needs it
   CHECK(hello["board"].isNull());  // no board set: not sent
@@ -1042,6 +1047,225 @@ static void test_fw_offer() {
   CHECK_EQ(fw_state_json("v2", "valid", ""), std::string("{\"t\":\"fw.state\",\"fw\":\"v2\",\"ota\":\"valid\"}"));
 }
 
+// sound.fetch (protocol 1.8, #26): the full sha256 is what the board checks, and only from the link's own origin.
+static void test_sound_fetch_rules() {
+  CHECK(sound_url_ok("https://h:8766/sounds/rain.nsnd", "h", 8766));
+  CHECK(sound_url_ok("https://[fd00::1]:8766/sounds/rain.nsnd", "fd00::1", 8766));
+  CHECK(!sound_url_ok("https://h:8767/sounds/rain.nsnd", "h", 8766));        // another port
+  CHECK(!sound_url_ok("http://h:8766/sounds/rain.nsnd", "h", 8766));         // not TLS
+  CHECK(!sound_url_ok("https://h:8766@evil/sounds/rain.nsnd", "h", 8766));   // userinfo trick
+  CHECK(!sound_url_ok("https://h.evil:8766/sounds/rain.nsnd", "h", 8766));
+  CHECK(!sound_url_ok("https://h:8766/", "h", 8766));                        // no path
+  CHECK(!sound_url_ok("https://h:8766/x", "", 8766));
+  const std::string full = sha256_hex(reinterpret_cast<const uint8_t *>("abc"), 3);
+  CHECK(sound_hash_ok(full, full));
+  std::string upper = full;
+  for (auto &c : upper)
+    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  CHECK(sound_hash_ok(upper, full));
+  CHECK(sound_hash_ok(full.substr(0, 16), full));    // an older server's 16-hex prefix
+  CHECK(!sound_hash_ok(full.substr(0, 15), full));   // shorter than that proves nothing
+  CHECK(!sound_hash_ok("", full));                   // none: refused
+  std::string wrong = full;
+  wrong[63] = wrong[63] == '0' ? '1' : '0';
+  CHECK(!sound_hash_ok(wrong, full));               // right prefix, wrong file
+  CHECK(!sound_hash_ok(full + "0", full));
+  CHECK(!sound_hash_ok(std::string(16, 'z'), std::string(64, 'z')));  // not hex
+
+  Assets assets;
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.link_up(1000);
+  sat.handle_text(R"({"t":"sound.fetch","id":"rain","url":"https://h:8766/sounds/rain.nsnd","size":1,)"
+                  R"("hash":")" + full.substr(0, 16) + R"(","sha256":")" + full + R"("})", 1001);
+  sat.handle_text(R"({"t":"sound.fetch","id":"sea","url":"https://h:8766/sounds/sea.nsnd","size":1,)"
+                  R"("hash":")" + full.substr(0, 16) + R"("})", 1001);
+  CHECK_EQ(io.fetches.size(), 2u);
+  CHECK_EQ(io.fetches[0], "rain https://h:8766/sounds/rain.nsnd " + full);  // 1.8: the whole hash wins
+  CHECK_EQ(io.fetches[1], "sea https://h:8766/sounds/sea.nsnd " + full.substr(0, 16));  // an older server
+}
+
+// The timers list and the server clock kept across a restart (#28): a 7 AM alarm still rings after a 3 AM power
+// blip with the server down, once the board has a wall clock again; never against a guessed one.
+static void test_kept_timers() {
+  Assets assets;
+  std::string blob;
+  {
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    Satellite sat(io, mixer, assets);
+    sat.link_up(100);
+    // the server's clock is 30 s ahead of the wall clock, which is 4900 s ahead of the uptime
+    io.wall = 100 + 4900;
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5030,"config":{},"timers":[]})",
+                    100);
+    CHECK(sat.clock_known());
+    CHECK_EQ(io.saves.size(), 1u);
+    CHECK_EQ(parse(io.saves.back())["wall_offset"].as<double>(), 30.0);
+    sat.handle_text(R"({"t":"timers","list":[)"
+                    R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5300},)"
+                    R"({"id":"t1","kind":"timer","name":"tea","duration_s":60,"ends_at":5090},)"
+                    R"({"id":"t2","kind":"timer","name":"eggs","duration_s":60,"ends_at":5100}]})",
+                    101);
+    CHECK_EQ(io.saves.size(), 2u);
+    auto kept = parse(io.saves.back());
+    CHECK_EQ(kept["v"].as<int>(), 1);
+    CHECK_EQ(kept["timers"].size(), 3u);
+    CHECK_EQ(std::string(kept["timers"][0]["name"] | ""), std::string("7 AM alarm"));
+    // the same list again, and clock jitter under 2 s, write nothing (flash wear)
+    sat.handle_text(R"({"t":"timers","list":[)"
+                    R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5300},)"
+                    R"({"id":"t1","kind":"timer","name":"tea","duration_s":60,"ends_at":5090},)"
+                    R"({"id":"t2","kind":"timer","name":"eggs","duration_s":60,"ends_at":5100}]})",
+                    102);
+    io.wall = 103 + 4900 + 1.2;
+    sat.tick(103);
+    CHECK_EQ(io.saves.size(), 2u);
+    // t1 rings and is stopped here, with the server down: that is kept too
+    sat.link_down(150);
+    io.wall = 161 + 4900;
+    sat.tick(161);
+    CHECK(sat.ringing(161));
+    sat.action_press(162);
+    CHECK(!sat.ringing(162));
+    blob = io.saves.back();
+    CHECK_EQ(parse(blob)["silenced"].size(), 1u);
+    CHECK_EQ(std::string(parse(blob)["silenced"][0] | ""), std::string("t1"));
+  }
+  {
+    // a power-on: no wall clock, the server still down. The timers come back but don't ring against a guess,
+    // not even one the server had marked ringing.
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    Satellite sat(io, mixer, assets);
+    sat.restore(blob, 2);
+    CHECK(!sat.clock_known());
+    CHECK(io.saves.empty());  // restoring writes nothing back
+    sat.tick(3);
+    CHECK(!sat.ringing(3));
+    CHECK(!sat.timer_active(3));
+    CHECK_EQ(io.count("timer.rang"), 0);
+    // SNTP (or the RTC) gives the wall clock: the server's clock is wall + 30, so t2 (5100) is due at wall 5070
+    io.wall = 5060;
+    sat.tick(10);
+    CHECK(sat.clock_known());
+    CHECK(sat.timer_active(10));
+    CHECK(!sat.ringing(10));
+    CHECK_EQ(sat.first_timer(10).seconds_left, 10u);
+    io.wall = 5071;
+    sat.tick(21);
+    CHECK(sat.ringing(21));
+    CHECK(sat.led_state(21) == LedState::RINGING);
+    CHECK(!mixer.playing());  // a ring, never the sleep sound from before the restart
+    auto rung = sat.ringing_ids(21);
+    CHECK_EQ(rung.size(), 1u);
+    CHECK_EQ(rung[0], std::string("t2"));  // t1 was stopped before the restart: it stays stopped
+    // the server comes back: its list replaces what was kept, and that is saved
+    sat.link_up(30);
+    const size_t saves = io.saves.size();
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5101,"config":{},"timers":[]})",
+                    30);
+    CHECK(!sat.ringing(30));
+    CHECK_EQ(io.saves.size(), saves + 1);
+    CHECK_EQ(parse(io.saves.back())["timers"].size(), 0u);
+  }
+  {
+    // a restart the RTC lived through: the wall clock is there at once, and the alarm rings on time
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    io.wall = 5200;
+    Satellite sat(io, mixer, assets);
+    sat.restore(blob, 1);
+    CHECK(sat.clock_known());
+    sat.tick(2);  // t2 ended 130 s ago, inside its 5-minute ring: it rings late rather than not at all
+    CHECK(sat.ringing(2));
+    CHECK_EQ(sat.ringing_ids(2)[0], std::string("t2"));
+    sat.action_press(3);
+    io.wall = 5199 + 70;  // the wall clock runs on with the uptime
+    sat.tick(70);
+    CHECK(!sat.ringing(70));  // a1 ends at server 5300 = wall 5270 = uptime 71
+    io.wall = 5199 + 71;
+    sat.tick(71);
+    CHECK(sat.ringing(71));
+    CHECK_EQ(sat.ringing_ids(71)[0], std::string("a1"));
+  }
+  {
+    // a clock recovered from the RTC follows SNTP's correction (until a welcome); the kept offset doesn't move
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    io.wall = 5000;  // the server's clock is wall + 30: 5030 at uptime 1; the first timer (t1) ends at 5090
+    Satellite sat(io, mixer, assets);
+    sat.restore(blob, 1);
+    CHECK_EQ(sat.first_timer(1).seconds_left, 60u);
+    io.wall = 5041;  // SNTP: the RTC was 40 s slow
+    sat.tick(2);
+    CHECK_EQ(sat.first_timer(2).seconds_left, 19u);
+    CHECK(io.saves.empty());
+  }
+  {
+    // a snooze pressed with the server down survives a restart: after the welcome the server hears timer.snooze
+    // (the alarm comes back in 9 minutes), never timer.stop (it would be gone)
+    std::string snoozed;
+    {
+      Mixer mixer(16000, 2);
+      FakeIO io;
+      Satellite sat(io, mixer, assets);
+      sat.link_up(1);
+      sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5000,"config":{},"timers":[)"
+                      R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5010}]})", 1);
+      sat.link_down(5);
+      io.linked = false;
+      sat.tick(11);
+      CHECK(sat.ringing(11));
+      sat.snooze(12);
+      CHECK(!sat.ringing(12));
+      snoozed = io.saves.back();
+      CHECK(parse(snoozed)["snooze"].as<bool>());
+    }
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    Satellite sat(io, mixer, assets);
+    sat.restore(snoozed, 1);
+    sat.link_up(2);
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5020,"config":{},"timers":[)"
+                    R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5010,"ringing":true}]})",
+                    2);
+    CHECK_EQ(io.count("timer.snooze"), 1);
+    CHECK_EQ(io.count("timer.stop"), 0);
+    CHECK(parse(io.saves.back())["snooze"].isNull());  // told: no longer kept
+  }
+  {
+    // unreadable or empty: nothing kept, nothing rung
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    io.wall = 5000;
+    Satellite sat(io, mixer, assets);
+    sat.restore("", 1);
+    sat.restore("{not json", 1);
+    sat.restore(R"({"v":2,"timers":[]})", 1);
+    CHECK(!sat.clock_known());
+    CHECK(io.saves.empty());
+  }
+  {
+    // at most kMaxKeptTimers are kept, and long names are cut
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    Satellite sat(io, mixer, assets);
+    sat.link_up(1);
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5000,"config":{},"timers":[]})", 1);
+    std::string list = R"({"t":"timers","list":[)";
+    for (int i = 0; i < 20; i++)
+      list += std::string(i ? "," : "") + R"({"id":"t)" + std::to_string(i) + R"(","kind":"timer","name":")" +
+              std::string(100, 'x') + R"(","duration_s":60,"ends_at":9000})";
+    sat.handle_text(list + "]}", 2);
+    auto kept = parse(io.saves.back());
+    CHECK_EQ(kept["timers"].size(), Satellite::kMaxKeptTimers);
+    CHECK_EQ(std::string(kept["timers"][0]["name"] | "").size(), 64u);
+    CHECK(kept["wall_offset"].isNull());  // no wall clock on this board yet
+  }
+}
+
 int main() {
   test_fixtures();
   test_wire();
@@ -1055,6 +1279,8 @@ int main() {
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_fw_offer();
+  test_sound_fetch_rules();
+  test_kept_timers();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

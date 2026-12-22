@@ -86,7 +86,8 @@ class SatelliteIO {
   virtual ~SatelliteIO() = default;
   virtual bool send_text(const std::string &json) = 0;
   virtual bool send_binary(const uint8_t *data, size_t len) = 0;
-  // Download a .nsnd from the server (same origin only); answer with Satellite::sound_fetched.
+  // Download a .nsnd from the server (same origin only, sound_url_ok) and keep it only if its sha256 matches `hash`
+  // (sound_hash_ok: all 64 hex from a 1.8 server, 16 from an older one); answer with Satellite::sound_fetched.
   virtual void fetch_sound(const std::string &id, const std::string &url, const std::string &hash) = 0;
   // Render a generated sleep sound (slow: off the main loop); answer with Satellite::sound_generated.
   virtual void generate_sound(const std::string &id) = 0;
@@ -102,6 +103,13 @@ class SatelliteIO {
     (void) out;
     return false;
   }
+  // Kept across restarts (#28): the last timers list, what was stopped here, and the server clock against the wall
+  // clock, as one small JSON blob (Satellite::state_blob). The board writes it to flash as is and hands it back to
+  // Satellite::restore at boot. Called only when it changed.
+  virtual void save_state(const std::string &blob) { (void) blob; }
+  // The wall clock (Unix seconds) if the board has one it trusts: SNTP, or the RTC, which keeps time through a
+  // software, panic or watchdog restart. Nullopt when it has none (a power-on before anything set it).
+  virtual std::optional<double> wall_time() { return std::nullopt; }
 };
 
 class Satellite {
@@ -134,6 +142,17 @@ class Satellite {
   }
   void set_wake_words(std::vector<std::string> w) { this->wake_words_ = std::move(w); }
   void set_aec(bool aec) { this->aec_ = aec; }
+
+  // ---- kept across restarts (#28)
+  // At boot, before the first link: the timers and the clock from SatelliteIO::save_state. The device then rings
+  // them with the server down, once it knows the server's clock: from the wall clock (now, or when the board gets
+  // one) plus the server-minus-wall offset kept with them. Until then they are held, never rung against a guess.
+  // Sleep sounds are not kept (a restart doesn't start them again). The server's welcome replaces all of it.
+  void restore(std::string_view blob, double now);
+  std::string state_blob() const;
+  // The server's clock is known: from a welcome, or restored against the wall clock.
+  bool clock_known() const { return this->clock_known_; }
+  static constexpr size_t kMaxKeptTimers = 16;
 
   // ---- the link (the board calls these)
   void link_up(double now);    // connected: sends hello
@@ -228,6 +247,13 @@ class Satellite {
   size_t pre_len_ = 0;        // samples held
   bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject
   double clock_offset_ = 0.0;  // server time - local time
+  bool clock_known_ = false;   // clock_offset_ is real: a welcome, or a restore against the wall clock
+  bool clock_from_wall_ = false;  // ...from the wall clock (no welcome since the restart): it follows the wall clock
+  std::optional<double> wall_offset_;  // server time - wall time (whole seconds), kept across restarts
+  std::string saved_;          // the last state_blob handed to save_state
+  bool restoring_ = false;     // inside restore: nothing is saved until it is whole
+  void sync_wall_(double now, bool save = true);
+  void persist_();
   DeviceConfig config_;
   double waking_until_ = 0.0;
   bool chimed_ = false;  // this wake already chimed

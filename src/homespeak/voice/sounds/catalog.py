@@ -151,11 +151,18 @@ class Catalog:
             return self.build_dir.parent / f"{self.build_dir.name}-local" / f"{sid}.nsnd"
         return self.build_dir / f"{sid}.nsnd"
 
-    def file_hash(self, sid: str) -> str | None:
+    def file_sha256(self, sid: str) -> str | None:
+        """The full SHA-256 (64 hex) of the built .nsnd: what `sound.fetch` asks the device to check (1.8)."""
         p = self.nsnd_path(sid)
         if not p.exists():
             return None
-        return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    def file_hash(self, sid: str) -> str | None:
+        """The first 16 hex of file_sha256: the short form in hello's `caps.sounds` and sound.fetch's `hash` (for
+        clients before 1.8, which compare exactly 16)."""
+        h = self.file_sha256(sid)
+        return h[:16] if h else None
 
     def screen_catalog(self, available: set[str] | None = None) -> list[dict[str, Any]]:
         return [{"id": s.id, "display": s.display, "icon": s.icon,

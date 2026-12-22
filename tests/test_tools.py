@@ -1,5 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
+import hashlib
+
 import pytest
 
 from homespeak.voice.tools.base import Conversation
@@ -223,6 +225,9 @@ async def test_sound_fetch(toolset, ctx, services, device_send):
     m = device_send.sent[-1]
     assert m["t"] == "sound.fetch" and m["url"] == "http://voice.invalid:8765/sounds/rain.nsnd"
     assert m["then_play"] == {"sound": "rain"}
+    # 1.8 (#26): the whole SHA-256, plus the 16-hex prefix older clients compare
+    full = hashlib.sha256(services.sounds.catalog.nsnd_path("rain").read_bytes()).hexdigest()
+    assert m["sha256"] == full and m["hash"] == full[:16]
 
 
 async def test_a_sound_the_device_dropped_is_fetched_again(toolset, ctx, services, device_send):

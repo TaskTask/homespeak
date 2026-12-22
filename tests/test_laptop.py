@@ -178,6 +178,23 @@ async def test_fetch_checks_hash_then_plays(sat, tmp_path):
     assert sat.sounds.held() == [{"id": "ocean", "hash": h}]
 
 
+async def test_fetch_checks_the_full_sha256(sat, tmp_path):
+    """1.8 (#26): `sha256` (all 64 hex) is checked when sent, and wins over a matching short `hash`; a fetch with no
+    hash at all is refused."""
+    blob = make_nsnd(tmp_path)
+    sat.blobs["http://s/sounds/ocean.nsnd"] = blob
+    full = hashlib.sha256(blob).hexdigest()
+    bad = full[:63] + ("0" if full[63] != "0" else "1")   # right prefix, wrong file
+    for m in ({"hash": full[:16], "sha256": bad}, {}):
+        await sat._fetch({"t": "sound.fetch", "id": "ocean", "url": "http://s/sounds/ocean.nsnd", **m})
+        assert sat.wire.text[-1] == {"t": "sound.fetched", "id": "ocean", "ok": False}
+    assert sat.sounds.held() == []
+    await sat._fetch({"t": "sound.fetch", "id": "ocean", "url": "http://s/sounds/ocean.nsnd", "hash": "junk",
+                      "sha256": full.upper()})
+    assert sat.wire.text[-1] == {"t": "sound.fetched", "id": "ocean", "ok": True}
+    assert sat.sounds.held() == [{"id": "ocean", "hash": full[:16]}]
+
+
 async def test_generated_sound_and_stop(sat):
     await sat.on_text({"t": "sound.play", "sound": "fan", "minutes": 30})
     st = sat.wire.text[-1]

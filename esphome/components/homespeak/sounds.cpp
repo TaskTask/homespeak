@@ -128,6 +128,33 @@ bool valid_sound_id(std::string_view id) {
   return true;
 }
 
+bool sound_url_ok(std::string_view url, std::string_view host, uint16_t port) {
+  if (host.empty() || port == 0)
+    return false;
+  const bool v6 = host.find(':') != std::string_view::npos;
+  std::string origin = "https://";
+  if (v6)
+    origin += "[";
+  origin += host;
+  if (v6)
+    origin += "]";
+  origin += ":" + std::to_string(port) + "/";
+  return url.size() > origin.size() && url.compare(0, origin.size(), origin) == 0;
+}
+
+bool sound_hash_ok(std::string_view want, std::string_view have) {
+  if (want.size() < 16 || want.size() > 64 || have.size() != 64)
+    return false;
+  for (size_t i = 0; i < want.size(); i++) {
+    char c = want[i];
+    if (c >= 'A' && c <= 'F')
+      c = static_cast<char>(c - 'A' + 'a');
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) || c != have[i])
+      return false;
+  }
+  return true;
+}
+
 float volume_gain(int level) {
   if (level <= 0)
     return 0.0f;

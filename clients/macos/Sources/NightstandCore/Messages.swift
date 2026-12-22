@@ -84,7 +84,8 @@ public enum ServerMessage: Equatable {
     case soundPlay(SoundPlay)
     case soundStop
     case soundVolume(Int)
-    case soundFetch(id: String, url: String, size: Int?, hash: String?, thenPlay: SoundPlay?)
+    /// `hash`: the first 16 hex of the file's sha256; `sha256` (1.8): all 64, checked instead when sent.
+    case soundFetch(id: String, url: String, size: Int?, hash: String?, sha256: String? = nil, thenPlay: SoundPlay?)
     case ping
     case pong
     // display
@@ -126,7 +127,7 @@ public enum ServerMessage: Equatable {
         case "sound.volume": return .soundVolume(int(m["level"]) ?? 3)
         case "sound.fetch":
             guard let id = str(m["id"]), let url = str(m["url"]) else { return .unknown(t) }
-            return .soundFetch(id: id, url: url, size: int(m["size"]), hash: str(m["hash"]),
+            return .soundFetch(id: id, url: url, size: int(m["size"]), hash: str(m["hash"]), sha256: str(m["sha256"]),
                                thenPlay: SoundPlay(m["then_play"]))
         case "ping": return .ping
         case "pong": return .pong

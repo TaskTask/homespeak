@@ -71,6 +71,15 @@ std::optional<NsndHeader> parse_nsnd(const uint8_t *blob, size_t len, bool check
 // A sound id the device keeps: 1 to 32 of a-z 0-9 _ -.
 bool valid_sound_id(std::string_view id);
 
+// sound.fetch rules (protocol 1.8, #26). The URL must be on the origin of the link: https://<host>:<port>/... with
+// the host and port the device connected to (IPv6 literals in brackets), so the file comes over the same pinned
+// TLS. Nothing else, not even another port on the same host.
+bool sound_url_ok(std::string_view url, std::string_view host, uint16_t port);
+// The hash a downloaded file must have: `want` is the server's `sha256` (64 hex, 1.8) or, from an older server, the
+// 16-hex `hash` prefix; `have` is the file's sha256 as 64 lower-case hex. A `want` shorter than 16 hex (or none),
+// longer than 64, or not hex, never matches.
+bool sound_hash_ok(std::string_view want, std::string_view have);
+
 // 0..8 -> linear gain: 8 is full scale, each step below is 4 dB, 0 is silent.
 float volume_gain(int level);
 

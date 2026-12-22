@@ -392,7 +392,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
     bg = _background(case.background, catalog)
     if not case.sound_server_down:
         # every loop sound is fetchable in evals, built or not
-        catalog.file_hash = lambda sid: "evalhash"            # type: ignore[method-assign]
+        catalog.file_sha256 = lambda sid: "evalhash"          # type: ignore[method-assign]
         real_path = catalog.nsnd_path
         catalog.nsnd_path = lambda sid: _FakePath(real_path(sid))   # type: ignore[method-assign]
     device = FakeDevice(fetch_ok=not case.fetch_fails)

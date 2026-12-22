@@ -185,6 +185,9 @@ void Satellite::handle_text(std::string_view json, double now) {
       this->io_.log(2, "the server speaks another protocol major; it will close the link");
     if (doc["server_time"].is<double>())
       this->clock_offset_ = doc["server_time"].as<double>() - now;
+    this->clock_known_ = true;
+    this->clock_from_wall_ = false;
+    this->sync_wall_(now, false);  // saved with the timers just below
     JsonVariantConst cfg = doc["config"];
     this->apply_config_(&cfg);
     JsonVariantConst timers = doc["timers"];
@@ -201,6 +204,7 @@ void Satellite::handle_text(std::string_view json, double now) {
         ids.add(id);
       this->send_(to_json(m));
     }
+    this->persist_();  // a snooze from before is told now
     this->io_.log(1, "welcome: on Homespeak");
   } else if (t == "config") {
     JsonVariantConst cfg = doc["config"];
@@ -310,7 +314,9 @@ void Satellite::handle_text(std::string_view json, double now) {
       return;
     }
     this->make_room_(id, size);
-    this->io_.fetch_sound(id, str(doc["url"]), str(doc["hash"]));
+    // 1.8: the whole sha256 when the server sends it; the 16-hex `hash` from an older server
+    const std::string sha = str(doc["sha256"]);
+    this->io_.fetch_sound(id, str(doc["url"]), sha.empty() ? str(doc["hash"]) : sha);
   }
   // Anything else (pong, the screen's messages, newer ones) is ignored, as the protocol says.
 }
@@ -364,7 +370,107 @@ void Satellite::set_timers_(const void *json_array, double now) {
     this->mixer_.stop_ring();  // stopped elsewhere (voice, a tool, the screen) or cancelled
     this->io_.log(1, "ring stopped (server)");
   }
+  this->persist_();
   this->changed_();
+}
+
+// ------------------------------------------------------------------------------------- kept across restarts (#28)
+static constexpr double kWallSlackS = 2.0;  // the kept server-minus-wall offset is rewritten only past this drift
+static constexpr size_t kKeptNameMax = 64;
+
+std::string Satellite::state_blob() const {
+  JsonDocument d;
+  d["v"] = 1;
+  if (this->wall_offset_)
+    d["wall_offset"] = *this->wall_offset_;
+  JsonArray ts = d["timers"].to<JsonArray>();
+  size_t n = 0;
+  for (const auto &id : this->timer_order_) {
+    auto it = this->timers_.find(id);
+    if (it == this->timers_.end())
+      continue;
+    if (n++ >= kMaxKeptTimers)
+      break;
+    const TimerInfo &t = it->second;
+    JsonObject o = ts.add<JsonObject>();
+    o["id"] = t.id;
+    o["kind"] = t.kind;
+    o["name"] = t.name.substr(0, kKeptNameMax);
+    o["ends_at"] = t.ends_at;
+    o["duration_s"] = t.duration_s;
+    if (t.ringing)
+      o["ringing"] = true;
+  }
+  JsonArray s = d["silenced"].to<JsonArray>();
+  for (const auto &id : this->silenced_)
+    s.add(id);
+  if (this->pending_snooze_)
+    d["snooze"] = true;  // snoozed offline: the server hears timer.snooze, not timer.stop, after the welcome
+  return to_json(d);
+}
+
+void Satellite::persist_() {
+  if (this->restoring_)
+    return;
+  std::string b = this->state_blob();
+  if (b == this->saved_)
+    return;
+  this->saved_ = std::move(b);
+  this->io_.save_state(this->saved_);
+}
+
+void Satellite::restore(std::string_view blob, double now) {
+  if (blob.empty())
+    return;
+  JsonDocument d;
+  if (deserializeJson(d, blob.data(), blob.size()) != DeserializationError::Ok || !d.is<JsonObject>() ||
+      d["v"].as<int>() != 1) {
+    this->io_.log(2, "the kept timers can't be read; starting without them");
+    return;
+  }
+  this->restoring_ = true;
+  this->saved_ = std::string(blob);
+  if (d["wall_offset"].is<double>())
+    this->wall_offset_ = d["wall_offset"].as<double>();
+  JsonVariantConst ts = d["timers"];
+  this->set_timers_(&ts, now);
+  JsonVariantConst s = d["silenced"];
+  if (s.is<JsonArrayConst>())
+    for (JsonVariantConst v : s.as<JsonArrayConst>())
+      if (this->timers_.count(str(v)))
+        this->silenced_.insert(str(v));
+  this->pending_snooze_ = d["snooze"].as<bool>();
+  this->restoring_ = false;
+  this->io_.log(1, "kept " + std::to_string(this->timers_.size()) + " timer(s) from before the restart");
+  this->sync_wall_(now);
+  this->persist_();
+}
+
+// The kept offset follows the server clock while it is known; after a restart it is how the server clock comes
+// back, as soon as the board has a wall clock.
+void Satellite::sync_wall_(double now, bool save) {
+  const auto wall = this->io_.wall_time();
+  if (!wall)
+    return;
+  if (this->clock_known_ && this->clock_from_wall_) {
+    // no server since the restart: the wall clock is the only source, so a correction (SNTP after the RTC) moves
+    // the server clock with it; the kept offset stays what the server last said
+    this->clock_offset_ = *wall + *this->wall_offset_ - now;
+  } else if (this->clock_known_) {
+    const double off = std::round(now + this->clock_offset_ - *wall);
+    if (!this->wall_offset_ || std::fabs(off - *this->wall_offset_) >= kWallSlackS) {
+      this->wall_offset_ = off;
+      if (save)
+        this->persist_();
+    }
+  } else if (this->wall_offset_) {
+    this->clock_offset_ = *wall + *this->wall_offset_ - now;
+    this->clock_known_ = true;
+    this->clock_from_wall_ = true;
+    if (!this->timers_.empty())
+      this->io_.log(1, "the clock is back (wall clock and the kept offset): kept timers ring on time");
+    this->changed_();
+  }
 }
 
 void Satellite::handle_audio(const uint8_t *data, size_t len) {
@@ -570,12 +676,14 @@ void Satellite::snooze(double now) {
   this->io_.log(1, "snoozed (button)");
   if (!this->send_("{\"t\":\"timer.snooze\"}"))
     this->pending_snooze_ = true;
+  this->persist_();
   this->changed_();
 }
 
 void Satellite::stop_alert_(double now) {
   const auto ids = this->ringing_ids(now);
   this->silenced_.insert(ids.begin(), ids.end());
+  this->persist_();
   this->mixer_.stop_ring();
   this->io_.log(1, "ring stopped (button or stop word)");
   JsonDocument m;
@@ -605,8 +713,11 @@ void Satellite::set_mute(bool muted, double /*now*/) {
 
 // ------------------------------------------------------------------------------------------------------- the clock
 void Satellite::tick(double now) {
+  this->sync_wall_(now);
   const double n = now + this->clock_offset_;
   for (const auto &id : this->timer_order_) {
+    if (!this->clock_known_)
+      break;  // kept timers wait for the clock (restore)
     const TimerInfo &t = this->timers_[id];
     if (this->rung_.count(id) || this->silenced_.count(id))
       continue;
@@ -646,6 +757,8 @@ void Satellite::tick(double now) {
 // server), so one nobody stopped while offline stops showing and ducking when its ring ends.
 std::vector<std::string> Satellite::ringing_ids(double now) const {
   std::vector<std::string> out;
+  if (!this->clock_known_)
+    return out;
   const double n = now + this->clock_offset_;
   const bool sounding = this->mixer_.ringing(now);
   for (const auto &id : this->timer_order_) {
@@ -845,6 +958,8 @@ bool Satellite::wants_duck(double now) const {
 }
 
 bool Satellite::timer_active(double now) const {
+  if (!this->clock_known_)
+    return false;
   const double n = now + this->clock_offset_;
   for (const auto &kv : this->timers_)
     if (!kv.second.ringing && kv.second.ends_at > n)
@@ -855,6 +970,8 @@ bool Satellite::timer_active(double now) const {
 LedTimer Satellite::first_timer(double now) const {
   const double n = now + this->clock_offset_;
   LedTimer out;
+  if (!this->clock_known_)
+    return out;
   double best = 0.0;
   bool found = false;
   for (const auto &kv : this->timers_) {
