@@ -145,6 +145,9 @@ async def to_code(config):
     # Updates from Homespeak go on trial: the bootloader boots an unconfirmed image once, and the component confirms
     # it (or rolls it back) itself, so this holds without ESPHome's ota: and safe_mode (which builds may leave out).
     esp32.add_idf_sdkconfig_option("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", True)
+    # SNTP: the gateway first, then pool.ntp.org (HomespeakComponent::sntp_prefer_gateway_). lwip keeps only one
+    # server by default, and quietly drops the rest the sntp clock is given.
+    esp32.add_idf_sdkconfig_option("CONFIG_LWIP_SNTP_MAX_SERVERS", 3)
     cg.add(var.set_aec(config[CONF_AEC]))
     cg.add(var.set_mic_gain(config[CONF_MIC_GAIN]))
     for w in config[CONF_WAKE_WORDS]:

@@ -140,7 +140,8 @@ it from there, aborted at every boot). The log says which: "pre-roll on: a 1.5 s
 Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. The last timers
 list, the timers stopped on the device, and the server's clock (as an offset from the wall clock) are kept in NVS
 (`hs_state`, #28), so after a restart with Homespeak down the device still rings them, as soon as it has a wall
-clock: SNTP (`time: sntp` in homespeak.yaml, the public NTP pool), or the RTC, which keeps the time it took from
+clock: SNTP (`time: sntp` in homespeak.yaml: the LAN gateway first, which most home routers answer and which
+stays reachable when the internet is down, then pool.ntp.org), or the RTC, which keeps the time it took from
 Homespeak through a software, panic or watchdog restart. With neither (a power cut, no NTP, Homespeak down) the
 timers wait for Homespeak, never ringing against a guessed time. Sleep sounds come
 from `sound.fetch` (same origin, same pinned TLS, the full SHA-256 checked) or are generated on the device (surf, fan, brown,

@@ -103,3 +103,18 @@ test("the Firmware box never prints null for a line that isn't there", async () 
   assert.equal(settings.kids.length, 1, "one toggle: Updates from Homespeak (the lock is gone, D107)");
   assert.doesNotMatch(box.text, /Locked/);
 });
+
+test("a link taken over by another address, in words (#24)", async () => {
+  const { linkText } = await import("../../src/homespeak/core/ui/devices.js");
+  assert.equal(linkText(undefined), null);
+  assert.equal(linkText({}), null);
+  const t = linkText({ takeovers: 3, last_from: "10.0.0.9", last_was: "10.0.0.5", held_back: 1 });
+  assert.equal(t.cls, "attn");
+  assert.match(t.text, /another address took its voice link 3×/);
+  assert.match(t.text, /last from 10\.0\.0\.9, taking it from 10\.0\.0\.5/);
+  assert.match(t.text, /1 reconnect held back/);
+  assert.match(linkText({ held_back: 2 }).text, /^2 reconnects held back/);
+  const st = deviceStatus(dev({ enabled: true, connected: true, links: { takeovers: 1 } }, {}));
+  assert.deepEqual(st, { cls: "attn", text: "Needs attention: another connection is using its voice link" });
+  assert.equal(deviceStatus(dev({ enabled: false, links: { takeovers: 1 } }, {})).text, "Nothing turned on");
+});

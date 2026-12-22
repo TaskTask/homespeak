@@ -809,6 +809,7 @@ class Core:
             voice["variant"] = str(st.get("variant") or "")
             voice["busy"] = bool(st.get("busy"))
             voice["diag"] = dict(st.get("diag") or {}) if isinstance(st.get("diag"), dict) else {}
+            voice["links"] = dict(st.get("links") or {}) if isinstance(st.get("links"), dict) else {}
         else:
             voice["connected"] = False
             voice["secure"] = False
@@ -817,6 +818,7 @@ class Core:
             voice["variant"] = ""
             voice["busy"] = False
             voice["diag"] = {}
+            voice["links"] = {}
 
         if display["enabled"]:
             sl = screens_live.get(display["screen_id"]) or {}

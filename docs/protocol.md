@@ -20,6 +20,13 @@ from Homespeak, pair again". **404** (unknown name) comes only with a token that
 has it: a `DEVICE_TOKENS` entry left behind after its device was removed, or a server with `allow_open`. A token
 revoked on the Devices page closes the links it opened with code **4004**; the device's reconnect then gets 401.
 
+One link per device name: a new `/v1/device` link closes the open one with code **4005** (`another link for this
+device took over`), so a device back from a restart doesn't wait for its old link to time out. From another address
+that is two devices with one token, or someone else holding it: the server logs a warning and the Devices page shows
+it for an hour (#24). A device name may open **6** links a minute; another upgrade gets **429** (`too many
+reconnects`) until the oldest of them is a minute old. A client should take 429 like any failed connect and back off,
+not as a reason to pair again.
+
 Also HTTP: `GET /sounds/<id>.nsnd` (sleep-sound files, no auth: they're public-domain audio), `GET /healthz` and
 `GET /tls/cert.pem` (the server's certificate, public) on both ports. The web page and `/api/*` need the admin
 password: a browser signs in at `/signin` (a form; the session is shared with core's page on 8780, see
@@ -91,7 +98,8 @@ device's `sound.dropped`; an older peer just ignores them).
   `hello{proto, fw}` (optional in 1.0); another major closes the screen link with 4001. A screen should check the
   server's major in the server's `hello` and stop if it differs.
 
-Close codes 4000-4999 are the server's; the reason is UTF-8, at most 123 bytes.
+Close codes 4000-4999 are the server's (4005: another link for the device took over, see above); the reason is
+UTF-8, at most 123 bytes.
 
 ## Pairing
 

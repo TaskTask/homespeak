@@ -428,6 +428,7 @@ api:
 # A wall clock that doesn't need Homespeak (#28): the homespeak component keeps the timers and the server's clock
 # (as an offset from this one) in NVS, so after a power cut with Homespeak down it can still ring them once SNTP
 # answers. Without it the clock comes back only with Homespeak (the RTC keeps it through a software restart).
+# The component points it at the LAN gateway first and pool.ntp.org after it, at each Wi-Fi connect.
 time:
   - platform: sntp
     id: sntp_time

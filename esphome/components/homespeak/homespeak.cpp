@@ -9,7 +9,9 @@
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_mac.h>
+#include <esp_netif.h>
 #include <esp_ota_ops.h>
+#include <esp_sntp.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
@@ -224,6 +226,7 @@ void HomespeakComponent::loop() {
     switch (this->phase_) {
       case Phase::WAIT_NETWORK:
         this->attempted_ = true;
+        this->sntp_prefer_gateway_();
         this->next_step_();
         break;
       case Phase::BACKOFF:
@@ -298,6 +301,26 @@ void HomespeakComponent::loop() {
   }
 
   this->notify_state_();
+}
+
+// The wall clock (#28) asks the LAN gateway first, which serves NTP on most home routers (and is what DHCP hands out
+// for it), with pool.ntp.org behind it: a power cut that took the internet down too still gets the time once the
+// router is back. Set at each connect, as the gateway may differ; only when the yaml has an sntp clock running.
+// lwip's own DHCP option 42 path is not used: it clears every server it didn't get from DHCP, so no fallback.
+void HomespeakComponent::sntp_prefer_gateway_() {
+  if (!esp_sntp_enabled())
+    return;
+  esp_netif_t *nif = esp_netif_get_default_netif();
+  esp_netif_ip_info_t ip{};
+  if (nif == nullptr || esp_netif_get_ip_info(nif, &ip) != ESP_OK || ip.gw.addr == 0) {
+    ESP_LOGD(TAG, "No gateway address; SNTP keeps its servers");
+    return;
+  }
+  ip_addr_t gw = IPADDR4_INIT(ip.gw.addr);
+  esp_sntp_setserver(0, &gw);                    // copied by lwip
+  esp_sntp_setservername(1, "pool.ntp.org");     // a literal: lwip keeps the pointer
+  esp_sntp_restart();
+  ESP_LOGI(TAG, "SNTP: the gateway " IPSTR " first, pool.ntp.org after it", IP2STR(&ip.gw));
 }
 
 void HomespeakComponent::set_phase_(Phase p) {
