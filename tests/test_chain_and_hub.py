@@ -1026,7 +1026,7 @@ async def test_night_cue_plays_at_once_without_fetching_speech(ctx, monkeypatch)
         assert not audio[-1].data and [e.kind for e in events].count("tool_wait") == 1
 
 
-async def test_no_working_cue_on_a_fast_reply_or_once_words_are_coming(ctx, monkeypatch):
+async def test_no_working_cue_on_a_fast_reply_but_one_before_a_stalled_sentence(ctx, monkeypatch):
     from homespeak.voice.brains import base as brain_base
     monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
     tts = FakeTTS()
@@ -1034,12 +1034,20 @@ async def test_no_working_cue_on_a_fast_reply_or_once_words_are_coming(ctx, monk
                                     slow_toolset(), ctx, "time?")
     await asyncio.sleep(0.1)                                         # the watchdog is gone with the exchange
     assert tts.spoken == ["Ten thirty."] and "tool_wait" not in [e.kind for e in events]
-    # the first words came in time, the sentence ends after the deadline: no "one moment" in front of it
+    # a few words in time, then a stall (the model writing show_recipe's arguments) before the sentence ends:
+    # nothing was speakable, so the cue still comes (Codex review), once, before the sentence
+    from homespeak.voice.brains.chain import FILLER
     llm = PausedLLM([[text("Here's"), text(" banana bread."), DONE]], {(0, 1): 0.15})
     tts = FakeTTS()
     ctx.conversation.turn_index += 1
     events, _ = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(), ctx, "bread?")
-    assert tts.spoken == ["Here's banana bread."] and "tool_wait" not in [e.kind for e in events]
+    assert tts.spoken == [FILLER, "Here's banana bread."] and [e.kind for e in events].count("tool_wait") == 1
+    # a whole sentence in time: queued for speech, so no cue however long the rest takes
+    llm = PausedLLM([[text("Sure. Here"), text("'s banana bread."), DONE]], {(0, 1): 0.15})
+    tts = FakeTTS()
+    ctx.conversation.turn_index += 1
+    events, _ = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(), ctx, "bread?")
+    assert FILLER not in tts.spoken and "tool_wait" not in [e.kind for e in events]
 
 
 async def test_working_cue_counts_from_the_end_of_speech(ctx, monkeypatch):

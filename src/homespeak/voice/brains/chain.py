@@ -209,8 +209,8 @@ class ChainBrain:
                         if not text:
                             continue
                         buf += text
-                        if spoken(text).strip():
-                            cue.said()           # words are on their way: no "one moment" before them
+                        if speaker is None and spoken(text).strip():
+                            cue.said()           # nothing is spoken: the words shown are the answer
                         text = shown.feed(text)
                         if text:
                             round_text += text
@@ -219,6 +219,7 @@ class ChainBrain:
                         pending["text"] = buf
                         for s in sentences:
                             if spoken(s):
+                                cue.said()       # speech is on its way: no "one moment" in front of it
                                 await speech_q.put(spoken(s))
                     elif ev.kind == "tool_call":
                         calls.append(ev.tool_call)
@@ -232,12 +233,14 @@ class ChainBrain:
                     await turn.emit(TurnEvent("reply_text", {"delta": delta(rest)}))
                 pending["text"] = ""
                 if spoken(buf.strip()):
+                    cue.said()
                     await speech_q.put(spoken(buf.strip()))
                 if last and calls:
                     calls = []      # a vendor that ignored tool_choice: nothing runs past the last round
                 if last and not round_text.strip() and not turn.cancelled.is_set():
                     round_text = OUT_OF_STEPS
                     await turn.emit(TurnEvent("reply_text", {"delta": delta(round_text)}))
+                    cue.said()
                     await speech_q.put(round_text)
                 await turn.emit(TurnEvent("llm_response", {"text": round_text, "tool_calls": calls,
                                                            "usage": usage}))
