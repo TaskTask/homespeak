@@ -234,7 +234,8 @@ voice-laptop --pair --server homespeak.lan    # the same with a typed-in address
 voice-laptop --wake-model hey_jarvis --wake-threshold 0.5 --wake-patience 3     # later: uses the kept token
 ```
 
-`--pair` (#38) keeps the server, its certificate pin, the token and the device name (`laptop-` and six hex digits
+`--pair` (#38) asks you to confirm you approved it and the page showed the same pin (not when you gave the full
+`--tls-pin`), then keeps the server, its certificate pin, the token and the device name (`laptop-` and six hex digits
 of the machine's MAC) in `~/.config/nightstand-voice/laptop.toml`, mode 600. `voice-laptop --find` lists the servers
 it sees. A typed-in token (`VOICE_DEVICE_TOKEN=... voice-laptop --name voice-laptop ...`) still works.
 

@@ -183,6 +183,9 @@ final class AppModel: ObservableObject {
         link.start()
     }
 
+    /// "Yes, I approved it on the Devices page and it showed this pin" (or no: nothing is kept).
+    func confirmPairing(_ yes: Bool) { pairLink?.confirm(yes) }
+
     func cancelPairing() {
         pairLink?.cancel()
         pairLink = nil

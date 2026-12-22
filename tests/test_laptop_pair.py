@@ -16,6 +16,11 @@ from homespeak.voice.laptop.pair import Found, PairError
 PIN = "0123456789abcdef" * 4
 
 
+def YES(prompt):                                              # the person confirms the pin they saw on the page
+    assert "Devices page" in prompt
+    return "y"
+
+
 # ------------------------------------------------------------------ pieces
 def test_hardware_id_from_the_mac_else_the_machine_id():
     assert pair.hardware_id(node=0x0011_22AA_BBCC) == "laptop-aabbcc"
@@ -119,7 +124,8 @@ async def test_read_pin_is_the_servers_certificate(stack):
 async def test_pair_by_typed_in_address_then_connect_as_the_hardware_id(stack, monkeypatch, capsys):
     """The live stack's advert is off (HOMESPEAK_MDNS=off): a typed-in address and the code are enough."""
     monkeypatch.setattr(pair, "hardware_id", lambda: "laptop-aabbcc")
-    task = asyncio.create_task(pair.find_and_pair(f"127.0.0.1:{stack.port}", None, "laptop-test", label="Desk"))
+    task = asyncio.create_task(pair.find_and_pair(f"127.0.0.1:{stack.port}", None, "laptop-test", label="Desk",
+                                                  ask=YES))
     p, (status, res) = await _approve_when_asked(stack, voice=True, area="Office", new={"name": "Desk laptop"})
     assert (p["hw"], p["kind"], p["name"], p["model"]) == ("laptop-aabbcc", "voice", "Desk", "laptop")
     assert status == 200 and res["id"] == "laptop-aabbcc"
@@ -148,7 +154,7 @@ async def test_an_advertised_server_pairs(stack, monkeypatch, capsys):
         return [Found("Homespeak", "127.0.0.1", stack.port, stack.pin[:16])]
     monkeypatch.setattr(pair, "browse", found)
     monkeypatch.setattr(pair, "hardware_id", lambda: "laptop-112233")
-    task = asyncio.create_task(pair.find_and_pair(None, None, "laptop-test"))
+    task = asyncio.create_task(pair.find_and_pair(None, None, "laptop-test", ask=YES))
     _, (status, _) = await _approve_when_asked(stack, voice=True, new={"name": "Laptop"})
     assert status == 200 and (await asyncio.wait_for(task, 10)).name == "laptop-112233"
 
@@ -179,3 +185,70 @@ async def test_paired_as_a_display_only_is_refused(stack, monkeypatch):
     await _approve_when_asked(stack, display=True, new={"name": "Oops"})
     with pytest.raises(PairError, match="voice slot"):
         await asyncio.wait_for(task, 10)
+
+
+async def test_not_confirmed_keeps_nothing_but_a_full_pin_needs_no_confirmation(stack, monkeypatch):
+    """A server that answered could hand out a token nobody approved: unless the full pin came from the person,
+    the token is only kept once they say they approved it on the page and it showed the same pin."""
+    monkeypatch.setattr(pair, "hardware_id", lambda: "laptop-aabbcc")
+    task = asyncio.create_task(pair.find_and_pair(f"127.0.0.1:{stack.port}", stack.pin[:16], "laptop-test",
+                                                  ask=lambda _: ""))
+    await _approve_when_asked(stack, voice=True, new={"name": "Desk"})
+    with pytest.raises(PairError, match="not confirmed"):
+        await asyncio.wait_for(task, 10)
+    task = asyncio.create_task(pair.find_and_pair(f"127.0.0.1:{stack.port}", stack.pin, "laptop-test",
+                                                  ask=lambda _: pytest.fail("asked")))
+    await _approve_when_asked(stack, voice=True, device="laptop-aabbcc")
+    assert (await asyncio.wait_for(task, 10)).name == "laptop-aabbcc"
+
+
+# ------------------------------------------------------------------ against a server that isn't Homespeak
+@pytest.fixture
+async def rogue(tmp_path):
+    """A wss:// server that answers /v1/pair with whatever the test says."""
+    from aiohttp import web
+
+    from homespeak.voice.tls import ensure_certificate, server_context
+    cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
+    pin = ensure_certificate(cert, key, ["127.0.0.1"])
+    script: list[dict] = []
+
+    async def handler(req):
+        ws = web.WebSocketResponse()
+        await ws.prepare(req)
+        await ws.receive()
+        for m in script:
+            await ws.send_str(json.dumps(m))
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/v1/pair", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_context(cert, key))
+    await site.start()
+    yield Found("x", "127.0.0.1", site._server.sockets[0].getsockname()[1], ""), pin, script
+    await runner.cleanup()
+
+
+async def test_a_token_before_any_code_is_refused(rogue):
+    server, pin, script = rogue
+    script[:] = [{"t": "pair.ok", "token": "t", "voice": "laptop-aabbcc", "pin": pin}]
+    with pytest.raises(PairError, match="before any code"):
+        await pair.pair(server, "laptop-aabbcc", "x", "fw", pin, lambda *a: pytest.fail("no code was sent"))
+
+
+async def test_a_code_that_isnt_six_digits_is_refused(rogue):
+    server, pin, script = rogue
+    script[:] = [{"t": "pair.code", "code": "\x1b]0;hi\x07", "id": "r", "pin": pin[:16]}]
+    with pytest.raises(PairError, match="6 digits"):
+        await pair.pair(server, "laptop-aabbcc", "x", "fw", pin, lambda *a: pytest.fail("shown"))
+
+
+async def test_server_text_is_printed_without_control_characters(rogue):
+    server, pin, script = rogue
+    script[:] = [{"t": "pair.refused", "reason": "no\x1b[2J way"}]
+    with pytest.raises(PairError) as e:
+        await pair.pair(server, "laptop-aabbcc", "x", "fw", pin, lambda *a: None)
+    assert "\x1b" not in str(e.value) and "no[2J way" in str(e.value)

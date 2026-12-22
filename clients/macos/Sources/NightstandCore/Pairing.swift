@@ -150,18 +150,24 @@ extension PairEvent {
         guard let m = try? JSONText.parse(text) else { return .other }
         switch m["t"] as? String {
         case "pair.code":
-            guard let code = str(m["code"]), let id = str(m["id"]) else { return .other }
+            guard let code = str(m["code"]), code.count == 6, code.allSatisfy({ ("0"..."9").contains($0) }),
+                  let id = str(m["id"]) else { return .refused(reason: "a pairing code that isn't 6 digits") }
             return .code(code: code, id: id, expiresIn: int(m["expires_in"]) ?? 600, serverPin: str(m["pin"]))
         case "pair.ok":
             guard let token = str(m["token"]), !token.isEmpty else { return .refused(reason: "pair.ok without a token") }
             return .ok(token: token, device: str(m["device"]) ?? "", voice: str(m["voice"]), pin: str(m["pin"]))
         case "pair.rejected": return .rejected
         case "pair.expired": return .expired
-        case "pair.refused": return .refused(reason: str(m["reason"]) ?? "?")
+        case "pair.refused": return .refused(reason: printable(str(m["reason"]) ?? "?"))
         case "ping": return .ping
         default: return .other
         }
     }
+}
+
+/// Server-supplied text for the UI: no control characters, at most 200 of them.
+func printable(_ s: String) -> String {
+    String(String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }).prefix(200))
 }
 
 /// The pair link's state, driven by what the server sends. `certPin` is the SHA-256 of the certificate the link
@@ -170,24 +176,40 @@ public struct PairSession: Equatable {
     public enum State: Equatable {
         case connecting
         case waiting(code: String, shortPin: String, expiresIn: Int)
+        /// The server sent a token: kept only once the person confirms they approved it on the Devices page and it
+        /// showed the same pin (`confirm`). A server that answered the advert or the address could otherwise hand
+        /// out a token nobody approved, and the app would send it the room's audio.
+        case approved(token: String, device: String, name: String, pin: String)
         case paired(token: String, device: String, name: String, pin: String)
         case failed(String)
     }
 
     public let hw: String
     public let certPin: String
+    /// The person typed in the full pin (out of band): the certificate is known, so no confirmation is needed.
+    public let vouched: Bool
     public private(set) var state: State = .connecting
 
-    public init(hw: String, certPin: String) {
+    public init(hw: String, certPin: String, vouched: Bool = false) {
         self.hw = hw
         self.certPin = certPin.lowercased()
+        self.vouched = vouched
     }
 
+    /// The link has nothing more to say: a token came (approved or paired) or it failed.
     public var finished: Bool {
         switch state {
-        case .paired, .failed: return true
+        case .approved, .paired, .failed: return true
         default: return false
         }
+    }
+
+    /// The person's answer to "did you approve it on the Devices page, and did it show this pin?".
+    public mutating func confirm(_ yes: Bool) {
+        guard case let .approved(token, device, name, pin) = state else { return }
+        state = yes ? .paired(token: token, device: device, name: name, pin: pin)
+            : .failed("Not confirmed, so nothing was kept. If you didn't approve it, something else answered as "
+                      + "Homespeak: pair by address with the full pin from the Devices page.")
     }
 
     /// Feed a text frame; returns a reply to send (a `pong`), if any.
@@ -203,13 +225,19 @@ public struct PairSession: Equatable {
                 state = .waiting(code: code, shortPin: Pairing.shortPin(certPin), expiresIn: expiresIn)
             }
         case let .ok(token, device, voice, pin):
+            guard case .waiting = state else {      // nobody could have approved a request with no code yet
+                state = .failed("The server sent a token before any code. Not pairing.")
+                return nil
+            }
             if voice != hw {
                 state = .failed("Homespeak paired this Mac without a voice slot named \(hw). Pair it again as a "
                                 + "voice device on the Devices page.")
             } else if let p = pin, !p.isEmpty, p.lowercased().filter({ $0 != ":" }) != certPin {
                 state = .failed("The server's reply names another certificate than the one on this link.")
             } else {
-                state = .paired(token: token, device: device.isEmpty ? hw : device, name: hw, pin: certPin)
+                let dev = printable(device).isEmpty ? hw : String(printable(device).prefix(64))
+                state = vouched ? .paired(token: token, device: dev, name: hw, pin: certPin)
+                    : .approved(token: token, device: dev, name: hw, pin: certPin)
             }
         case .rejected: state = .failed(Pairing.closeReason(4010)!)
         case .expired: state = .failed(Pairing.closeReason(4011)!)

@@ -79,10 +79,34 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(s.handle(#"{"t":"rings","list":[]}"#))                          // anything else: ignored
         XCTAssertEqual(s.state, .waiting(code: "123456", shortPin: "0123456789abcdef", expiresIn: 600))
         _ = s.handle(#"{"t":"pair.ok","token":"tok","device":"desk","voice":"mac-aabbcc","screen":null,"pin":"\#(pin)"}"#)
-        XCTAssertEqual(s.state, .paired(token: "tok", device: "desk", name: "mac-aabbcc", pin: pin))
+        XCTAssertEqual(s.state, .approved(token: "tok", device: "desk", name: "mac-aabbcc", pin: pin))
         XCTAssertTrue(s.finished)
         s.closed(code: 1000, error: nil)                                               // the normal close after it
+        XCTAssertEqual(s.state, .approved(token: "tok", device: "desk", name: "mac-aabbcc", pin: pin))
+        var no = s
+        no.confirm(false)                                                              // not approved by the person
+        guard case .failed = no.state else { return XCTFail("an unconfirmed token must not be kept") }
+        s.confirm(true)
         XCTAssertEqual(s.state, .paired(token: "tok", device: "desk", name: "mac-aabbcc", pin: pin))
+    }
+
+    func testAFullPinFromThePersonNeedsNoConfirmation() {
+        var s = PairSession(hw: "mac-aabbcc", certPin: pin, vouched: true)
+        _ = s.handle(#"{"t":"pair.code","code":"123456","id":"r1"}"#)
+        _ = s.handle(#"{"t":"pair.ok","token":"tok","device":"","voice":"mac-aabbcc"}"#)
+        XCTAssertEqual(s.state, .paired(token: "tok", device: "mac-aabbcc", name: "mac-aabbcc", pin: pin))
+    }
+
+    func testARogueServersShortcutsAreRefused() {
+        var s = PairSession(hw: "mac-aabbcc", certPin: pin)
+        _ = s.handle(#"{"t":"pair.ok","token":"tok","voice":"mac-aabbcc"}"#)                  // no code first
+        XCTAssertEqual(s.state, .failed("The server sent a token before any code. Not pairing."))
+        var t = PairSession(hw: "mac-aabbcc", certPin: pin)
+        _ = t.handle(#"{"t":"pair.code","code":"12345x","id":"r1"}"#)
+        XCTAssertEqual(t.state, .failed("The server refused: a pairing code that isn't 6 digits"))
+        var u = PairSession(hw: "mac-aabbcc", certPin: pin)
+        _ = u.handle(#"{"t":"pair.refused","reason":"no\u001b[2J way"}"#)
+        XCTAssertEqual(u.state, .failed("The server refused: no[2J way"))
     }
 
     func testRefusedOutcomes() {

@@ -136,6 +136,14 @@ final class PairLink: NSObject, URLSessionWebSocketDelegate {
         t.resume()
     }
 
+    /// The person's answer once a token came (`PairSession.confirm`).
+    func confirm(_ yes: Bool) {
+        guard var p = pair else { return }
+        p.confirm(yes)
+        pair = p
+        onState(p.state)
+    }
+
     func cancel() {
         done = true
         task?.cancel(with: .goingAway, reason: nil)
@@ -216,7 +224,8 @@ final class PairLink: NSObject, URLSessionWebSocketDelegate {
             if webSocketTask === task { finish(.failed("The server showed no certificate.")) }
             return
         }
-        pair = PairSession(hw: hw, certPin: pin)
+        // a full pin typed in by the person already names this certificate: nothing to confirm afterwards
+        pair = PairSession(hw: hw, certPin: pin, vouched: !choice.advertised && choice.pin.count == 64)
         webSocketTask.send(.string(Pairing.hello(hw: hw, name: label, fw: Satellite.fw))) { _ in }
         receive(webSocketTask)
     }

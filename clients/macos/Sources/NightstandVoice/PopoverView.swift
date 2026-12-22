@@ -327,6 +327,16 @@ struct PairSection: View {
                 Spacer()
                 Button("Cancel", action: model.cancelPairing)
             }
+        case let .approved(_, _, _, pin):
+            Text("Homespeak sent this Mac its token.").font(.callout)
+            Text("Did you approve it yourself on the Devices page, and did the page show the pin "
+                 + "\(Pairing.prettyShort(pin))?")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("No") { model.confirmPairing(false) }
+                Button("Yes, keep it") { model.confirmPairing(true) }.keyboardShortcut(.defaultAction)
+            }
         case let .paired(_, device, name, _):
             Label("Paired as \(name) (device \(device)).", systemImage: "checkmark.seal")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)

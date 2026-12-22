@@ -66,7 +66,10 @@ with a code; no address, pin or token to type:
    neither, the app takes it on first use. It then shows a 6-digit code and Homespeak's short pin.
 3. On Homespeak's Devices page, check the page shows the same pin, then approve the request ("*Mac name* wants to
    pair") with that code as a voice device (a new one, or an existing device's voice slot).
-4. The app keeps the token in the Keychain and the server and full pin in Settings, and connects as its hardware
+4. The app asks whether you approved it yourself and the page showed the same pin; **Yes, keep it** (a server
+   that answered in Homespeak's place could send a token nobody approved, so nothing is kept without this; a full
+   pin typed in skips it).
+5. The app keeps the token in the Keychain and the server and full pin in Settings, and connects as its hardware
    id: `mac-` and the last six hex digits of the Mac's hardware UUID. Nobody types or changes that ID.
 
 Pairing again replaces the token. A typed-in token (Advanced) is the older `voice-mac` device's and ends the

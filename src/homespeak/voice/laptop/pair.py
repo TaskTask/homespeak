@@ -113,6 +113,11 @@ def pretty_short(pin: str) -> str:
     return " ".join(s[i:i + 4] for i in range(0, len(s), 4))
 
 
+def printable(s: Any, limit: int = 200) -> str:
+    """Server-supplied text, safe for a terminal: no control characters (no escape sequences)."""
+    return "".join(c for c in str(s or "") if c.isprintable())[:limit]
+
+
 def pretty_code(code: str) -> str:
     return f"{code[:3]} {code[3:]}" if len(code) == 6 else code
 
@@ -275,6 +280,7 @@ async def pair(server: Found, hw: str, name: str, fw: str, pin: str,
             raise PairError(f"can't reach {server.server} ({e})") from None
         async with ws:
             await ws.send_str(json.dumps(hello(hw, name, fw)))
+            got_code = False
             while True:
                 m = await ws.receive()
                 if m.type != aiohttp.WSMsgType.TEXT:
@@ -289,19 +295,24 @@ async def pair(server: Found, hw: str, name: str, fw: str, pin: str,
                     await ws.send_str(protocol.msg("pong"))
                 elif t == "pair.code":
                     code = str(msg.get("code") or "")
+                    if not re.fullmatch(r"[0-9]{6}", code):
+                        raise PairError("the server's pairing code isn't 6 digits")
                     if msg.get("pin") and short_pin(str(msg["pin"])) != short_pin(pin):
                         raise PairError("the server names another certificate than the one on this link")
+                    got_code = True
                     on_code(code, short_pin(pin), int(msg.get("expires_in") or 600))
                 elif t == "pair.ok":
+                    if not got_code:      # nobody could have approved a request with no code yet
+                        raise PairError("the server sent a token before any code; not pairing")
                     check_ok(msg, hw, pin)
-                    return Paired(token=msg["token"], device=str(msg.get("device") or hw), name=hw, pin=pin,
+                    return Paired(token=msg["token"], device=printable(msg.get("device"), 64) or hw, name=hw, pin=pin,
                                   server=server.server)
                 elif t == "pair.rejected":
                     raise PairError("rejected on the Devices page")
                 elif t == "pair.expired":
                     raise PairError("not approved within 10 minutes (or this machine asked again); try again")
                 elif t == "pair.refused":
-                    raise PairError(f"the server refused: {msg.get('reason') or '?'}")
+                    raise PairError(f"the server refused: {printable(msg.get('reason')) or '?'}")
 
 
 # ---------------------------------------------------------------------------------------------- keeping the token
@@ -367,13 +378,14 @@ async def find_and_pair(address: str | None, tls_pin: str | None, fw: str, label
                             "does). Type its address instead: voice-laptop --pair --server <host>[:8766]")
         server = choose(found, ask)
     pin = await read_pin(server.host, server.port)
+    vouched = len(server.pin) == 64 and server.pin == pin       # the full pin came from the person, out of band
     if not pin_matches(pin, server.pin):
         raise PairError(f"{server.server} shows a certificate with pin {pretty_short(pin)}, not the "
                         f"{'advertised' if not address else 'given'} {pretty_short(server.pin)}; not pairing")
     hw = hardware_id()
     host = socket.gethostname().split(".")[0][:24] or "laptop"
     name = label or f"Laptop ({host})"
-    print(f"Server: {server.name} at {server.server}")
+    print(f"Server: {printable(server.name, 63)} at {server.server}")
 
     def on_code(code: str, short: str, expires_in: int) -> None:
         print(f"\n  Code: {pretty_code(code)}    Homespeak's pin: {pretty_short(short)}\n\n"
@@ -381,4 +393,17 @@ async def find_and_pair(address: str | None, tls_pin: str | None, fw: str, label
               f"Check the page shows the same pin first; if it doesn't, reject it. Waiting up to "
               f"{max(1, expires_in // 60)} minutes ...")
 
-    return await pair(server, hw, name, fw, pin, on_code)
+    got = await pair(server, hw, name, fw, pin, on_code)
+    if not vouched and not confirm(pin, ask):
+        raise PairError("not confirmed, so nothing was kept. If you didn't approve it, something else answered as "
+                        "Homespeak: pair with --server <host> --tls-pin <the full pin from the Devices page>")
+    return got
+
+
+def confirm(pin: str, ask: Callable[[str], str] = input) -> bool:
+    """The person's word that they approved this on Homespeak's Devices page and the page showed the same pin.
+    Without it a server that answered the advert (or the address) could hand out a token nobody approved, and the
+    laptop would send it the room's audio."""
+    a = ask(f"\nApproved. Did you approve it yourself on Homespeak's Devices page, and did the page show the pin "
+            f"{pretty_short(pin)}? [y/N] ")
+    return a.strip().lower() in ("y", "yes")
