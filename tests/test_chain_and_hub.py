@@ -669,6 +669,21 @@ async def test_fallback_still_runs_after_a_working_cue_alone(cfg, services, tool
     assert "speaking" in states                       # the fallback's answer moves the screen on (not only the cue)
 
 
+async def test_speaker_pacing_restarts_after_a_gap(hub_factory):
+    """#31 (Codex review): audio after a gap (a "working on it" cue, then the answer seconds later) is paced from
+    now, never sent at once to make up the gap, so the device is never more than its lead ahead."""
+    import time as _time
+    from types import SimpleNamespace
+    hub = hub_factory([[DONE]])
+    sat, link = await connect(hub)
+    at = SimpleNamespace(sat=sat, cancelled=asyncio.Event(), exchange_cancel=asyncio.Event(), number=1, spk_seq=0)
+    clock = {"start": _time.monotonic() - 5, "samples": 16000}                # 1 s played, 4 s ago
+    t0 = _time.monotonic()
+    await hub._send_speaker(at, b"\0\0" * 16000, clock)                        # 1 s more
+    assert _time.monotonic() - t0 > 1.0 - sat.lead_s - 0.15
+    assert clock["start"] >= t0
+
+
 async def test_display_device_gets_the_screen_messages(hub_factory, services):
     # a device that shows its own UI (the Mac app: hello caps.display) gets heard/reply/state/level/refused on its
     # own link, with no screen paired, but not the screen's copies of what it already has (timers, mute)

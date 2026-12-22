@@ -1566,7 +1566,7 @@ class Hub:
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
                 await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
-                                       cued=spoke["any"])
+                                       cued=spoke["any"], clock=speak_clock if spoke["any"] else None)
                 return True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
@@ -1790,9 +1790,11 @@ class Hub:
         return False
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
-                          speaker: str | None = None, line: str = "", cued: bool = False) -> None:
+                          speaker: str | None = None, line: str = "", cued: bool = False,
+                          clock: dict[str, float] | None = None) -> None:
         """Re-run a turn whose brain failed, from the text already heard, on the fallback brain. cued: the failed
-        brain already played the request's one "working on it" cue, so this one gives none."""
+        brain already played the request's one "working on it" cue, so this one gives none; clock is then the first
+        try's playback clock, so the cue's audio still buffered on the device counts against the answer's lead."""
         at.queue = asyncio.Queue()
         at.queue.put_nowait(None)
         brain = self.brain_factory(brain_name)
@@ -1804,7 +1806,7 @@ class Hub:
                          entities_hash=self.services.exposure.file.text_hash,
                          toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
         recorder = Recorder(rec)
-        clock = {"start": time.monotonic(), "samples": 0}
+        clock = clock if clock is not None else {"start": time.monotonic(), "samples": 0}
         answered = {"screen": False}
 
         async def emit(ev: TurnEvent) -> None:
@@ -1868,7 +1870,11 @@ class Hub:
             if at.cancelled.is_set() or at.exchange_cancel.is_set():
                 return
             ahead = clock["start"] + clock["samples"] / 16000 - time.monotonic()
-            if ahead > lead:
+            if ahead < 0:
+                # the device has played all it was sent (a gap, as after a "working on it" cue): it plays from now,
+                # so what comes next is paced from now, not sent at once to make up the gap (#31)
+                clock["start"], clock["samples"] = time.monotonic(), 0
+            elif ahead > lead:
                 await asyncio.sleep(ahead - lead + 0.1)
             at.spk_seq = (at.spk_seq + 1) & 0xFFFF
             try:
