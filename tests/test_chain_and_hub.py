@@ -1130,6 +1130,39 @@ async def test_slow_tool_cue_yields_to_a_working_cue_given_meanwhile(ctx, monkey
     assert not cued and "tool_wait" not in [e.kind for e in events]
 
 
+async def test_a_working_cue_that_fails_is_collected_not_lost(ctx, monkeypatch, caplog):
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.base import WorkingCue
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.0)
+
+    async def boom():
+        raise ConnectionResetError("link closed")
+
+    async def emit(ev):
+        pass
+
+    cue = WorkingCue(Turn(id="t", device=ctx.device, tools=None, tool_ctx=ctx, emit=emit, text="x"), boom)
+    cue.start()
+    await asyncio.sleep(0.02)
+    await cue.stop()                                                   # collected: no raise, no lost exception
+    assert "working cue failed" in caplog.text
+
+
+async def test_a_cue_alone_is_not_an_answer(cfg, services, toolset, monkeypatch):
+    """#31 (Codex review): the model was slow and then said nothing: the cue played, and the missed cue follows,
+    with no follow-up window, as for any request that got no answer."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.sounds.cue import missed_pcm
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    llm = PausedLLM([[DONE]], {(0, 0): 0.15})
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("Flair Russian Noyes."), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await _empty_reply_turn(hub)
+    assert brains["test"].tts.spoken == ["One moment."]
+    assert "reply_end" not in link.types()
+    assert (await _turn0_audio(link)) == missed_pcm(5)
+
+
 async def test_screen_stays_thinking_through_a_filler(cfg, services, toolset, monkeypatch):
     """#31 (Codex review): the cue plays, but the paired screen shows "speaking" only with the answer's own audio."""
     from homespeak.voice.brains import base as brain_base

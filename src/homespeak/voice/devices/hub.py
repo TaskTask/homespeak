@@ -1574,7 +1574,8 @@ class Hub:
             if verdict is not None:
                 # log mode: the verdict is only written into the turn log, so the turn never waits on it
                 await asyncio.wait({verdict}, timeout=VERIFY_WAIT_S)
-            if self._missed(at, index, rec, spoke["any"] or bool(voice_act)):
+            # a "working on it" cue alone is not an answer (#31): nothing came of the words, so the missed cue plays
+            if self._missed(at, index, rec, spoke["answer"] or bool(voice_act)):
                 at.missed = True
                 rec.wake = {**rec.wake, "missed_cue": True}
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
@@ -1587,7 +1588,7 @@ class Hub:
             left = speak_clock["start"] + speak_clock["samples"] / 16000 - time.monotonic()
             if left > 0:
                 await asyncio.sleep(left)
-        return spoke["any"] or bool(rec.tool_calls)
+        return spoke["answer"] or bool(rec.tool_calls)
 
     @staticmethod
     def _missed(at: ActiveTurn, index: int, rec: TurnRecord, answered: bool) -> bool:
@@ -1707,7 +1708,7 @@ class Hub:
         log.info("%s: %s %s", sat.name, name, {k: v for k, v in result.items() if k != "score"})
         tts = self._tts(sat.name)
         if tts is not None:
-            spoke["any"] = True
+            spoke["any"] = spoke["answer"] = True
             at.phase = "speaking"
             clock["start"] = time.monotonic()
             await sat.send(msg("speaking"))

@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolCallRecord, ToolContext, ToolSet
+
+log = logging.getLogger(__name__)
 
 EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "tool_result", "tool_wait", "reply_text",
                "reply_audio", "reply_done", "error", "llm_request", "llm_response"}
@@ -91,13 +94,20 @@ class WorkingCue:
         return self._said.is_set()
 
     async def stop(self) -> None:
+        """Call it off and collect the task: one still waiting is cancelled, and one whose cue failed (a closed
+        link) is logged here rather than lost as an unretrieved task exception. It never raises, since it runs in the
+        brains' cleanup; the turn's own next send meets the same failure."""
         self._said.set()
-        if self._task is not None and not self._task.done():
+        if self._task is None:
+            return
+        if not self._task.done():
             self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.warning("the working cue failed: %s", e)
 
     async def _run(self, t0: float) -> None:
         try:
