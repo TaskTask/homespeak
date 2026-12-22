@@ -204,6 +204,8 @@ async def test_a_car_send_is_not_the_next_answer_to_send(toolset, ctx, services,
     ({"dry_run": "no", "vehicles": ONE["vehicles"]}, "dry_run"),
     ({"vehicles": ONE["vehicles"], "devices": {"voice-left": "tesla"}}, "not in cars: vehicles"),
     ({"car": {}}, "unknown keys"),
+    ({"vehicles": {"my-rivian": {"provider": "rivian"}, "my_rivian": {"provider": "rivian"}}}, "its own login"),
+    ({"vehicles": {"x" * 65: {"provider": "rivian"}}}, "up to 64"),
 ])
 def test_config_errors(bad, msg):
     with pytest.raises(ConfigError, match=msg):

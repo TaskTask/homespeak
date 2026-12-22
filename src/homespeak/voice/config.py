@@ -265,6 +265,7 @@ def parse_cars(d: Any) -> dict[str, Any]:
     an older file still loads. {vehicles: {key: cars.base.Car}, devices: {voice device: vehicle key}}. Cars are
     config, never code; their logins are in the secrets store (cars/login.py)."""
     from .cars.base import Car
+    from .cars.login import is_login_name, secret_name
     from .cars.providers import PROVIDERS
     d = d or {}
     if not isinstance(d, dict):
@@ -279,8 +280,15 @@ def parse_cars(d: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError("cars: vehicles: must be a mapping of name to {provider, say, ...}")
     vehicles: dict[str, Car] = {}
+    logins: dict[str, str] = {}
     for name, v in raw.items():
         key = str(name).strip().lower()
+        login = secret_name(key)                # each car's own login in the secrets store: one per car, never shared
+        if not is_login_name(login):
+            raise ConfigError(f"cars: vehicles: {name}: a car's name is letters, digits, - and _ (up to 64)")
+        if login in logins:
+            raise ConfigError(f"cars: vehicles: {name}: too like {logins[login]!r} (each car needs its own login)")
+        logins[login] = str(name)
         if not isinstance(v, dict):
             raise ConfigError(f"cars: vehicles: {name}: needs provider")
         bad = set(v) - {"provider", "say", "aliases", "drivers", "dry_run", "vehicle", "device_id"}
