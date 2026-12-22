@@ -238,7 +238,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // The Firmware fact: where it stands, the device's update settings, and (when it can) the Update button. Updates are
 // off per device until turned on; every update is approved here by someone signed in, and a locked device needs its
 // name typed each time.
-function firmwareBox({ h, api, toast, ask, dev }) {
+export function firmwareBox({ h, api, toast, ask, dev }) {
   const box = h("div", {});
   let fw = dev.firmware;
   let settings = { ...(dev.firmware_settings || { updates: false, locked: false }) };
@@ -293,7 +293,8 @@ function firmwareBox({ h, api, toast, ask, dev }) {
     const job = fw?.job;
     const active = job && JOB_ACTIVE.includes(job.state);
     const canUpdate = t?.update && settings.updates && fw.live && !active;
-    box.replaceChildren(
+    // replaceChildren prints a null or false argument as text ("null"), so only the rows that are there go in.
+    box.replaceChildren(...[
       h("div", {}, t ? t.text : ""),
       job ? h("div", { class: active ? "" : "hint", role: "status" }, jobText(job),
         active && ["waiting", "offered", "downloading"].includes(job.state)
@@ -305,7 +306,7 @@ function firmwareBox({ h, api, toast, ask, dev }) {
           onchange: (e) => saveSettings({ updates: e.target.checked }) }),
         toggleSwitch({ h, checked: settings.locked, label: "Locked (type its name to update)", id: `fw-locked-${name}`,
           onchange: (e) => saveSettings({ locked: e.target.checked }) })),
-    );
+    ].filter(Boolean));
     clearTimeout(timer);
     // Scheduled even before the box is on the page (the first draw runs before it is mounted); a box that is
     // gone by then stops polling.
