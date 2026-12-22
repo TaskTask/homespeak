@@ -407,3 +407,37 @@ def test_apply_identity_gives_the_model_the_speaker_line():
     turn = Turn(id="t", device=None, tools=None, tool_ctx=None, emit=None, context="[Now: x.]")
     apply_identity(turn, {"via": "voice", "person": "alex"}, cfg, Features())
     assert turn.context == "[Now: x. Speaker: Alex (recognised by voice, match 0.70).]"
+
+
+def test_recipe_steps_have_no_latency_budget_and_others_keep_theirs(monkeypatch, tmp_path):
+    """#31 (D115): a step that shows a recipe may take longer than 2.5 s (the working cue covers it); a plain step
+    still gets its soft budget check."""
+    import asyncio
+    import time as _time
+
+    recipe = {"title": "Banana bread", "ingredients": ["3 bananas"], "steps": ["Bake at 350 F for an hour."]}
+
+    class Slow:
+        model = "slow"
+
+        def __init__(self):
+            self.n = 0
+
+        async def stream(self, system, messages, tools, tool_choice=None):
+            _time.sleep(0.05)
+            self.n += 1
+            if messages[-1].get("role") == "user" and "bread" in messages[-1]["text"]:
+                yield LLMEvent("tool_call", tool_call={"id": "c1", "name": "show_recipe", "args": recipe})
+            else:
+                yield LLMEvent("text", text="Here's banana bread; it's on the screen.")
+            yield LLMEvent("done")
+
+    monkeypatch.setattr(runner, "make_llm", lambda cfg: Slow())
+    monkeypatch.setitem(runner.LATENCY_BUDGET_S, "plain", 0.01)
+    cases = [parse_case({"id": "bread", "text": "how do I make banana bread"}, "r.yaml"),
+             parse_case({"id": "hello", "text": "hello there"}, "r.yaml")]
+    res = asyncio.run(runner.run(_ctx(tmp_path, "record"), cases, "chain-haiku"))
+    by = {r.id: r for r in res}
+    assert [c["name"] for c in by["bread"].steps[0]["tools"]] == ["show_recipe"]
+    assert not by["bread"].soft_fails
+    assert by["hello"].soft_fails and "(plain)" in by["hello"].soft_fails[0]

@@ -22,7 +22,7 @@ import numpy as np
 
 from ..audio import resample
 from ..keys import key
-from .base import Turn, TurnEvent, run_tool_calls
+from .base import Turn, TurnEvent, WorkingCue, run_tool_calls
 from .chain import LAST_ROUND_NOTE, OUT_OF_STEPS
 
 # All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
@@ -104,15 +104,28 @@ class RealtimeBrain:
         if not self.api_key:
             raise RealtimeError(f"no API key for {self.vendor}")
         text_mode = self.text_only or turn.text is not None
+        # a typed turn's watchdog runs from now, through the connection and setup too (#31); it plays nothing
+        # itself (the page plays its own earcon on the wait event)
+        cue = WorkingCue(turn, _no_audio) if text_mode else None
+        if cue is not None:
+            cue.start()
         url = f"{self.url}?model={self.model}"
-        async with aiohttp.ClientSession() as http:
-            async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
-                                       max_msg_size=16 * 1024 * 1024) as ws:
-                return await Session(self, ws, turn, text_mode).run()
+        try:
+            async with aiohttp.ClientSession() as http:
+                async with http.ws_connect(url, headers={"Authorization": f"Bearer {self.api_key}"}, heartbeat=20,
+                                           max_msg_size=16 * 1024 * 1024) as ws:
+                    return await Session(self, ws, turn, text_mode, cue).run()
+        finally:
+            if cue is not None:
+                await cue.stop()
+
+
+async def _no_audio() -> None:
+    """A typed turn's cue: only the wait event, no audio."""
 
 
 class Session:
-    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool):
+    def __init__(self, brain: RealtimeBrain, ws, turn: Turn, text_mode: bool, cue: WorkingCue | None = None):
         self.b = brain
         self.ws = ws
         self.turn = turn
@@ -125,11 +138,32 @@ class Session:
         self.audio_carry = b""
         self.rounds = 0
         self.allowed = {x.name for x in turn.tools.for_brain(brain.name)} if brain.tools_enabled else set()
+        # nothing heard 2 s after the end of speech: the earcon (#31); a typed turn's comes from run_turn, started
+        # before the socket was opened
+        self.cue = cue if cue is not None else WorkingCue(turn, self._earcon)
+        # the watchdog's earcon comes from its own task: one reply_audio at a time, so it can't interleave with the
+        # answer's first frames at the deadline
+        self.audio_lock = asyncio.Lock()
+
+    async def _earcon(self) -> None:
+        if not self.text_mode and self.turn.speak:
+            async with self.audio_lock:
+                if self.cue.is_said:          # the answer's audio got here first: no cue in front of the rest of it
+                    return
+                pcm = EARCON if self.turn.cue_pcm is None else self.turn.cue_pcm     # the night's cue (D115)
+                if pcm:
+                    await self.turn.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=pcm))
 
     async def send(self, ev: dict[str, Any]) -> None:
         await self.ws.send_str(json.dumps(ev))
 
     async def run(self) -> list[dict[str, Any]]:
+        try:
+            return await self._run()
+        finally:
+            await self.cue.stop()        # whatever failed, no cue is left to play after the turn
+
+    async def _run(self) -> list[dict[str, Any]]:
         t = self.turn
         await self.send({"type": "session.update", "session": self.b.session_config(t, self.text_mode)})
         for m in t.history:      # earlier exchanges in this conversation, as text
@@ -145,12 +179,14 @@ class Session:
             t.conversation.user_text = self.heard
             await self.send({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
+            self.cue.start()            # started already for a typed turn: a no-op
             await self._response()
         else:
             pump = asyncio.create_task(self._pump_audio())
         try:
             await self._read()
         finally:
+            await self.cue.stop()
             if pump:
                 pump.cancel()
         await t.emit(TurnEvent("reply_done", {"text": "".join(self.reply).strip()}))
@@ -195,8 +231,10 @@ class Session:
                 err = ev.get("error") or {}
                 raise RealtimeError(f"{err.get('code') or err.get('type')}: {err.get('message')}")
             elif k == "input_audio_buffer.speech_stopped":
+                self.cue.start()
                 await t.emit(TurnEvent("end_of_speech", {}))
             elif k == "input_audio_buffer.committed":
+                self.cue.start()
                 await t.emit(TurnEvent("end_of_speech", {}))
                 if not self.b.transcribe_model:
                     await t.emit(TurnEvent("heard_final", {"text": ""}))
@@ -211,10 +249,14 @@ class Session:
                 cut = len(pcm) - len(pcm) % 2
                 self.audio_carry = pcm[cut:]
                 if cut and t.speak:
-                    await t.emit(TurnEvent("reply_audio", audio=resample(pcm[:cut], RATE, 16000)))
+                    self.cue.said()
+                    async with self.audio_lock:
+                        await t.emit(TurnEvent("reply_audio", audio=resample(pcm[:cut], RATE, 16000)))
             elif k in ("response.output_audio_transcript.delta", "response.audio_transcript.delta",
                        "response.output_text.delta", "response.text.delta"):
                 self.reply.append(ev.get("delta", ""))
+                if ev.get("delta", "").strip() and (self.text_mode or not t.speak):
+                    self.cue.said()     # spoken: only the audio counts (a transcript can come before it)
                 await t.emit(TurnEvent("reply_text", {"delta": ev.get("delta", "")}))
             elif k == "response.function_call_arguments.done":
                 self.pending_calls.append({"id": ev.get("call_id"), "name": ev.get("name"),
@@ -246,8 +288,9 @@ class Session:
                 if t.cancelled.is_set():
                     return
                 async def cue() -> None:
-                    if not self.text_mode and t.speak:
-                        await t.emit(TurnEvent("reply_audio", {"filler": True}, audio=EARCON))
+                    pcm = EARCON if t.cue_pcm is None else t.cue_pcm
+                    if not self.text_mode and t.speak and pcm:
+                        await t.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=pcm))
 
                 for c, rec in await run_tool_calls(t, calls, self.allowed, on_slow=cue):
                     args = c["args"]

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -11,12 +12,18 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolCallRecord, ToolContext, ToolSet
 
+log = logging.getLogger(__name__)
+
 EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "tool_result", "tool_wait", "reply_text",
                "reply_audio", "reply_done", "error", "llm_request", "llm_response"}
 
 # A tool round still running after this long gets one cue that something is happening (#59): a spoken filler on
 # the chain brain, a soft earcon on the realtime one, a line and the earcon on the web page. Once per exchange.
 SLOW_TOOL_S = 1.0
+# A reply with nothing on its way this long after the end of speech gets the same one cue (#31, D115): a recipe the
+# model writes out for show_recipe, a slow model. Its audio starts by about the 2.5 s reply budget; a reply whose
+# first words come sooner never hears it. Shares the once per exchange with the slow-tool cue (Turn.waited).
+WORKING_CUE_S = 2.0
 
 
 @dataclass
@@ -42,6 +49,9 @@ class Turn:
     cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     speak: bool = True                               # False: skip TTS (text-only evals)
     waited: bool = False                             # the slow-tool cue was given this exchange (#59)
+    # The night's "working on it" cue, set by the hub (#31, D115): a filler plays this instead of speech (b"": the
+    # wake sound is 0 now, so nothing plays). None by day: the chain speaks FILLER, the realtime brain its earcon.
+    cue_pcm: bytes | None = None
     # What was heard without a leading wake word (#82; devices/wakewords.py). A brain with its own STT applies it;
     # heard as only the wake word, it listens once more on the same audio.
     clean_text: Callable[[str], str] | None = None
@@ -57,6 +67,60 @@ class Brain(Protocol):
 
     async def run_turn(self, turn: Turn) -> list[dict[str, Any]]:
         """Run one exchange; return the neutral messages it added (for follow-up history)."""
+
+
+class WorkingCue:
+    """The "working on it" watchdog (#31): started at the end of speech (or when a text turn starts), it gives the
+    exchange's one cue if nothing is said by WORKING_CUE_S later, unless the slow-tool cue came first. said() as
+    soon as the reply's first words are on their way; stop() when the exchange ends. The cue (on_cue) goes first
+    and tool_wait after, so a filler is queued before any words that come while the event is handled."""
+
+    def __init__(self, turn: Turn, on_cue: Callable[[], Awaitable[None]]):
+        self.turn = turn
+        self.on_cue = on_cue
+        self._said = asyncio.Event()
+        self._task: asyncio.Task | None = None
+
+    def start(self, t0: float | None = None) -> None:
+        if self._task is None and not self._said.is_set():
+            self._task = asyncio.create_task(self._run(time.monotonic() if t0 is None else t0))
+
+    def said(self) -> None:
+        self._said.set()
+
+    @property
+    def is_said(self) -> bool:
+        """The reply's words are on their way (or the exchange ended): a cue not yet played must not play now."""
+        return self._said.is_set()
+
+    async def stop(self) -> None:
+        """Call it off and collect the task: one still waiting is cancelled, and one whose cue failed (a closed
+        link) is logged here rather than lost as an unretrieved task exception. It never raises, since it runs in the
+        brains' cleanup; the turn's own next send meets the same failure."""
+        self._said.set()
+        if self._task is None:
+            return
+        if not self._task.done():
+            self._task.cancel()
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.warning("the working cue failed: %s", e)
+
+    async def _run(self, t0: float) -> None:
+        try:
+            await asyncio.wait_for(self._said.wait(), max(0.0, t0 + WORKING_CUE_S - time.monotonic()))
+            return
+        except asyncio.TimeoutError:
+            pass
+        t = self.turn
+        if self._said.is_set() or t.waited or t.cancelled.is_set():
+            return
+        t.waited = True
+        await self.on_cue()
+        await t.emit(TurnEvent("tool_wait", {"names": [], "working": True}))
 
 
 def call_batches(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -89,7 +153,8 @@ async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]], allowed: set[s
                                                                       allowed=allowed) for c in batch)))
         if not turn.waited:
             done_in_time, _ = await asyncio.wait({task}, timeout=SLOW_TOOL_S)
-            if not done_in_time and not turn.cancelled.is_set():
+            # turn.waited again: the working watchdog (#31) may have given the cue while this waited
+            if not done_in_time and not turn.waited and not turn.cancelled.is_set():
                 turn.waited = True
                 await turn.emit(TurnEvent("tool_wait", {"names": [c["name"] for c in batch]}))
                 if on_slow is not None:

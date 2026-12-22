@@ -27,7 +27,7 @@ from ..brief import is_morning_alarm, morning_brief
 from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.controller import SoundError
-from ..sounds.cue import missed_pcm
+from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
@@ -1344,7 +1344,7 @@ class Hub:
         q = at.queue
         reply_text: list[str] = []
         speak_clock = {"start": 0.0, "samples": 0}
-        spoke = {"any": False}
+        spoke = {"any": False, "answer": False}   # any: audio played (a cue too); answer: the reply's own audio
         calls: dict[Any, dict[str, Any]] = {}  # tool calls of this exchange by id (show_recipe's arguments)
         endpointed = asyncio.Event()     # the brain heard the end of speech: its own endpointing takes over
         words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
@@ -1360,6 +1360,9 @@ class Hub:
                 yield f
 
         async def emit(ev: TurnEvent) -> None:
+            ev = self._played(sat.name, ev)
+            if ev is None:
+                return                          # a filler that plays as nothing at night: not logged either
             recorder.event(ev)
             k = ev.kind
             if k == "end_of_speech":
@@ -1499,13 +1502,17 @@ class Hub:
                 reply_text.append(ev.data["delta"])
                 await self.to_screen(sat.name, "reply", text="".join(reply_text).strip(), final=False)
             elif k == "reply_audio":
+                audio = ev.audio
                 if not spoke["any"]:
                     spoke["any"] = True
                     at.phase = "speaking"
                     speak_clock["start"] = time.monotonic()
                     await sat.send(msg("speaking"))
+                if not ev.data.get("filler") and not spoke["answer"]:
+                    # the screen stays on "thinking" through a filler (#31, D115): speaking is the answer's own
+                    spoke["answer"] = True
                     await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
-                await self._send_speaker(at, ev.audio, speak_clock)
+                await self._send_speaker(at, audio, speak_clock)
             elif k == "reply_done":
                 done_text = (ev.data.get("text") or "".join(reply_text)).strip()
                 if done_text or not ev.data.get("empty"):
@@ -1534,7 +1541,8 @@ class Hub:
                     audio_in=tee(self._audio_iter(at, q, endpointed,
                                                   words if getattr(brain, "partials", False) else None, follow_up_end)),
                     history=list(dc.history), context=self._context(sat),
-                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None))
+                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None),
+                    cue_pcm=self._night_cue(sat.name))
         watcher = asyncio.create_task(watch())
         verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
@@ -1552,10 +1560,13 @@ class Hub:
             log.warning("brain %s failed: %s", brain_name, e)
             rec.error = f"{type(e).__name__}: {e}"
             fb = self.cfg.fallback_brain and self._brain_key(sat.name, self.cfg.fallback_brain)
-            if fb and fb != brain_name and not spoke["any"] and rec.heard:
+            # only the answer's own audio rules the fallback out: after a "working on it" cue alone it still runs,
+            # without a second cue (#31, D115)
+            if fb and fb != brain_name and not spoke["answer"] and rec.heard:
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
-                await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line)
+                await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
+                                       cued=spoke["any"], clock=speak_clock if spoke["any"] else None)
                 return True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
@@ -1563,7 +1574,8 @@ class Hub:
             if verdict is not None:
                 # log mode: the verdict is only written into the turn log, so the turn never waits on it
                 await asyncio.wait({verdict}, timeout=VERIFY_WAIT_S)
-            if self._missed(at, index, rec, spoke["any"] or bool(voice_act)):
+            # a "working on it" cue alone is not an answer (#31): nothing came of the words, so the missed cue plays
+            if self._missed(at, index, rec, spoke["answer"] or bool(voice_act)):
                 at.missed = True
                 rec.wake = {**rec.wake, "missed_cue": True}
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
@@ -1576,7 +1588,7 @@ class Hub:
             left = speak_clock["start"] + speak_clock["samples"] / 16000 - time.monotonic()
             if left > 0:
                 await asyncio.sleep(left)
-        return spoke["any"] or bool(rec.tool_calls)
+        return spoke["answer"] or bool(rec.tool_calls)
 
     @staticmethod
     def _missed(at: ActiveTurn, index: int, rec: TurnRecord, answered: bool) -> bool:
@@ -1587,6 +1599,34 @@ class Hub:
                 and not rec.reply.strip() and not rec.tool_calls and not rec.error
                 and not at.exchange_cancel.is_set() and not at.cancelled.is_set()
                 and (rec.wake.get("verify") or {}).get("passed") is not False)
+
+    def _night_cue(self, device: str) -> bytes | None:
+        """For Turn.cue_pcm: at night the soft "working on it" cue at the device's night wake sound volume (b"" when
+        that is off or 0), so a brain plays it at the deadline without fetching speech it would lose; None by day."""
+        if not self.night_now():
+            return None
+        dev = self._dev(device)
+        return working_pcm((dev.wake_sound if dev else WakeSound()).at(True)["volume"])
+
+    def _played(self, device: str, ev: TurnEvent) -> TurnEvent | None:
+        """The event as the device will play it, for the turn log too: a night filler carries the soft cue instead
+        (_reply_audio), and one that plays as nothing is None."""
+        if ev.kind != "reply_audio" or not ev.data.get("filler"):
+            return ev
+        audio = self._reply_audio(device, ev)
+        if audio is ev.audio:
+            return ev
+        return TurnEvent(ev.kind, ev.data, audio=audio, t=ev.t) if audio else None
+
+    def _reply_audio(self, device: str, ev: TurnEvent) -> bytes:
+        """What a reply_audio event plays on the device. A slow reply's filler (a spoken "One moment.", or the
+        realtime earcon) is, at night, the soft "working on it" cue at the device's night wake sound volume instead,
+        or nothing when that is off or 0 (#31, D115): never louder than the wake sound in a dark room. The cue goes
+        in at the filler's first chunk (filler_start); the rest of a spoken filler is dropped."""
+        cue = self._night_cue(device) if ev.data.get("filler") else None
+        if cue is None:
+            return ev.audio
+        return cue if ev.data.get("filler_start") else b""
 
     async def _missed_cue(self, sat: Satellite) -> None:
         """The soft "didn't catch that" cue as turn-0 audio, at the device's wake sound volume for this time of day
@@ -1668,7 +1708,7 @@ class Hub:
         log.info("%s: %s %s", sat.name, name, {k: v for k, v in result.items() if k != "score"})
         tts = self._tts(sat.name)
         if tts is not None:
-            spoke["any"] = True
+            spoke["any"] = spoke["answer"] = True
             at.phase = "speaking"
             clock["start"] = time.monotonic()
             await sat.send(msg("speaking"))
@@ -1751,8 +1791,11 @@ class Hub:
         return False
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
-                          speaker: str | None = None, line: str = "") -> None:
-        """Re-run a turn whose brain failed, from the text already heard, on the fallback brain."""
+                          speaker: str | None = None, line: str = "", cued: bool = False,
+                          clock: dict[str, float] | None = None) -> None:
+        """Re-run a turn whose brain failed, from the text already heard, on the fallback brain. cued: the failed
+        brain already played the request's one "working on it" cue, so this one gives none; clock is then the first
+        try's playback clock, so the cue's audio still buffered on the device counts against the answer's lead."""
         at.queue = asyncio.Queue()
         at.queue.put_nowait(None)
         brain = self.brain_factory(brain_name)
@@ -1764,11 +1807,22 @@ class Hub:
                          entities_hash=self.services.exposure.file.text_hash,
                          toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
         recorder = Recorder(rec)
-        clock = {"start": time.monotonic(), "samples": 0}
+        clock = clock if clock is not None else {"start": time.monotonic(), "samples": 0}
+        answered = {"screen": False}
 
         async def emit(ev: TurnEvent) -> None:
+            ev = self._played(sat.name, ev)
+            if ev is None:
+                return
             recorder.event(ev)
             if ev.kind == "reply_audio":
+                if at.phase != "speaking":
+                    at.phase = "speaking"
+                    await sat.send(msg("speaking"))
+                if not ev.data.get("filler") and not answered["screen"]:
+                    # the fallback's answer moves the screen to speaking too (#31, D115), as the first try's would
+                    answered["screen"] = True
+                    await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
                 await self._send_speaker(at, ev.audio, clock)
             elif ev.kind == "reply_done":
                 await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)
@@ -1781,7 +1835,8 @@ class Hub:
         calls: dict[Any, dict[str, Any]] = {}
         tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
         turn = Turn(id=rec.id, device=dev, tools=tools,
-                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat))
+                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat),
+                    waited=cued, cue_pcm=self._night_cue(sat.name))
         if speaker or line:
             self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)
         try:
@@ -1816,7 +1871,11 @@ class Hub:
             if at.cancelled.is_set() or at.exchange_cancel.is_set():
                 return
             ahead = clock["start"] + clock["samples"] / 16000 - time.monotonic()
-            if ahead > lead:
+            if ahead < 0:
+                # the device has played all it was sent (a gap, as after a "working on it" cue): it plays from now,
+                # so what comes next is paced from now, not sent at once to make up the gap (#31)
+                clock["start"], clock["samples"] = time.monotonic(), 0
+            elif ahead > lead:
                 await asyncio.sleep(ahead - lead + 0.1)
             at.spk_seq = (at.spk_seq + 1) & 0xFFFF
             try:

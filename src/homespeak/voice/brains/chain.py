@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from ..protocol import FRAME_BYTES
 from ..speech.base import STT, TTS
-from .base import LeadStrip, TagStrip, Turn, TurnEvent, run_tool_calls, split_sentences, strip_tags
+from .base import LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, run_tool_calls, split_sentences, strip_tags
 from .llm import LLM
 
 MAX_ROUNDS = 5
@@ -30,8 +30,9 @@ LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can 
 KEEP_AHEAD_S = 1.0
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
-# Said in the agent's voice when a tool round is slow and the model said nothing before it (#59). Spoken only: it
-# is not part of the reply's text or the history.
+# Said in the agent's voice when a tool round is slow and the model said nothing before it (#59), or when nothing
+# is said by WORKING_CUE_S after the end of speech (#31). Spoken only: it is not part of the reply's text or the
+# history. At night the hub plays the soft "working on it" cue in its place (sounds/cue.py, D115).
 FILLER = "One moment."
 
 
@@ -127,6 +128,7 @@ class ChainBrain:
 
     async def run_turn(self, turn: Turn) -> list[dict[str, Any]]:
         # ---- hear
+        t_heard = time.monotonic()           # a text turn's "end of speech": when it came
         if turn.text is not None:
             text = turn.text.strip()
             await turn.emit(TurnEvent("heard_final", {"text": text}))
@@ -147,7 +149,8 @@ class ChainBrain:
                     tr = await self.stt.transcribe(audio.frames(), partial)
                     text = turn.clean_text(tr.text)
                 audio.close()
-            await turn.emit(TurnEvent("end_of_speech", {}, t=tr.end_of_speech or time.monotonic()))
+            t_heard = tr.end_of_speech or time.monotonic()
+            await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
             await turn.emit(TurnEvent("heard_final", {"text": text}))
         if not text or turn.cancelled.is_set():
             await turn.emit(TurnEvent("reply_done", {"empty": True}))
@@ -168,6 +171,13 @@ class ChainBrain:
         speaker = (asyncio.create_task(self._speak(turn, speech_q, lambda: spoken(pending["text"])))
                    if (turn.speak and self.tts) else None)
         reply_parts: list[str] = []
+
+        async def working() -> None:
+            if speaker is not None:
+                await speech_q.put(Filler(FILLER))
+
+        cue = WorkingCue(turn, working)
+        cue.start(t_heard)
         try:
             for rnd in range(MAX_ROUNDS):
                 if turn.cancelled.is_set():
@@ -199,6 +209,8 @@ class ChainBrain:
                         if not text:
                             continue
                         buf += text
+                        if speaker is None and spoken(text).strip():
+                            cue.said()           # nothing is spoken: the words shown are the answer
                         text = shown.feed(text)
                         if text:
                             round_text += text
@@ -207,6 +219,7 @@ class ChainBrain:
                         pending["text"] = buf
                         for s in sentences:
                             if spoken(s):
+                                cue.said()       # speech is on its way: no "one moment" in front of it
                                 await speech_q.put(spoken(s))
                     elif ev.kind == "tool_call":
                         calls.append(ev.tool_call)
@@ -220,12 +233,14 @@ class ChainBrain:
                     await turn.emit(TurnEvent("reply_text", {"delta": delta(rest)}))
                 pending["text"] = ""
                 if spoken(buf.strip()):
+                    cue.said()
                     await speech_q.put(spoken(buf.strip()))
                 if last and calls:
                     calls = []      # a vendor that ignored tool_choice: nothing runs past the last round
                 if last and not round_text.strip() and not turn.cancelled.is_set():
                     round_text = OUT_OF_STEPS
                     await turn.emit(TurnEvent("reply_text", {"delta": delta(round_text)}))
+                    cue.said()
                     await speech_q.put(round_text)
                 await turn.emit(TurnEvent("llm_response", {"text": round_text, "tool_calls": calls,
                                                            "usage": usage}))
@@ -248,12 +263,14 @@ class ChainBrain:
                         shown = (" " if reply_parts else "") + line["show"]
                         await turn.emit(TurnEvent("reply_text", {"delta": shown}))
                         reply_parts.append(line["show"])
+                        cue.said()                   # answered already: no "one moment" after it (#31)
                         if speaker is not None:
                             await speech_q.put(foreign(line["text"], line["language"]))
                     tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": result}
                     messages.append(tm)
                     added.append(tm)
         finally:
+            await cue.stop()
             await speech_q.put(None)
             if speaker:
                 if turn.cancelled.is_set():
@@ -323,6 +340,14 @@ class ChainBrain:
                     if not take(nxt):
                         break
                 filler = isinstance(s, Filler)
+                if filler and turn.cue_pcm is not None:
+                    # night: the hub's soft cue, at once, with no speech fetched for it (D115)
+                    if turn.cue_pcm:
+                        if not clock["start"] or left() <= 0:
+                            clock["start"], clock["samples"] = time.monotonic(), 0
+                        clock["samples"] += len(turn.cue_pcm) // 2
+                        audio.put_nowait((turn.cue_pcm, {"filler": True, "filler_start": True}))
+                    continue
                 other = isinstance(s, Foreign)
                 text = " ".join(str(p) for p in parts)
                 kw: dict[str, str] = {}
@@ -333,7 +358,8 @@ class ChainBrain:
                         kw = {"language": s.language}
                 elif context and not filler:
                     kw = {"previous_text": said, "next_text": "" if ended else _whole_words(upcoming())}
-                data = {"filler": True} if filler else {}
+                # the hub swaps a filler for one soft cue at night: filler_start marks where it goes (D115)
+                data = {"filler": True, "filler_start": True} if filler else {}
                 carry = b""
                 async for pcm in tts.synthesize(text, **kw):
                     if turn.cancelled.is_set():
@@ -346,6 +372,7 @@ class ChainBrain:
                     carry = pcm[cut:]
                     if cut:
                         audio.put_nowait((pcm[:cut], data))
+                        data = {"filler": True} if filler else data   # filler_start on its first chunk only
                 if carry:
                     audio.put_nowait((carry, data))
                 if not filler and not other:

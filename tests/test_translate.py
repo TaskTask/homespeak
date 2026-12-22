@@ -235,3 +235,25 @@ def test_send_that_sends_the_translation(ctx):
     ctx.conversation.turn_index += 1
     remember_reply(ctx.conversation, [{"role": "assistant", "text": "It's 3:10."}])
     assert ctx.conversation.recent["answer"].text == "It's 3:10."
+
+
+def test_no_working_cue_after_the_translation_was_spoken(ctx, monkeypatch):
+    """#31 (Codex review): say_translation's line is the answer; a slow round after it gets no "One moment."."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.chain import FILLER
+    from test_chain_and_hub import PausedLLM
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    tts = LangTTS()
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    ts = ToolSet()
+    for t in tools():
+        ts.add(t)
+    llm = PausedLLM([[_call(STATION), DONE], [DONE]], {(1, 0): 0.15})
+    turn = Turn(id="t", device=ctx.device, tools=ts, tool_ctx=ctx, emit=emit, text="how do you say it")
+    asyncio.run(ChainBrain("b", "sys", llm, None, tts).run_turn(turn))
+    assert FILLER not in [c["text"] for c in tts.calls]
+    assert "tool_wait" not in [e.kind for e in events]
