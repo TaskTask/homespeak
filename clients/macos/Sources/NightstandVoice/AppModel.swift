@@ -11,6 +11,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var prefs = Prefs.load()
     @Published private(set) var hasToken = Keychain.token() != nil
     @Published private(set) var audioProblem: String?
+    /// Pairing (#38): the servers found on Bonjour, why looking failed, and the pair link's state (nil: not pairing).
+    @Published private(set) var servers: [ServerChoice] = []
+    @Published private(set) var browseProblem: String?
+    @Published private(set) var pairState: PairSession.State?
+    @Published private(set) var pairingWith: ServerChoice?
 
     let mixer: Mixer
     let satellite: Satellite
@@ -18,6 +23,8 @@ final class AppModel: ObservableObject {
     private let fetcher = SoundFetcher()
     private let audio: AudioIO
     private let hotkey = Hotkey()
+    private let browser = ServerBrowser()
+    private var pairLink: PairLink?
     private var ticker: Timer?
 
     init() {
@@ -43,6 +50,8 @@ final class AppModel: ObservableObject {
             self.satellite.linkChanged(st)
             if st == .connected { self.satellite.hello() }
         }
+        browser.onChange = { [weak self] list in self?.servers = list }
+        browser.onProblem = { [weak self] why in self?.browseProblem = why }
         audio.onMic = { [weak self] pcm in self?.satellite.mic(pcm) }
         hotkey.onDown = { [weak self] in self?.satellite.talkDown(self?.prefs.talkMode ?? .pushToTalk) }
         hotkey.onUp = { [weak self] in self?.satellite.talkUp(self?.prefs.talkMode ?? .pushToTalk) }
@@ -90,10 +99,11 @@ final class AppModel: ObservableObject {
         }
         guard let token = Keychain.token() else {
             link.stop()
-            satellite.linkChanged(.disconnected("Add the device token in Settings."))
+            satellite.linkChanged(.disconnected("Pair with Homespeak in Settings."))
             return
         }
         fetcher.pin = prefs.pin
+        link.name = prefs.deviceName
         link.start(url: url, token: token, pin: prefs.pin)
     }
 
@@ -106,12 +116,16 @@ final class AppModel: ObservableObject {
     func snooze() { satellite.snooze() }
     func stopSound() { satellite.stopSound() }
 
-    /// Save settings: the token goes to the Keychain (an empty field keeps the stored one).
+    /// Save settings: the token goes to the Keychain (an empty field keeps the stored one). A typed-in token is the
+    /// `voice-mac` device's, so it ends a pairing.
     func apply(_ new: Prefs, token: String) {
         let old = prefs
+        var new = new
+        let typed = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if typed { new.paired = false }
         new.save()
         prefs = new
-        if !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Keychain.setToken(token) }
+        if typed { Keychain.setToken(token) }
         hasToken = Keychain.token() != nil
         if new.hotkey != old.hotkey { hotkey.register(new.hotkey.key) }
         satellite.aec = new.voiceProcessing
@@ -122,7 +136,58 @@ final class AppModel: ObservableObject {
     func forgetToken() {
         Keychain.setToken("")
         hasToken = false
+        var p = prefs
+        p.paired = false
+        p.save()
+        prefs = p
         connect()
+    }
+
+    // MARK: pairing (#38)
+
+    func startBrowsing() { browser.start() }
+    func stopBrowsing() { browser.stop() }
+
+    /// Pair with a found or typed-in server: show the code, and on approval keep the token in the Keychain and the
+    /// server and its pin in Settings, then connect as this Mac's hardware id.
+    func pair(_ choice: ServerChoice) {
+        pairLink?.cancel()
+        pairingWith = choice
+        guard let hw = HardwareID.current else {
+            pairState = .failed("Can't read this Mac's hardware UUID, so it has no device ID to pair as.")
+            return
+        }
+        let host = Host.current().localizedName ?? "Mac"
+        let link = PairLink(choice: choice, hw: hw, label: String(host.prefix(40)))
+        link.onState = { [weak self, weak link] st in
+            guard let self, let link, link === self.pairLink else { return }
+            self.pairState = st
+            if case let .paired(token, device, name, pin) = st {
+                guard Keychain.setToken(token) else {
+                    self.pairState = .failed("Paired, but the Keychain wouldn't keep the token. Try again.")
+                    return
+                }
+                var p = self.prefs
+                p.server = choice.server
+                p.tlsPin = pin
+                p.allowPlain = false
+                p.paired = true
+                p.save()
+                self.prefs = p
+                self.hasToken = true
+                log.info("paired as \(name, privacy: .public) (device \(device, privacy: .public)) with \(choice.server, privacy: .public)")
+                self.connect()
+            }
+        }
+        pairLink = link
+        link.start()
+    }
+
+    func cancelPairing() {
+        pairLink?.cancel()
+        pairLink = nil
+        pairState = nil
+        pairingWith = nil
     }
 
     /// The server's clock, for countdowns.

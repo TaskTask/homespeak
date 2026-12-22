@@ -28,6 +28,7 @@ from .. import protocol
 from ..protocol import FRAME_BYTES, KIND_MIC, KIND_SPEAKER, SAMPLE_RATE
 from ..sounds import nsnd
 from ..sounds.catalog import DEFAULT_VOLUME, Catalog
+from . import pair
 from .mixer import ALARM_RING_MAX_S, RING_MAX_S, Mixer, seamless
 
 log = logging.getLogger("laptop")
@@ -605,12 +606,13 @@ def record(device: int | None, channels: int, channel: int, seconds: float, out:
 # config file. This is only the shape of the address, for messages.
 EXAMPLE_SERVER = "wss://homespeak.example.lan:8766"
 CONFIG_PATH = Path.home() / ".config" / "nightstand-voice" / "laptop.toml"
-CONFIG_KEYS = {"server": str, "tls_pin": str, "allow_plain": bool, "name": str}
+CONFIG_KEYS = {"server": str, "tls_pin": str, "allow_plain": bool, "name": str, "token": str}   # token: --pair
 
 
 def load_client_config(path: Path) -> dict[str, Any]:
     """The optional config file: `server`, `tls_pin`, `allow_plain` and `name`, under the command line and the environment
-    (VOICE_SERVER, VOICE_TLS_PIN, VOICE_ALLOW_PLAIN). There are no built-in defaults for the server or pin."""
+    (VOICE_SERVER, VOICE_TLS_PIN, VOICE_ALLOW_PLAIN), and the `token` --pair keeps there (under the token env var).
+    There are no built-in defaults for the server or pin."""
     if not path.exists():
         return {}
     import tomllib
@@ -633,11 +635,13 @@ def check_link(server: str, tls_pin: str | None, allow_plain: bool) -> str | Non
     """Validate the server URL and pin; return the pin to check (None for an opted-in ws://). wss:// with a pin is
     the default; plain ws:// only with --allow-plain (it sends the token and the room's audio in clear)."""
     if not server:
-        raise SystemExit(f"no server: set --server (or VOICE_SERVER, or `server` in {CONFIG_PATH}), e.g. "
+        raise SystemExit(f"no server: pair with `voice-laptop --pair` (finds it on the network; add --server <host> "
+                         f"if it isn't found), or set --server (or VOICE_SERVER, or `server` in {CONFIG_PATH}), e.g. "
                          f"{EXAMPLE_SERVER}, and its --tls-pin")
     if server.startswith("wss://"):
         if not tls_pin:
-            raise SystemExit("wss:// needs --tls-pin (or VOICE_TLS_PIN): the server's certificate pin from its log")
+            raise SystemExit("wss:// needs --tls-pin (or VOICE_TLS_PIN): the server's certificate pin from its log. "
+                             "Or pair: voice-laptop --pair (it finds the server and keeps its pin)")
         from ..tls import normalize_pin
         try:
             return normalize_pin(tls_pin)
@@ -688,6 +692,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         "during the chime either way)")
     p.add_argument("--fetch-wake-model", action="store_true",
                    help="download the --wake-model files (default hey_jarvis) into the model cache, check them and exit")
+    p.add_argument("--pair", action="store_true",
+                   help="find Homespeak on the network (mDNS) and pair this laptop with a code approved on its "
+                        "Devices page; keeps the token, server and pin in --config, then connects. With --server "
+                        "<host>[:port] (port 8766 by default) it pairs with that server instead of looking for one, "
+                        "e.g. when the server's mDNS advert is off; --tls-pin, if given, must match its certificate")
+    p.add_argument("--pair-name", default=None, help="the label the Devices page shows for --pair "
+                                                     "(default \"Laptop (<hostname>)\")")
+    p.add_argument("--find", action="store_true", help="list the Homespeak servers advertising on mDNS and exit")
     p.add_argument("--list-devices", action="store_true")
     p.add_argument("--record", type=float, metavar="SECONDS", help="record the mic for VAD calibration and exit")
     p.add_argument("--record-out", default="capture.wav")
@@ -696,9 +708,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     cfg = load_client_config(Path(args.config))
+    args.server_given = bool(args.server or os.environ.get("VOICE_SERVER"))
+    args.pin_given = bool(args.tls_pin or os.environ.get("VOICE_TLS_PIN"))
     args.server = (args.server or os.environ.get("VOICE_SERVER") or cfg.get("server") or "").strip()
     args.name = args.name or os.environ.get("VOICE_DEVICE") or cfg.get("name") or "voice-laptop"
     args.tls_pin = args.tls_pin or os.environ.get("VOICE_TLS_PIN") or cfg.get("tls_pin") or None
+    args.saved_token = cfg.get("token") or ""
     if args.allow_plain is None:
         flag = env_flag("VOICE_ALLOW_PLAIN")
         args.allow_plain = flag if flag is not None else bool(cfg.get("allow_plain", False))
@@ -711,9 +726,14 @@ async def run(args: argparse.Namespace) -> None:
     loop = asyncio.get_running_loop()
     in_dev = find_device(args.input, "input")
     out_dev = find_device(args.output, "output")
-    token = os.environ.get(args.token_env, "")
+    token = os.environ.get(args.token_env, "") or getattr(args, "saved_token", "")
+    if getattr(args, "paired_now", False):
+        token = args.saved_token            # just paired: not an older token from the environment
     if not token:
-        raise SystemExit(f"set {args.token_env} to this device's token (voice-server token {args.name})")
+        raise SystemExit(f"no device token: pair with `voice-laptop --pair`, or set {args.token_env} to this "
+                         f"device's token (voice-server token {args.name})")
+    if not os.environ.get(args.token_env) and pair.loose_mode(Path(args.config)):
+        log.warning("%s holds the device token but others on this machine can read it: chmod 600 it", args.config)
     try:
         catalog = Catalog.load(args.sounds) if Path(args.sounds).exists() else None
     except Exception as e:  # noqa: BLE001
@@ -832,6 +852,25 @@ async def run(args: argparse.Namespace) -> None:
             out.stop()
 
 
+def run_pair(args: argparse.Namespace) -> None:
+    """`--pair`: find the server (or take --server), pair with a code, keep the token, server and pin in --config
+    and go on to connect with them."""
+    # a server (and pin) only from the config file is what was paired before: look again rather than reuse it
+    address = args.server if args.server_given else None
+    try:
+        got = asyncio.run(pair.find_and_pair(address, args.tls_pin if args.pin_given else None, FW,
+                                             label=args.pair_name))
+        pair.save(Path(args.config), got)
+    except pair.PairError as e:
+        raise SystemExit(f"pairing failed: {e}") from None
+    except KeyboardInterrupt:
+        raise SystemExit("pairing cancelled") from None
+    print(f"Paired as {got.name} (device {got.device}). Kept in {args.config}.")
+    args.server, args.tls_pin, args.name, args.saved_token, args.allow_plain = \
+        got.server, got.pin, got.name, got.token, False
+    args.paired_now = True
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(message)s")
@@ -844,6 +883,15 @@ def main(argv: list[str] | None = None) -> None:
         engine = OnnxWakeEngine(args.wake_model or "hey_jarvis")
         print(f"wake word {engine.name}: models ready in {model_dir()}")
         return
+    if args.find:
+        found = asyncio.run(pair.browse())
+        for f in found:
+            print(f"{f.name}  {f.server}  pin {pair.pretty_short(f.pin)}")
+        if not found:
+            print("no Homespeak server answered on mDNS (its advert may be off); pair with --pair --server <host>")
+        return
+    if args.pair:
+        run_pair(args)
     if args.list_devices:
         import sounddevice as sd
         print(sd.query_devices())

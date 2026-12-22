@@ -29,7 +29,11 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nightstand Voice sends what you say to your voice server while you talk to it (only while a turn is open).</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Nightstand Voice connects to your voice server on the home network.</string>
+	<string>Nightstand Voice finds your Homespeak server on the home network and connects to it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_homespeak._tcp</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- the voice server is plain ws:// and http:// on the home network -->

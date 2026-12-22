@@ -229,8 +229,14 @@ The laptop client, with its wake word (Python 3.12 or later, macOS or Linux; the
 ```
 pip install -e '.[laptop]'                    # sounddevice and onnxruntime; no openwakeword or tflite-runtime needed
 voice-laptop --fetch-wake-model --wake-model hey_jarvis   # optional: the models otherwise download on first start
-VOICE_DEVICE_TOKEN=... voice-laptop --name voice-laptop --wake-model hey_jarvis --wake-threshold 0.5 --wake-patience 3
+voice-laptop --pair --wake-model hey_jarvis    # find Homespeak (mDNS), show a code to approve on the Devices page
+voice-laptop --pair --server homespeak.lan    # the same with a typed-in address, when the server's advert is off
+voice-laptop --wake-model hey_jarvis --wake-threshold 0.5 --wake-patience 3     # later: uses the kept token
 ```
+
+`--pair` (#38) keeps the server, its certificate pin, the token and the device name (`laptop-` and six hex digits
+of the machine's MAC) in `~/.config/nightstand-voice/laptop.toml`, mode 600. `voice-laptop --find` lists the servers
+it sees. A typed-in token (`VOICE_DEVICE_TOKEN=... voice-laptop --name voice-laptop ...`) still works.
 
 The built-in wake words are `hey_jarvis`, `alexa` and `hey_mycroft` (openWakeWord's v0.5.1 models, downloaded by
 name and hash-checked), the three microWakeWord also has, so the voice board will share the same names. They share
