@@ -1360,6 +1360,9 @@ class Hub:
                 yield f
 
         async def emit(ev: TurnEvent) -> None:
+            ev = self._played(sat.name, ev)
+            if ev is None:
+                return                          # a filler that plays as nothing at night: not logged either
             recorder.event(ev)
             k = ev.kind
             if k == "end_of_speech":
@@ -1499,9 +1502,7 @@ class Hub:
                 reply_text.append(ev.data["delta"])
                 await self.to_screen(sat.name, "reply", text="".join(reply_text).strip(), final=False)
             elif k == "reply_audio":
-                audio = self._reply_audio(sat.name, ev)
-                if not audio:
-                    return
+                audio = ev.audio
                 if not spoke["any"]:
                     spoke["any"] = True
                     at.phase = "speaking"
@@ -1596,6 +1597,16 @@ class Hub:
                 and not rec.reply.strip() and not rec.tool_calls and not rec.error
                 and not at.exchange_cancel.is_set() and not at.cancelled.is_set()
                 and (rec.wake.get("verify") or {}).get("passed") is not False)
+
+    def _played(self, device: str, ev: TurnEvent) -> TurnEvent | None:
+        """The event as the device will play it, for the turn log too: a night filler carries the soft cue instead
+        (_reply_audio), and one that plays as nothing is None."""
+        if ev.kind != "reply_audio" or not ev.data.get("filler"):
+            return ev
+        audio = self._reply_audio(device, ev)
+        if audio is ev.audio:
+            return ev
+        return TurnEvent(ev.kind, ev.data, audio=audio, t=ev.t) if audio else None
 
     def _reply_audio(self, device: str, ev: TurnEvent) -> bytes:
         """What a reply_audio event plays on the device. A slow reply's filler (a spoken "One moment.", or the
@@ -1789,11 +1800,12 @@ class Hub:
         clock = {"start": time.monotonic(), "samples": 0}
 
         async def emit(ev: TurnEvent) -> None:
+            ev = self._played(sat.name, ev)
+            if ev is None:
+                return
             recorder.event(ev)
             if ev.kind == "reply_audio":
-                audio = self._reply_audio(sat.name, ev)
-                if audio:
-                    await self._send_speaker(at, audio, clock)
+                await self._send_speaker(at, ev.audio, clock)
             elif ev.kind == "reply_done":
                 await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)
             elif ev.kind == "tool_call":

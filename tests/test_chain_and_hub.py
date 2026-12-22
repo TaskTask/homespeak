@@ -1046,6 +1046,14 @@ async def test_filler_at_night_is_the_soft_cue_at_night_volume(hub_factory):
     dev = dataclasses.replace(dev, wake_sound=WakeSound("soft", 5, 0))
     assert hub._reply_audio(sat.name, first) == b""
     assert 0.3 < len(working_pcm(8)) / 2 / 16000 < 0.6 and working_pcm(0) == b""
+    # what the turn log keeps is what played: the cue at night, nothing when it plays as nothing
+    hub._dev = lambda name: dataclasses.replace(dev, wake_sound=WakeSound("soft", 5, 2))
+    assert hub._played(sat.name, first).audio == working_pcm(2)
+    assert hub._played(sat.name, rest) is None and hub._played(sat.name, answer) is answer
+    hub._dev = lambda name: dev
+    assert hub._played(sat.name, first) is None
+    hub.night_now = lambda: False
+    assert hub._played(sat.name, first) is first
 
 
 async def test_slow_tool_cue_yields_to_a_working_cue_given_meanwhile(ctx, monkeypatch):
