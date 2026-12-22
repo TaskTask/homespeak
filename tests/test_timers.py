@@ -745,7 +745,7 @@ async def test_snooze_button_message(alert_hub, services, clock):
     assert left[0].ends_at == pytest.approx(clock.t + 9 * 60)
 
 
-# ------------------------------------------------------------------ screens: set order, rings everywhere, +1 min
+# ------------------------------------------------------------------ screens: set order, rings on their own device, +1 min
 async def test_screen_timers_keep_the_order_they_were_set(alert_hub, services, clock):
     hub = alert_hub()
     await services.timers.add("voice-left", 600, "pasta")
@@ -754,25 +754,28 @@ async def test_screen_timers_keep_the_order_they_were_set(alert_hub, services, c
     assert [t.label for t in services.timers.list("voice-left")] == ["tea", "pasta"]  # spoken soonest first
 
 
-async def test_a_ring_shows_on_every_screen_and_any_screen_stops_it(alert_hub, services, clock):
+async def test_a_ring_shows_only_on_its_own_devices_screen(alert_hub, services, clock):
     hub = alert_hub()
     sat, link = await connect(hub)
     own, other = FakeLink(), FakeLink()
-    await hub.screen_connected("nightstand-left", own)
-    s_other = await hub.screen_connected("kitchen", other)  # a screen with no voice of its own
+    s_own = await hub.screen_connected("nightstand-left", own)
+    await hub.screen_connected("kitchen", other)  # a screen with no voice of its own
     assert other.text[-1] == {"t": "rings", "list": []}
     t = await services.timers.add("voice-left", 20, "pasta")
     clock.t += 20
     await services.timers.fire_due()
     await until(lambda: "alert" in link.types())
-    rings = [m for m in other.text if m["t"] == "rings"][-1]["list"]
+    rings = [m for m in own.text if m["t"] == "rings"][-1]["list"]
     assert [(r["id"], r["name"], r["device"]) for r in rings] == [(t.id, "pasta timer", "voice-left")]
-    assert [m for m in own.text if m["t"] == "rings"][-1]["list"] == rings
+    assert [m["list"] for m in other.text if m["t"] == "rings"] == [[]]   # never shown (nor rung) elsewhere
+    other2 = FakeLink()
+    await hub.screen_connected("kitchen", other2)                           # nor on connect
+    assert [m["list"] for m in other2.text if m["t"] == "rings"] == [[]]
     hub.turn_done.clear()
-    await hub.screen_message(s_other, {"t": "timer.stop", "ids": [t.id]})
+    await hub.screen_message(s_own, {"t": "timer.stop", "ids": [t.id]})
     await asyncio.wait_for(hub.turn_done.wait(), 2)
     assert services.timers.list() == []
-    assert [m for m in other.text if m["t"] == "rings"][-1]["list"] == []
+    assert [m for m in own.text if m["t"] == "rings"][-1]["list"] == []
     assert [m for m in link.text if m["t"] == "timers"][-1]["list"] == []  # the ringing device stops too
 
 
@@ -841,10 +844,31 @@ async def test_extend_refuses_an_alarm_and_silly_amounts(services, clock):
 
 def test_stop_phrases_that_name_a_ring():
     from homespeak.voice.timers.alert import stops_a_ring_elsewhere
-    for t in ("stop the timer", "turn off the alarm", "OK stop the timers", "stop that timer please"):
+    for t in ("stop the timer", "turn off the alarm", "OK stop the timers", "stop that timer please", "stop",
+              "stop it", "turn it off", "silence"):
         assert stops_a_ring_elsewhere(t), t
-    for t in ("stop", "OK", "stop the rain", "stop the kitchen music", "set a timer"):
+    for t in ("OK", "thanks", "done", "stop the rain", "stop the kitchen music", "set a timer"):
         assert not stops_a_ring_elsewhere(t), t
+
+
+async def test_a_bare_stop_here_stops_every_ring_on_other_devices(alert_hub, services, clock):
+    hub = alert_hub("Stop.")
+    sat, link = await connect(hub)
+    a = await services.timers.add("voice-other", 5, "pasta")
+    b = await services.timers.add("voice-right", 5, "tea")
+    clock.t += 5
+    await services.timers.start_ringing([a, b])
+    hub.turn_done.clear()
+    await hub.start_turn(sat, tap=True)
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn is None or sat.turn.phase == "listening")
+    if sat.turn:
+        sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []                 # all of them: the simplest answer to several at once
+    rec = [r for r in hub.turnlog.recent(5) if r.heard == "Stop."][0]
+    assert sorted(rec.tool_calls[0]["result"]["stopped"]) == ["pasta timer", "tea timer"]
 
 
 async def test_stop_the_timer_said_here_stops_a_ring_on_another_device(alert_hub, services, clock):
