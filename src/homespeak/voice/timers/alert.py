@@ -37,7 +37,8 @@ def stops_a_ring_elsewhere(text: str) -> bool:
     (D104). A bare "stop" never does: it only does what makes sense on the device it was said to (its own ring,
     its sound, its reply), as do "OK", "thanks" or "done"."""
     w = re.sub(r"[^a-z' ]+", " ", text.lower().replace("o.k.", "ok")).split()
-    if not w or len(w) > 10 or NUM.search(text) or not any(x in RING_NOUNS for x in w):
+    # one request about one ring: "stop the timer and set another timer" goes to the model, which does both
+    if not w or len(w) > 10 or NUM.search(text) or sum(x in RING_NOUNS for x in w) != 1 or "and" in w:
         return False
     if not any(x in STOP_VERBS for x in w):
         # "enough with the alarm" still names the ring; "cancel the timer" is about timers that run here

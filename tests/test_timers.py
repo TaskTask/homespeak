@@ -849,7 +849,8 @@ def test_stop_phrases_that_name_a_ring():
         assert stops_a_ring_elsewhere(t), t
     for t in ("stop", "stop it", "turn it off", "silence", "OK", "thanks", "done", "stop the rain",
               "stop the kitchen music", "set a timer", "cancel the timer", "cancel the pasta timer",
-              "stop the big red kitchen timer", "stop the timer and play music"):
+              "stop the big red kitchen timer", "stop the timer and play music",
+              "stop the timer and set another timer", "stop the timer set another timer"):
         assert not stops_a_ring_elsewhere(t), t
 
 
