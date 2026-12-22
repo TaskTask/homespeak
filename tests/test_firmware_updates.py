@@ -164,8 +164,8 @@ class Engines:
         return {"screens": [self.screen], "doorbell_at": self.doorbell_at}
 
 
-def _dev(updates=True, locked=False, state="update_available", live=True):
-    return {"id": "nightstand-d1b804", "firmware_settings": {"updates": updates, "locked": locked},
+def _dev(updates=True, state="update_available", live=True, **settings):
+    return {"id": "nightstand-d1b804", "firmware_settings": {"updates": updates, **settings},
             "firmware": {"state": state, "live": live, "board": "sunton-4.3", "variant": "std", "running": "9a567cc",
                          "newest": {"version": "1a2b3c4"}, "link": {"kind": "screen", "name": "nightstand-d1b804"}}}
 
@@ -184,14 +184,16 @@ async def test_only_ryan_and_only_by_the_rules(jobs):
         await u.approve(_dev(), "1a2b3c4", "api:agent")
     with pytest.raises(UpdateRefused, match="off"):
         await u.approve(_dev(updates=False), "1a2b3c4", "ryan")
-    with pytest.raises(UpdateRefused, match="locked: type its name"):
-        await u.approve(_dev(locked=True), "1a2b3c4", "ryan", typed="nightstand")
+    with pytest.raises(UpdateRefused, match="signed in"):
+        await u.approve(_dev(), "1a2b3c4", "")   # nobody: not an agent's or the updater's own call
     with pytest.raises(UpdateRefused, match="newest"):
         await u.approve(_dev(), "0000000", "ryan")
     with pytest.raises(UpdateRefused, match="no newer"):
         await u.approve(_dev(state="up_to_date"), "1a2b3c4", "ryan")
-    job = await u.approve(_dev(locked=True), "1a2b3c4", "ryan", typed="nightstand-d1b804")
-    assert job["state"] == "waiting" and job["locked"] and job["approved_by"] == "ryan"
+    # a `locked` left in a device's settings from before D107 changes nothing: no name to type, no flag on the job
+    job = await u.approve(_dev(locked=True), "1a2b3c4", "ryan")
+    assert job["state"] == "waiting" and "locked" not in job and job["approved_by"] == "ryan"
+    assert "locked" not in u.public(job)
     other = {**_dev(), "id": "voice-office"}
     with pytest.raises(UpdateRefused, match="one device at a time"):
         await u.approve(other, "1a2b3c4", "ryan")
@@ -281,27 +283,72 @@ def test_the_store_keeps_update_settings(tmp_path):
     shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
     st = Store(tmp_path / "config")
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
-    assert row["firmware_settings"] == {"updates": False, "locked": False}
-    st.set_device_firmware("voice-left", "ryan", locked=True)
+    assert row["firmware_settings"] == {"updates": False}
     st.set_device_firmware("voice-left", "ryan", updates=True)
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
-    assert row["firmware_settings"] == {"updates": True, "locked": True}
+    assert row["firmware_settings"] == {"updates": True}
 
 
-def test_a_token_restore_cannot_unlock_a_device_or_turn_updates_on(tmp_path):
+def _devices_yaml(st):
+    import yaml
+    from homespeak.core.store import DEVICES_FILE
+    return yaml.safe_load((st.root / DEVICES_FILE).read_text())
+
+
+def test_a_leftover_lock_is_read_as_nothing_and_dropped_on_the_next_save(tmp_path):
+    """devices.yaml from before D107 can still say `firmware: {updates: ..., locked: true}`: it reads as the updates
+    setting alone, and the next save of devices.yaml leaves the lock out."""
+    import shutil
+    import yaml
+    from homespeak.core.store import DEVICES_FILE, Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    doc = _devices_yaml(st)
+    doc["devices"]["voice-left"]["firmware"] = {"updates": False, "locked": True}
+    (st.root / DEVICES_FILE).write_text(yaml.safe_dump(doc))
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": False}
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    assert _devices_yaml(st)["devices"]["voice-left"]["firmware"] == {"updates": True}
+
+
+def test_a_token_restore_cannot_turn_updates_on(tmp_path):
     import shutil
     from homespeak.core.store import Store, StoreError
     shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
     st = Store(tmp_path / "config")
-    first = st.set_device_firmware("voice-left", "ryan", updates=True)   # on, not yet locked
-    st.set_device_firmware("voice-left", "ryan", locked=True)
+    first = st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.set_device_firmware("voice-left", "ryan", updates=False)
     with pytest.raises(StoreError, match="firmware settings"):
         st.restore(first["id"], "api:agent", people=False)
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
-    assert row["firmware_settings"] == {"updates": True, "locked": True}
+    assert row["firmware_settings"] == {"updates": False}
     st.restore(first["id"], "ryan")   # signed in: allowed
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
-    assert row["firmware_settings"] == {"updates": True, "locked": False}
+    assert row["firmware_settings"] == {"updates": True}
+
+
+def test_a_leftover_lock_alone_does_not_stop_a_token_restore(tmp_path):
+    """Only `updates` is guarded: a devices.yaml that differs from today's only by a pre-D107 `locked:` restores."""
+    import shutil
+    import yaml
+    from homespeak.core.store import DEVICES_FILE, Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    doc = _devices_yaml(st)
+    doc["devices"]["voice-left"]["firmware"] = {"updates": False, "locked": True}
+    old = st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "an old devices.yaml with a lock")
+    st.set_device_firmware("voice-left", "ryan", updates=False)   # today's: the same, without the lock
+    st.restore(old["id"], "api:agent", people=False)
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": False}
+
+
+def test_old_jobs_lose_their_lock_flag(tmp_path):
+    (tmp_path / "jobs.json").write_text(json.dumps([{"id": "j1", "device": "nightstand-d1b804", "version": "1a2b3c4",
+                                                     "state": "confirmed", "locked": True, "log": []}]))
+    u = FirmwareUpdates(tmp_path, FakeFeed(tmp_path), None, None, None, clock=Clock())
+    assert u.jobs and "locked" not in u.jobs[0] and "locked" not in u.public(u.jobs[0])
 
 
 async def test_a_stalled_download_fails_and_a_missed_status_does_not(jobs):
@@ -363,10 +410,10 @@ def test_a_screen_only_device_takes_update_settings(tmp_path):
     (tmp_path / "config" / "screens").mkdir(exist_ok=True)
     (tmp_path / "config" / "screens" / f"{name}.yaml").write_text(yaml.safe_dump(default_screen_doc(name)))
     row = next(r for r in st.logical_devices() if r["id"] == name)
-    assert row["firmware_settings"] == {"updates": False, "locked": False}
+    assert row["firmware_settings"] == {"updates": False}
     st.set_device_firmware(name, "ryan", updates=True)
     row = next(r for r in st.logical_devices() if r["id"] == name)
-    assert row["firmware_settings"] == {"updates": True, "locked": False} and not row["from_screen_only"]
+    assert row["firmware_settings"] == {"updates": True} and not row["from_screen_only"]
     assert row["display"]["enabled"] and row["display"]["screen_id"] == name
 
 
