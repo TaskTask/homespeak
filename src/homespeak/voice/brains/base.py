@@ -17,6 +17,10 @@ EVENT_KINDS = {"heard_partial", "heard_final", "end_of_speech", "tool_call", "to
 # A tool round still running after this long gets one cue that something is happening (#59): a spoken filler on
 # the chain brain, a soft earcon on the realtime one, a line and the earcon on the web page. Once per exchange.
 SLOW_TOOL_S = 1.0
+# A reply with nothing on its way this long after the end of speech gets the same one cue (#31, D115): a recipe the
+# model writes out for show_recipe, a slow model. Its audio starts by about the 2.5 s reply budget; a reply whose
+# first words come sooner never hears it. Shares the once per exchange with the slow-tool cue (Turn.waited).
+WORKING_CUE_S = 2.0
 
 
 @dataclass
@@ -59,6 +63,53 @@ class Brain(Protocol):
         """Run one exchange; return the neutral messages it added (for follow-up history)."""
 
 
+class WorkingCue:
+    """The "working on it" watchdog (#31): started at the end of speech (or when a text turn starts), it gives the
+    exchange's one cue if nothing is said by WORKING_CUE_S later, unless the slow-tool cue came first. said() as
+    soon as the reply's first words are on their way; stop() when the exchange ends. The cue (on_cue) goes first
+    and tool_wait after, so a filler is queued before any words that come while the event is handled."""
+
+    def __init__(self, turn: Turn, on_cue: Callable[[], Awaitable[None]]):
+        self.turn = turn
+        self.on_cue = on_cue
+        self._said = asyncio.Event()
+        self._task: asyncio.Task | None = None
+
+    def start(self, t0: float | None = None) -> None:
+        if self._task is None and not self._said.is_set():
+            self._task = asyncio.create_task(self._run(time.monotonic() if t0 is None else t0))
+
+    def said(self) -> None:
+        self._said.set()
+
+    @property
+    def is_said(self) -> bool:
+        """The reply's words are on their way (or the exchange ended): a cue not yet played must not play now."""
+        return self._said.is_set()
+
+    async def stop(self) -> None:
+        self._said.set()
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+
+    async def _run(self, t0: float) -> None:
+        try:
+            await asyncio.wait_for(self._said.wait(), max(0.0, t0 + WORKING_CUE_S - time.monotonic()))
+            return
+        except asyncio.TimeoutError:
+            pass
+        t = self.turn
+        if self._said.is_set() or t.waited or t.cancelled.is_set():
+            return
+        t.waited = True
+        await self.on_cue()
+        await t.emit(TurnEvent("tool_wait", {"names": [], "working": True}))
+
+
 def call_batches(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """One round's tool calls in the order asked, grouped so that a run of read-only tools is one batch (run at
     once) and every other call is a batch of its own (run alone, after what came before it)."""
@@ -89,7 +140,8 @@ async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]], allowed: set[s
                                                                       allowed=allowed) for c in batch)))
         if not turn.waited:
             done_in_time, _ = await asyncio.wait({task}, timeout=SLOW_TOOL_S)
-            if not done_in_time and not turn.cancelled.is_set():
+            # turn.waited again: the working watchdog (#31) may have given the cue while this waited
+            if not done_in_time and not turn.waited and not turn.cancelled.is_set():
                 turn.waited = True
                 await turn.emit(TurnEvent("tool_wait", {"names": [c["name"] for c in batch]}))
                 if on_slow is not None:

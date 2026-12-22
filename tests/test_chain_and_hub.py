@@ -878,7 +878,7 @@ async def test_slow_tool_gets_a_spoken_filler_once(ctx, monkeypatch):
     assert tts.spoken == [FILLER, "Rain tonight."]
     assert [e.kind for e in events].count("tool_wait") == 1
     audio = [e for e in events if e.kind == "reply_audio"]
-    assert audio[0].data == {"filler": True} and audio[-1].data == {}
+    assert audio[0].data == {"filler": True, "filler_start": True} and audio[-1].data == {}
     assert events[-1].data["text"] == "Rain tonight."
     assert FILLER not in " ".join(m.get("text") or "" for m in added)
 
@@ -905,6 +905,173 @@ async def test_filler_audio_is_not_first_audio_in_the_turn_log():
     r.event(TurnEvent("reply_audio", {"filler": True}, audio=b"\0\0", t=1.1))
     r.event(TurnEvent("reply_audio", {}, audio=b"\0\0", t=2.0))
     assert r.marks["filler_audio"] == 1.1 and r.marks["first_audio"] == 2.0 and r.marks["tool_wait"] == 1.0
+
+
+class PausedLLM(ScriptedLLM):
+    """A ScriptedLLM that waits before chosen events: {(response, event index): seconds}, like a model writing a
+    long recipe into show_recipe's arguments before the call comes."""
+
+    def __init__(self, responses, pauses):
+        super().__init__(responses)
+        self.pauses = pauses
+        self.n = 0
+
+    async def stream(self, system, messages, tools, tool_choice=None):
+        r = self.n
+        self.n += 1
+        i = 0
+        async for ev in super().stream(system, messages, tools, tool_choice):
+            await asyncio.sleep(self.pauses.get((r, i), 0))
+            i += 1
+            yield ev
+
+
+async def test_a_slow_reply_gets_the_working_cue_once(ctx, monkeypatch):
+    """#31: nothing said WORKING_CUE_S after the end of speech (the model still writing the recipe): "One moment."
+    once, before the answer; the slow tool round after it gives no second cue."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.chain import FILLER
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.02)
+    llm = PausedLLM([[tool("get_weather", {}, "a"), DONE], [text("Here's banana bread."), DONE]], {(0, 0): 0.15})
+    tts = FakeTTS()
+    events, added = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(0.1), ctx, "bread?")
+    assert tts.spoken == [FILLER, "Here's banana bread."]
+    waits = [e for e in events if e.kind == "tool_wait"]
+    assert len(waits) == 1 and waits[0].data == {"names": [], "working": True}
+    kinds = [e.kind for e in events]
+    assert kinds.index("tool_wait") < kinds.index("tool_call")       # it came while the model was still writing
+    assert FILLER not in " ".join(m.get("text") or "" for m in added)
+
+
+async def test_no_working_cue_on_a_fast_reply_or_once_words_are_coming(ctx, monkeypatch):
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    tts = FakeTTS()
+    events, _ = await run_text_turn(ChainBrain("test", "S", ScriptedLLM([[text("Ten thirty."), DONE]]), None, tts),
+                                    slow_toolset(), ctx, "time?")
+    await asyncio.sleep(0.1)                                         # the watchdog is gone with the exchange
+    assert tts.spoken == ["Ten thirty."] and "tool_wait" not in [e.kind for e in events]
+    # the first words came in time, the sentence ends after the deadline: no "one moment" in front of it
+    llm = PausedLLM([[text("Here's"), text(" banana bread."), DONE]], {(0, 1): 0.15})
+    tts = FakeTTS()
+    ctx.conversation.turn_index += 1
+    events, _ = await run_text_turn(ChainBrain("test", "S", llm, None, tts), slow_toolset(), ctx, "bread?")
+    assert tts.spoken == ["Here's banana bread."] and "tool_wait" not in [e.kind for e in events]
+
+
+async def test_working_cue_counts_from_the_end_of_speech(ctx, monkeypatch):
+    """The deadline is end of speech + WORKING_CUE_S, so STT time already spent counts against it."""
+    import time as _time
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.base import WorkingCue
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.2)
+    fired = []
+
+    async def on_cue():
+        fired.append(_time.monotonic())
+
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    turn = Turn(id="t", device=ctx.device, tools=None, tool_ctx=ctx, emit=emit, text="x")
+    cue = WorkingCue(turn, on_cue)
+    t0 = _time.monotonic() - 0.15                                    # speech ended 150 ms ago
+    cue.start(t0)
+    await asyncio.sleep(0.12)
+    assert fired and fired[0] - t0 < 0.3 and turn.waited
+    await cue.stop()
+    turn2 = Turn(id="t2", device=ctx.device, tools=None, tool_ctx=ctx, emit=emit, text="x", waited=True)
+    cue2 = WorkingCue(turn2, on_cue)                                 # the slow-tool cue came first: no second one
+    cue2.start(_time.monotonic() - 1)
+    await asyncio.sleep(0.02)
+    await cue2.stop()
+    assert len(fired) == 1
+
+
+async def test_filler_at_night_is_the_soft_cue_at_night_volume(hub_factory):
+    """#31 (D115): at night a filler becomes the soft "working on it" cue at the wake sound's night volume, once
+    (the rest of a spoken filler is dropped), and nothing when that is 0; by day it plays as it came."""
+    import dataclasses
+    from homespeak.voice.sounds.cue import working_pcm
+    from homespeak.voice.sounds.wake import WakeSound
+    hub = hub_factory([[DONE]])
+    sat, _ = await connect(hub)
+    dev = dataclasses.replace(hub._dev(sat.name), wake_sound=WakeSound("soft", 5, 2))
+    hub._dev = lambda name: dev
+    first = TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=b"\1\0" * 320)
+    rest = TurnEvent("reply_audio", {"filler": True}, audio=b"\1\0" * 320)
+    answer = TurnEvent("reply_audio", {}, audio=b"\2\0" * 320)
+    hub.night_now = lambda: False
+    assert hub._reply_audio(sat.name, first) == first.audio and hub._reply_audio(sat.name, rest) == rest.audio
+    hub.night_now = lambda: True
+    assert hub._reply_audio(sat.name, first) == working_pcm(2) != b""
+    assert hub._reply_audio(sat.name, rest) == b""
+    assert hub._reply_audio(sat.name, answer) == answer.audio             # the answer itself is untouched
+    dev = dataclasses.replace(dev, wake_sound=WakeSound("soft", 5, 0))
+    assert hub._reply_audio(sat.name, first) == b""
+    assert 0.3 < len(working_pcm(8)) / 2 / 16000 < 0.6 and working_pcm(0) == b""
+
+
+async def test_slow_tool_cue_yields_to_a_working_cue_given_meanwhile(ctx, monkeypatch):
+    """#31 (Codex review): both timers can run out together; the tool round checks turn.waited again, so one cue."""
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.base import run_tool_calls
+    monkeypatch.setattr(brain_base, "SLOW_TOOL_S", 0.05)
+    events, cued = [], []
+
+    async def emit(ev):
+        events.append(ev)
+
+    async def on_slow():
+        cued.append(1)
+
+    turn = Turn(id="t", device=ctx.device, tools=slow_toolset(0.1), tool_ctx=ctx, emit=emit, text="x")
+
+    async def watchdog():                                            # gives the cue while the tool round waits
+        await asyncio.sleep(0.02)
+        turn.waited = True
+
+    w = asyncio.create_task(watchdog())
+    await run_tool_calls(turn, [{"id": "a", "name": "get_weather", "args": {}}], None, on_slow=on_slow)
+    await w
+    assert not cued and "tool_wait" not in [e.kind for e in events]
+
+
+async def test_screen_stays_thinking_through_a_filler(cfg, services, toolset, monkeypatch):
+    """#31 (Codex review): the cue plays, but the paired screen shows "speaking" only with the answer's own audio."""
+    from homespeak.voice.brains import base as brain_base
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+    llm = PausedLLM([[text("Here's banana bread."), DONE]], {(0, 0): 0.2})
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("how do I make banana bread"), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    hub.night_now = lambda: False
+    seen = []
+    real_screen, real_speaker = hub.to_screen, hub._send_speaker
+
+    async def to_screen(device, t, **kw):
+        if t == "state":
+            seen.append(kw.get("phase"))
+        return await real_screen(device, t, **kw)
+
+    async def send_speaker(at, pcm, clock):
+        seen.append("audio")
+        return await real_speaker(at, pcm, clock)
+
+    hub.to_screen, hub._send_speaker = to_screen, send_speaker
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9})
+    await asyncio.sleep(0.06)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert brains["test"].tts.spoken[0] == "One moment."
+    first_audio = seen.index("audio")
+    assert seen[:first_audio][-1] == "thinking"            # the filler plays with the screen on "thinking"
+    assert "speaking" in seen and seen.index("speaking") > first_audio + 1   # after the filler's audio
 
 
 # ---------------------------------------------------------------- the wake pre-roll (#82, protocol 1.4)

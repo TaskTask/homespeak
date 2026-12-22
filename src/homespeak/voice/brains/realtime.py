@@ -22,7 +22,7 @@ import numpy as np
 
 from ..audio import resample
 from ..keys import key
-from .base import Turn, TurnEvent, run_tool_calls
+from .base import Turn, TurnEvent, WorkingCue, run_tool_calls
 from .chain import LAST_ROUND_NOTE, OUT_OF_STEPS
 
 # All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
@@ -125,6 +125,17 @@ class Session:
         self.audio_carry = b""
         self.rounds = 0
         self.allowed = {x.name for x in turn.tools.for_brain(brain.name)} if brain.tools_enabled else set()
+        self.cue = WorkingCue(turn, self._earcon)     # nothing heard 2 s after the end of speech: the earcon (#31)
+        # the watchdog's earcon comes from its own task: one reply_audio at a time, so it can't interleave with the
+        # answer's first frames at the deadline
+        self.audio_lock = asyncio.Lock()
+
+    async def _earcon(self) -> None:
+        if not self.text_mode and self.turn.speak:
+            async with self.audio_lock:
+                if self.cue.is_said:          # the answer's audio got here first: no cue in front of the rest of it
+                    return
+                await self.turn.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=EARCON))
 
     async def send(self, ev: dict[str, Any]) -> None:
         await self.ws.send_str(json.dumps(ev))
@@ -145,12 +156,14 @@ class Session:
             t.conversation.user_text = self.heard
             await self.send({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
+            self.cue.start()
             await self._response()
         else:
             pump = asyncio.create_task(self._pump_audio())
         try:
             await self._read()
         finally:
+            await self.cue.stop()
             if pump:
                 pump.cancel()
         await t.emit(TurnEvent("reply_done", {"text": "".join(self.reply).strip()}))
@@ -195,8 +208,10 @@ class Session:
                 err = ev.get("error") or {}
                 raise RealtimeError(f"{err.get('code') or err.get('type')}: {err.get('message')}")
             elif k == "input_audio_buffer.speech_stopped":
+                self.cue.start()
                 await t.emit(TurnEvent("end_of_speech", {}))
             elif k == "input_audio_buffer.committed":
+                self.cue.start()
                 await t.emit(TurnEvent("end_of_speech", {}))
                 if not self.b.transcribe_model:
                     await t.emit(TurnEvent("heard_final", {"text": ""}))
@@ -211,10 +226,14 @@ class Session:
                 cut = len(pcm) - len(pcm) % 2
                 self.audio_carry = pcm[cut:]
                 if cut and t.speak:
-                    await t.emit(TurnEvent("reply_audio", audio=resample(pcm[:cut], RATE, 16000)))
+                    self.cue.said()
+                    async with self.audio_lock:
+                        await t.emit(TurnEvent("reply_audio", audio=resample(pcm[:cut], RATE, 16000)))
             elif k in ("response.output_audio_transcript.delta", "response.audio_transcript.delta",
                        "response.output_text.delta", "response.text.delta"):
                 self.reply.append(ev.get("delta", ""))
+                if ev.get("delta", "").strip() and (self.text_mode or not t.speak):
+                    self.cue.said()     # spoken: only the audio counts (a transcript can come before it)
                 await t.emit(TurnEvent("reply_text", {"delta": ev.get("delta", "")}))
             elif k == "response.function_call_arguments.done":
                 self.pending_calls.append({"id": ev.get("call_id"), "name": ev.get("name"),
@@ -247,7 +266,7 @@ class Session:
                     return
                 async def cue() -> None:
                     if not self.text_mode and t.speak:
-                        await t.emit(TurnEvent("reply_audio", {"filler": True}, audio=EARCON))
+                        await t.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=EARCON))
 
                 for c, rec in await run_tool_calls(t, calls, self.allowed, on_slow=cue):
                     args = c["args"]

@@ -27,7 +27,7 @@ from ..brief import is_morning_alarm, morning_brief
 from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.controller import SoundError
-from ..sounds.cue import missed_pcm
+from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
@@ -1344,7 +1344,7 @@ class Hub:
         q = at.queue
         reply_text: list[str] = []
         speak_clock = {"start": 0.0, "samples": 0}
-        spoke = {"any": False}
+        spoke = {"any": False, "answer": False}   # any: audio played (a cue too); answer: the reply's own audio
         calls: dict[Any, dict[str, Any]] = {}  # tool calls of this exchange by id (show_recipe's arguments)
         endpointed = asyncio.Event()     # the brain heard the end of speech: its own endpointing takes over
         words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
@@ -1499,13 +1499,19 @@ class Hub:
                 reply_text.append(ev.data["delta"])
                 await self.to_screen(sat.name, "reply", text="".join(reply_text).strip(), final=False)
             elif k == "reply_audio":
+                audio = self._reply_audio(sat.name, ev)
+                if not audio:
+                    return
                 if not spoke["any"]:
                     spoke["any"] = True
                     at.phase = "speaking"
                     speak_clock["start"] = time.monotonic()
                     await sat.send(msg("speaking"))
+                if not ev.data.get("filler") and not spoke["answer"]:
+                    # the screen stays on "thinking" through a filler (#31, D115): speaking is the answer's own
+                    spoke["answer"] = True
                     await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
-                await self._send_speaker(at, ev.audio, speak_clock)
+                await self._send_speaker(at, audio, speak_clock)
             elif k == "reply_done":
                 done_text = (ev.data.get("text") or "".join(reply_text)).strip()
                 if done_text or not ev.data.get("empty"):
@@ -1587,6 +1593,18 @@ class Hub:
                 and not rec.reply.strip() and not rec.tool_calls and not rec.error
                 and not at.exchange_cancel.is_set() and not at.cancelled.is_set()
                 and (rec.wake.get("verify") or {}).get("passed") is not False)
+
+    def _reply_audio(self, device: str, ev: TurnEvent) -> bytes:
+        """What a reply_audio event plays on the device. A slow reply's filler (a spoken "One moment.", or the
+        realtime earcon) is, at night, the soft "working on it" cue at the device's night wake sound volume instead,
+        or nothing when that is off or 0 (#31, D115): never louder than the wake sound in a dark room. The cue goes
+        in at the filler's first chunk (filler_start); the rest of a spoken filler is dropped."""
+        if not ev.data.get("filler") or not self.night_now():
+            return ev.audio
+        if not ev.data.get("filler_start"):
+            return b""
+        dev = self._dev(device)
+        return working_pcm((dev.wake_sound if dev else WakeSound()).at(True)["volume"])
 
     async def _missed_cue(self, sat: Satellite) -> None:
         """The soft "didn't catch that" cue as turn-0 audio, at the device's wake sound volume for this time of day
@@ -1769,7 +1787,9 @@ class Hub:
         async def emit(ev: TurnEvent) -> None:
             recorder.event(ev)
             if ev.kind == "reply_audio":
-                await self._send_speaker(at, ev.audio, clock)
+                audio = self._reply_audio(sat.name, ev)
+                if audio:
+                    await self._send_speaker(at, audio, clock)
             elif ev.kind == "reply_done":
                 await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)
             elif ev.kind == "tool_call":

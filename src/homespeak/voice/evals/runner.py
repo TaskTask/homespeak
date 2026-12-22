@@ -62,7 +62,9 @@ from .score import StepResult, check
 
 # Reply budget per step (end of speech to first audio; in text runs, to the first reply text), by kind of step.
 # Over budget is a soft fail: reported, but the case still passes. Only measured on real model calls, not cache hits.
-LATENCY_BUDGET_S = {"plain": 2.5, "search": 6.0}
+# A step that shows a recipe has no budget (#31, D115): the model writes the whole recipe first, and the reply that
+# takes longer than WORKING_CUE_S gets the "working on it" cue instead.
+LATENCY_BUDGET_S = {"plain": 2.5, "search": 6.0, "recipe": None}
 REPLAY_MISS = "not in the replay cache"
 
 EVAL_TIME = dt.datetime(2026, 12, 10, 22, 30)      # a Thursday night
@@ -638,9 +640,10 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         response_ms = rec.latency.get("end_of_speech_to_audio") or rec.latency.get("end_of_speech_to_text") \
             or rec.latency.get("end_of_speech_to_done")
         fresh = cache is None or cache.hits == hits_before
-        kind = "search" if any(c["name"] == "web_search" for c in rec.tool_calls) else "plain"
+        names = {c["name"] for c in rec.tool_calls}
+        kind = "recipe" if "show_recipe" in names else "search" if "web_search" in names else "plain"
         budget = case.latency_max_s or LATENCY_BUDGET_S[kind]
-        if fresh and response_ms is not None and not err and response_ms > budget * 1000:
+        if fresh and budget is not None and response_ms is not None and not err and response_ms > budget * 1000:
             soft.append(f"step {i + 1}: {response_ms / 1000:.1f} s > {budget} s ({kind})")
         fails += [f"step {i + 1}: {x}" for x in f] if len(case.steps) > 1 else f
         steps.append({"input": step.text or step.say or step.audio, "heard": rec.heard, "reply": reply,

@@ -201,7 +201,7 @@ async def test_realtime_slow_tool_plays_the_earcon(aiohttp_server, toolset, ctx,
 
     await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=audio()))
     audio_ev = [e for e in events if e.kind == "reply_audio"]
-    assert audio_ev[0].data == {"filler": True} and audio_ev[0].audio == EARCON
+    assert audio_ev[0].data == {"filler": True, "filler_start": True} and audio_ev[0].audio == EARCON
     assert len(audio_ev) == 2 and audio_ev[1].data == {}
     assert 0.2 < len(EARCON) / 2 / 16000 < 0.4
 
@@ -222,3 +222,78 @@ async def test_realtime_text_mode_has_no_earcon(aiohttp_server, toolset, ctx, se
     await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="turn off my lamp"))
     assert "tool_wait" in [e.kind for e in events]
     assert not any(e.kind == "reply_audio" and e.data.get("filler") for e in events)
+
+
+async def test_realtime_working_earcon_never_lands_inside_the_answer(toolset, ctx, services):
+    """#31 (Codex review): the watchdog's earcon and the answer's audio take turns; an earcon still waiting when
+    the answer's first audio arrives is dropped, and one already playing finishes before the answer starts."""
+    import asyncio
+    from homespeak.voice.brains.base import TurnEvent
+    from homespeak.voice.brains.realtime import EARCON, Session
+    b = RealtimeBrain("rt", "S", "openrouter", "audio-model", api_key="k")
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+        await asyncio.sleep(0.02)                    # sending takes a moment, as on a real link
+
+    s = Session(b, None, Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=None),
+                False)
+    # the answer got the audio first: the earcon waiting behind it is dropped
+    async with s.audio_lock:
+        late = asyncio.create_task(s._earcon())
+        await asyncio.sleep(0)
+        s.cue.said()
+        await emit(TurnEvent("reply_audio", audio=b"\1\0"))
+    await late
+    assert [e.audio for e in events] == [b"\1\0"]
+    # an earcon already playing: the answer waits for it
+    events.clear()
+    s2 = Session(b, None, Turn(id="t2", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=None),
+                 False)
+    first = asyncio.create_task(s2._earcon())
+    await asyncio.sleep(0)
+    s2.cue.said()
+    async with s2.audio_lock:
+        events.append("answer")
+    await first
+    assert events[0].audio == EARCON and events[1] == "answer"
+
+
+async def test_realtime_transcript_before_audio_does_not_call_off_the_cue(toolset, ctx, services, monkeypatch):
+    """#31 (Codex review): on a spoken turn only the answer's audio counts as said; its transcript can come first
+    while the audio itself is still late, and the cue must still play."""
+    import asyncio
+    import aiohttp
+    from homespeak.voice.brains import base as brain_base
+    from homespeak.voice.brains.realtime import EARCON, Session
+    monkeypatch.setattr(brain_base, "WORKING_CUE_S", 0.05)
+
+    class Msg:
+        def __init__(self, ev):
+            self.type, self.data = aiohttp.WSMsgType.TEXT, json.dumps(ev)
+
+    class WS:
+        async def send_str(self, s):
+            pass
+
+        async def __aiter__(self):
+            yield Msg({"type": "input_audio_buffer.speech_stopped"})
+            yield Msg({"type": "response.output_audio_transcript.delta", "delta": "Here's banana bread."})
+            await asyncio.sleep(0.15)
+            yield Msg({"type": "response.output_audio.delta", "delta": base64.b64encode(b"\1\0" * 240).decode()})
+            yield Msg({"type": "response.done", "response": {"status": "completed"}})
+
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    b = RealtimeBrain("rt", "S", "openrouter", "audio-model", api_key="k")
+    s = Session(b, WS(), Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, audio_in=None),
+                False)
+    await s._read()
+    await s.cue.stop()
+    audio = [e for e in events if e.kind == "reply_audio"]
+    assert audio[0].audio == EARCON and audio[0].data.get("filler") and not audio[1].data
+    assert [e.kind for e in events].count("tool_wait") == 1
