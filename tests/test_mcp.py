@@ -306,6 +306,17 @@ async def test_each_agent_gets_only_its_allowed_tools_and_writes_only_when_named
     assert tool_name("recipes", "a.b") == "mcp_recipes_a_b"
 
 
+async def test_at_most_sixteen_mcp_tools_over_all_servers(fake, toolset):
+    many = [{"name": f"t{i}", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}}
+            for i in range(20)]
+    fake.result = lambda method, rid, body: {"jsonrpc": "2.0", "id": rid, "result": {"tools": many}}
+    fake.token = ""                                  # these two servers have no token
+    names = [f"t{i}" for i in range(20)]
+    m = hub(fake, {"servers": {k: {"url": fake.url, "agents": {"default": names}} for k in ("a", "b")}})
+    ts = await m.toolset(toolset, "default")
+    assert len(set(ts.tools) - set(toolset.tools)) == 16
+
+
 async def test_a_server_that_is_down_gives_no_tools_and_the_turn_goes_on(toolset):
     parsed = parse_mcp({"servers": {"down": {"url": "http://127.0.0.1:9/mcp", "agents": {"default": ["x"]},
                                              "timeout_s": 2}}})

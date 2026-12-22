@@ -235,7 +235,7 @@ class McpTools:
         extra: dict[str, Tool] = {}
         for s in self._servers().values():
             allowed = s.tools_for(agent)
-            if not allowed:
+            if not allowed or len(extra) >= MAX_TOOLS:      # the cap is over all servers
                 continue
             for t in await self.listed(s):
                 name = str(t.get("name") or "")
