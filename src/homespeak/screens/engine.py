@@ -806,11 +806,16 @@ class ScreenEngine:
 
     def _p2_layout(self, link: P2Link, doc: dict[str, Any]) -> list[bytes]:
         """Screen keys 5 (density) and 6 (home layout) from the screen's file, to firmware whose hello caps say
-        `layout`, ahead of the page so it is built at them. Sent once after each hello (Screen.hello() forgets what
-        was sent), and again when a save changes them (reload() forces every page, which forgets them too)."""
-        if not link.has_cap("layout"):
-            return []
-        return link.screen.layout(doc.get("density") or "comfortable", doc.get("home_layout") or "classic")
+        `layout`, ahead of the page so it is built at them; and key 7, the greeting's words (`greeting:`), to firmware
+        whose caps say `greet` (its greeting is turned on on the screen; #20). Sent once after each hello
+        (Screen.hello() forgets what was sent), and again when a save changes them (reload() forces every page, which
+        forgets them too)."""
+        out: list[bytes] = []
+        if link.has_cap("layout"):
+            out += link.screen.layout(doc.get("density") or "comfortable", doc.get("home_layout") or "classic")
+        if link.has_cap("greet"):
+            out += link.screen.greeting(doc.get("greeting") or {})
+        return out
 
     def _photo_hours(self, doc: dict[str, Any], settings: dict[str, Any]) -> bool:
         local = local_now(doc, self.now())

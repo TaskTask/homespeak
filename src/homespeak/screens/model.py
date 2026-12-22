@@ -29,6 +29,8 @@ POPUPS = ("always", "never", "quietHours")
 # Protocol 2 screen keys 5 and 6, to firmware whose hello caps say `layout` (docs/screens.md).
 DENSITIES = ("comfortable", "compact")
 HOME_LAYOUTS = ("classic", "split")
+GREETING_KEYS = ("morning", "afternoon", "evening", "line")
+GREETING_MAX = 80
 SECTION_TYPES = ("stats", "status", "gauge", "trend", "alerts")
 # The fields each page type keeps, besides id, type, title, hidden and up_icon. A save (`strict`) refuses a page
 # that carries another type's fields, e.g. items left on a thermostat page after its type was changed.
@@ -52,6 +54,28 @@ def _name(name: Any, what: str) -> str:
     if not isinstance(name, str) or not NAME.match(name):
         raise ScreenError(f"{what} must be lowercase letters, digits, - and _ (up to 64 characters)")
     return name
+
+
+def _greeting(value: Any) -> dict[str, str] | None:
+    """`greeting:` the words of the screen's greeting (the firmware's, turned on on the screen's settings page): a
+    title per part of the day, empty for the firmware's own ("Good morning"), and a small second line."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ScreenError("greeting must be a mapping of morning, afternoon, evening and line")
+    unknown = sorted(set(value) - set(GREETING_KEYS))
+    if unknown:
+        raise ScreenError(f"greeting: unknown key {unknown[0]} (morning, afternoon, evening, line)")
+    out = {}
+    for k in GREETING_KEYS:
+        v = value.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, str) or len(v) > GREETING_MAX or "\n" in v:
+            raise ScreenError(f"greeting.{k} must be one line of text, at most {GREETING_MAX} characters")
+        if v.strip():
+            out[k] = v.strip()
+    return out or None
 
 
 def _int(value: Any, what: str, lo: int, hi: int) -> int:
@@ -351,6 +375,7 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     home_layout = str(doc.get("home_layout") or "classic")
     if home_layout not in HOME_LAYOUTS:
         raise ScreenError("home_layout must be classic or split")
+    greeting = _greeting(doc.get("greeting"))
     # `rotation:` from before 2026-12-18 is ignored and dropped on the next save: nothing ever sent it to a screen
     # and the firmware has no rotation (docs/ux/2026-12-18-ux-pass.md).
     return {
@@ -367,6 +392,7 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
         "background": background,
         "density": density,
         "home_layout": home_layout,
+        **({"greeting": greeting} if greeting else {}),
         "default_page": default,
         "board": board,
         "host": str(doc.get("host") or ""),

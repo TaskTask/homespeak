@@ -641,6 +641,46 @@ async def test_firmware_without_the_layout_cap_gets_no_layout_keys(tmp_path):
     assert layout_settings(link) == [] and p2.SHOW in link.kinds()
 
 
+# ---------------------------------------------------------------- the greeting's words (screen key 7, #20)
+GREET_CAPS = LAYOUT_CAPS + "+greet"
+
+
+def greeting_settings(link):
+    return [m[2] for m in link.msgs() if m[0] == p2.SCREEN and m[1] == p2.K_GREETING]
+
+
+def test_greeting_key_is_sent_once_and_again_after_hello():
+    scr = p2.Screen()
+    assert [p2.decode(m)[0] for m in scr.greeting({"morning": "Morning, all", "line": "Sunny"})] == [
+        [p2.SCREEN, p2.K_GREETING, ["Morning, all", "", "", "Sunny"]]]
+    assert scr.greeting({"morning": "Morning, all", "line": "Sunny"}) == []
+    assert [p2.decode(m)[0][2] for m in scr.greeting({})] == [["", "", "", ""]]
+    scr.hello([])
+    assert len(scr.greeting({})) == 1
+
+
+async def test_a_greeting_screen_gets_its_words_before_its_page_and_after_hello(tmp_path):
+    doc = {**sample(protocol="2"), "greeting": {"evening": "Evening!", "line": "Bins out tonight"}}
+    eng, _bus, link = await linked(tmp_path, doc=doc, caps=GREET_CAPS)
+    assert greeting_settings(link) == [["", "", "Evening!", "Bins out tonight"]]
+    last = max(i for i, m in enumerate(link.msgs()) if m[0] == p2.SCREEN and m[1] == p2.K_GREETING)
+    assert last < link.kinds().index(p2.SHOW)
+    link.out.clear()
+    await eng.p2_message("voice_dev", hello(caps=GREET_CAPS))
+    assert greeting_settings(link) == [["", "", "Evening!", "Bins out tonight"]]
+    # a save that drops them: the firmware's own words again
+    write_screen(tmp_path, {k: v for k, v in doc.items() if k != "greeting"})
+    link.out.clear()
+    await eng.reload()
+    assert greeting_settings(link) == [["", "", "", ""]]
+
+
+async def test_firmware_with_the_greeting_off_gets_no_greeting_key(tmp_path):
+    doc = {**sample(protocol="2"), "greeting": {"morning": "Hello"}}
+    _eng, _bus, link = await linked(tmp_path, doc=doc, caps=LAYOUT_CAPS)
+    assert greeting_settings(link) == [] and p2.SHOW in link.kinds()
+
+
 async def test_a_split_home_of_more_than_6_items_goes_as_a_grid_to_layout_firmware(tmp_path):
     items = [{"entity": f"light.l{i}"} for i in range(5)] + [{"entity": f"sensor.s{i}"} for i in range(3)]
     doc = {**sample(protocol="2"), "home_layout": "split",

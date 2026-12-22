@@ -176,6 +176,20 @@ def test_density_and_home_layout_default_and_refuse_other_values():
         validate("voice_dev", {**sample(), "home_layout": "left"})
 
 
+def test_greeting_words_are_optional_and_checked():
+    assert "greeting" not in validate("voice_dev", sample())
+    doc = validate("voice_dev", {**sample(), "greeting": {"morning": " Morning, all ", "line": "Sunny", "evening": ""}})
+    assert doc["greeting"] == {"morning": "Morning, all", "line": "Sunny"}
+    assert yaml.safe_load(dump_screen(doc))["greeting"] == {"morning": "Morning, all", "line": "Sunny"}
+    assert "greeting" not in validate("voice_dev", {**sample(), "greeting": {"morning": " "}})
+    with pytest.raises(ScreenError, match="unknown key night"):
+        validate("voice_dev", {**sample(), "greeting": {"night": "Sleep well"}})
+    with pytest.raises(ScreenError, match="greeting.line must be one line"):
+        validate("voice_dev", {**sample(), "greeting": {"line": "x" * 81}})
+    with pytest.raises(ScreenError, match="greeting must be a mapping"):
+        validate("voice_dev", {**sample(), "greeting": "Good morning"})
+
+
 def test_screen_settings_take_density_and_home_layout(tmp_path):
     cfg = tmp_path / "config"
     import_voice(HOUSE, cfg, env=LIVE_ENV)

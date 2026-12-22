@@ -59,6 +59,22 @@ ahead of its first page after each `hello`, and again when a save changes them. 
 (up to 4 chips and 6 tiles) is sent as a `cardGrid`, not a `cardGrid2`, since the firmware takes only a `cardGrid` as
 its home page.
 
+The greeting's words (#20). The screen itself shows "Good morning", "Good afternoon" or "Good evening" for 5 s when a
+tap wakes it or the room lights up, at most once per part of the day and never at night; it is turned on on the
+screen's own settings page ("Greet the room"), off by default (homespeak-hardware README, "A greeting when the room
+comes alive"). A screen file may give its own words and a small second line, each one line of at most 80
+characters; anything left out keeps the firmware's own:
+
+```yaml
+greeting:
+  morning: Morning, all
+  evening: Good evening
+  line: Bins go out tonight
+```
+
+They go as screen key 7 (`[morning, afternoon, evening, line]`) to protocol 2 firmware whose hello caps say `greet`
+(its greeting is on), ahead of its first page after each `hello` and again when a save changes them.
+
 A tile whose name is mute / mic mute, whose entity contains both `mic` and `mute`, or whose icon is
 `mdi:microphone-off` or `mdi:microphone`, is a mute action. On the device it calls the voice engine's
 `POST /screen-mute` for `paired_voice` (the same bit as protocol 1.1 `mute.set`).

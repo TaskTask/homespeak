@@ -100,6 +100,11 @@ F_VALUE, F_SUB, F_LEVEL, F_ICON, F_COLOR, F_STATE, F_DETAIL, F_PERMILLE, F_SUMMA
 K_DIM, K_TIMEOUT, K_DATE, K_CLOCK12H = 1, 2, 3, 4
 # From the screen's file, not from a 1.0 payload; only to firmware whose hello caps say `layout`.
 K_DENSITY, K_HOME_LAYOUT = 5, 6
+# The greeting's words (`greeting:` in the screen's file), `[morning, afternoon, evening, line]`; only to firmware
+# whose hello caps say `greet` (its greeting is turned on; homespeak-hardware README "A greeting when the room comes
+# alive", #20).
+K_GREETING = 7
+GREETING_KEYS = ("morning", "afternoon", "evening", "line")
 P_LIGHT, P_SHUTTER, P_NOTIFY = 1, 2, 3
 
 
@@ -485,6 +490,11 @@ class Screen:
         the screen was last sent, so once after each hello and again when the file changes them."""
         return (self._setting(K_DENSITY, 1 if density == "compact" else 0)
                 + self._setting(K_HOME_LAYOUT, 1 if home_layout == "split" else 0))
+
+    def greeting(self, words):
+        """Screen key 7 from the screen's file (`greeting:`): sent when it differs from what the screen was last sent,
+        so once after each hello and again when the file changes it."""
+        return self._setting(K_GREETING, [str(words.get(k) or "") for k in GREETING_KEYS])
 
     def feed(self, payload):
         kw, *f = payload.split("~")
