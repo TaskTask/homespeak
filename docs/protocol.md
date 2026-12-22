@@ -1,6 +1,6 @@
 # Wire protocol
 
-Protocol version **1.2** (see [Versions](#versions)). Two WebSocket endpoints on the voice server, on two ports
+Protocol version **1.8** (see [Versions](#versions)). Two WebSocket endpoints on the voice server, on two ports
 (see [TLS and the certificate pin](#tls-and-the-certificate-pin)): `wss://<host>:8766` (TLS, the way every client
 should connect) and `ws://<host>:8765` (plain, only while clients move to TLS):
 
@@ -50,8 +50,9 @@ involved, and clients don't check names (the pin is stricter).
   once when it is provisioned. Either way, the check happens in the handshake, before the bearer token is sent.
   A wrong pin never connects; there is no "trust on first use" and no fallback to ws://.
 - **TLS versions.** TLS 1.3, or 1.2 with ECDHE and AES-GCM or ChaCha20 only (for an ESP32 build without 1.3).
-- **Sounds.** A device on wss:// gets `sound.fetch` URLs on the origin it connected to (`https://<host>:8766`),
-  so the file comes over the same pinned TLS. A device on ws:// still gets `VOICE_PUBLIC_URL`.
+- **Sounds.** A device gets `sound.fetch` URLs on the origin it connected to: `https://<host>:8766` on wss://, so
+  the file comes over the same pinned TLS, and `http://<host>:8765` on plain ws:// (1.8; before, `VOICE_PUBLIC_URL`).
+  Clients fetch from nowhere else ([Sound downloads](#sound-downloads)).
 
 **Moving every client to TLS.** `server.tls.plain` (`VOICE_PLAIN`, default true) keeps ws:// open beside wss://.
 The server logs once per link `... is on plain ws://; move it to wss://`, and `/healthz` lists the links still on
@@ -62,7 +63,8 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.7 (1.7 added a voice device's `caps.notices`: alerts
+a minor change, since both sides ignore what they don't know. This document is 1.8 (1.8 added `sound.fetch`'s full
+`sha256` and made its same-origin URL a rule, [Sound downloads](#sound-downloads); 1.7 added a voice device's `caps.notices`: alerts
 and `doorbell` for its LED ring; 1.6 added the screen's `show`, `hide`
 and `view`, for the built-in timer view; 1.5 added the screen's `notice`,
 `notice.close` and `notice.ack`, for alerts; 1.4 added the wake pre-roll:
@@ -202,7 +204,21 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `sound.play` | `sound`, `volume`?, `minutes`? | Play (or switch to) a sleep sound the device holds or can generate. Fade in ~2 s. `minutes` = sleep timer: fade out over the last 30 s. For the sound already playing it doesn't restart or fade: it only sets the sleep timer to `minutes` from now, or clears it when `minutes` is absent (how "stop the rain in 30 minutes" and "keep it on all night" reach the device). |
 | `sound.stop` | | Fade out ~3 s. |
 | `sound.volume` | `level` 0–8 | 8 is the cap; each step is 4 dB. |
-| `sound.fetch` | `id`, `url`, `size`, `hash`, `then_play{...}` | Download a .nsnd (check the hash before keeping it), reply `sound.fetched`, then act on `then_play` like a `sound.play`. The server waits up to 6 s for the answer. |
+| `sound.fetch` | `id`, `url`, `size`, `hash`, `sha256` (1.8), `then_play{...}` | Download a .nsnd (check the hash before keeping it, [Sound downloads](#sound-downloads)), reply `sound.fetched`, then act on `then_play` like a `sound.play`. The server waits up to 6 s for the answer. |
+
+### Sound downloads
+
+(1.8, #26.) Two rules for `sound.fetch`, so a sound can only be the server's own file, even over plain ws://:
+
+- **Same origin.** `url` is always on the origin the device's link came in on: the same scheme (`https` for a
+  wss:// link, `http` for ws://), host and port. A client refuses any other URL (another host, another port, a
+  `file:` URL), follows no redirect, and answers `sound.fetched` with `ok: false`.
+- **The full hash.** `sha256` is the file's whole SHA-256 (64 hex digits). A client keeps the file only if its
+  SHA-256 is exactly that. `hash` stays the first 16 hex digits, for clients before 1.8, which compare only that;
+  a 1.8 client checks `sha256` when it is there and falls back to `hash` (from an older server) only when it
+  isn't, and refuses a `sound.fetch` with neither.
+
+Hello's `caps.sounds[].hash` stays the 16-hex prefix: the server only uses it to know what a device holds.
 
 ### Timers ring on the device
 
@@ -210,6 +226,13 @@ The server keeps the timer list (SQLite on the data volume, so it survives a res
 change. Any number of timers can run at once. The device rings timers itself from `ends_at`, so a timer still
 rings if the server or Wi-Fi is down, and sends `timer.rang` when it starts. A timer rings until it is stopped,
 or for 5 minutes (`RING_MAX_S`), then the server drops it; it stays in the list meanwhile with `ringing: true`.
+
+A device should keep the last `timers` list, and the server's clock, across its own restart (#28: the
+Satellite1/Voice PE component does, in NVS), so an alarm set before a power cut at night still rings with the
+server down. It keeps the server's clock as an offset from a wall clock (SNTP, or the RTC through a software
+restart), never from its uptime, and rings a kept timer only once it has that wall clock again; one that ended
+during the restart rings late if it is still inside its ring time, else not at all. It doesn't restart a sleep
+sound after a restart. The `welcome` replaces all of it.
 
 Ways to stop a ring, all of which remove the timer from the list (the device stops ringing when a timer it
 rang leaves the list):

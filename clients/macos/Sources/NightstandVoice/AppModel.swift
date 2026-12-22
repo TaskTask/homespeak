@@ -25,7 +25,7 @@ final class AppModel: ObservableObject {
             .appendingPathComponent("NightstandVoice/sounds", isDirectory: true)
         let mixer = Mixer(rate: 48000)
         let store = SoundStore(dir: cache, rate: mixer.rate) { blob in
-            String(SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined().prefix(16))
+            SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined()
         }
         self.mixer = mixer
         satellite = Satellite(mixer: mixer, sounds: store, aec: Prefs.load().voiceProcessing)

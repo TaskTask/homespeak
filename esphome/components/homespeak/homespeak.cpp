@@ -16,6 +16,7 @@
 #include <lwip/ip_addr.h>
 #include <mdns.h>
 #include <nvs.h>
+#include <sys/time.h>
 
 #include "fw_offer.h"
 #include "sha256.h"
@@ -52,6 +53,13 @@ static constexpr double kFwRestartDelayS = 1.5;
 static constexpr double kFwStableS = 60.0;
 static constexpr double kFwDeadlineS = 300.0;
 
+// The timers and the server clock kept across restarts (#28): one JSON blob in its own NVS namespace, written (and
+// committed) whenever it changes, so a power cut straight after a timer is set still has it.
+static constexpr const char *kStateNvs = "hs_state";
+static constexpr size_t kStateMax = 4096;
+// A wall clock before this (2025-01-01) was never set: a power-on with no SNTP and no server yet.
+static constexpr time_t kWallValid = 1735689600;
+
 double HomespeakComponent::now_() const { return static_cast<double>(esp_timer_get_time()) / 1e6; }
 
 // ------------------------------------------------------------------------------------------------------------ setup
@@ -87,6 +95,20 @@ void HomespeakComponent::setup() {
           esp_ota_get_last_invalid_partition() != nullptr) {
         this->fw_rolled_back_from_ = trying;
         ESP_LOGW(TAG, "Rolled back: %s didn't confirm; running %s again", trying, running.c_str());
+      }
+      nvs_close(h);
+    }
+  }
+
+  // The timers from before this restart (#28): they ring with the server down once the clock is known.
+  {
+    nvs_handle_t h;
+    if (nvs_open(kStateNvs, NVS_READONLY, &h) == ESP_OK) {
+      size_t n = 0;
+      if (nvs_get_blob(h, "timers", nullptr, &n) == ESP_OK && n > 0 && n <= kStateMax) {
+        std::string blob(n, '\0');
+        if (nvs_get_blob(h, "timers", blob.data(), &n) == ESP_OK)
+          this->sat_.restore(blob, this->now_());
       }
       nvs_close(h);
     }
@@ -251,6 +273,18 @@ void HomespeakComponent::loop() {
 
   if (now >= this->next_tick_) {
     this->next_tick_ = now + 1.0;
+    // No wall clock yet (a power-on): take the server's, so the RTC carries it through a software, panic or
+    // watchdog restart and kept timers can ring after one with the server down (#28).
+    if (this->sat_.clock_known() && !this->wall_time().has_value()) {
+      const double t = now + this->sat_.server_offset();
+      if (t >= static_cast<double>(kWallValid)) {
+        struct timeval tv;
+        tv.tv_sec = static_cast<time_t>(t);
+        tv.tv_usec = static_cast<suseconds_t>((t - static_cast<double>(tv.tv_sec)) * 1e6);
+        settimeofday(&tv, nullptr);
+        ESP_LOGI(TAG, "Clock set from Homespeak's");
+      }
+    }
     this->sat_.tick(now);
     if (this->sat_.timer_active(now))
       this->seen_revision_ = ~this->sat_.revision();  // the timer LEDs count down: tell the YAML each second
@@ -584,14 +618,9 @@ bool HomespeakComponent::send_binary(const uint8_t *data, size_t len) {
 }
 
 void HomespeakComponent::fetch_sound(const std::string &id, const std::string &url, const std::string &hash) {
-  // Only from the server we're connected to, over the same pinned TLS.
-  bool same_origin = false;
-  if (this->address_.has_value()) {
-    const auto &a = *this->address_;
-    const std::string host = a.host.find(':') != std::string::npos ? "[" + a.host + "]" : a.host;
-    const std::string origin = "https://" + host + ":" + std::to_string(a.port) + "/";
-    same_origin = url.compare(0, origin.size(), origin) == 0;
-  }
+  // Only from the server we're connected to, over the same pinned TLS (protocol 1.8: a rule, sounds.h).
+  const bool same_origin =
+      this->address_.has_value() && ::hs_core::sound_url_ok(url, this->address_->host, this->address_->port);
   if (!same_origin) {
     ESP_LOGW(TAG, "Not fetching %s from another origin", id.c_str());
     Result r;
@@ -602,6 +631,28 @@ void HomespeakComponent::fetch_sound(const std::string &id, const std::string &u
     return;
   }
   this->post_job_(Job{Job::FETCH, id, url, hash});
+}
+
+void HomespeakComponent::save_state(const std::string &blob) {
+  if (blob.size() > kStateMax) {
+    ESP_LOGW(TAG, "Kept timers: %u bytes is too big to keep", static_cast<unsigned>(blob.size()));
+    return;
+  }
+  nvs_handle_t h;
+  if (nvs_open(kStateNvs, NVS_READWRITE, &h) != ESP_OK) {
+    ESP_LOGW(TAG, "Kept timers: NVS won't open");
+    return;
+  }
+  if (nvs_set_blob(h, "timers", blob.data(), blob.size()) != ESP_OK || nvs_commit(h) != ESP_OK)
+    ESP_LOGW(TAG, "Kept timers: the write failed");
+  nvs_close(h);
+}
+
+std::optional<double> HomespeakComponent::wall_time() {
+  struct timeval tv;
+  if (gettimeofday(&tv, nullptr) != 0 || tv.tv_sec < kWallValid)
+    return std::nullopt;
+  return static_cast<double>(tv.tv_sec) + static_cast<double>(tv.tv_usec) / 1e6;
 }
 
 void HomespeakComponent::generate_sound(const std::string &id) { this->post_job_(Job{Job::GENERATE, id, "", ""}); }
@@ -816,7 +867,7 @@ HomespeakComponent::Result HomespeakComponent::run_job_(const Job &j) {
           }
           if (blob && got == static_cast<size_t>(len)) {
             const std::string h = ::hs_core::sha256_hex(blob.get(), got);
-            if (j.hash.empty() || (j.hash.size() <= h.size() && h.compare(0, j.hash.size(), j.hash) == 0)) {
+            if (::hs_core::sound_hash_ok(j.hash, h)) {
               r.ok = true;
               r.blob = blob;
               r.len = got;

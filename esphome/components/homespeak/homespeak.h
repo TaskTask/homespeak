@@ -88,6 +88,8 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   bool diag(::hs_core::DeviceDiag &out) override;
   void *alloc_big(size_t bytes) override;
   void free_big(void *p) override;
+  void save_state(const std::string &blob) override;
+  std::optional<double> wall_time() override;
 
  protected:
   enum class Phase : uint8_t {

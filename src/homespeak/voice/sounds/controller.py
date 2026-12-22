@@ -49,8 +49,10 @@ class SoundController:
         self.now = now or time.time
 
     def set_base(self, name: str, base: str | None) -> None:
-        """Where `name` downloads sounds from: a device on wss:// gets https://<the host it connected to>, so the
-        file comes over the same pinned TLS as its link; None (plain ws://) means public_url."""
+        """Where `name` downloads sounds from: the origin its link came in on (protocol 1.8: clients fetch only from
+        there). A device on wss:// gets https://<the host it connected to>, so the file comes over the same pinned
+        TLS as its link; one on plain ws:// gets http://<the host it connected to>. None means public_url (the
+        evals, and a link whose origin isn't known)."""
         if base:
             self.bases[name] = base.rstrip("/")
         else:
@@ -131,16 +133,19 @@ class SoundController:
         if s.kind == "generated" and d.generated and sid not in d.generated:
             need_fetch = False
         if need_fetch:
-            h = self.catalog.file_hash(sid)
+            full = self.catalog.file_sha256(sid)
             p = self.catalog.nsnd_path(sid)
             base = self.base_for(name)
-            if not h or not base:
+            if not full or not base:
                 raise SoundError(f"I can't get the {s.display.lower()} sound right now.")
             fut = asyncio.get_running_loop().create_future()
             self._fetch_waiters[(name, sid)] = fut
             try:
+                # 1.8: `sha256` is the whole hash; `hash` stays the 16-hex prefix for older clients. The URL is
+                # always on the origin the device's link came in on (set_base): clients refuse any other.
                 await self.send(name, {"t": "sound.fetch", "id": sid, "url": f"{base}/sounds/{sid}.nsnd",
-                                       "size": p.stat().st_size, "hash": h, "then_play": play})
+                                       "size": p.stat().st_size, "hash": full[:16], "sha256": full,
+                                       "then_play": play})
                 try:
                     res = await asyncio.wait_for(fut, self.fetch_timeout)
                 except asyncio.TimeoutError:

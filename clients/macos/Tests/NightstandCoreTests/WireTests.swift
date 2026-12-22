@@ -59,6 +59,9 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(try ServerMessage.parse(#"{"t":"sound.fetch","id":"rain","url":"http://h:8765/sounds/rain.nsnd","size":10,"hash":"ab","then_play":{"sound":"rain","minutes":30}}"#),
                        .soundFetch(id: "rain", url: "http://h:8765/sounds/rain.nsnd", size: 10, hash: "ab",
                                    thenPlay: SoundPlay(sound: "rain", minutes: 30)))
+        XCTAssertEqual(try ServerMessage.parse(#"{"t":"sound.fetch","id":"rain","url":"https://h:8766/sounds/rain.nsnd","hash":"ab","sha256":"abcd"}"#),
+                       .soundFetch(id: "rain", url: "https://h:8766/sounds/rain.nsnd", size: nil, hash: "ab", sha256: "abcd",
+                                   thenPlay: nil))
         XCTAssertEqual(try ServerMessage.parse(#"{"t":"sound.play","sound":"fan","volume":4}"#),
                        .soundPlay(SoundPlay(sound: "fan", volume: 4)))
         XCTAssertEqual(try ServerMessage.parse(#"{"t":"heard","text":"turn off","final":false}"#), .heard(text: "turn off", final: false))

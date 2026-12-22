@@ -346,8 +346,8 @@ class Server:
             return ws
         sat = await self.hub.satellite_connected(name, ws)
         sat.secure = req.secure
-        # a device on wss:// downloads sounds from the origin it connected to, over the same pinned TLS
-        self.services.sounds.set_base(name, f"https://{req.host}" if req.secure else None)
+        # a device downloads sounds from the origin it connected to (protocol 1.8): over the same pinned TLS on wss://
+        self.services.sounds.set_base(name, f"{'https' if req.secure else 'http'}://{req.host}")
         log.info("satellite %s connected (%s)", name, "wss" if req.secure else "ws")
         self._note_link("satellite", name, req)
         pinger = asyncio.create_task(self._pinger(ws, lambda: sat.last_seen))

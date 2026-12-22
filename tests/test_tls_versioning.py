@@ -206,7 +206,8 @@ async def test_wss_with_the_pin_and_ws_side_by_side(running):
         async with http.ws_connect(f"ws://127.0.0.1:{r.plain}/v1/device?name=voice-left", headers=auth) as ws:
             await _hello(ws)
             assert not r.srv.hub.satellites["voice-left"].secure
-            assert r.srv.services.sounds.base_for("voice-left") == "http://voice.invalid:8765"
+            # and on plain ws:// from the plain origin it connected to (1.8: clients refuse any other)
+            assert r.srv.services.sounds.base_for("voice-left") == f"http://127.0.0.1:{r.plain}"
             async with http.get(f"http://127.0.0.1:{r.plain}/healthz") as h:
                 assert (await h.json())["tls"]["plain_links"] == ["voice-left"]
 

@@ -21,6 +21,7 @@ public enum SoundError: Error, Equatable {
     case badID(String)
     case tooBig(Int)
     case hashMismatch(String)
+    case noHash(String)
     case notSameOrigin(String)
 }
 
@@ -287,7 +288,7 @@ public func validSoundID(_ id: String) -> Bool {
 }
 
 /// Sleep sounds held locally: downloaded .nsnd files in a cache directory, plus the generated recipes.
-/// `hash` is the first 16 hex characters of the file's sha256 (the app passes CryptoKit's).
+/// `hash` is the file's sha256 as 64 lowercase hex (the app passes CryptoKit's); hello reports its first 16.
 public final class SoundStore {
     public let dir: URL
     public let rate: Int
@@ -306,16 +307,24 @@ public final class SoundStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "nsnd" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .compactMap { u in (try? Data(contentsOf: u)).map { HeldSound(id: u.deletingPathExtension().lastPathComponent, hash: hash($0)) } }
+            .compactMap { u in (try? Data(contentsOf: u)).map { HeldSound(id: u.deletingPathExtension().lastPathComponent, hash: String(hash($0).prefix(16))) } }
     }
 
     public func generated() -> [String] { Recipe.all.keys.sorted() }
 
-    public func save(id: String, blob: Data, wantHash: String?) throws {
+    /// Keeps a downloaded sound only if it is the file the server named: the full sha256 when sent (1.8), else
+    /// the 16-hex `hash` of an older server. Neither: refused.
+    public func save(id: String, blob: Data, wantHash: String?, wantSHA256: String? = nil) throws {
         guard validSoundID(id) else { throw SoundError.badID(id) }
         guard blob.count <= Nsnd.maxBytes else { throw SoundError.tooBig(blob.count) }
         let h = hash(blob)
-        if let w = wantHash, !w.isEmpty, w != h { throw SoundError.hashMismatch("\(h) != \(w)") }
+        if let w = wantSHA256?.lowercased(), !w.isEmpty {
+            if w != h { throw SoundError.hashMismatch("\(h) != \(w)") }
+        } else if let w = wantHash?.lowercased(), !w.isEmpty {
+            if w != String(h.prefix(16)) { throw SoundError.hashMismatch("\(h.prefix(16)) != \(w)") }
+        } else {
+            throw SoundError.noHash(id)
+        }
         _ = try Nsnd.header(blob)
         try blob.write(to: dir.appendingPathComponent("\(id).nsnd"), options: .atomic)
         lock.lock()

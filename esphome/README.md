@@ -137,8 +137,13 @@ it from there, aborted at every boot). The log says which: "pre-roll on: a 1.5 s
 "pre-roll off: no PSRAM for its 48 KB ring", and then the device sends no `caps.preroll` and opens the mic only at
 `turn_start`, as before 1.4. The same holds for the Voice PE (the same component).
 
-Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. Sleep sounds come
-from `sound.fetch` (same origin, same pinned TLS, hash checked) or are generated on the device (surf, fan, brown,
+Timers ring on the device from their end time (offline too) and are reported with `timer.rang`. The last timers
+list, the timers stopped on the device, and the server's clock (as an offset from the wall clock) are kept in NVS
+(`hs_state`, #28), so after a restart with Homespeak down the device still rings them, as soon as it has a wall
+clock: SNTP (`time: sntp` in homespeak.yaml, the public NTP pool), or the RTC, which keeps the time it took from
+Homespeak through a software, panic or watchdog restart. With neither (a power cut, no NTP, Homespeak down) the
+timers wait for Homespeak, never ringing against a guessed time. Sleep sounds come
+from `sound.fetch` (same origin, same pinned TLS, the full SHA-256 checked) or are generated on the device (surf, fan, brown,
 pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Downloads share 3 MB: the
 least recently played go first (never the one playing), and the device tells the server (`sound.dropped`), which
 fetches one again when it is wanted. A timer nobody stops rings for 5 minutes (an alarm 10), as on the server, and

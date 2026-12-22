@@ -102,14 +102,22 @@ class SoundStore:
             return []
         return [s.id for s in self.catalog.sounds.values() if s.kind == "generated"]
 
-    def save(self, sid: str, blob: bytes, want_hash: str | None) -> None:
+    def save(self, sid: str, blob: bytes, want_hash: str | None, want_sha256: str | None = None) -> None:
+        """Keep a downloaded .nsnd only if it is the file the server named: the full SHA-256 (`sha256`, 1.8) when
+        sent, else the 16-hex `hash` of an older server. A sound.fetch with neither is refused."""
         if not SOUND_ID.match(sid or ""):
             raise ValueError(f"bad sound id {sid!r}")
         if len(blob) > MAX_SOUND_BYTES:
             raise ValueError(f"{sid}: {len(blob)} bytes is too big")
-        h = hashlib.sha256(blob).hexdigest()[:16]
-        if want_hash and h != want_hash:
-            raise ValueError(f"hash mismatch for {sid}: {h} != {want_hash}")
+        h = hashlib.sha256(blob).hexdigest()
+        if want_sha256:
+            if h != want_sha256.lower():
+                raise ValueError(f"sha256 mismatch for {sid}: {h} != {want_sha256}")
+        elif want_hash:
+            if h[:16] != want_hash.lower():
+                raise ValueError(f"hash mismatch for {sid}: {h[:16]} != {want_hash}")
+        else:
+            raise ValueError(f"{sid}: sound.fetch without a hash")
         check_header(nsnd.read_header(blob), len(blob))
         tmp = self.cache / f".{sid}.part"
         tmp.write_bytes(blob)
@@ -444,7 +452,7 @@ class Satellite:
         sid = m.get("id")
         try:
             blob = await self.fetch(m["url"])
-            self.sounds.save(sid, blob, m.get("hash"))
+            self.sounds.save(sid, blob, m.get("hash"), m.get("sha256"))
             ok = True
         except Exception as e:  # noqa: BLE001
             log.warning("fetch %s failed: %s", sid, e)

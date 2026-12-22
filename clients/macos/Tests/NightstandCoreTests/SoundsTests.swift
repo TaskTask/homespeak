@@ -45,6 +45,10 @@ final class SoundsTests: XCTestCase {
         XCTAssertThrowsError(try store.save(id: "../x", blob: blob, wantHash: nil))
         XCTAssertThrowsError(try store.save(id: "rain", blob: blob, wantHash: "nope"))
         XCTAssertThrowsError(try store.save(id: "rain", blob: Data(count: Nsnd.maxBytes + 1), wantHash: nil))
+        XCTAssertThrowsError(try store.save(id: "rain", blob: blob, wantHash: nil))        // no hash at all: refused
+        // 1.8: the full sha256 wins over the short hash when both come
+        XCTAssertThrowsError(try store.save(id: "rain", blob: blob, wantHash: String(blob.count), wantSHA256: "nope"))
+        try store.save(id: "rain", blob: blob, wantHash: "nope", wantSHA256: String(blob.count))
         try store.save(id: "rain", blob: blob, wantHash: String(blob.count))
         XCTAssertEqual(store.held(), [HeldSound(id: "rain", hash: String(blob.count))])
         XCTAssertEqual(store.loop("rain")?.count, 24)       // 12 samples at 24 kHz -> 48 kHz
