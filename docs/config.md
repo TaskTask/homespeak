@@ -388,7 +388,7 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `PUT api/devices/<name>/agent` `{agent}` | a device's agent (`""`: the default); matches device key or `voice_id` |
 | `PUT api/default-agent` `{agent}` | the default agent |
 | `GET api/timers` | every timer and alarm in the house: `id`, `kind`, `name`, `label`, `clock`, `duration_s`, `ends_at` (epoch s), `ringing`, `device`, `room`, and the server's `now` (scope `timers`, #97) |
-| `POST api/timers/stop` `{ids}` | stop those rings, whatever device they are on (any screen's Stop) |
+| `POST api/timers/stop` `{ids}` | stop those rings, whatever device they are on |
 | `POST api/timers/snooze` `{id}` | Snooze for that ring's device: its ringing alarms come back in 9 minutes, a ringing timer just stops |
 | `POST api/timers/extend` `{id, s?}` | +1 min: add `s` seconds (default 60) to a timer; a ringing one runs again as a new timer. An alarm is a 404 (it snoozes) |
 | `POST api/events/<id>/ack` | Got it on a screen Homespeak doesn't draw: the alert goes down everywhere, acknowledged by the token (scope `events`) |

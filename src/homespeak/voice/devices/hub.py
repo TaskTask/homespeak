@@ -270,7 +270,7 @@ class Hub:
         self.satellites: dict[str, Satellite] = {}
         self.screens: dict[str, Screen] = {}
         self._rings_lock = asyncio.Lock()
-        self._rings_sent: list[dict[str, Any]] = []  # the last `rings` list sent to every screen (each also gets it on connect)
+        self._rings_sent: dict[str, list[dict[str, Any]]] = {}  # screen -> the last `rings` list it was sent
         self._screen_mute: dict[str, bool] = {}   # satellite -> muted from its screen (survives a reconnect)
         self.convs: dict[str, DeviceConversation] = {}
         self._wakes: dict[str, dict[str, Any]] = {}
@@ -500,10 +500,14 @@ class Hub:
         # in the order they were set: a screen never re-sorts them (by time left or ringing)
         return [t.public() for t in self.services.timers.list(device, order="set")]
 
-    def rings_payload(self) -> list[dict[str, Any]]:
-        """Every ringing timer and alarm in the house, for every screen: any screen can stop any ring (D104)."""
+    def rings_payload(self, device: str | None) -> list[dict[str, Any]]:
+        """The ringing timers and alarms of `device`, for its paired screen: a ring belongs to the device it was set
+        on and shows nowhere else (D104, Ryan's correction of 2026-12-21). A screen with no voice device gets none.
+        "Stop the timer" said to any other device still stops it (see stops_a_ring_elsewhere)."""
         out = []
-        for t in self.services.timers.list(order="set"):
+        if not device:
+            return out
+        for t in self.services.timers.list(device, order="set"):
             if t.ringing:
                 d = self._dev(t.device)
                 out.append({"id": t.id, "kind": t.kind, "name": t.name, "label": t.label, "clock": t.clock,
@@ -515,11 +519,11 @@ class Hub:
         # One at a time, the list taken inside the lock: a later change never goes out before an earlier one, and
         # the last list sent is the store's latest.
         async with self._rings_lock:
-            rings = self.rings_payload()
-            if rings == self._rings_sent:
-                return
-            self._rings_sent = rings
             for scr in list(self.screens.values()):
+                rings = self.rings_payload(scr.satellite)
+                if rings == self._rings_sent.get(scr.name):
+                    continue
+                self._rings_sent[scr.name] = rings
                 await scr.send(msg("rings", list=rings))
 
     async def _extend(self, device: str, m: dict[str, Any]) -> None:
@@ -1824,7 +1828,9 @@ class Hub:
             await scr.send(msg("sound", playing=d.playing, sound=d.sound, volume=d.volume, ends_at=d.ends_at))
             await scr.send(msg("state", phase=sat.turn.phase if sat and sat.turn else "idle", turn=0))
         async with self._rings_lock:  # in order with the broadcasts
-            await scr.send(msg("rings", list=self.rings_payload()))
+            rings = self.rings_payload(sat_name)
+            self._rings_sent[scr.name] = rings
+            await scr.send(msg("rings", list=rings))
         await self._replay_notices(name, scr)
         return scr
 
@@ -1864,7 +1870,7 @@ class Hub:
             await self.events.close([str(m["id"])], "acked", by=scr.name)
             return
         if t == "timer.stop" and m.get("ids"):
-            # Stop on any screen stops those rings whatever device they are on (D104), even a display-only screen
+            # Stop on a screen stops the rings it shows (only its own device's since 2026-12-21; ids it names)
             await self.services.timers.dismiss_ids([str(i) for i in m["ids"]])
             return
         if sat is None:
