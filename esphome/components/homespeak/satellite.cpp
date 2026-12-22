@@ -186,6 +186,7 @@ void Satellite::handle_text(std::string_view json, double now) {
     if (doc["server_time"].is<double>())
       this->clock_offset_ = doc["server_time"].as<double>() - now;
     this->clock_known_ = true;
+    this->clock_from_wall_ = false;
     this->sync_wall_(now, false);  // saved with the timers just below
     JsonVariantConst cfg = doc["config"];
     this->apply_config_(&cfg);
@@ -203,6 +204,7 @@ void Satellite::handle_text(std::string_view json, double now) {
         ids.add(id);
       this->send_(to_json(m));
     }
+    this->persist_();  // a snooze from before is told now
     this->io_.log(1, "welcome: on Homespeak");
   } else if (t == "config") {
     JsonVariantConst cfg = doc["config"];
@@ -402,6 +404,8 @@ std::string Satellite::state_blob() const {
   JsonArray s = d["silenced"].to<JsonArray>();
   for (const auto &id : this->silenced_)
     s.add(id);
+  if (this->pending_snooze_)
+    d["snooze"] = true;  // snoozed offline: the server hears timer.snooze, not timer.stop, after the welcome
   return to_json(d);
 }
 
@@ -435,6 +439,7 @@ void Satellite::restore(std::string_view blob, double now) {
     for (JsonVariantConst v : s.as<JsonArrayConst>())
       if (this->timers_.count(str(v)))
         this->silenced_.insert(str(v));
+  this->pending_snooze_ = d["snooze"].as<bool>();
   this->restoring_ = false;
   this->io_.log(1, "kept " + std::to_string(this->timers_.size()) + " timer(s) from before the restart");
   this->sync_wall_(now);
@@ -447,7 +452,11 @@ void Satellite::sync_wall_(double now, bool save) {
   const auto wall = this->io_.wall_time();
   if (!wall)
     return;
-  if (this->clock_known_) {
+  if (this->clock_known_ && this->clock_from_wall_) {
+    // no server since the restart: the wall clock is the only source, so a correction (SNTP after the RTC) moves
+    // the server clock with it; the kept offset stays what the server last said
+    this->clock_offset_ = *wall + *this->wall_offset_ - now;
+  } else if (this->clock_known_) {
     const double off = std::round(now + this->clock_offset_ - *wall);
     if (!this->wall_offset_ || std::fabs(off - *this->wall_offset_) >= kWallSlackS) {
       this->wall_offset_ = off;
@@ -457,6 +466,7 @@ void Satellite::sync_wall_(double now, bool save) {
   } else if (this->wall_offset_) {
     this->clock_offset_ = *wall + *this->wall_offset_ - now;
     this->clock_known_ = true;
+    this->clock_from_wall_ = true;
     if (!this->timers_.empty())
       this->io_.log(1, "the clock is back (wall clock and the kept offset): kept timers ring on time");
     this->changed_();
@@ -662,11 +672,11 @@ void Satellite::snooze(double now) {
   if (ids.empty() && !this->mixer_.ringing(now))
     return;
   this->silenced_.insert(ids.begin(), ids.end());
-  this->persist_();
   this->mixer_.stop_ring();
   this->io_.log(1, "snoozed (button)");
   if (!this->send_("{\"t\":\"timer.snooze\"}"))
     this->pending_snooze_ = true;
+  this->persist_();
   this->changed_();
 }
 

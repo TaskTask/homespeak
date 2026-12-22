@@ -1182,11 +1182,58 @@ static void test_kept_timers() {
     CHECK(sat.ringing(2));
     CHECK_EQ(sat.ringing_ids(2)[0], std::string("t2"));
     sat.action_press(3);
+    io.wall = 5199 + 70;  // the wall clock runs on with the uptime
     sat.tick(70);
     CHECK(!sat.ringing(70));  // a1 ends at server 5300 = wall 5270 = uptime 71
+    io.wall = 5199 + 71;
     sat.tick(71);
     CHECK(sat.ringing(71));
     CHECK_EQ(sat.ringing_ids(71)[0], std::string("a1"));
+  }
+  {
+    // a clock recovered from the RTC follows SNTP's correction (until a welcome); the kept offset doesn't move
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    io.wall = 5000;  // the server's clock is wall + 30: 5030 at uptime 1; the first timer (t1) ends at 5090
+    Satellite sat(io, mixer, assets);
+    sat.restore(blob, 1);
+    CHECK_EQ(sat.first_timer(1).seconds_left, 60u);
+    io.wall = 5041;  // SNTP: the RTC was 40 s slow
+    sat.tick(2);
+    CHECK_EQ(sat.first_timer(2).seconds_left, 19u);
+    CHECK(io.saves.empty());
+  }
+  {
+    // a snooze pressed with the server down survives a restart: after the welcome the server hears timer.snooze
+    // (the alarm comes back in 9 minutes), never timer.stop (it would be gone)
+    std::string snoozed;
+    {
+      Mixer mixer(16000, 2);
+      FakeIO io;
+      Satellite sat(io, mixer, assets);
+      sat.link_up(1);
+      sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5000,"config":{},"timers":[)"
+                      R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5010}]})", 1);
+      sat.link_down(5);
+      io.linked = false;
+      sat.tick(11);
+      CHECK(sat.ringing(11));
+      sat.snooze(12);
+      CHECK(!sat.ringing(12));
+      snoozed = io.saves.back();
+      CHECK(parse(snoozed)["snooze"].as<bool>());
+    }
+    Mixer mixer(16000, 2);
+    FakeIO io;
+    Satellite sat(io, mixer, assets);
+    sat.restore(snoozed, 1);
+    sat.link_up(2);
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5020,"config":{},"timers":[)"
+                    R"({"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,"ends_at":5010,"ringing":true}]})",
+                    2);
+    CHECK_EQ(io.count("timer.snooze"), 1);
+    CHECK_EQ(io.count("timer.stop"), 0);
+    CHECK(parse(io.saves.back())["snooze"].isNull());  // told: no longer kept
   }
   {
     // unreadable or empty: nothing kept, nothing rung

@@ -248,6 +248,7 @@ class Satellite {
   bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject
   double clock_offset_ = 0.0;  // server time - local time
   bool clock_known_ = false;   // clock_offset_ is real: a welcome, or a restore against the wall clock
+  bool clock_from_wall_ = false;  // ...from the wall clock (no welcome since the restart): it follows the wall clock
   std::optional<double> wall_offset_;  // server time - wall time (whole seconds), kept across restarts
   std::string saved_;          // the last state_blob handed to save_state
   bool restoring_ = false;     // inside restore: nothing is saved until it is whole
