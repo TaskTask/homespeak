@@ -29,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] d in self?.updateIcon(d) }
             .store(in: &subs)
         model.start()
+        Updater.shared.isBusy = { [weak model] in
+            guard let d = model?.display else { return false }
+            return d.phase != .idle || d.ringing || d.sound.playing
+        }
+        Updater.shared.start()
         if !model.hasToken { show() }
     }
 

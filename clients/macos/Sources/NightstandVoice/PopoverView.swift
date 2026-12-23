@@ -243,6 +243,27 @@ struct SettingsView: View {
             .disabled(!model.hasToken && token.isEmpty)
         }
         .onAppear { advanced = model.hasToken && !model.prefs.paired }      // a typed-in setup from before 0.4
+        Divider()
+        UpdatesRow()
+    }
+}
+
+/// The app's version and Check for Updates… (Updater.swift); a build that can't update says why.
+struct UpdatesRow: View {
+    private let updater = Updater.shared
+
+    var body: some View {
+        HStack {
+            Text(verbatim: "Version \(updater.version)").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Check for Updates…") { updater.checkForUpdates() }
+                .controlSize(.small)
+                .disabled(!updater.isEnabled)
+                .help(updater.disabledReason ?? "Look for a newer Nightstand Voice now")
+        }
+        if let why = updater.disabledReason {
+            Text(why).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
