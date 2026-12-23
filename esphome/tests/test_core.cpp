@@ -695,11 +695,17 @@ static void test_satellite() {
   sat.pump_pre();
   CHECK_EQ(io.frames.size(), 5u);
   sat.handle_text(R"({"t":"turn_start","turn":9})", 1008.2);
-  CHECK_EQ(io.frames.size(), 75u);
-  CHECK_EQ(io.frames[74][1], 0);
-  sat.mic(live.data(), live.size());
+  CHECK_EQ(io.frames.size(), 5u);  // not all at once: still 5 frames a loop
+  sat.mic(live.data(), live.size());  // queues behind the rest, sent as turn 0 too
+  CHECK_EQ(io.frames.size(), 5u);
+  for (int i = 0; i < 20; i++)
+    sat.pump_pre();
   CHECK_EQ(io.frames.size(), 76u);
-  CHECK_EQ(io.frames[75][1], 9);
+  CHECK_EQ(io.frames[75][1], 0);
+  sat.mic(live.data(), live.size());  // now the turn's own frames, numbered from 1
+  CHECK_EQ(io.frames.size(), 77u);
+  CHECK_EQ(io.frames[76][1], 9);
+  CHECK_EQ(io.frames[76][2], 1);
   sat.handle_text(R"({"t":"turn_end","turn":9,"reason":"done"})", 1008.5);
   io.frames.clear();
   sat.pump_pre();

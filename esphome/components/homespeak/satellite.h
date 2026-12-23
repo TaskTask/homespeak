@@ -223,7 +223,7 @@ class Satellite {
   void chime_();
   void update_mic_();
   void stop_pre_();
-  void send_mic_(const int16_t *pcm, size_t n);
+  void send_mic_(const int16_t *pcm, size_t n, uint8_t turn);
   void drain_pre_(size_t most);
   void changed_() { this->revision_++; }
 
@@ -252,6 +252,7 @@ class Satellite {
   size_t pre_head_ = 0;       // where the next sample goes
   size_t pre_len_ = 0;        // samples held
   size_t pre_tail_ = 0;       // while sending a pre-roll: where its next unsent sample is
+  bool renumber_pending_ = false;  // turn_start came while a pre-roll was going out: renumber once it is out
   size_t pre_backlog_ = 0;    // while sending a pre-roll: samples in the ring not sent yet (new mic audio queues behind)
   bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject
   double clock_offset_ = 0.0;  // server time - local time

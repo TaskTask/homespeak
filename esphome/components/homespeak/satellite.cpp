@@ -210,11 +210,16 @@ void Satellite::handle_text(std::string_view json, double now) {
     JsonVariantConst cfg = doc["config"];
     this->apply_config_(&cfg);
   } else if (t == "turn_start") {
-    this->drain_pre_(kPreSamples);  // what is left of the pre-roll goes first, still as turn 0 (in order)
     this->turn_ = static_cast<uint8_t>(doc["turn"].as<int>() & 0xFF);
     this->alert_turn_ = doc["alert"].as<bool>();
-    this->mic_seq_ = 0;
-    this->framer_.reset();
+    if (this->pre_backlog_ > 0) {
+      // what is left of the pre-roll still goes first, as turn 0, at pump_pre's pace (and the audio queued behind
+      // it); the turn's own numbering starts once it is out
+      this->renumber_pending_ = true;
+    } else {
+      this->mic_seq_ = 0;
+      this->framer_.reset();
+    }
     this->waking_until_ = 0.0;
     this->chimed_ = false;
     this->pre_streaming_ = false;  // from here the frames carry the turn's number
@@ -512,11 +517,10 @@ void Satellite::mic(const int16_t *pcm, size_t n) {
     this->pre_len_ = std::min(kPreSamples, this->pre_len_ + n);
     return;
   }
-  this->send_mic_(pcm, n);
+  this->send_mic_(pcm, n, this->turn_ ? *this->turn_ : 0);  // 0: a wake's audio before the turn is decided
 }
 
-void Satellite::send_mic_(const int16_t *pcm, size_t n) {
-  const uint8_t turn = this->turn_ ? *this->turn_ : 0;  // 0: a wake's audio before the turn is decided
+void Satellite::send_mic_(const int16_t *pcm, size_t n, uint8_t turn) {
   this->framer_.push(pcm, n, [this, turn](const int16_t *frame) {
     uint8_t buf[kMicFrameBytes];
     this->mic_seq_ = static_cast<uint16_t>(this->mic_seq_ + 1);
@@ -537,7 +541,13 @@ void Satellite::drain_pre_(size_t most) {
     this->pre_tail_ = (this->pre_tail_ + k) % kPreSamples;
     this->pre_backlog_ -= k;
     most -= k;
-    this->send_mic_(this->pre_ + at, k);
+    this->send_mic_(this->pre_ + at, k, 0);  // the wake's audio, and what queued behind it: turn 0
+  }
+  if (this->pre_backlog_ == 0 && this->renumber_pending_) {
+    // the pre-roll is out and turn_start came meanwhile: from here the frames carry the turn's number
+    this->renumber_pending_ = false;
+    this->mic_seq_ = 0;
+    this->framer_.reset();
   }
 }
 
@@ -549,6 +559,10 @@ void Satellite::update_mic_() {
 
 void Satellite::stop_pre_() {
   this->pre_backlog_ = 0;
+  if (this->renumber_pending_) {
+    this->renumber_pending_ = false;
+    this->mic_seq_ = 0;
+  }
   this->pre_streaming_ = false;
   this->pre_len_ = 0;
   this->framer_.reset();
