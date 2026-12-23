@@ -1,6 +1,6 @@
 # Wire protocol
 
-Protocol version **1.8** (see [Versions](#versions)). Two WebSocket endpoints on the voice server, on two ports
+Protocol version **1.9** (see [Versions](#versions)). Two WebSocket endpoints on the voice server, on two ports
 (see [TLS and the certificate pin](#tls-and-the-certificate-pin)): `wss://<host>:8766` (TLS, the way every client
 should connect) and `ws://<host>:8765` (plain, only while clients move to TLS):
 
@@ -70,7 +70,7 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.8 (1.8 added `sound.fetch`'s full
+a minor change, since both sides ignore what they don't know. This document is 1.9 (1.9 added music on the device: `caps.media`, `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.volume` and `media.state`, [Music](#music); 1.8 added `sound.fetch`'s full
 `sha256` and made its same-origin URL a rule, [Sound downloads](#sound-downloads); 1.7 added a voice device's `caps.notices`: alerts
 and `doorbell` for its LED ring; 1.6 added the screen's `show`, `hide`
 and `view`, for the built-in timer view; 1.5 added the screen's `notice`,
@@ -182,12 +182,13 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 | t | Fields | Meaning |
 |---|---|---|
-| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?, notices?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `notices: true` (1.7): it shows alerts and the doorbell on its LED ring (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. |
+| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?, notices?, media?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `notices: true` (1.7): it shows alerts and the doorbell on its LED ring (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot); unknown or malformed fields are dropped. `media` (1.9, optional): the device plays music, [Music](#music); a device that can't sends none. |
 | `wake` | `word`, `score` 0–1, `at` (ms, device clock), `pre_ms`? (1.4) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared: a push-to-talk press wins, then the highest `wake_priority` (devices.yaml), then the highest score, then the last room used. A wake gets `turn_reject` at once when another device's wake opened a turn less than `late_wake_ms` (1500) before, or another device in the same room is in a turn; push-to-talk is never rejected for these ([config.md](config.md#the-config-directory), #83). |
 | `mute` | `state` | Hardware mute switch. Muting ends any turn. |
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
 | `sound.state` | `playing`, `sound`, `volume` 0–8, `ends_at` (server clock, s) or null | After any change, including fades finishing and the sleep timer running out. |
 | `sound.fetched` | `id`, `ok` | Result of a `sound.fetch`. |
+| `media.state` | `state` (`playing`, `paused`, `buffering`, `stopped`, `error`), `volume` 0–10, `error`? | (1.9) After any change to the music: it started, paused, ran dry, the track ended (`stopped`), or the stream failed (`error`, with a short reason). [Music](#music). |
 | `sound.dropped` | `ids[]` | (1.2) The device let go of these downloaded sounds to make room for another; the server fetches one again before playing it. |
 | `timer.rang` | `id` | The device started ringing a timer (from `ends_at`). The server marks it ringing if it hasn't already. |
 | `timer.stop` | `ids[]`? | The talk button stopped the ring. The server drops those ringing timers (all ringing ones if no `ids`). Re-sent after `welcome` if it happened while offline. |
@@ -213,6 +214,10 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `sound.stop` | | Fade out ~3 s. |
 | `sound.volume` | `level` 0–8 | 8 is the cap; each step is 4 dB. |
 | `sound.fetch` | `id`, `url`, `size`, `hash`, `sha256` (1.8), `then_play{...}` | Download a .nsnd (check the hash before keeping it, [Sound downloads](#sound-downloads)), reply `sound.fetched`, then act on `then_play` like a `sound.play`. The server waits up to 6 s for the answer. |
+| `media.play` | `url`, `format` (`flac`, `mp3`, `aac`, `wav`), `rate` (Hz), `channels`, `kbps`?, `title`? | (1.9) Play this music stream, replacing what plays (a sleep sound the server has already stopped). The URL is the server's own ([Music](#music)). `title` is outside text, for a display: show it as it is. |
+| `media.pause` / `media.resume` | | (1.9) Pause the music, keeping the stream; carry on. |
+| `media.stop` | | (1.9) Stop the music and let go of the stream. |
+| `media.volume` | `level` 0–10 | (1.9) The music's volume, on the device's own scale. |
 
 ### Sound downloads
 
@@ -227,6 +232,31 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
   isn't, and refuses a `sound.fetch` with neither.
 
 Hello's `caps.sounds[].hash` stays the 16-hex prefix: the server only uses it to know what a device holds.
+
+### Music
+
+(1.9, D120, [the plan](plans/2026-12-22-music-on-every-device.md).) Homespeak is the only controller: one Music
+Assistant player for each device that says `caps.media`, registered while its link is up. Music Assistant finds the
+music and keeps the queue; the server passes the stream on to the device and the device's state back.
+
+- **`caps.media`** in hello: `{formats[], rates[], channels, buffer_s, max_kbps?}`. `formats` from `flac`, `mp3`,
+  `aac`, `wav`, in the device's order of preference; `rates` in Hz; `channels` 1 or 2 (what its speaker has);
+  `buffer_s` how many seconds of music it can hold; `max_kbps` an optional limit for a weak link. A device that
+  can't play music sends no `media`.
+- **The format** is the server's pick, per device: FLAC, 16-bit, 48 kHz (when the device lists 48 kHz) while the
+  link and the board can carry it, and MP3 at 320 kbit/s on a weak link or a short board: `max_kbps` below what
+  FLAC needs (1100 kbit/s, half for mono), `buffer_s` under 4, or the hello's `diag` showing a signal under
+  -75 dBm, 3 or more Wi-Fi drops, or under 24 KB of internal heap.
+- **The URL** is `http://<the host the link came in on>:<plain port>/media/<id>` while the server's plain port is
+  on (an ESP32 board can't spare a second TLS session), else the link's own https origin. A client takes a media
+  URL only on the host its link came in on, path `/media/`, and follows no redirect. The id is random and one per
+  play: it stops working when the device is told to play something else or to stop, or its link goes. The stream
+  is a plain HTTP body in the given format (chunked, no length, no seeking). A second fetch of the same id (after a
+  Wi-Fi gap) takes over from the first.
+- **Music and the sleep sound replace each other**: the server stops one before it starts the other. Music ducks
+  under the chime, a turn, a reply and a ring (`duck_db`), it isn't paused.
+- **`media.state`** after every change. The server passes it on to Music Assistant, so its app and "what's playing"
+  stay right. A device that restarts or relinks plays nothing until told again.
 
 ### Timers ring on the device
 

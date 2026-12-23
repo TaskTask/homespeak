@@ -39,6 +39,14 @@ async def good_night(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 problems.append(f"{target}: needs a yes, so it was left alone (ask for it on its own)")
             else:
                 problems.append(f"{target}: {r.get('error')}")
+    m = getattr(ctx.services, "media", None)
+    if m is not None and m.has_media(ctx.device.name) and m.dev(ctx.device.name).active:
+        # the music on the device it is said to stops (D120); a sleep sound would stop it anyway
+        r = await m.stop(ctx.device.name)
+        if r.get("ok"):
+            done.append("stop the music")
+        else:
+            problems.append(f"music: {r.get('error')}")
     sound = gn.get("sound")
     if sound:
         d = ctx.services.sounds.dev(ctx.device.name)

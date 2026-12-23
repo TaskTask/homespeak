@@ -105,7 +105,9 @@ async def test_control_and_whats_playing(toolset, mctx, services):
                               "untrusted_title": "So What", "untrusted_artist": "Miles Davis"}]
     assert "web search" in (await call(toolset, mctx, "music_control", action="pause"))["error"]   # titles are outside text
     next_turn(mctx)
-    r = await call(toolset, mctx, "music_control", action="pause")              # the one that's playing
+    r = await call(toolset, mctx, "music_control", action="pause")      # only here (D120): not the kitchen's
+    assert r["error"] == "No music is playing here." and services.ha.calls[-1].service == "play_media"
+    r = await call(toolset, mctx, "music_control", action="pause", speaker="kitchen")
     assert r["speaker"] == "kitchen display" and services.ha.state("media_player.kitchen_display")["state"] == "paused"
     await call(toolset, mctx, "music_control", action="volume", level=7, speaker="kitchen")
     assert services.ha.calls[-1].data == {"volume_level": 0.7}
@@ -177,6 +179,7 @@ def test_music_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):
         "play Norah Jones in here": turn("Playing; ocean's off.", pm(query="Norah Jones", kind="artist",
                                                                     speaker="in here")),
         "pause the music": turn("Paused.", ("music_control", {"action": "pause"})),
+        "stop the music": turn("No music is playing here.", ("music_control", {"action": "stop"})),
         "skip this song": turn("Next.", ("music_control", {"action": "next"})),
         "turn the music up": turn("Louder.", ("music_control", {"action": "louder"})),
         "what's playing in the kitchen": turn("So What, by Miles Davis.", ("whats_playing", {"speaker": "kitchen"})),
@@ -187,6 +190,7 @@ def test_music_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):
     ids = ["music-artist-kitchen", "music-album-bedroom", "music-song-by-artist", "music-default-speaker-is-this-room",
            "music-ambiguous-speaker", "music-unknown-speaker", "music-not-a-sleep-sound",
            "music-stops-the-sleep-sound-here", "music-pause", "music-next-and-louder", "music-whats-playing",
-           "music-not-found", "music-move-here", "music-office-default-and-tv-by-name"]
+           "music-not-found", "music-move-here", "music-office-default-and-tv-by-name",
+           "music-stop-only-here"]
     for rid, r in run_cases(monkeypatch, tmp_path, answers, ids).items():
         assert r.passed, (rid, r.fails)

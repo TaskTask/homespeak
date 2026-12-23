@@ -51,6 +51,7 @@ from ...events import EventStore, parse_event, to_acknowledge
 from ...events.ack import is_ack_phrase
 from ..timers.store import TimerStore
 from ..tools.base import Conversation, DeviceContext, ToolContext, keep_for_history
+from ..tools.music import local_stop
 from ..tools.phone import remember_reply
 from ..tools.recipe import normalize_recipe
 from ..tools.timer_tools import say_duration, snooze
@@ -465,10 +466,6 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             screen["views"].add(view)
     services.show_view = show_view
 
-    def music_playing() -> bool:
-        return any(e.domain == "media_player" and not (e.read_only or e.confirm or e.security)
-                   and (ha.state(e.entity_id) or {}).get("state") == "playing" for e in exposure.entities.values())
-
     async def server_handles(text: str, turn_id: str) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
         """What the hub does itself with these words before the model is asked (devices/hub.py, _exchange; keep
         the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe or the timer view,
@@ -510,12 +507,8 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             return "close_screen", {}, {"ok": True}
         if not ends:
             return None
-        if ends == "stop" and sounds.dev(case.device).playing:
-            return "stop_sound", {}, await sounds.stop(case.device)
-        if ends == "stop" and music_playing():
-            args = {"action": "stop"}
-            res = await toolset.call("music_control", args, ToolContext(services, dctx, conv, turn_id))
-            return "music_control", args, res.result
+        if ends == "stop":
+            return await local_stop(services, toolset, ToolContext(services, dctx, conv, turn_id))
         return "end_conversation", {}, {"ok": True}
 
     for i, step in enumerate(case.steps):

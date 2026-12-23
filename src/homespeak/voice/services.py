@@ -48,6 +48,7 @@ class Services:
     events: Any = None                                        # events.EventStore: alerts that are up (the hub's if unset)
     cars: Any = None                                          # cars.Garage (send_to_car makes it); a FakeGarage in evals
     mcp: Any = None                                           # mcp.tools.McpTools: the agents' remote MCP tools (#84)
+    media: Any = None                                         # media.MediaController: music on Homespeak's devices
     resolver: Resolver = field(init=False)
 
     def __post_init__(self) -> None:

@@ -14,6 +14,7 @@ from homespeak.voice.devices.endings import ending
 from homespeak.voice.devices.hub import Hub
 from homespeak.voice.speech.fake import FakeTTS
 from homespeak.voice.turnlog.store import TurnLog
+from homespeak.voice.tools.music import local_stop_target
 
 from test_chain_and_hub import DONE, SILENCE, connect, feed, speech_frame, text, tool
 
@@ -216,11 +217,11 @@ def speakers(services):
 
 
 async def test_bare_stop_stops_music_and_ends(make_hub, speakers):
-    # the model isn't told what plays on the speakers, so the hub stops it itself (music_control: this room's first)
+    # the model isn't told what plays on the speakers, so the hub stops it itself (music_control: this room's)
     speakers.ha.set_state("media_player.bedroom_display", "playing")
     hub = make_hub([[text("It's 9:27."), DONE]], ["what time is it", "stop"])
-    assert hub._music_playing()
     sat, link = await connect(hub)
+    assert local_stop_target(hub.services, sat.name, "bedroom") == "music"
     await hub.start_turn(sat, tap=True)
     hub.turn_done.clear()
     await say(hub, sat)
@@ -244,13 +245,17 @@ async def test_stop_listening_leaves_the_music_on(make_hub, speakers):
     assert speakers.ha.calls == [] and hub.llm.requests == []
 
 
-def test_music_playing_reads_the_speakers(make_hub, speakers):
+def test_a_bare_stop_reads_only_this_rooms_speakers(make_hub, speakers):
+    # D120: a bare "stop" never reaches another room's music
     hub = make_hub([], [])
-    assert hub._music_playing() is False
-    speakers.ha.set_state("media_player.kitchen_display", "paused")
-    assert hub._music_playing() is False
+    assert local_stop_target(hub.services, "nightstand", "bedroom") == ""
+    speakers.ha.set_state("media_player.bedroom_display", "paused")
+    assert local_stop_target(hub.services, "nightstand", "bedroom") == ""
     speakers.ha.set_state("media_player.kitchen_display", "playing")
-    assert hub._music_playing() is True
+    assert local_stop_target(hub.services, "nightstand", "bedroom") == ""
+    assert local_stop_target(hub.services, "nightstand", "kitchen") == "music"
+    speakers.ha.set_state("media_player.bedroom_display", "playing")
+    assert local_stop_target(hub.services, "nightstand", "bedroom") == "music"
 
 
 async def test_stop_the_fan_is_a_request_not_an_ending(make_hub):

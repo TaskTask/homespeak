@@ -45,6 +45,8 @@ class SoundController:
         self.devices: dict[str, DeviceSound] = {}
         self._fetch_waiters: dict[tuple[str, str], asyncio.Future] = {}
         self.on_state: Callable[[str, DeviceSound], Awaitable[None] | None] | None = None
+        # a sleep sound is about to start on a device: its music stops (media.controller; they replace each other)
+        self.before_play: Callable[[str], Awaitable[None]] | None = None
         import time
         self.now = now or time.time
 
@@ -127,6 +129,8 @@ class SoundController:
         if not d.online:
             raise SoundError("The nightstand speaker is offline.")
         vol = None if volume is None else max(0, min(MAX_VOLUME, int(volume)))
+        if self.before_play is not None:
+            await self.before_play(name)
         play = {"sound": sid, **({"volume": vol} if vol is not None else {}),
                 **({"minutes": float(minutes)} if minutes else {})}
         need_fetch = s.kind == "loop" and sid not in d.holds

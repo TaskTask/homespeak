@@ -25,7 +25,6 @@ from ..protocol import (CLOSE_BAD_FRAME, CLOSE_HELLO_FIRST, CLOSE_TAKEN_OVER, FR
 from ..brief import is_morning_alarm, morning_brief
 from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
-from ..sounds.controller import SoundError
 from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
 from ..speakers import commands as voice_id
@@ -35,6 +34,7 @@ from ..timers.alert import (announcement, extend_phrase_s, is_snooze_phrase, is_
                            stops_a_ring_elsewhere)
 from ...events import Event, EventStore, to_acknowledge
 from ...events.ack import is_ack_phrase
+from ..tools.music import local_stop
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
@@ -329,6 +329,8 @@ class Hub:
             services.show_view = self.show_view
         services.timers.on_ring = self._timer_rang
         services.sounds.send = self._send_to_device
+        if services.media is not None:
+            services.media.send = self._send_to_device
         services.sounds.on_state = self._sound_state_changed
         services.reminders.on_due = self._reminders_due
         services.timers.on_stopped = self._alarm_stopped
@@ -648,6 +650,8 @@ class Hub:
         await self._end_turn(sat, "cancelled", notify=False, why="disconnected")
         del self.satellites[sat.name]
         self.services.sounds.device_offline(sat.name)
+        if self.services.media is not None:
+            await self.services.media.device_offline(sat.name)
         await self.to_screen(sat.name, "satellite", online=False)
 
     async def satellite_message(self, sat: Satellite, m: dict[str, Any]) -> None:
@@ -676,6 +680,10 @@ class Hub:
             if diag:
                 log.info("%s: hello, %s; %s", sat.name, sat.fw or "no fw", diag_line(diag))
             self.services.sounds.device_hello(sat.name, caps, m.get("sound"))
+            if self.services.media is not None:
+                # caps.media (1.9): a music player for it, in the format the server picks for its link and board
+                await self.services.media.device_hello(sat.name, caps.get("media"), diag, sat.name,
+                                                       self._room(sat.name))
             timers = self.timers_payload(sat.name)
             sat.sent_config = self.device_config(sat.name)
             await sat.send(msg("welcome", proto=PROTO, server_time=self.services.now(), config=sat.sent_config,
@@ -740,6 +748,9 @@ class Hub:
                                      why=f"{str(m.get('reason') or 'cancelled')[:40]} (device)")
         elif t == "sound.state":
             await self.services.sounds.device_state(sat.name, m)
+        elif t == "media.state":
+            if self.services.media is not None:
+                await self.services.media.device_state(sat.name, m)
         elif t == "sound.fetched":
             self.services.sounds.device_fetched(sat.name, m)
         elif t == "sound.dropped":
@@ -1530,21 +1541,15 @@ class Hub:
                     recorder.event(TurnEvent("tool_result", {"id": "end", "name": name, "ms": 0, "result": result}))
                 elif ends:
                     # "stop listening", "never mind", "that's all", "stop"...: the conversation ends here, without
-                    # asking the model: no reply and no follow-up window. A bare "stop" also stops the sleep sound,
-                    # or else music playing on a speaker (music_control picks it: this room's first).
+                    # asking the model: no reply and no follow-up window. A bare "stop" also stops what sounds on
+                    # this device: its music (or its room's speaker's), else its sleep sound; never another
+                    # device's (D105, D120; tools/music.py local_stop, the evals' path too).
                     cancel.set()
                     at.closing = True
                     args: dict[str, Any] = {}
-                    if ends == "stop" and self.services.sounds.dev(sat.name).playing:
-                        try:
-                            result = await self.services.sounds.stop(sat.name)
-                        except SoundError as e:
-                            result = {"error": str(e)}
-                        name = "stop_sound"
-                    elif ends == "stop" and self._music_playing():
-                        name, args = "music_control", {"action": "stop"}
-                        result = (await self.toolset.call(name, args, ToolContext(self.services, dev, dc.conv,
-                                                                                   rec.id))).result
+                    if ends == "stop":
+                        name, args, result = await local_stop(self.services, self.toolset,
+                                                              ToolContext(self.services, dev, dc.conv, rec.id))
                     else:
                         name, result = "end_conversation", {"ok": True}
                     recorder.event(TurnEvent("tool_call", {"id": "end", "name": name, "args": args}))
@@ -1863,14 +1868,6 @@ class Hub:
         closes it."""
         scr = self.screen_for(sat)
         return bool(scr and (scr.reading or scr.views))
-
-    def _music_playing(self) -> bool:
-        """Music is playing on a speaker voice can use (what a bare "stop" may mean)."""
-        for e in self.services.exposure.entities.values():
-            if e.domain == "media_player" and not (e.read_only or e.confirm or e.security):
-                if (self.services.ha.state(e.entity_id) or {}).get("state") == "playing":
-                    return True
-        return False
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
                           speaker: str | None = None, line: str = "", cued: bool = False,

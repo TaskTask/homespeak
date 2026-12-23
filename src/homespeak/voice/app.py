@@ -362,6 +362,8 @@ class Server:
         sat.secure = req.secure
         # a device downloads sounds from the origin it connected to (protocol 1.8): over the same pinned TLS on wss://
         self.services.sounds.set_base(name, f"{'https' if req.secure else 'http'}://{req.host}")
+        if self.services.media is not None:
+            self.services.media.set_base(name, media_base(req, self.cfg))
         log.info("satellite %s connected (%s)", name, "wss" if req.secure else "ws")
         self._note_link("satellite", name, req)
         pinger = asyncio.create_task(self._pinger(ws, lambda: sat.last_seen))
@@ -618,6 +620,11 @@ class Server:
             raise web.HTTPNotFound()
         return web.FileResponse(p, headers={"Content-Type": "application/octet-stream"})
 
+    async def media_stream(self, req: web.Request) -> web.StreamResponse:
+        if self.services.media is None:
+            raise web.HTTPNotFound()
+        return await self.services.media.relay.handle(req)
+
     async def health(self, req: web.Request) -> web.Response:
         return web.json_response({
             "ok": True, "uptime_s": round(time.time() - self.started), "brain": self.cfg.brain,
@@ -835,6 +842,10 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
         p = req.path
         if p.startswith("/sounds/") or p in ("/healthz", "/tls/cert.pem", "/favicon.ico", "/icon.svg"):
             return await handler(req)
+        if p.startswith("/media/"):
+            # a device's music stream: the random one-per-play id is the only key, as a sound's name is;
+            # plain http too, so an ESP32 board needn't open a second TLS session
+            return await handler(req)
         tls = self.cfg.tls
         if tls.enabled and not req.secure:
             if p.startswith("/v1/"):
@@ -877,6 +888,7 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
         app.router.add_get("/v1/screen", self.screen_ws)
         app.router.add_get("/v1/pair", self.pair_ws)
         app.router.add_get("/sounds/{sid}.nsnd", self.sound_file)
+        app.router.add_get("/media/{mid}", self.media_stream)
         app.router.add_get("/v1/firmware/{oid}.bin", self.firmware_file)
         app.router.add_get("/healthz", self.health)
         app.router.add_get("/tls/cert.pem", self.tls_cert)
@@ -1000,6 +1012,10 @@ async def build(cfg: Config) -> Server:
                         calendar=make_calendar(cfg.features, cfg.timezone, ha=ha))
     from ..events import EventStore
     services.events = EventStore(cfg.data_dir / "events.jsonl")
+    from .media.controller import MediaController
+    # music on Homespeak's own devices: each device's player and the stream relay. No Music Assistant
+    # backend yet (its login comes with the spike): device music says so, and HA's speakers play as before.
+    services.media = MediaController(send=None, sounds=sounds)     # hub wires send
     from .screen_relay import show_picture
     from .travel import make_provider
     services.travel = make_provider(cfg.features.travel)
@@ -1054,6 +1070,19 @@ async def build(cfg: Config) -> Server:
     srv.night_task = asyncio.create_task(hub.night_watch())
     srv.events_task = asyncio.create_task(hub.events_watch())
     return srv
+
+
+def media_base(req: web.Request, cfg: Config) -> str:
+    """Where a device fetches its music from (protocol 1.9): the host its link came in on, over plain http on the
+    plain port when that is on (an ESP32 board can't spare a second TLS session), else its own https origin."""
+    from urllib.parse import urlsplit
+    host = req.url.host or req.host.split(":")[0]
+    if req.secure and cfg.tls.plain:
+        h = f"[{host}]" if ":" in host else host
+        # the plain port as the devices see it: public_url's (compose may map it), else the one listened on
+        port = urlsplit(cfg.public_url).port if cfg.public_url else None
+        return f"http://{h}:{port or cfg.listen_port}"
+    return f"{'https' if req.secure else 'http'}://{req.host}"
 
 
 def make_calendar(features, timezone: str, env: dict[str, str] | None = None, ha=None):

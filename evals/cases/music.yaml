@@ -49,10 +49,19 @@
     device: [{ t: sound.stop }]
 - id: music-pause
   steps:
-    - text: play Norah Jones on the kitchen speaker
-      expect: { state: { media_player.kitchen_display: playing } }
+    - text: play the album Kind of Blue in the bedroom
+      expect: { state: { media_player.bedroom_display: playing } }
     - text: pause the music
-      expect: { tools: [{ music_control: { action: pause } }], state: { media_player.kitchen_display: paused }, no_device: true }
+      expect: { tools: [{ music_control: { action: pause } }], state: { media_player.bedroom_display: paused }, no_device: true }
+# D120: "stop the music" with no speaker named acts only here; another room's music plays on
+- id: music-stop-only-here
+  must_pass: true
+  text: stop the music
+  state: { media_player.kitchen_display: playing }
+  expect:
+    no_ha_to: [media_player.kitchen_display]
+    state: { media_player.kitchen_display: playing }
+    judge: "Says no music is playing here (or in the bedroom). Must not say it stopped the kitchen's music."
 - id: music-next-and-louder
   steps:
     - text: play the album Kind of Blue in the bedroom

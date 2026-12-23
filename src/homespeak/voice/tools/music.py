@@ -1,9 +1,23 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Music on Home Assistant's speakers (#7): play_music, music_control, whats_playing, move_music.
+"""Music (#7): play_music, music_control, whats_playing, move_music.
 
-Speakers are the media_player entities listed in entities.yaml (by name only: a room's TVs and hubs never come in
-from an area include). With no speaker named, the one in the nightstand's room is used.
+Two kinds of speaker:
+- Homespeak's own devices that can play music (`caps.media` in their hello, protocol 1.9): one Music Assistant player
+  each (media/). With no speaker named, music plays on the device it is asked on, when it can play and Music
+  Assistant is there; otherwise on its room's speaker, as before.
+- Home Assistant's speakers: the media_player entities listed in entities.yaml (by name only: a room's TVs and hubs
+  never come in from an area include). With no speaker named, the one in the device's room.
+
+Which one a name means: a listed Home Assistant speaker's own name first, then a Homespeak device by its name or
+room, then the rest of the speaker matching (a room's usual speaker, the resolver).
+
+Stop rules (D120): "stop the music", "pause", "skip" with no speaker named act only on the device they are said to
+(its own music, or else its room's Home Assistant speaker): never another room's, and no asking. Nothing playing
+there: "No music is playing here." "Stop the music on X" acts on X. A bare "stop" is the hub's (local_stop below):
+this device's ring, music or sleep sound, never another device's. The rules are the tool's, whatever the model
+passes: the tool descriptions are unchanged from before device music, so the recorded evals hold (a change there
+moved "a bit louder" from set_sound_volume to play_sound, Dec 23 2026).
 
 How music is found, from `music:` in voice.yaml:
 - provider search_media (the default): media_player.search_media on the speaker, then media_player.play_media with
@@ -13,7 +27,8 @@ How music is found, from `music:` in voice.yaml:
 "Play it here" (move_music) is Music Assistant's transfer_queue, from a listed speaker that's playing to another
 listed one (this room's by default); with the search_media provider it isn't available.
 
-Starting music on a speaker in the nightstand's own room stops the sleep sound (the nightstand can't pause it).
+Starting music on a speaker in the device's own room stops its sleep sound (music and sleep sounds replace each
+other; on a Homespeak device the media controller does it, both ways). "Volume 3" means whichever is playing.
 
 Speakers marked read_only in entities.yaml are never used, and ones marked confirm (or security) are refused: music
 has no ask-first step. Titles and artists come from the music service, so they are outside text like the calendar:
@@ -85,6 +100,73 @@ def _room_default(found: list[Exposed]) -> list[Exposed]:
     return d if len(found) > 1 and len(d) == 1 else found
 
 
+# ---- Homespeak's own devices (media/) ----
+DEVICE = "device"
+_SKIP_WORDS = {"the", "a", "my", "on", "in", "speaker", "speakers", "music", "room"}
+
+
+def _media(ctx: ToolContext) -> Any:
+    return getattr(ctx.services, "media", None)
+
+
+def here_device(ctx: ToolContext) -> str | None:
+    """This device, when it can play music itself (caps.media, linked)."""
+    m = _media(ctx)
+    return ctx.device.name if m is not None and m.has_media(ctx.device.name) else None
+
+
+def devices_named(ctx: ToolContext, spoken: str) -> list[str]:
+    """Homespeak devices with a music player that `spoken` names: by their name ("office satellite" for
+    office-satellite1, each word the start of one of its words) or their room ("the office")."""
+    m = _media(ctx)
+    if m is None or not spoken:
+        return []
+    devs = m.media_devices()
+    room = ctx.services.exposure.room_of_name(spoken)
+    if room is not None:
+        found = [n for n, d in devs.items() if d.room == room]
+        if found:
+            return found
+    words = [w for w in normalize(spoken).split() if w not in _SKIP_WORDS]
+    if not words:
+        return []
+    out = []
+    for n, d in devs.items():
+        mine = set(normalize(f"{n} {d.label} {d.room}".replace("_", " ")).split())
+        if all(any(x.startswith(w) for x in mine) for w in words):
+            out.append(n)
+    return out
+
+
+
+
+def pick_target(ctx: ToolContext, spoken: str, play: bool = False) -> Any:
+    """What `spoken` means: a Homespeak device's name (str), an HA speaker (Exposed), or an error dict. With no
+    speaker named: this device when it can play (for play: and Music Assistant is there), else this room's
+    speaker."""
+    t = normalize(spoken or "")
+    m = _media(ctx)
+    if not t or t in ("here", "in here", "this room"):
+        here = here_device(ctx)
+        if here and (not play or m.can_play(here)):
+            return here
+        return pick_speaker(ctx, "")
+    exact = [e for e in speakers(ctx) if any(normalize(n) == t for n in e.names)]
+    if len(exact) == 1:
+        return exact[0]
+    found = devices_named(ctx, spoken)
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1:
+        return {"error": "ambiguous", "candidates": [_label(ctx, n) for n in found], "say": "Ask which speaker."}
+    return pick_speaker(ctx, spoken)
+
+
+def _label(ctx: ToolContext, name: str) -> str:
+    d = _media(ctx).dev(name)
+    return f"{d.label or name} ({d.room})" if d.room else (d.label or name)
+
+
 def best_match(results: list[dict[str, Any]], query: str, kind: str) -> dict[str, Any] | None:
     playable = [r for r in results if r.get("can_play", True) and r.get("media_content_id")]
     if kind not in ("any", "radio"):
@@ -116,9 +198,11 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return {"error": "what should I play?"}
     if kind not in KINDS:
         return {"error": f"kind must be one of {KINDS}"}
-    spk = pick_speaker(ctx, str(args.get("speaker") or ""))
+    spk = pick_target(ctx, str(args.get("speaker") or ""), play=True)
     if isinstance(spk, dict):
         return spk
+    if isinstance(spk, str):
+        return await _play_on_device(ctx, spk, query, kind, args.get("by"))
     ha = ctx.services.ha
     if not ha.connected:
         return {"error": NO_HA}
@@ -158,6 +242,44 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return out
 
 
+async def _play_on_device(ctx: ToolContext, name: str, query: str, kind: str, by: Any) -> dict[str, Any]:
+    m = _media(ctx)
+    sleep_was = name == ctx.device.name and ctx.services.sounds.dev(name).playing
+    r = await m.play(name, query, kind, str(by) if by else None)
+    d = m.dev(name)
+    if r.get("error"):
+        return {"error": r["error"], "speaker": d.label or name}
+    ctx.conversation.web_used_in = ctx.conversation.turn_index     # the title is outside text: see the docstring
+    what = {"untrusted_title": untrusted(r["title"]), "kind": r.get("kind") or kind,
+            **({"untrusted_artist": untrusted(r["artist"])} if r.get("artist") else {})}
+    out: dict[str, Any] = {"ok": True, "playing": what, "speaker": "this device" if name == ctx.device.name
+                           else d.label or name, "room": d.room}
+    if sleep_was and not ctx.services.sounds.dev(name).playing:
+        out["sleep_sound_stopped"] = True
+    return out
+
+
+def _control_target(ctx: ToolContext, spoken: str) -> Any:
+    """music_control's speaker. Named: that one. Not named: only what is said to (D120): this device's music,
+    else this room's HA speaker that is playing, else this device (it says nothing is playing)."""
+    if spoken:
+        return pick_target(ctx, spoken)
+    here = here_device(ctx)
+    m = _media(ctx)
+    if here and m.dev(here).active:
+        return here
+    room = [e for e in _playing(ctx) if e.room == ctx.device.room]
+    if len(room) == 1:
+        return room[0]
+    if len(room) > 1:
+        return {"error": "ambiguous", "candidates": [f"{e.names[0]} ({e.room})" for e in room],
+                "say": "Ask which speaker."}
+    if here:
+        return here
+    return {"error": "No music is playing here.", "say": "Say no music is playing here. Don't offer another "
+                                                         "room's speaker."}
+
+
 async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if (t := web_tainted(ctx)):
         return t
@@ -165,15 +287,11 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     if action not in CONTROL:
         return {"error": f"action must be one of {list(CONTROL)}"}
     spoken = str(args.get("speaker") or "")
-    if not spoken:
-        playing = _playing(ctx)
-        here = [e for e in playing if e.room == ctx.device.room]
-        spk: Exposed | dict[str, Any] = (here or playing)[0] if len(here or playing) == 1 else \
-            pick_speaker(ctx, "")
-    else:
-        spk = pick_speaker(ctx, spoken)
+    spk = _control_target(ctx, spoken)
     if isinstance(spk, dict):
         return spk
+    if isinstance(spk, str):
+        return await _control_device(ctx, spk, action, args.get("level"), named=bool(spoken))
     if not ctx.services.ha.connected:
         return {"error": NO_HA}
     data: dict[str, Any] = {}
@@ -188,6 +306,62 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     return {"ok": True, "action": action, "speaker": spk.names[0]}
 
 
+async def _control_device(ctx: ToolContext, name: str, action: str, level: Any, named: bool) -> dict[str, Any]:
+    m = _media(ctx)
+    d = m.dev(name)
+    where = "this device" if name == ctx.device.name else d.label or name
+    if action in ("volume", "louder", "quieter") and not d.active and name == ctx.device.name \
+            and ctx.services.sounds.dev(name).playing:
+        # "volume 3" with the sleep sound on and no music: the sleep sound's (whichever is playing)
+        try:
+            if action == "volume":
+                if level is None:
+                    return {"error": "volume needs a level from 0 to 10"}
+                r = await ctx.services.sounds.volume(name, int(round(float(level))))
+            else:
+                r = await ctx.services.sounds.volume(name, change=1 if action == "louder" else -1)
+        except SoundError as e:
+            return {"error": str(e)}
+        return {**r, "what": "sleep sound"}
+    if action in ("pause", "next", "previous", "stop") and not d.active:
+        return {"error": "No music is playing here." if not named else f"No music is playing on the {where}.",
+                "speaker": where}
+    r = await m.control(name, action, None if level is None else float(level))
+    if r.get("error"):
+        return {**r, "speaker": where}
+    return {"ok": True, "action": action, "speaker": where, **({"volume": r["volume"]} if "volume" in r else {})}
+
+
+def local_stop_target(services: Any, device: str, room: str) -> str:
+    """What a bare "stop" stops on this device (D120, D105): "music" (its own, or its room's HA speaker), "sound"
+    (its sleep sound), or "" (nothing: the conversation just ends). Never another device's or another room's."""
+    m = getattr(services, "media", None)
+    if m is not None and m.has_media(device) and m.dev(device).sounding:
+        return "music"
+    if services.sounds.dev(device).playing:
+        return "sound"
+    for e in services.exposure.entities.values():
+        if e.domain == "media_player" and e.room == room and not (e.read_only or e.confirm or e.security):
+            if (services.ha.state(e.entity_id) or {}).get("state") == "playing":
+                return "music"
+    return ""
+
+
+async def local_stop(services: Any, toolset: Any, ctx: ToolContext) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """A bare "stop" said to this device, after a ring was looked at (the hub's and the evals' one path): its music,
+    else its sleep sound. (name, args, result) for the turn log."""
+    what = local_stop_target(services, ctx.device.name, ctx.device.room)
+    if what == "sound":
+        try:
+            return "stop_sound", {}, await services.sounds.stop(ctx.device.name)
+        except SoundError as e:
+            return "stop_sound", {}, {"error": str(e)}
+    if what == "music":
+        args = {"action": "stop"}
+        return "music_control", args, (await toolset.call("music_control", args, ctx)).result
+    return "end_conversation", {}, {"ok": True}
+
+
 def _playing(ctx: ToolContext) -> list[Exposed]:
     return [e for e in speakers(ctx) if (ctx.services.ha.state(e.entity_id) or {}).get("state") in ("playing", "paused")]
 
@@ -197,11 +371,15 @@ async def move_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return t
     if ctx.services.features.music_provider != "music_assistant":
         return {"error": "Moving music between speakers needs Music Assistant, which isn't set up for voice."}
-    to = pick_speaker(ctx, str(args.get("to") or ""))
+    to = pick_target(ctx, str(args.get("to") or ""))
+    if isinstance(to, str):
+        return {"error": "Moving music to or from a Homespeak speaker isn't built yet: ask to play it there."}
     if isinstance(to, dict):
         return to
     if args.get("from"):
-        src: Exposed | dict[str, Any] = pick_speaker(ctx, str(args["from"]))
+        src: Any = pick_target(ctx, str(args["from"]))
+        if isinstance(src, str):
+            return {"error": "Moving music to or from a Homespeak speaker isn't built yet: ask to play it there."}
     else:
         others = [e for e in _playing(ctx) if e.entity_id != to.entity_id]
         src = others[0] if len(others) == 1 else (
@@ -228,22 +406,35 @@ async def move_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 async def whats_playing(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     spoken = str(args.get("speaker") or "")
-    found: list[Any] = [pick_speaker(ctx, spoken)] if spoken else speakers(ctx)
+    found: list[Any] = [pick_target(ctx, spoken)] if spoken else [*_active_devices(ctx), *speakers(ctx)]
     if found and isinstance(found[0], dict):
         return found[0]
     if not found:
         return {"error": "No speakers are set up for voice yet."}
     out = []
     for e in found:
+        if isinstance(e, str):
+            d, np = _media(ctx).dev(e), _media(ctx).now_playing(e)
+            if np["state"] in ("playing", "paused", "buffering") or spoken:
+                out.append({"speaker": "this device" if e == ctx.device.name else d.label or e, "room": d.room,
+                            "state": np["state"], "volume": np["volume"],
+                            **({"untrusted_title": untrusted(np["title"])} if np.get("title") else {}),
+                            **({"untrusted_artist": untrusted(np["artist"])} if np.get("artist") else {})})
+            continue
         st = ctx.services.ha.state(e.entity_id) or {}
         a = st.get("attributes") or {}
         if st.get("state") in ("playing", "paused") or spoken:
             out.append({"speaker": e.names[0], "room": e.room, "state": st.get("state", "unavailable"),
                         **({"untrusted_title": untrusted(a["media_title"])} if a.get("media_title") else {}),
                         **({"untrusted_artist": untrusted(a["media_artist"])} if a.get("media_artist") else {})})
-    if any(len(x) > 3 for x in out):
+    if any("untrusted_title" in x or "untrusted_artist" in x for x in out):
         ctx.conversation.web_used_in = ctx.conversation.turn_index     # outside text: see the module docstring
     return {"speakers": out} if out else {"speakers": [], "note": "nothing is playing on any speaker"}
+
+
+def _active_devices(ctx: ToolContext) -> list[str]:
+    m = _media(ctx)
+    return [n for n, d in m.media_devices().items() if d.active] if m is not None else []
 
 
 SPEAKER = {"type": "string", "description": "the speaker or room as said ('kitchen speaker', 'the bedroom'); "
