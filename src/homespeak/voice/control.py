@@ -6,8 +6,8 @@ Devices page; POST /chat, /chat/audio, /speak and /speak/preview (the agent edit
 websocket GET /chat/stream its tap to talk (the mic streamed in, the turn's events out); /voices lists,
 enrolls and deletes voiceprints (speakers/); /restart stops it between turns and rings for the supervisor to
 start again; /pair/* lists, approves and rejects pairing requests and lists and
-revokes paired devices' tokens (pairing.py); /turns, /conversations and /timer-history read the turn log for the
-Conversations page (turnlog/api.py). Nothing here is reachable from the LAN."""
+revokes paired devices' tokens (pairing.py); /turns, /conversations, /timer-history and /costs read the turn log
+for the Reports pages (turnlog/api.py). Nothing here is reachable from the LAN."""
 from __future__ import annotations
 
 import asyncio
@@ -663,6 +663,15 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         from .turnlog import api as turns_api
         return await _turns_call(turns_api.timers_page, req)
 
+    async def costs_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        tz = getattr(getattr(server, "cfg", None), "timezone", None)
+        return await _turns_call(lambda log_, q: turns_api.cost_page(log_, q, tz), req)
+
+    async def cost_sessions_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        return await _turns_call(turns_api.cost_sessions_page, req)
+
     async def conversation_get(req: web.Request) -> web.Response:
         from .turnlog import api as turns_api
         log_ = _turnlog()
@@ -694,6 +703,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_get("/conversations", conversations_get)
     app.router.add_get("/conversations/{sid}", conversation_get)
     app.router.add_get("/timer-history", timer_history_get)
+    app.router.add_get("/costs", costs_get)
+    app.router.add_get("/costs/sessions", cost_sessions_get)
     app.router.add_post("/firmware/offer", firmware_offer)
     app.router.add_post("/firmware/cancel", firmware_cancel)
     app.router.add_post("/reload", reload)

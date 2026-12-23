@@ -126,6 +126,18 @@ its spoken names of two or more words: "ocean noise", "white noise"; D97), after
 list cut to ElevenLabs' realtime limit of 50 terms and 1,000 characters. `sound_keyterms: false` leaves the sounds'
 names out. ElevenLabs bills keyterm prompting as a premium on the audio transcribed while a list is set.
 
+**Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
+but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio list prices, Dec 2026). Set
+your plan's own rate, or a model the list doesn't know, here; a model takes the price of the longest key it starts
+with. A change prices every turn in the log again at the next reload.
+
+```yaml
+costs:
+  stt_per_hour:        {elevenlabs/scribe_v3_live: 0.22}      # US dollars per hour of audio sent
+  keyterms_per_hour:   {elevenlabs/scribe_v3_live: 0.08}      # the premium while a keyterm list is set
+  tts_per_1k_chars:    {elevenlabs/eleven_flash: 0.05, elevenlabs/eleven: 0.10, fish/: 0.015}
+```
+
 **Travel times** (`travel:` in voice.yaml, nightstand-voice #30; every key optional):
 
 ```yaml

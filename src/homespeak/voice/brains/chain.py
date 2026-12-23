@@ -15,7 +15,7 @@ import time
 from typing import Any, Callable
 
 from ..protocol import FRAME_BYTES
-from ..speech.base import STT, TTS
+from ..speech.base import STT, TTS, tts_usage
 from .base import LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, run_tool_calls, split_sentences, strip_tags
 from .llm import LLM
 
@@ -107,6 +107,9 @@ class _Resumable:
             nxt.cancel()
 
 
+BYTES_PER_S = 16000 * 2           # the turn's audio: 16 kHz mono PCM16
+
+
 class ChainBrain:
     kind = "chain"
 
@@ -139,19 +142,27 @@ class ChainBrain:
             async def partial(t: str) -> None:
                 await turn.emit(TurnEvent("heard_partial", {"text": t}))
 
-            audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
-            tr = await self.stt.transcribe(audio.frames() if audio else turn.audio_in, partial)
-            text = tr.text
-            if audio is not None:
-                text = turn.clean_text(text)
-                if not text and tr.text.strip() and not turn.cancelled.is_set():
-                    # only the wake word ("Hey Jarvis." and a pause): what comes next is the request
-                    tr = await self.stt.transcribe(audio.frames(), partial)
-                    text = turn.clean_text(tr.text)
-                audio.close()
-            t_heard = tr.end_of_speech or time.monotonic()
-            await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
-            await turn.emit(TurnEvent("heard_final", {"text": text}))
+            meters: list[dict[str, Any]] = []      # each STT session's meter, logged after heard_final
+            try:
+                audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
+                tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial)
+                text = tr.text
+                if audio is not None:
+                    text = turn.clean_text(text)
+                    if not text and tr.text.strip() and not turn.cancelled.is_set():
+                        # only the wake word ("Hey Jarvis." and a pause): what comes next is the request
+                        tr = await self._transcribe(meters, audio.frames(), partial)
+                        text = turn.clean_text(tr.text)
+                    audio.close()
+                t_heard = tr.end_of_speech or time.monotonic()
+                await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
+                await turn.emit(TurnEvent("heard_final", {"text": text}))
+            finally:
+                for m in meters:
+                    try:
+                        await turn.emit(TurnEvent("stt_usage", m))
+                    except Exception:  # noqa: BLE001 - the meter never fails the turn
+                        pass
         if not text or turn.cancelled.is_set():
             await turn.emit(TurnEvent("reply_done", {"empty": True}))
             return []
@@ -282,6 +293,24 @@ class ChainBrain:
         await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts)}))
         return added
 
+    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial):
+        """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
+        whether a keyterm list was set (the premium is on all of it), for the turn's cost (turnlog/cost.py)."""
+        m = {"model": getattr(self.stt, "name", ""), "seconds": 0.0,
+             "keyterms": bool(getattr(self.stt, "keyterms", None))}
+        meters.append(m)
+
+        async def counted():
+            try:
+                async for f in frames:
+                    m["seconds"] = round(m["seconds"] + len(f) / BYTES_PER_S, 3)
+                    yield f
+            finally:                     # the STT stopped reading: the source closes now, as it did without this
+                aclose = getattr(frames, "aclose", None)
+                if aclose is not None:
+                    await aclose()
+        return await self.stt.transcribe(counted(), partial)
+
     async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
         """Play what _fetch gets as it comes (the hub paces it to the device)."""
         audio: asyncio.Queue[tuple[bytes, dict] | None] = asyncio.Queue()
@@ -361,6 +390,7 @@ class ChainBrain:
                 # the hub swaps a filler for one soft cue at night: filler_start marks where it goes (D115)
                 data = {"filler": True, "filler_start": True} if filler else {}
                 carry = b""
+                await turn.emit(TurnEvent("tts_usage", tts_usage(tts, text, kw.get("language"))))
                 async for pcm in tts.synthesize(text, **kw):
                     if turn.cancelled.is_set():
                         return

@@ -121,7 +121,7 @@ test("the list and a conversation render, with the failures marked", async () =>
   assert.match(rows[0].className, /conv-warn|conv-bad/);
   assert.match(rows[1].className, /conv-ok/);
   rows[0].listeners.click();
-  assert.deepEqual(nav, ["#conversations/s-1"]);
+  assert.deepEqual(nav, ["#reports/conversations/s-1"]);
   unmount();
 
   const { h: h2, main: main2 } = setup();

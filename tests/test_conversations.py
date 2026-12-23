@@ -299,7 +299,8 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     api = await aiohttp_client(core.app())
     assert "/api/conversations" in TOKEN_DENIED
     for path in ("/api/conversations", "/api/conversations/s-a", "/api/conversations/export",
-                 "/api/conversations/audio/t9.in.wav", "/api/conversations/timers", "/api/conversations/turns"):
+                 "/api/conversations/audio/t9.in.wav", "/api/conversations/timers", "/api/conversations/turns",
+                 "/api/reports/cost", "/api/reports/cost/sessions"):
         assert (await api.get(path)).status == 401, path                         # not signed in
         assert (await api.get(path, headers={"Authorization": f"Bearer {tok}"})).status == 403, path
     await api.post("/api/login", json={"user": "admin", "password": "pw"}, headers={"X-Homespeak": "1"})
@@ -324,4 +325,11 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     assert (await api.get("/api/conversations/audio/nope.wav")).status == 404
     assert (await api.get("/api/conversations/audio/..%2Fturns.sqlite")).status == 404
     assert (await (await api.get("/api/conversations/timers")).json())["total"] == 1
+    # the Reports pages (#141): what the turns cost, per person and month, and per conversation
+    cost = await (await api.get("/api/reports/cost")).json()
+    assert cost["ok"] and cost["total"]["sessions"] == 4 and cost["months"] and "users" in cost
+    assert cost["timezone"] == cfg.timezone
+    by = await (await api.get("/api/reports/cost/sessions?sort=cost&limit=2")).json()
+    assert by["total"] == 4 and len(by["sessions"]) == 2 and by["next_offset"] == 2
+    assert (await api.get("/api/reports/cost?since=soon")).status == 400
 

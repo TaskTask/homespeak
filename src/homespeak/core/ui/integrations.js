@@ -197,7 +197,7 @@ export async function mountIntegration({ h, api, toast, ask, main, navigate, id 
   }
 
   const used = (items) => items.length ? section("Used by", h("ul", { class: "used-by" }, items)) : null;
-  const agentLi = (a, text) => h("li", {}, h("a", { href: "#agents" }, a.name), h("span", { class: "hint" }, text));
+  const agentLi = (a, text) => h("li", {}, h("a", { href: "#settings/agents" }, a.name), h("span", { class: "hint" }, text));
   const body = [];
   if (d.id === "home_assistant") body.push(...haSections(d));
   else if (d.id === "fastmail" || d.id === "ha_calendars") body.push(...(await calendarSections(d)));
@@ -207,7 +207,7 @@ export async function mountIntegration({ h, api, toast, ask, main, navigate, id 
       ? h("p", { class: "hint" }, "TomTom has no free test call, so the key is checked the first time it's used.")
       : h("div", { class: "actions" }, test, testOut)));
     if (d.id === "openrouter") {
-      body.push(section("Models", h("p", { class: "hint" }, "Each agent picks its model on the ", h("a", { href: "#agents" }, "Agents"), " page."),
+      body.push(section("Models", h("p", { class: "hint" }, "Each agent picks its model on the ", h("a", { href: "#settings/agents" }, "Agents"), " page."),
         h("ul", { class: "used-by" }, d.agents.map((a) => agentLi(a, a.model)))));
     }
     if (d.id === "elevenlabs" || d.id === "fish") {

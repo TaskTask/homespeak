@@ -770,6 +770,11 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
     turns.wake_verify = str(turns.wake_verify).strip().lower() if turns.wake_verify is not False else "off"
     if turns.wake_verify not in ("off", "log", "enforce"):
         raise ConfigError(f"turns.wake_verify must be off, log or enforce (got {turns.wake_verify!r})")
+    from .turnlog.cost import Prices
+    try:
+        Prices.from_config(data.get("costs"))          # the Reports pages' price list (#141), checked here
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
     n = data.get("night") or {}
     if not isinstance(n, dict):
         raise ConfigError("night: must be a mapping with start and end (HH:MM)")

@@ -651,3 +651,21 @@ a.int-pick:hover { border-color: var(--accent); }
 .conv-audio { display: flex; align-items: center; gap: .5rem; }
 .conv-audio audio { height: 2rem; max-width: 100%; }
 .conv-sys { text-align: center; font-size: .82rem; color: var(--muted); margin: 0; }
+
+/* the pages of Reports and Settings (#141): a row under the bar */
+.subnav { display: flex; gap: 1.2rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--panel);
+          flex-wrap: wrap; }
+.subnav[hidden] { display: none; }
+.subnav a { color: var(--muted); text-decoration: none; padding: .2rem 0; border-bottom: 2px solid transparent; font-size: .92rem; }
+.subnav a.on { color: var(--ink); border-color: var(--accent); }
+@media (max-width: 640px) { .subnav { padding: .4rem 1rem; gap: .9rem; } }
+.cost-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .8rem; margin: 1rem 0 .6rem; }
+.cost-card { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; }
+.cost-card strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.cost-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+.cost-grid > .panel { margin-bottom: 0; }
+.cost-grid + .panel, details.panel + details.panel { margin-top: 1rem; }
+.cost-table td.num, .cost-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cost-bar { display: inline-block; width: 6rem; height: .5rem; border-radius: 999px; background: var(--code); overflow: hidden;
+            vertical-align: middle; }
+.cost-bar > span { display: block; height: 100%; background: var(--accent); }

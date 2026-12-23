@@ -38,7 +38,8 @@ from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
-from ..turnlog.store import Recorder, TurnLog, TurnRecord, new_session_id, new_turn_id
+from ..speech.base import tts_usage
+from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
 
 log = logging.getLogger(__name__)
 
@@ -1252,8 +1253,9 @@ class Hub:
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={"alert": True, "announce": True})
-        self.turnlog.save(rec, progress=True)
         tts = self._tts(sat.name)
+        rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
+        self.turnlog.save(rec, progress=True)
         if tts is not None:
             at.phase = "speaking"
             await sat.send(msg("speaking"))
@@ -1313,10 +1315,11 @@ class Hub:
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={**(wake or {}), "announce": True})
+        tts = self._tts(sat.name)
+        rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
         self.turnlog.save(rec, progress=True)
         await self.to_screen(sat.name, "reply", text=text, final=True)
         spk = bytearray(chime_pcm() if chime else b"")
-        tts = self._tts(sat.name)
         if tts is not None:
             try:
                 async for pcm in tts.synthesize(text):
@@ -1782,6 +1785,7 @@ class Hub:
             await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
         await self.to_screen(sat.name, "reply", text=say, final=True)
         if tts is not None:
+            recorder.event(TurnEvent("tts_usage", tts_usage(tts, say)))
             try:
                 async for pcm in tts.synthesize(say):
                     if at.cancelled.is_set():

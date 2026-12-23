@@ -58,8 +58,9 @@ OPEN = (
 # A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
 # /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
 # reads the voice engine's own /api/turns with the admin password.
+# /api/reports: what the turns cost and whom they were for (#141), the same.
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
-                "/api/conversations")
+                "/api/conversations", "/api/reports")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -1455,6 +1456,16 @@ class Core:
         status, data = await self._control_json("GET", "/timer-history?" + urlencode(req.query), None, 15)
         return web.json_response(data, status=status)
 
+    # ------------------------------------------------------------------ reports (what the turns cost, #141)
+    async def report_cost(self, req: web.Request) -> web.Response:
+        """The range's cost in all, per user, part, model and month (turnlog/cost.py)."""
+        status, data = await self._control_json("GET", "/costs?" + urlencode(req.query), None, 30)
+        return web.json_response(data, status=status)
+
+    async def report_cost_sessions(self, req: web.Request) -> web.Response:
+        status, data = await self._control_json("GET", "/costs/sessions?" + urlencode(req.query), None, 30)
+        return web.json_response(data, status=status)
+
     async def _control_stream(self, req: web.Request, path: str, ctype: str,
                               extra: dict[str, str] | None = None) -> web.StreamResponse:
         """A control API GET passed through as it comes (the export, a turn's audio)."""
@@ -1825,6 +1836,8 @@ class Core:
         r.add_post("/api/voice-engine/restart", self.restart_voice)
         r.add_get("/api/timers", self.list_timers)
         r.add_get("/api/conversations", self.conversations)
+        r.add_get("/api/reports/cost", self.report_cost)
+        r.add_get("/api/reports/cost/sessions", self.report_cost_sessions)
         r.add_get("/api/conversations/turns", self.conversation_turns)
         r.add_get("/api/conversations/timers", self.timer_history)
         r.add_get("/api/conversations/export", self.conversations_export)
