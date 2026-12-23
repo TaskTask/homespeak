@@ -15,7 +15,7 @@ from homespeak.voice.bugreport import logring
 from homespeak.voice.bugreport.phrases import bug_command
 from homespeak.voice.bugreport.redact import env_secrets, redact
 from homespeak.voice.bugreport.report import (BugReporter, BugReportsConfig, BugReportsError, build_issue,
-                                              reported_turn, server_build)
+                                              error_kind, reported_turn, ring_line, server_build)
 from homespeak.voice.config import ConfigError, load_config
 from homespeak.voice.devices.hub import Hub
 from homespeak.voice.speech.fake import FakeTTS
@@ -32,6 +32,7 @@ TOKEN = "github_pat_11FAKEFAKEFAKEFAKEFAKE_notarealtokenatall0123456789"
     ("report a bug", ""), ("Report a bug.", ""), ("file a bug", ""), ("file a bug report", ""), ("bug report", ""),
     ("log an issue", ""), ("can you open a bug report", ""), ("okay, report a bug please", ""),
     ("that was wrong, report it", ""), ("That's wrong. Report it.", ""), ("report this as a bug", ""),
+    ("wrong, file a bug", ""), ("that was wrong, report it as a bug: the lights", "the lights"),
     ("hey jarvis, report a bug", ""),
     ("Report a bug: it played the wrong sound", "it played the wrong sound"),
     ("file a bug that the timer never rang", "the timer never rang"),
@@ -44,7 +45,9 @@ def test_the_words_that_file_a_bug(said, desc):
 
 @pytest.mark.parametrize("said", ["report the weather", "what's a bug", "tell me about the bug spray", "file my taxes",
                                   "there's a bug in the kitchen", "report that to my phone", "is that a problem",
-                                  "turn on the lights", "", "what's wrong with the dishwasher"])
+                                  "turn on the lights", "", "what's wrong with the dishwasher",
+                                  "log that I took my medication", "report it", "report that I fed the cat",
+                                  "file that under work", "log it"])
 def test_look_alikes_go_to_the_model(said):
     assert bug_command(said) is None
 
@@ -122,8 +125,11 @@ def issue(cfg=None, prior=None, desc="", lines=()):
 
 
 def test_the_public_issue_has_no_transcript_tool_results_or_calendar_text():
-    title, body = issue(lines=[(1_766_513_701.0, "INFO", "homespeak.hub", "voice-left: heard 'call my sister'"),
-                               (1_766_513_702.0, "WARNING", "aiohttp", "token=" + TOKEN)])
+    title, body = issue(lines=[ring_line(1_766_513_701.0, "INFO", "homespeak.hub", "voice-left: heard 'call my sister'",
+                                         "%s: heard %r"),
+                               ring_line(1_766_513_702.0, "WARNING", "aiohttp", "token=" + TOKEN, "token=" + TOKEN),
+                               ring_line(1_766_513_703.0, "INFO", "homespeak.hub", "voice-left: Reminder: call Sam",
+                                         "%s: %s")])
     for private in ("sister", "555", "Elm", "dentist", "Dentist", "Dr. Who", "tomorrow", "10.0.0.5", TOKEN,
                     "github_pat"):
         assert private not in body and private not in title, private
@@ -131,9 +137,10 @@ def test_the_public_issue_has_no_transcript_tool_results_or_calendar_text():
     assert "`voice-left` (satellite1)" in body and "| Room | bedroom |" in body
     assert "satellite1-056bd14" in body and "sha-1234567" in body
     assert "PST" in body and "UTC" in body                                   # the house's time and UTC
-    assert "`calendar_events` 412 ms: ok" in body and "`play_sound` 30 ms: error: no such sound at [ip]" in body
+    assert "`calendar_events` 412 ms: ok" in body and "`play_sound` 30 ms: error\n" in body     # no error text
     assert "end_of_speech_to_audio 1840 ms" in body and "$0.0123" in body
-    assert "Server log (2 lines)" in body and "[secret]" in body                # log lines, cleaned
+    assert "Server log (3 log calls, without their values)" in body and "[secret]" in body
+    assert "homespeak.hub: %s: heard %r" in body and "Sam" not in body          # the format strings, not the values
     assert "20261223-101600-bbbbbb" in body and "Conversations page" in body and "No audio" in body
     assert title.startswith("Voice: bug reported on voice-left")
 
@@ -145,9 +152,19 @@ def test_a_spoken_description_is_the_title_redacted():
 
 
 def test_redacted_transcripts_when_the_house_says_so():
-    _, body = issue(cfg=BugReportsConfig(transcripts="redacted"))
+    _, body = issue(cfg=BugReportsConfig(transcripts="redacted"),
+                    lines=[ring_line(1_766_513_701.0, "INFO", "homespeak.hub", "voice-left: lamp off", "%s: %s")])
     assert "Heard: 'call my sister at [phone] about dinner at [address]'" in body
     assert "Said:" in body and "Dentist with" not in body                      # tool results never go
+    assert "`play_sound` 30 ms: error: [said]" in body and "Server log (1 lines)" in body   # its text is a result
+    assert "homespeak.hub: voice-left: lamp off" in body
+
+
+def test_an_error_is_only_its_kind_by_default():
+    assert error_kind("RuntimeError: couldn't reach Sam's phone") == "RuntimeError"
+    assert error_kind("cancelled") == "cancelled" and error_kind("no such light: Sam's lamp") == "error"
+    _, body = issue(prior=prior_turn(error="TimeoutError: calendar 'Sam private' timed out"))
+    assert "- Error: `TimeoutError`" in body and "Sam" not in body
 
 
 def test_no_earlier_turn():
@@ -276,7 +293,7 @@ async def test_log_lines_around_the_turn_go_cleaned(github):
     finally:
         lg.removeHandler(ring)
     body = github.seen[0]["body"]
-    assert "HA call failed" in body and "[secret]" in body and "[ip]" in body and TOKEN not in body
+    assert "HA call failed with token %s from [ip]" in body and TOKEN not in body
     # the private copy (turn log only) keeps the address but never the token
     assert any("192.168.1.9" in x and TOKEN not in x for x in f.result["log"])
 
@@ -338,4 +355,5 @@ def test_log_lines_lose_what_was_said_anywhere():
     assert public_line("voice-right: Reminder: pick up Sam's prescription.", texts, []) == "voice-right: [said]"
     assert "dentist" not in public_line("web search 'dentist near me' failed", texts, [])
     assert "Elm" not in public_line("got Dr. Who at 12 Elm Street", texts, [])
-    assert public_line("search 'two words' and \"other words here\"", [], []) == "search '[text]' and \"[text]\""
+    assert public_line("search 'two words' and \"other words here\" or 'sam'", [], []) \
+        == "search '[text]' and \"[text]\" or '[text]'"

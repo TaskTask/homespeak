@@ -9,11 +9,13 @@ itself, with what was said after the command as the description.
 
 The issue repository is public, so by default (`transcripts: private`) the issue carries no words heard or said and
 no tool arguments or results: only the description (redacted), the device, room, firmware and server build, the
-time, each turn's status, tool names and timings, errors, cost, and the server's log lines around the turn
-(secrets and private details stripped, redact.py). The whole of it, transcripts included, stays in the turn log:
+time, each turn's status, tool names and timings, the kind of error (`TimeoutError`, never its text), cost, and the
+format strings of the server's log calls around the turn without their values (secrets and private details
+stripped, redact.py). The whole of it, transcripts included, stays in the turn log:
 the report turn's `report_bug` result holds the issue link and the private detail (the reported turn's id and the
 log lines as they were, secrets stripped), shown on the Conversations page to a signed-in person only.
-`transcripts: redacted` also puts what was heard and said (redacted) in the issue; tool results never go.
+`transcripts: redacted` also puts what was heard and said, error text and whole log lines (redacted, and without
+any text from the turns' tools) in the issue; tool arguments and results never go.
 
 A stuck loop can't spam: at most `per_hour` and `per_day` issues, and the same reported turn (or the same
 description within `dedupe_minutes`) gives back the issue already filed.
@@ -148,14 +150,14 @@ def reported_turn(turnlog: Any, device: str, current_id: str, now: float) -> Any
     return None
 
 
-_QUOTED = re.compile(r"(['\"])(?=[^'\"]*\s)[^'\"\n]{3,}?\1")
+_QUOTED = re.compile(r"(['\"])[^'\"\n]+?\1")
 
 
 def _strings(v: Any, out: list[str], depth: int = 0) -> None:
     if depth > 6:
         return
     if isinstance(v, str):
-        if " " in v.strip() or len(v) >= 12:
+        if len(v.strip()) >= 3:
             out.append(v.strip())
     elif isinstance(v, dict):
         for x in v.values():
@@ -190,12 +192,21 @@ def public_line(m: str, texts: list[str], known: list[str]) -> str:
     return redact(s, known)
 
 
-def _tool_line(c: dict[str, Any], known: list[str]) -> str:
+def error_kind(error: str) -> str:
+    """"RuntimeError: what went wrong" -> "RuntimeError": the kind only, for a private-mode issue."""
+    m = re.match(r"^\s*([A-Za-z_][\w.]{0,60})(?::|$)", error or "")
+    return m.group(1) if m else "error"
+
+
+def _tool_line(c: dict[str, Any], cfg: "BugReportsConfig", texts: list[str], known: list[str]) -> str:
+    """A tool call for the public issue: its name, time and whether it worked. The error's text only with
+    transcripts redacted: it can quote the call's arguments (a name, a place, a calendar event)."""
     res = c.get("result")
     if "result" not in c:
         mark = "never returned"
     elif isinstance(res, dict) and res.get("error"):
-        mark = "error: " + redact(str(res["error"])[:200], known)
+        mark = "error" + (": " + public_line(str(res["error"])[:200], texts, known)
+                          if cfg.transcripts == "redacted" else "")
     elif isinstance(res, dict) and res.get("ok") is False:
         mark = "not ok"
     else:
@@ -219,21 +230,23 @@ def _models(rec: Any) -> str:
     return ", ".join(f"{k}: {v}" for k, v in m.items() if isinstance(v, str))[:300]
 
 
-def _turn_section(title: str, rec: Any, cfg: BugReportsConfig, known: list[str], tz: str) -> list[str]:
+def _turn_section(title: str, rec: Any, cfg: BugReportsConfig, known: list[str], tz: str,
+                  texts: list[str]) -> list[str]:
     out = [f"### {title}", "",
            f"- Turn `{rec.id}` at {when_text(rec.started_at, tz)}, status **{rec.status or '?'}**"
            + (f", ended {rec.ended}" if rec.ended else ""),
            f"- Brain {rec.brain or '?'}" + (f" ({_models(rec)})" if _models(rec) else ""),
            f"- Firmware {rec.fw or 'not reported'}"]
     if rec.error:
-        out.append(f"- Error: `{redact(rec.error[:300], known)}`")
+        err = public_line(rec.error[:300], texts, known) if cfg.transcripts == "redacted" else error_kind(rec.error)
+        out.append(f"- Error: `{err}`")
     if cfg.transcripts == "redacted":
         out.append(f"- Heard: {redact(rec.heard or '(nothing)', known)[:500]!r}")
         out.append(f"- Said: {redact(rec.reply or '(nothing)', known)[:800]!r}")
     calls = [c for c in rec.tool_calls or [] if c.get("name") != TOOL_NAME]
     if calls:
         out.append("- Tools:")
-        out += ["  " + _tool_line(c, known) for c in calls[:20]]
+        out += ["  " + _tool_line(c, cfg, texts, known) for c in calls[:20]]
     lat = _latency(rec.latency)
     if lat:
         out.append(f"- Timings: {lat}")
@@ -249,7 +262,7 @@ def _title(desc: str, prior: Any | None, device: str, known: list[str]) -> str:
         return f"Voice: bug reported on {device} (no earlier turn found)"
     what = []
     if prior.error:
-        what.append(prior.error.split(":")[0][:40])
+        what.append(error_kind(prior.error)[:40])
     elif prior.status and prior.status != "ok":
         what.append(prior.status.replace("_", " "))
     tools = [c.get("name") for c in prior.tool_calls or [] if c.get("name")]
@@ -259,7 +272,7 @@ def _title(desc: str, prior: Any | None, device: str, known: list[str]) -> str:
 
 
 def build_issue(*, cfg: BugReportsConfig, desc: str, device: str, device_name: str, room: str, fw: str, tz: str,
-                now: float, current: Any, prior: Any | None, log_lines: list[tuple[float, str, str, str]],
+                now: float, current: Any, prior: Any | None, log_lines: list[tuple[float, str, str, str, str]],
                 known: list[str] | None = None, build: str | None = None,
                 texts: list[str] | None = None) -> tuple[str, str]:
     """(title, markdown body) for the public issue. Pure, so tests can read exactly what would be posted."""
@@ -278,18 +291,28 @@ def build_issue(*, cfg: BugReportsConfig, desc: str, device: str, device_name: s
                                      if prior is not None else "none found on this device") + " |",
              f"| Report turn | `{current.id}` |", ""]
     if prior is not None:
-        body += _turn_section("The turn reported", prior, cfg, known, tz)
+        body += _turn_section("The turn reported", prior, cfg, known, tz, texts)
     else:
         body += ["No earlier finished turn on this device in the last six hours.", ""]
     if log_lines:
-        body += [f"### Server log ({len(log_lines)} lines)", "", "```"]
-        body += [f"{dt.datetime.fromtimestamp(t, dt.timezone.utc):%H:%M:%S}Z {lvl[:4]} {name}: "
-                 f"{public_line(m, texts, known)[:400]}".replace("```", "'''") for t, lvl, name, m in log_lines]
+        # private: each line's format string without its values (what the code logged, not what about);
+        # redacted: the whole line. Both cleaned.
+        private = cfg.transcripts == "private"
+        body += [f"### Server log ({len(log_lines)} " + ("log calls, without their values)" if private else "lines)"),
+                 "", "```"]
+        body += [f"{dt.datetime.fromtimestamp(x[0], dt.timezone.utc):%H:%M:%S}Z {x[1][:4]} {x[2]}: "
+                 f"{public_line(x[4] if private else x[3], texts, known)[:400]}".replace("```", "'''")
+                 for x in log_lines]
         body += ["```", ""]
     body += ["---", "Transcripts, tool arguments and results stay on the server"
              + (" (here they are redacted)" if cfg.transcripts == "redacted" else "")
              + f": the full detail is turn `{current.id}` on the Homespeak Conversations page. No audio is attached."]
     return _title(desc, prior, device, known), "\n".join(body)
+
+
+def ring_line(t: float, level: str, name: str, message: str, template: str = "") -> tuple[float, str, str, str, str]:
+    """A LogRing entry (tests build them by hand)."""
+    return (t, level, name, message, template or message)
 
 
 class BugReporter:
@@ -369,8 +392,8 @@ class BugReporter:
         self.filed = self._recent(86400)
         log.info("bug report from %s filed as #%s", device, issue.number)
         # the private detail, for the Conversations page only (the turn log is never public)
-        detail_lines = [f"{dt.datetime.fromtimestamp(t, dt.timezone.utc):%H:%M:%S}Z {lvl} {name}: "
-                        f"{strip_secrets(m, known)[:1000]}" for t, lvl, name, m in lines]
+        detail_lines = [f"{dt.datetime.fromtimestamp(x[0], dt.timezone.utc):%H:%M:%S}Z {x[1]} {x[2]}: "
+                        f"{strip_secrets(x[3], known)[:1000]}" for x in lines]
         return Filed(f"Filed bug {issue.number}.",
                      {"ok": True, "number": issue.number, "url": issue.url, "repo": cfg.repo, "title": title,
                       "reported_turn": prior_id, "reported_session": prior.session if prior is not None else "",

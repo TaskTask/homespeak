@@ -321,11 +321,13 @@ bug_reports:               # all optional; these are the defaults (false turns i
   cost, and the server's log lines from 30 s before that turn to the report. It is labelled and says it was filed by
   voice. Never audio.
 - **What it never has:** with `transcripts: private` (the default) no words heard or said, no tool arguments or
-  results (calendar events, search results, messages), and log lines lose any text from the turns of that time (on
-  any device: announcements and reminders are logged as said) and anything quoted. Secrets (tokens, keys, passwords,
+  results (calendar events, search results, messages), no error text (only its kind, `TimeoutError`; a tool's error
+  only as "error"), and each log line only as its format string without the values (`%s: heard %r`). Secrets (tokens, keys, passwords,
   the values of the process's secret variables) and private details (email addresses, phone numbers, street
-  addresses, IP and MAC addresses, coordinates, URL queries) are stripped from everything that goes. `redacted` adds
-  what was heard and said, cleaned the same way; tool results still never go.
+  addresses, IP and MAC addresses, coordinates, URL queries) are stripped from everything that goes, and so are any
+  text from the turns of that time (on any device: announcements and reminders are logged as said) and anything
+  quoted. `redacted` adds what was heard and said, error text and whole log lines, cleaned the same way; tool
+  arguments and results still never go.
 - **The full detail** stays in the turn log: the report turn's `report_bug` result has the issue link, the reported
   turn's id and the log lines (secrets stripped only). The Conversations page (signed in only) shows "Filed bug #150
   about turn ..." on that turn, linked to the issue.

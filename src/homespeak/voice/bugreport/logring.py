@@ -15,7 +15,9 @@ CAPACITY = 4000
 class LogRing(logging.Handler):
     def __init__(self, capacity: int = CAPACITY, level: int = logging.INFO):
         super().__init__(level)
-        self.lines: deque[tuple[float, str, str, str]] = deque(maxlen=capacity)   # (time, level, logger, message)
+        # (time, level, logger, message, template): the template is the call's format string without its arguments,
+        # what a public issue gets by default (report.py)
+        self.lines: deque[tuple[float, str, str, str, str]] = deque(maxlen=capacity)
         self._lock2 = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -26,10 +28,13 @@ class LogRing(logging.Handler):
                 msg += f" [{type(e).__name__}: {e}]"
         except Exception:  # noqa: BLE001 - a bad format string must not break logging
             msg = str(record.msg)
+        template = str(record.msg)
+        if record.exc_info and record.exc_info[1] is not None:
+            template += f" [{type(record.exc_info[1]).__name__}]"
         with self._lock2:
-            self.lines.append((record.created, record.levelname, record.name, msg[:2000]))
+            self.lines.append((record.created, record.levelname, record.name, msg[:2000], template[:500]))
 
-    def between(self, since: float, until: float, limit: int = 200) -> list[tuple[float, str, str, str]]:
+    def between(self, since: float, until: float, limit: int = 200) -> list[tuple[float, str, str, str, str]]:
         """The lines logged from `since` to `until`, the last `limit` of them."""
         with self._lock2:
             out = [x for x in self.lines if since <= x[0] <= until]
