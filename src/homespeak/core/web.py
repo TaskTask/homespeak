@@ -56,7 +56,10 @@ OPEN = (
 # /api/firmware/: turning updates on, the lock, approving and stopping an update are for a person signed in on the
 # page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
 # A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
-TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/")
+# /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
+# reads the voice engine's own /api/turns with the admin password.
+TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
+                "/api/conversations")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -1432,6 +1435,62 @@ class Core:
                      ", ".join(data.get("busy") or []) or "nothing")
         return web.json_response(data, status=status)
 
+    # ------------------------------------------------------------------ conversations (the turn log, turnlog/api.py)
+    async def conversations(self, req: web.Request) -> web.Response:
+        """The conversations, latest first, with the filters of the page (device, room, status, q, since, until)."""
+        status, data = await self._control_json("GET", "/conversations?" + urlencode(req.query), None, 15)
+        return web.json_response(data, status=status)
+
+    async def conversation(self, req: web.Request) -> web.Response:
+        """One conversation's turns in order, with the timer events on its device around it."""
+        path = "/conversations/" + quote(req.match_info["sid"], safe="")
+        status, data = await self._control_json("GET", path, None, 15)
+        return web.json_response(data, status=status)
+
+    async def conversation_turns(self, req: web.Request) -> web.Response:
+        status, data = await self._control_json("GET", "/turns?" + urlencode(req.query), None, 15)
+        return web.json_response(data, status=status)
+
+    async def timer_history(self, req: web.Request) -> web.Response:
+        status, data = await self._control_json("GET", "/timer-history?" + urlencode(req.query), None, 15)
+        return web.json_response(data, status=status)
+
+    async def _control_stream(self, req: web.Request, path: str, ctype: str,
+                              extra: dict[str, str] | None = None) -> web.StreamResponse:
+        """A control API GET passed through as it comes (the export, a turn's audio)."""
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=600, sock_read=60))
+        try:
+            r = await session.get(self.control_url + path, headers={"Authorization": f"Bearer {read_token()}"})
+        except Exception as e:  # noqa: BLE001
+            await session.close()
+            return web.json_response({"ok": False, "error": f"voice engine not reachable: {e}"}, status=503)
+        try:
+            if r.status >= 400:
+                return web.json_response({"ok": False, "error": (await r.text())[:300] or r.reason}, status=r.status)
+            resp = web.StreamResponse(headers={"Content-Type": ctype, **(extra or {}), **SECURITY_HEADERS})
+            await resp.prepare(req)
+            async for chunk in r.content.iter_chunked(64 * 1024):
+                await resp.write(chunk)
+            await resp.write_eof()
+            return resp
+        finally:
+            r.release()
+            await session.close()
+
+    async def conversations_export(self, req: web.Request) -> web.StreamResponse:
+        """The matching turns as JSON lines (turns.jsonl), oldest first."""
+        log.info("turn log exported by %s", req["user"])
+        return await self._control_stream(req, "/turns/export?" + urlencode(req.query), "application/x-ndjson",
+                                          {"Content-Disposition": 'attachment; filename="turns.jsonl"',
+                                           "Cache-Control": "no-store"})
+
+    async def conversation_audio(self, req: web.Request) -> web.StreamResponse:
+        name = req.match_info["name"]
+        if "/" in name or ".." in name or not name.endswith(".wav"):
+            raise web.HTTPNotFound()
+        return await self._control_stream(req, "/turns/audio/" + quote(name, safe=""), "audio/wav",
+                                          {"Cache-Control": "private, max-age=3600"})
+
     async def list_timers(self, req: web.Request) -> web.Response:
         status, data = await self._control_json("GET", "/timers", None, 10)
         return web.json_response(data, status=status)
@@ -1765,6 +1824,12 @@ class Core:
         r.add_post("/api/events/{eid}/ack", self.ack_event)
         r.add_post("/api/voice-engine/restart", self.restart_voice)
         r.add_get("/api/timers", self.list_timers)
+        r.add_get("/api/conversations", self.conversations)
+        r.add_get("/api/conversations/turns", self.conversation_turns)
+        r.add_get("/api/conversations/timers", self.timer_history)
+        r.add_get("/api/conversations/export", self.conversations_export)
+        r.add_get("/api/conversations/audio/{name}", self.conversation_audio)
+        r.add_get("/api/conversations/{sid}", self.conversation)
         r.add_post("/api/timers/{action}", self.timer_action)
         r.add_get("/api/screens", self.screens)
         r.add_get("/api/screens/{name}", self.screen_doc)

@@ -177,7 +177,8 @@ class Run:
     def turns(self) -> list[dict]:
         req = urllib.request.Request(f"{self.http}/api/turns?limit=50", headers={"Authorization": self.auth})
         with self.open(req, timeout=15) as r:
-            return [t for t in json.load(r) if t.get("device") == DEVICE]
+            # finished turns only: a turn's row is there from its start (status in_progress) and filled in as it goes
+            return [t for t in json.load(r) if t.get("device") == DEVICE and t.get("status") != "in_progress"]
 
     def clear_timers(self) -> None:
         """Cancel every timer and alarm on the device (ringing or not)."""

@@ -6,7 +6,8 @@ Devices page; POST /chat, /chat/audio, /speak and /speak/preview (the agent edit
 websocket GET /chat/stream its tap to talk (the mic streamed in, the turn's events out); /voices lists,
 enrolls and deletes voiceprints (speakers/); /restart stops it between turns and rings for the supervisor to
 start again; /pair/* lists, approves and rejects pairing requests and lists and
-revokes paired devices' tokens (pairing.py). Nothing here is reachable from the LAN."""
+revokes paired devices' tokens (pairing.py); /turns, /conversations and /timer-history read the turn log for the
+Conversations page (turnlog/api.py). Nothing here is reachable from the LAN."""
 from __future__ import annotations
 
 import asyncio
@@ -636,6 +637,63 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
                                                                      str(b.get("why") or "cancelled"))})
 
     app = web.Application(middlewares=[guard], client_max_size=2 << 20)
+    # ---------------------------------------------------------------- the turn log (core's Conversations page)
+    def _turnlog():
+        return getattr(server, "turnlog", None)
+
+    async def _turns_call(fn, req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        log_ = _turnlog()
+        if log_ is None:
+            return web.json_response({"ok": False, "error": "no turn log"}, status=503)
+        try:
+            return web.json_response(fn(log_, req.query))
+        except ValueError as e:
+            return turns_api.bad_request(e)
+
+    async def turns_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        return await _turns_call(turns_api.turns_page, req)
+
+    async def conversations_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        return await _turns_call(turns_api.sessions_page, req)
+
+    async def timer_history_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        return await _turns_call(turns_api.timers_page, req)
+
+    async def conversation_get(req: web.Request) -> web.Response:
+        from .turnlog import api as turns_api
+        log_ = _turnlog()
+        if log_ is None:
+            return web.json_response({"ok": False, "error": "no turn log"}, status=503)
+        out = turns_api.session_detail(log_, req.match_info["sid"])
+        if out is None:
+            return web.json_response({"ok": False, "error": "no such conversation"}, status=404)
+        return web.json_response(out)
+
+    async def turns_export(req: web.Request) -> web.StreamResponse:
+        from .turnlog import api as turns_api
+        log_ = _turnlog()
+        if log_ is None:
+            return web.json_response({"ok": False, "error": "no turn log"}, status=503)
+        return await turns_api.export(req, log_)
+
+    async def turn_audio(req: web.Request) -> web.StreamResponse:
+        from .turnlog import api as turns_api
+        log_ = _turnlog()
+        p = turns_api.audio_file(log_, req.match_info["name"]) if log_ is not None else None
+        if p is None:
+            raise web.HTTPNotFound(text="no such audio (audio is kept for turns.keep_audio_days)")
+        return web.FileResponse(p, headers={"Content-Type": "audio/wav", "Cache-Control": "private, max-age=3600"})
+
+    app.router.add_get("/turns", turns_get)
+    app.router.add_get("/turns/export", turns_export)
+    app.router.add_get("/turns/audio/{name}", turn_audio)
+    app.router.add_get("/conversations", conversations_get)
+    app.router.add_get("/conversations/{sid}", conversation_get)
+    app.router.add_get("/timer-history", timer_history_get)
     app.router.add_post("/firmware/offer", firmware_offer)
     app.router.add_post("/firmware/cancel", firmware_cancel)
     app.router.add_post("/reload", reload)

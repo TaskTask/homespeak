@@ -30,7 +30,7 @@ from .sounds.catalog import Catalog
 from .sounds.controller import SoundController
 from .timers.store import TimerStore
 from .tools.web_search import OpenRouterSearcher
-from .turnlog.store import TurnLog
+from .turnlog.store import WEB_SESSION_GAP_S, TurnLog
 
 log = logging.getLogger("homespeak.voice")
 REFUSAL_LOG_S = 60.0
@@ -634,12 +634,30 @@ class Server:
         return web.Response(body=self.cfg.tls.cert.read_bytes(), content_type="application/x-pem-file")
 
     async def api_turns(self, req: web.Request) -> web.Response:
-        from dataclasses import asdict
+        """The turns, newest first, as a list (filters and paging: turnlog/api.py; ?limit= up to 1000, ?offset=).
+        X-Total-Count is how many match; X-Next-Offset, when there are more."""
+        from .turnlog import api as turns_api
         try:
-            n = max(1, min(200, int(req.query.get("limit", 50))))
-        except ValueError:
-            n = 50
-        return web.json_response([asdict(r) for r in self.turnlog.recent(n, req.query.get("source", "live"))])
+            page = turns_api.turns_page(self.turnlog, req.query)
+        except ValueError as e:
+            return turns_api.bad_request(e)
+        headers = {"X-Total-Count": str(page["total"])}
+        if page["next_offset"] is not None:
+            headers["X-Next-Offset"] = str(page["next_offset"])
+        return web.json_response(page["turns"], headers=headers)
+
+    async def api_turns_export(self, req: web.Request) -> web.StreamResponse:
+        """Every matching turn as JSON lines, oldest first (the same filters; source=all for evals too)."""
+        from .turnlog import api as turns_api
+        return await turns_api.export(req, self.turnlog)
+
+    async def api_timer_history(self, req: web.Request) -> web.Response:
+        """What happened to timers, alarms and reminders (set, rang, stopped, cancelled...), newest first."""
+        from .turnlog import api as turns_api
+        try:
+            return web.json_response(turns_api.timers_page(self.turnlog, req.query))
+        except ValueError as e:
+            return turns_api.bad_request(e)
 
     async def api_timers(self, req: web.Request) -> web.Response:
         """Every device's timers, with the server's clock, so a page or script can show countdowns."""
@@ -692,6 +710,9 @@ class Server:
                     head = f"nobody: signed in {sp['signed_in']}, conflict"
                 return f"{head}; voice {voice}" if voice else head
             return voice
+        def problem(r) -> str:
+            """What went wrong, if anything: the status (unless it worked), why it was cut short, the error."""
+            return " · ".join(x for x in (r.status if r.status not in ("ok", "announce") else "", r.ended, r.error) if x)
         for r in self.turnlog.recent(60):
             tools = "; ".join(f"{c['name']}({json.dumps(c.get('args', {}))})" for c in r.tool_calls)
             lat = r.latency.get("end_of_speech_to_audio", r.latency.get("end_of_speech_to_done", ""))
@@ -700,7 +721,7 @@ class Server:
                 f"<tr><td>{time.strftime('%m-%d %H:%M:%S', time.localtime(r.started_at))}</td><td>{e(r.device)}</td>"
                 f"<td>{e(r.brain)}</td><td>{e(who(r.speaker))}</td><td>{e(r.heard)}</td><td>{e(r.reply)}</td>"
                 f"<td><code>{e(tools)}</code></td>"
-                f"<td>{lat}</td><td>{e(r.error)}</td><td>{audio}</td>"
+                f"<td>{lat}</td><td>{e(problem(r))}</td><td>{audio}</td>"
                 f"<td><form method=post action='/api/turns/{e(r.id)}/rate'>"
                 f"<button name=rating value=1 {'class=on' if r.rating > 0 else ''}>👍</button>"
                 f"<button name=rating value=-1 {'class=on' if r.rating < 0 else ''}>👎</button>"
@@ -855,6 +876,8 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
         app.router.add_get("/healthz", self.health)
         app.router.add_get("/tls/cert.pem", self.tls_cert)
         app.router.add_get("/api/turns", self.api_turns)
+        app.router.add_get("/api/turns/export", self.api_turns_export)
+        app.router.add_get("/api/timer-history", self.api_timer_history)
         app.router.add_post("/api/turns/{tid}/rate", self.api_rate)
         app.router.add_get("/api/timers", self.api_timers)
         app.router.add_post("/api/timers/clear", self.api_timers_clear)
@@ -993,6 +1016,9 @@ async def build(cfg: Config) -> Server:
         if services.wake_check is not None:
             asyncio.get_running_loop().run_in_executor(None, services.wake_check.warm)   # the first check is slow
     turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio")
+    stale = turnlog.mark_interrupted()        # exchanges the last run was in the middle of when it stopped
+    if stale:
+        log.info("turn log: %d exchanges were cut off by the last stop", stale)
     toolset = build_toolset(catalog)
     brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
@@ -1073,6 +1099,8 @@ async def _housekeeping(cfg: Config, turnlog: TurnLog) -> None:
             n = turnlog.purge_audio(cfg.turns.keep_audio_days)
             if n:
                 log.info("deleted %d old turn audio files", n)
+            # follow-up history is kept only to resume after a restart: past every window, it goes
+            turnlog.prune_conversations(2 * WEB_SESSION_GAP_S)
         except Exception:  # noqa: BLE001
             log.exception("purge failed")
         await asyncio.sleep(3600)

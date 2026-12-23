@@ -8,7 +8,6 @@ import contextlib
 import logging
 import re
 import time
-import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -39,7 +38,7 @@ from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
-from ..turnlog.store import Recorder, TurnLog, TurnRecord
+from ..turnlog.store import Recorder, TurnLog, TurnRecord, new_session_id, new_turn_id
 
 log = logging.getLogger(__name__)
 
@@ -237,6 +236,7 @@ class ActiveTurn:
     recorder: Recorder | None = None
     spk_seq: int = 0
     end_reason: str = "done"
+    end_why: str = ""            # for the turn log: what ended it ("cancelled (screen)", disconnected, taken_over...)
     alert: bool = False          # opened by a ringing timer, to hear "stop"
     closing: bool = False        # this exchange ends the conversation ("stop listening", "never mind", "stop")
     preroll: bool = False        # opened from a wake with a pre-roll: turn-0 frames still belong to it ...
@@ -257,6 +257,31 @@ class DeviceConversation:
     conv: Conversation = field(default_factory=Conversation)
     history: list[dict[str, Any]] = field(default_factory=list)
     last: float = 0.0
+    session: str = field(default_factory=new_session_id)    # the turn log's session for its exchanges
+    started: float = field(default_factory=time.time)
+
+
+def resume_conversation(turnlog: TurnLog, key: str, dc: DeviceConversation, keep_s: float) -> bool:
+    """A conversation the turn log kept for `key` (a restart came in the middle of it): its session and follow-up
+    history, if its last exchange is within keep_s. Only the history: a pending confirmation is never resumed."""
+    try:
+        row = turnlog.load_conversation(key, keep_s)
+    except Exception:  # noqa: BLE001 - a fresh conversation then
+        log.exception("resume conversation")
+        return False
+    if row is None:
+        return False
+    dc.session, dc.started, dc.history = row["session"], row["started_at"] or time.time(), row["history"]
+    dc.last = time.monotonic() - max(0.0, time.time() - (row["last_at"] or 0))
+    return True
+
+
+def keep_conversation(turnlog: TurnLog, key: str, device: str, dc: DeviceConversation) -> None:
+    """After an exchange: the follow-up history as it stands, so a restart can resume it."""
+    try:
+        turnlog.save_conversation(key, dc.session, device, dc.started, dc.history)
+    except Exception:  # noqa: BLE001 - only resuming after a restart needs it
+        log.exception("keep conversation")
 
 
 BrainFactory = Callable[[str], Brain]
@@ -297,6 +322,8 @@ class Hub:
         services.sounds.on_state = self._sound_state_changed
         services.reminders.on_due = self._reminders_due
         services.timers.on_stopped = self._alarm_stopped
+        services.timers.on_history = turnlog.timer_event        # the timer history (turn log, timer_events)
+        services.reminders.on_history = turnlog.timer_event
         if services.events is None:
             services.events = EventStore(None, services.now)
         self.events: EventStore = services.events
@@ -598,7 +625,7 @@ class Hub:
                             self.links.recent(name))
             else:
                 log.info("%s: a new link from %s replaced the open one", name, remote or "?")
-            await self._end_turn(old, "cancelled", notify=False)
+            await self._end_turn(old, "cancelled", notify=False, why="taken_over")
             try:
                 await old.link.close(code=CLOSE_TAKEN_OVER, message=b"another link for this device took over")
             except Exception:  # noqa: BLE001
@@ -608,7 +635,7 @@ class Hub:
     async def satellite_disconnected(self, sat: Satellite) -> None:
         if self.satellites.get(sat.name) is not sat:
             return
-        await self._end_turn(sat, "cancelled", notify=False)
+        await self._end_turn(sat, "cancelled", notify=False, why="disconnected")
         del self.satellites[sat.name]
         self.services.sounds.device_offline(sat.name)
         await self.to_screen(sat.name, "satellite", online=False)
@@ -699,7 +726,8 @@ class Hub:
             await self._mute_changed(sat)
         elif t == "turn_end":
             if sat.turn and (m.get("turn") is None or (int(m["turn"]) & 0xFF) == (sat.turn.number & 0xFF)):
-                await self._end_turn(sat, m.get("reason") or "cancelled", notify=False)
+                await self._end_turn(sat, m.get("reason") or "cancelled", notify=False,
+                                     why=f"{str(m.get('reason') or 'cancelled')[:40]} (device)")
         elif t == "sound.state":
             await self.services.sounds.device_state(sat.name, m)
         elif t == "sound.fetched":
@@ -845,7 +873,7 @@ class Hub:
         """A wake that nobody spoke after: no exchange ran, so its wake check verdict gets a turn log row of its
         own (scores only, no audio). Quiet false wakes are what log mode is there to count."""
         sat = at.sat
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, fw=sat.fw, error="no speech",
                          wake={**at.wake, "tap": at.tap, "exchange": 0})
         await self._false_wake(at, rec)
@@ -1005,16 +1033,17 @@ class Hub:
         at.task = asyncio.create_task(self._run(at))
         return at
 
-    async def cancel_turn(self, sat: Satellite, reason: str = "cancelled") -> None:
-        await self._end_turn(sat, reason)
+    async def cancel_turn(self, sat: Satellite, reason: str = "cancelled", why: str = "") -> None:
+        await self._end_turn(sat, reason, why=why)
 
-    async def _end_turn(self, sat: Satellite, reason: str, notify: bool = True) -> None:
+    async def _end_turn(self, sat: Satellite, reason: str, notify: bool = True, why: str = "") -> None:
         at = sat.turn
         if at is None:
             return
         sat.turn = None
         self.turn_ended_at[sat.name] = time.monotonic()
         at.end_reason = reason
+        at.end_why = why or reason
         dc = self.convs.get(sat.name)
         if dc is not None:
             dc.conv.enroll = None        # an enrollment lives inside one conversation; the audio is dropped
@@ -1039,6 +1068,17 @@ class Hub:
                 asyncio.create_task(self._maybe_alert(sat, ALERT_REOPEN_S if at.alert else 0.0))
         self.services.reminders.poke()                      # a reminder that came due during the turn
 
+    def _log_failed(self, at: ActiveTurn, e: BaseException | None) -> None:
+        """A turn that failed outside its exchange's own handling: the exchange's row says so, not in_progress."""
+        rec = at.recorder.rec if at.recorder is not None else None
+        if rec is None or rec.status != "in_progress":
+            return
+        rec.error = rec.error or (f"{type(e).__name__}: {e}" if e else "turn failed")
+        try:
+            self.turnlog.save(at.recorder.finish())
+        except Exception:  # noqa: BLE001
+            log.exception("turn log")
+
     def _context(self, sat: Satellite) -> str:
         return describe_now(self.services, sat.name, sat.cfg.room)
 
@@ -1047,9 +1087,21 @@ class Hub:
         if dc is None or time.monotonic() - dc.last > HISTORY_KEEP_S:
             old = dc
             dc = DeviceConversation()
+            log_ = getattr(self, "turnlog", None)
+            if old is None and log_ is not None:     # none since the server started: one a restart cut into goes on
+                resume_conversation(log_, name, dc, HISTORY_KEEP_S)
             carry_over(old.conv if old else None, dc.conv)      # what "send that to my phone" can still send
             self.convs[name] = dc
         return dc
+
+    def _session_of(self, name: str) -> str:
+        """The turn log session for a row that is not an exchange (a quiet wake, an announcement): the device's
+        conversation if one is under way, else a new one that the next exchange within the window joins."""
+        dc = self.convs.get(name)
+        if dc is None or time.monotonic() - dc.last > HISTORY_KEEP_S:
+            dc = self._conversation(name)
+            dc.last = time.monotonic()
+        return dc.session
 
     async def _run(self, at: ActiveTurn) -> None:
         sat = at.sat
@@ -1097,6 +1149,7 @@ class Hub:
             pass
         except Exception as e:  # noqa: BLE001
             log.exception("turn failed")
+            self._log_failed(at, e)
             if sat.turn is at:
                 await self._end_turn(sat, "error")
 
@@ -1159,6 +1212,7 @@ class Hub:
             pass
         except Exception:  # noqa: BLE001
             log.exception("alert turn failed")
+            self._log_failed(at, None)
             if sat.turn is at:
                 await self._end_turn(sat, "error")
 
@@ -1192,9 +1246,10 @@ class Hub:
         """Say which timer finished, inside the alert turn. Logged as a turn record with wake.announce."""
         sat = at.sat
         log.info("%s: %s", sat.name, text)
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={"alert": True, "announce": True})
+        self.turnlog.save(rec, progress=True)
         tts = self._tts(sat.name)
         if tts is not None:
             at.phase = "speaking"
@@ -1217,6 +1272,8 @@ class Hub:
             left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
             if left > 0 and not at.cancelled.is_set():
                 await asyncio.sleep(left)
+            if at.cancelled.is_set():
+                rec.ended = at.end_why or at.end_reason
             self.turnlog.save(rec, b"", bytes(spk))
         else:
             self.turnlog.save(rec, b"", b"")
@@ -1250,9 +1307,10 @@ class Hub:
         """Say something outside any turn (turn 0): on the screen, then as speech (after the reminder chime if
         asked). Logged as a turn record."""
         log.info("%s: %s", sat.name, text)
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={**(wake or {}), "announce": True})
+        self.turnlog.save(rec, progress=True)
         await self.to_screen(sat.name, "reply", text=text, final=True)
         spk = bytearray(chime_pcm() if chime else b"")
         tts = self._tts(sat.name)
@@ -1332,13 +1390,13 @@ class Hub:
         dc = self._conversation(sat.name)
         dc.conv.turn_index += 1
         dev = DeviceContext(sat.name, sat.cfg.room, sat.cfg.screen)
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=dc.session,
                          device=sat.name, room=sat.cfg.room, brain=brain_name,
                          models=getattr(brain, "models", {}),
                          prompt_hash=self.cfg.prompt_hash_for(self._agent(sat.name).name),
                          entities_hash=self.services.exposure.file.text_hash, toolset_version=self.toolset.version,
                          fw=sat.fw, wake={**at.wake, "tap": at.tap, "exchange": index})
-        recorder = Recorder(rec)
+        recorder = Recorder(rec, log=self.turnlog)      # the row is there from now on, and kept up as it goes
         at.recorder = recorder
         at.exchange_cancel = asyncio.Event()
         q = at.queue
@@ -1553,8 +1611,11 @@ class Hub:
                 remember_reply(dc.conv, added)
                 dc.history.extend(keep_for_history(added, dc.conv))
             dc.last = time.monotonic()
+            keep_conversation(self.turnlog, sat.name, sat.name, dc)
         except asyncio.CancelledError:
             rec.error = "cancelled"
+            if not at.cancelled.is_set():
+                rec.ended = "task_cancelled"        # not the turn's end: the server stopping, most likely
             raise
         except Exception as e:  # noqa: BLE001
             log.warning("brain %s failed: %s", brain_name, e)
@@ -1580,6 +1641,9 @@ class Hub:
                 rec.wake = {**rec.wake, "missed_cue": True}
             if at.exchange_cancel.is_set() and not at.cancelled.is_set():
                 await sat.send(msg("stop_playback", turn=at.number))
+                rec.ended = rec.ended or "barge_in"
+            if at.cancelled.is_set():
+                rec.ended = rec.ended or at.end_why or at.end_reason     # cancelled, disconnected, muted...
             await self._log_speaker(dev, rec, wait=not at.cancelled.is_set())
             rec = recorder.finish()
             self.turnlog.save(rec, bytes(recorder.mic), bytes(recorder.spk))
@@ -1801,12 +1865,12 @@ class Hub:
         brain = self.brain_factory(brain_name)
         sat = at.sat
         dev = DeviceContext(sat.name, sat.cfg.room, sat.cfg.screen, speaker=speaker, speaker_line=line)
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=dc.session,
                          device=sat.name, room=sat.cfg.room, brain=brain_name, models=getattr(brain, "models", {}),
                          prompt_hash=self.cfg.prompt_hash_for(self._agent(sat.name).name),
                          entities_hash=self.services.exposure.file.text_hash,
                          toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
-        recorder = Recorder(rec)
+        recorder = Recorder(rec, log=self.turnlog)
         clock = clock if clock is not None else {"start": time.monotonic(), "samples": 0}
         answered = {"screen": False}
 
@@ -1843,10 +1907,19 @@ class Hub:
             added = await brain.run_turn(turn)
             remember_reply(dc.conv, added)
             dc.history.extend(keep_for_history(added, dc.conv))
+            dc.last = time.monotonic()
+            keep_conversation(self.turnlog, sat.name, sat.name, dc)
+        except asyncio.CancelledError:
+            rec.error = "cancelled"
+            rec.ended = (at.end_why or at.end_reason) if at.cancelled.is_set() else "task_cancelled"
+            raise
         except Exception as e:  # noqa: BLE001
             rec.error = f"fallback failed: {e}"
             await sat.send(msg("turn_error", reason="brain"))
-        self.turnlog.save(recorder.finish(), b"", bytes(recorder.spk))
+        finally:
+            if at.cancelled.is_set() and not rec.ended:
+                rec.ended = at.end_why or at.end_reason
+            self.turnlog.save(recorder.finish(), b"", bytes(recorder.spk))
 
     async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
         """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""
@@ -1985,7 +2058,7 @@ class Hub:
             if t == "tap_listen":
                 await self.start_turn(sat, tap=True)
             elif t == "cancel":
-                await self.cancel_turn(sat, "cancelled")
+                await self.cancel_turn(sat, "cancelled", why="cancelled (screen)")
             elif t == "sound.toggle":
                 if snd.dev(sat.name).playing:
                     await snd.stop(sat.name)

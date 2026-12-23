@@ -9,7 +9,8 @@ import { test } from "node:test";
 const css = readFileSync(new URL("../../src/homespeak/core/ui/style.css", import.meta.url), "utf8")
   .replace(/\/\*[\s\S]*?\*\//g, "");
 const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
-const MONO_OK = new Set([".preview-fallback", ".json-textarea", ".pair-code", ".pair-code-big"]);
+const MONO_OK = new Set([".preview-fallback", ".json-textarea", ".pair-code", ".pair-code-big",
+  ".conv-json"]);          // a turn's raw tool arguments, results and row (Conversations)
 
 test("monospace is used only by the raw editors, troubleshooting dump and pairing code", () => {
   const mono = rules.filter((r) => /monospace/.test(r.body)).map((r) => r.sel);

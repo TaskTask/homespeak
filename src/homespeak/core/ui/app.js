@@ -12,6 +12,7 @@ import { installCombos } from "./combo.js";
 import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
 import { restartText } from "./restart.js";
+import { mountConversations } from "./conversations.js";
 
 // An agent's form is redrawn from the server when you pick another agent or leave the page: ask first when it has
 // unsaved changes. (A device's unsaved draft is kept while you move around, so it needs no question.)
@@ -1021,10 +1022,12 @@ async function route() {
     location.replace(sub ? `#devices/${sub}` : "#devices");
     return;
   }
-  main.style.maxWidth = tab === "devices" && sub.endsWith("/screen") ? "1500px" : tab === "devices" && sub ? "1380px" : "";
+  main.style.maxWidth = tab === "devices" && sub.endsWith("/screen") ? "1500px" : tab === "devices" && sub ? "1380px"
+    : tab === "conversations" ? "1300px" : "";
   for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.tab === tab);
   try {
     if (tab === "devices") await showDevices(sub);
+    else if (tab === "conversations") activeUnmount = await mountConversations({ h, api, toast, main, navigate, sub });
     else if (tab === "settings" && sub === "voice-access") activeUnmount = await mountVoiceAccess({ h, api, toast, main, reloadNote });
     else if (tab === "settings" && sub.startsWith("integrations/")) {
       const [, first = "", type = "", provider = ""] = sub.split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });

@@ -50,6 +50,8 @@ class ReminderStore:
         self._db.commit()
         self.on_due: OnDue | None = None
         self.on_change: Callable[[str], Awaitable[None] | None] | None = None
+        # what happened to each reminder (set, changed, spoken, deleted, dropped), for the turn log's history
+        self.on_history: Callable[[dict], None] | None = None
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._touch = 0          # keeps "the last one" ordered when the clock doesn't move (evals)
@@ -65,6 +67,15 @@ class ReminderStore:
         rs = self.list(device)
         return max(rs, key=lambda r: r.touched) if rs else None
 
+    def _history(self, r: Reminder, event: str) -> None:
+        if self.on_history is None:
+            return
+        try:
+            self.on_history({"at": self.now(), "kind": "reminder", "item": r.id, "device": r.device, "event": event,
+                             "name": r.text, "detail": {"due": r.due, "clock": r.clock}})
+        except Exception:  # noqa: BLE001 - the history never stops a reminder
+            log.exception("reminder history")
+
     def _stamp(self) -> float:
         self._touch += 1
         return self.now() + self._touch * 1e-6
@@ -74,6 +85,7 @@ class ReminderStore:
         self._db.execute(f"INSERT INTO reminders ({COLS}) VALUES (?,?,?,?,?,?)",
                          (r.id, r.device, r.text, r.due, r.clock, r.touched))
         self._db.commit()
+        self._history(r, "created")
         await self._changed(device)
         return r
 
@@ -89,14 +101,18 @@ class ReminderStore:
         self._db.execute("UPDATE reminders SET text = ?, due = ?, clock = ?, touched = ? WHERE id = ?",
                          (r.text, r.due, r.clock, r.touched, rid))
         self._db.commit()
+        self._history(r, "edited")
         await self._changed(r.device)
         return r
 
-    async def delete(self, rids: list[str]) -> list[Reminder]:
+    async def delete(self, rids: list[str], event: str = "deleted") -> list[Reminder]:
+        """`event`: what the history calls it: deleted (asked to), spoken, dropped (too late)."""
         gone = [r for r in self.list() if r.id in rids]
         if gone:
             self._db.executemany("DELETE FROM reminders WHERE id = ?", [(r.id,) for r in gone])
             self._db.commit()
+            for r in gone:
+                self._history(r, event)
             for dev in dict.fromkeys(r.device for r in gone):
                 await self._changed(dev)
         return gone
@@ -115,7 +131,7 @@ class ReminderStore:
         stale = [r for r in self.list() if r.due + LATE_MAX_S <= now]
         for r in stale:
             log.warning("reminder %s for %s dropped: not spoken within %d hours", r.id, r.device, LATE_MAX_S // 3600)
-        await self.delete([r.id for r in stale])
+        await self.delete([r.id for r in stale], event="dropped")
         spoken: list[Reminder] = []
         due = [r for r in self.list() if r.due <= now]
         for dev in dict.fromkeys(r.device for r in due):
@@ -125,7 +141,7 @@ class ReminderStore:
                 res = self.on_due(dev, mine)
                 ok = bool(await res) if asyncio.iscoroutine(res) else bool(res)
             if ok:
-                await self.delete([r.id for r in mine])
+                await self.delete([r.id for r in mine], event="spoken")
                 spoken += mine
         return spoken
 
