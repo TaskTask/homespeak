@@ -70,7 +70,7 @@ ws:// in `tls.plain_links`. When that list stays empty, set `VOICE_PLAIN=false`:
 
 (#21.) A version is `{"major": M, "minor": N}`. The major changes only when a peer that speaks the old one would
 misread the new one (a message or field changes meaning, framing changes); adding a message or an optional field is
-a minor change, since both sides ignore what they don't know. This document is 1.10 (1.10 added the device's `diag` message, its health while linked, and `diag`'s `heap_largest`, #166; 1.9 added music on the device: `caps.media`, `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.volume` and `media.state`, [Music](#music); 1.8 added `sound.fetch`'s full
+a minor change, since both sides ignore what they don't know. This document is 1.11 (1.11 added `caps.screen{w, h, touch}`, `caps.ota` and `caps.timers` to the device `hello`, [What a device can do](#what-a-device-can-do); 1.10 added the device's `diag` message, its health while linked, and `diag`'s `heap_largest`, #166; 1.9 added music on the device: `caps.media`, `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.volume` and `media.state`, [Music](#music); 1.8 added `sound.fetch`'s full
 `sha256` and made its same-origin URL a rule, [Sound downloads](#sound-downloads); 1.7 added a voice device's `caps.notices`: alerts
 and `doorbell` for its LED ring; 1.6 added the screen's `show`, `hide`
 and `view`, for the built-in timer view; 1.5 added the screen's `notice`,
@@ -182,7 +182,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 
 | t | Fields | Meaning |
 |---|---|---|
-| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?, notices?, media?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `notices: true` (1.7): it shows alerts and the doorbell on its LED ring (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot), `heap_largest` (1.10: the largest free block of internal RAM); unknown or malformed fields are dropped. The server logs the hello's `sound` too (`sound at hello: ocean playing, volume 3`), so a sleep sound that kept playing through a server restart shows in the log. `media` (1.9, optional): the device plays music, [Music](#music); a device that can't sends none. |
+| `hello` | `proto{major,minor}`, `fw`, `board`?, `variant`?, `mute`, `caps{wake_words[], sounds[{id,hash}], generated[], speaker, aec, display?, playout_s?, preroll?, notices?, media?, screen?, ota?, timers?}`, `diag`?, `sound{playing,sound,volume,ends_at}` | First message after connecting (nothing else may come before it, see [Versions](#versions)). `board`, `variant` (1.3, optional, 1-32 of `a-z 0-9 . _ -`): what the firmware image is for (`satellite1`, `std`), so the Devices page can compare `fw` with the newest release for it ([firmware-updates.md](plans/firmware-updates.md)); a screen says its board in its own hello. `sounds` = .nsnd files the device holds (hash = first 16 hex of sha256 of the file); `generated` = recipe ids it can synthesise itself. `display: true`: the device shows its own UI, so it also gets the screen's messages (below). `notices: true` (1.7): it shows alerts and the doorbell on its LED ring (below). `playout_s` (1.3, optional): seconds of reply speech the device can hold (above). `diag` (1.3, optional): the device's health when it connected, for the server's log and the Devices page: `rssi` (dBm), `bssid`, `channel` (the access point), `reset` (why it last restarted: `power_on`, `software`, `panic`, `task_watchdog`, `brownout`, ...), `uptime_s`, `heap_free`, `heap_min`, `psram_free` (bytes), `wifi_drops` (Wi-Fi lost since boot), `links` (times this link came up since boot), `heap_largest` (1.10: the largest free block of internal RAM); unknown or malformed fields are dropped. The server logs the hello's `sound` too (`sound at hello: ocean playing, volume 3`), so a sleep sound that kept playing through a server restart shows in the log. `media` (1.9, optional): the device plays music, [Music](#music); a device that can't sends none. `screen`, `ota`, `timers` (1.11, optional): [What a device can do](#what-a-device-can-do). |
 | `wake` | `word`, `score` 0–1, `at` (ms, device clock), `pre_ms`? (1.4) | Wake word heard (or push-to-talk: `word: "push_to_talk"`, score 1). Ignored while muted or in a turn, and when `score` is below `turns.min_wake_score` (0.5 by default; a missing score counts as 0, so a device must send one). Wakes from several devices within `arbitration_ms` (150) are compared: a push-to-talk press wins, then the highest `wake_priority` (devices.yaml), then the highest score, then the last room used. A wake gets `turn_reject` at once when another device's wake opened a turn less than `late_wake_ms` (1500) before, or another device in the same room is in a turn; push-to-talk is never rejected for these ([config.md](config.md#the-config-directory), #83). |
 | `mute` | `state` | Hardware mute switch. Muting ends any turn. |
 | `turn_end` | `turn`, `reason` | The device ended the turn (button, cancel). |
@@ -233,6 +233,27 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
   isn't, and refuses a `sound.fetch` with neither.
 
 Hello's `caps.sounds[].hash` stays the 16-hex prefix: the server only uses it to know what a device holds.
+
+### What a device can do
+
+The server turns each device's hello into one answer per capability (yes, no or unknown, and where it came from:
+`core/capabilities.py`, D124), so the web page shows only what the device can do and the voice agent offers another
+device for what it can't. Nothing here is required: a device that sends none of it is described from its board, and
+a feature it doesn't say it has (music, alerts on the ring) it hasn't, since its firmware has no messages for it.
+
+- **Voice `hello` (1.11, all optional):** `caps.screen{w, h, touch}` for a device that shows Homespeak's screen in
+  its own window or panel (`caps.display: true`): its size in pixels and whether it takes taps; `caps.ota`: how it
+  gets new firmware, `homespeak` (it takes `fw.offer`), `app` (it updates itself), `esphome-usb` or `none`;
+  `caps.timers`: `true` when it shows countdowns itself, `false` when it doesn't (absent: it does when it shows the
+  screen).
+- **Screen protocol 2 hello:** its `w` and `h`, its `board`, and the caps names `cardData`, `touch`, `doorbell`,
+  `lux` (a light sensor was found at boot), `voice`, `photo`, `layout`, `cache` (an SD card it can use), and, from
+  the homespeak-hardware build that adds them (D124), `swipe` (a nav tap that was a swipe says so, D118),
+  `backlight-pwm` (the backlight dims; without it, on or off) and `ota` (it takes `fw.offer`). A name the server
+  doesn't know is ignored. A screen without `swipe`, `backlight-pwm` or `ota` is described from its board, never
+  told it lacks them.
+- **A new board or app** (the Raspberry Pi screen app): send its own `board` id, its real resolution, and the caps
+  names for what it does, in the hellos above; the server needs no table row for it.
 
 ### Music
 

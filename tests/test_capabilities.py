@@ -277,3 +277,64 @@ async def test_music_and_ring_alerts_switched_off_on_a_linked_device(cfg, servic
     await hub.apply_off("voice-left")
     assert not services.media.has_media("voice-left")
     assert services.device_caps("nobody")["media"]["state"] == "no"        # a name it doesn't know can't play
+
+
+# ---------------------------------------------------------------- protocol 1.11 and the new protocol 2 caps (phase 4)
+def test_a_1_11_hello_says_its_window_updates_and_timers():
+    """The Pi app with voice, or a later Mac app: its own screen's size and touch, how it updates, countdowns."""
+    voice = {"connected": True, "proto": "1.11", "board": "rpi", "fw": "rpi-1",
+             "caps": {"speaker": True, "display": True, "screen": {"w": 1280, "h": 800, "touch": True},
+                      "ota": "app", "timers": True}}
+    caps = resolve(voice_role=True, display_role=False, voice=voice)
+    assert caps["screen.size"]["value"] == {"w": 1280, "h": 800} and caps["screen.size"]["source"] == "declared"
+    assert caps["screen.touch"]["state"] == "yes" and caps["ota"]["value"] == "app"
+    assert caps["timers.show"]["state"] == "yes" and caps["timers.show"]["source"] == "declared"
+    caps = resolve(voice_role=True, display_role=False,
+                   voice={**voice, "caps": {"speaker": True, "ota": "none", "timers": False}})
+    assert caps["ota"]["state"] == "no" and caps["timers.show"]["state"] == "no"
+    caps = resolve(voice_role=True, display_role=False, voice={**voice, "caps": {"display": True, "screen": "big"}})
+    assert caps["screen.size"]["state"] == "unknown"           # a bad shape is not believed
+
+
+def test_a_screen_that_says_swipe_backlight_and_ota():
+    p2_new = {**SUNTON_P2, "caps": SUNTON_P2["caps"] + ["swipe", "backlight-pwm", "ota"]}
+    caps = resolve(voice_role=False, display_role=True, screen=p2_new)
+    assert caps["screen.swipe"]["state"] == "yes" and caps["screen.swipe"]["source"] == "declared"
+    assert caps["screen.backlight"]["source"] == "declared" and caps["ota"]["source"] == "declared"
+    # firmware from before these names: swipe unknown (never hidden for that), the rest from the board
+    caps = resolve(voice_role=False, display_role=True, screen=SUNTON_P2)
+    assert caps["screen.swipe"]["state"] == "unknown" and caps["ota"]["source"] == "inferred"
+
+
+def test_the_crowpanel_backlight_only_turns_on_and_off():
+    caps = resolve(voice_role=False, display_role=True, screen_board="crowpanel-7")
+    assert caps["screen.backlight"]["state"] == "no" and caps["screen.backlight"]["why"] == "hardware"
+    pwm = {"via": "2", "caps": ["touch", "layout", "backlight-pwm"], "size": "800x480", "board": "crowpanel-7"}
+    assert resolve(voice_role=False, display_role=True, screen=pwm)["screen.backlight"]["state"] == "yes"   # a bench build
+
+
+def test_odd_numbers_in_a_hello_are_not_believed_and_never_break_the_page():
+    """JSON allows Infinity and floats; int(inf) raises. A size is whole numbers or nothing."""
+    import json as _json
+    for bad in (float("inf"), 1e400, 800.5, True, "800", None, -1, 10 ** 9):
+        voice = {"connected": True, "proto": "1.11", "caps": {"display": True, "screen": {"w": bad, "h": 480}}}
+        caps = resolve(voice_role=True, display_role=False, voice=voice)
+        assert caps["screen.size"]["state"] == "unknown", bad
+    hello = _json.loads('{"caps": {"display": true, "screen": {"w": Infinity, "h": 480}}}')
+    voice = {"connected": True, "proto": "1.11", "caps": hello["caps"]}
+    assert resolve(voice_role=True, display_role=False, voice=voice)["screen.size"]["state"] == "unknown"
+    for size in ("1e400x480", "infx480", "99999999999x1", "-800x480"):
+        caps = resolve(voice_role=False, display_role=True, screen={**SUNTON_P2, "size": size})
+        assert caps["screen.size"]["source"] == "inferred", size
+    # whatever a device sends, core gives the other devices their answers
+    from homespeak.core import web as webmod
+    row = {"id": "x", "voice": {"enabled": True, "id": "v"}, "display": {"enabled": False}}
+    st = {"devices": {"v": {"connected": True, "proto": "1.11", "caps": {"generated": 5, "media": [], "ota": 3,
+                                                                       "screen": [], "timers": "yes"}}}}
+    assert Core._enrich_device(row, st, None)["caps"]["media"]["state"] == "no"
+    real = webmod.resolve_caps
+    try:
+        webmod.resolve_caps = lambda **kw: 1 / 0
+        assert Core._enrich_device(row, st, None)["caps"] == {}
+    finally:
+        webmod.resolve_caps = real

@@ -717,8 +717,12 @@ class Hub:
                  else "", "caps": dict(sat.caps) if linked else None, "board": sat.board if sat else "",
                  "fw": sat.fw if sat else ""}
         caps = list(dev.capabilities) if dev else []
-        return resolve_caps(voice_role="voice" in caps, display_role="display" in caps, voice=voice,
-                       off=list(dev.off) if dev else [])
+        try:
+            return resolve_caps(voice_role="voice" in caps, display_role="display" in caps, voice=voice,
+                                off=list(dev.off) if dev else [])
+        except Exception:  # noqa: BLE001 - the device's own words: a tool then treats it as unknown
+            log.exception("%s: could not resolve what it can do", name)
+            return {}
 
     def device_rooms(self) -> dict[str, str]:
         """Every device the voice engine knows and its room: voice devices, and screens by their paired device's

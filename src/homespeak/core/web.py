@@ -152,6 +152,16 @@ def _caps(name: str, dev: Any) -> list[str]:
         return []
 
 
+def _safe_caps(device: Any, **kw: Any) -> dict[str, Any]:
+    """core/capabilities.py's answer for one device; {} (the page then hides nothing) when what it said can't be
+    read, so one odd hello never breaks the Devices page for the others."""
+    try:
+        return resolve_caps(**kw)
+    except Exception:  # noqa: BLE001 - a device's own words: log them, never fail the page
+        log.exception("capabilities: could not resolve %s", device)
+        return {}
+
+
 def web_port() -> int:
     return int(os.environ.get("HOMESPEAK_WEB_PORT") or 8780)
 
@@ -850,8 +860,8 @@ class Core:
             display["note"] = ""
             display["reported"] = {}
 
-        caps = resolve_caps(voice_role=bool(voice["enabled"]), display_role=bool(display["enabled"]),
-                            voice=voice, screen=display["reported"], screen_board=str(display.get("board") or ""))
+        caps = _safe_caps(row.get("id"), voice_role=bool(voice["enabled"]), display_role=bool(display["enabled"]),
+                          voice=voice, screen=display["reported"], screen_board=str(display.get("board") or ""))
         return {**row, "voice": voice, "display": display, "caps": caps}
 
     def _with_caps(self, dev: dict[str, Any]) -> dict[str, Any]:
@@ -863,10 +873,11 @@ class Core:
         rec = self.caps_seen.note(dev["id"], live_voice, live_screen or None)
         old_voice = None if live_voice or not voice.get("enabled") else rec.get("voice")
         old_screen = None if live_screen or not display.get("enabled") else rec.get("screen")
-        caps = resolve_caps(voice_role=bool(voice.get("enabled")), display_role=bool(display.get("enabled")),
-                            voice=live_voice or ({**old_voice, "connected": True} if old_voice else voice),
-                            screen=live_screen or old_screen or {}, screen_board=str(display.get("board") or ""),
-                            off=list(dev.get("off") or []))
+        caps = _safe_caps(dev.get("id"), voice_role=bool(voice.get("enabled")),
+                          display_role=bool(display.get("enabled")),
+                          voice=live_voice or ({**old_voice, "connected": True} if old_voice else voice),
+                          screen=live_screen or old_screen or {}, screen_board=str(display.get("board") or ""),
+                          off=list(dev.get("off") or []))
         return {**dev, "caps": caps, "caps_seen_at": rec.get("at") if (old_voice or old_screen) else None}
 
     async def _with_firmware(self, dev: dict[str, Any]) -> dict[str, Any]:

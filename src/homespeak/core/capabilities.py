@@ -88,7 +88,8 @@ BOARDS: dict[str, dict[str, Any]] = {
                    "screen.icons": "full", "ota": "homespeak"},
     "waveshare-7b": {"screen.size": {"w": 1024, "h": 600}, "screen.touch": True, "screen.backlight": "pwm",
                      "screen.icons": "full", "ota": "homespeak"},
-    "crowpanel-7": {"screen.size": {"w": 800, "h": 480}, "screen.touch": True, "screen.backlight": "pwm",
+    # The CrowPanel's backlight is on or off (homespeak-hardware board/backlight.cpp): no PWM in its builds.
+    "crowpanel-7": {"screen.size": {"w": 800, "h": 480}, "screen.touch": True, "screen.backlight": False,
                     "screen.icons": "subset", "screen.cache": False, "ota": "homespeak"},
     "satellite1": {"mic": True, "speaker": True, "aec": True, "ota": "homespeak"},
     "voice-pe": {"mic": True, "speaker": True, "aec": True, "ota": "homespeak"},
@@ -120,12 +121,13 @@ def _size(text: Any) -> dict[str, int] | None:
     """`800x480` (1.0 startup) or (w, h) (protocol 2 hello) as {w, h}; None when it isn't one."""
     if isinstance(text, (list, tuple)) and len(text) == 2:
         w, h = text
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (w, h)):
+            return None                 # a hello's numbers: only whole ones (never a float, inf or a bool)
     else:
         w, _, h = str(text or "").partition("x")
-    try:
+        if not (w.isdigit() and h.isdigit() and len(w) <= 5 and len(h) <= 5):
+            return None
         w, h = int(w), int(h)
-    except (TypeError, ValueError):
-        return None
     return {"w": w, "h": h} if 0 < w <= 8192 and 0 < h <= 8192 else None
 
 
@@ -185,8 +187,11 @@ def resolve(*, voice_role: bool, display_role: bool, voice: dict[str, Any] | Non
             else:
                 e = _no("role", "hardware", "devices.yaml")
         elif n == "timers.show":
-            e = (_yes(True, "role", "it shows Homespeak's screen") if display_role or (vlive and vcaps.get("display"))
-                 else _no("role", "hardware", "no screen"))
+            if vlive and "timers" in vcaps:          # 1.11: it says whether it shows countdowns
+                e = _yes(True, "declared", vfrm) if vcaps["timers"] is True else _no("declared", "hardware", vfrm)
+            else:
+                e = (_yes(True, "role", "it shows Homespeak's screen")
+                     if display_role or (vlive and vcaps.get("display")) else _no("role", "hardware", "no screen"))
         elif cap.side == "voice":
             if not voice_role:
                 e = _no("role", "hardware", "not a voice device")
@@ -207,8 +212,15 @@ def resolve(*, voice_role: bool, display_role: bool, voice: dict[str, Any] | Non
             if not display_role and not mac_screen:
                 e = _no("role", "hardware", "no screen")
             elif mac_screen:
-                # The Mac app's window shows Homespeak's screen; it is no panel (its size comes with protocol 1.10).
-                e = _by_board(None, n, vboard)
+                # The device's own window or panel shows Homespeak's screen (the Mac app; a Pi with voice): protocol
+                # 1.11's caps.screen{w, h, touch} says its size and touch, the board table the rest.
+                vs = vcaps.get("screen") if isinstance(vcaps.get("screen"), dict) else {}
+                if n == "screen.size" and _size((vs.get("w"), vs.get("h"))):
+                    e = _yes(_size((vs.get("w"), vs.get("h"))), "declared", vfrm)
+                elif n == "screen.touch" and isinstance(vs.get("touch"), bool):
+                    e = _yes(True, "declared", vfrm) if vs["touch"] else _no("declared", "hardware", vfrm)
+                else:
+                    e = _by_board(None, n, vboard)
                 if e is None and cap.kind == "feature":
                     e = _no("declared", "firmware", "it shows Homespeak's screen in its own window")
             elif n == "screen.size":
@@ -231,8 +243,15 @@ def resolve(*, voice_role: bool, display_role: bool, voice: dict[str, Any] | Non
             if not mac_screen:
                 e = _by_board(e, n, sboard)
         elif n == "ota":
-            board = sboard if display_role and sboard else vboard
-            e = _by_board(None, n, board) or _by_board(None, n, vboard)
+            # Declared: protocol 1.11's caps.ota (`homespeak`, `app`, `esphome-usb`), or `ota` in a screen's
+            # protocol 2 caps (it takes fw.offer). Else the board's.
+            if vlive and isinstance(vcaps.get("ota"), str) and vcaps["ota"]:
+                e = _yes(vcaps["ota"], "declared", vfrm) if vcaps["ota"] != "none" else _no("declared", "hardware", vfrm)
+            elif display_role and "ota" in scaps:
+                e = _yes("homespeak", "declared", sfrm)
+            else:
+                board = sboard if display_role and sboard else vboard
+                e = _by_board(None, n, board) or _by_board(None, n, vboard)
         out[n] = e or _unknown()
 
     for n in off or []:

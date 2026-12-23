@@ -1318,6 +1318,9 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
               h("div", { class: "hint" }, "Something else (the old add-on) still drives it. Switch over once that's turned off for this screen.")),
             h("button", { type: "button", class: "primary", onclick: () => { sdoc.enabled = true; markDirty(); draw(); } }, "Switch to Homespeak")),
       briBox,
+      // a backlight that only turns on and off (the CrowPanel 7.0): the levels still say on (above 0) or off
+      can(dev, "screen.backlight").state === "no" && can(dev, "screen.backlight").why === "hardware"
+        ? h("p", { class: "hint" }, "This screen's backlight only turns on or off: any level above 0 is on.") : null,
       briAllFixed ? briMore : null,
       h("label", { for: "disp-sleep" }, "Dim after"),
       h(
