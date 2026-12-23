@@ -221,6 +221,14 @@ class Server:
                 out["entities"] = entities
             return out
 
+    @staticmethod
+    def _caps_status(sat: Any) -> dict[str, Any]:
+        """A linked device's protocol and hello caps (core/capabilities.py); nothing for one that isn't linked."""
+        if sat is None or not isinstance(getattr(sat, "caps", None), dict):
+            return {}
+        proto = getattr(sat, "proto", None)
+        return {"proto": f"{proto[0]}.{proto[1]}" if proto else "1.0", "caps": dict(sat.caps)}
+
     def status(self) -> dict[str, Any]:
         """For Homespeak core's pages: who is connected and which agent answers each device. A device's `busy` is a
         turn under way ("Talking now" on the Devices page), not a ring."""
@@ -235,6 +243,7 @@ class Server:
                                 "fw": getattr(self.hub.satellites.get(n), "fw", "") or "",
                                 "board": getattr(self.hub.satellites.get(n), "board", "") or "",
                                 "variant": getattr(self.hub.satellites.get(n), "variant", "") or "",
+                                **self._caps_status(self.hub.satellites.get(n)),
                                 "diag": dict(getattr(self.hub.satellites.get(n), "diag", None) or {}),
                                 "links": links.status(n) if links is not None else {},
                                 "busy": n in talking} for n, d in self.cfg.devices.items()},
