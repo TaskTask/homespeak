@@ -78,8 +78,8 @@ workflow reads five repo secrets, the same names as asb's:
 | `MACOS_NOTARY_KEY_ID` | that key's Key ID |
 | `MACOS_NOTARY_ISSUER` | the Issuer ID shown above the keys list |
 
-A main build without all five fails before it builds and publishes nothing; a pull request without them builds ad
-hoc. Set them from the files asb's were made from (`gh` reads stdin, so no value lands in the shell history):
+Only main builds use them: a main build without all five fails before it builds and publishes nothing, and pull
+requests and other branches build ad hoc. Set them from the files asb's were made from (`gh` reads stdin, so no value lands in the shell history):
 
 ```bash
 base64 -i DeveloperID.p12 | gh secret set MACOS_SIGNING_CERT -R TaskTask/homespeak

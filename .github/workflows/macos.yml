@@ -10,7 +10,7 @@ name: macOS app
 # Signing, as the ASB Approver app's workflow does it: with MACOS_SIGNING_CERT (a base64 .p12 holding a "Developer ID
 # Application" identity) and MACOS_SIGNING_CERT_PASSWORD the app is signed with Developer ID and the hardened runtime;
 # with MACOS_NOTARY_KEY (a base64 App Store Connect API key .p8), MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER as well it
-# is notarized and stapled. Pull requests without them build ad hoc; a main build without them fails and publishes
+# is notarized and stapled. Only main builds read them (pull requests and other branches build ad hoc); a main build without them fails and publishes
 # nothing (never an ad-hoc release: installed apps would lose their mic and Keychain grants on every update).
 # Secrets cannot appear in `if:`, so the job env carries whether they are set (not their values).
 on:
@@ -52,7 +52,7 @@ jobs:
       - id: version
         run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
       - name: Import the Developer ID certificate into a temporary keychain
-        if: env.HAS_SIGNING == 'true'
+        if: env.RELEASE == 'true' && env.HAS_SIGNING == 'true'
         env:
           MACOS_SIGNING_CERT: ${{ secrets.MACOS_SIGNING_CERT }}
           MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
@@ -76,7 +76,7 @@ jobs:
       - name: Build the app (universal; Developer ID signed when the secrets are set, else ad hoc)
         run: SIGN_KEYCHAIN="${KEYCHAIN:-}" BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
       - name: Check the signature is Developer ID (signed builds)
-        if: env.HAS_SIGNING == 'true'
+        if: env.RELEASE == 'true' && env.HAS_SIGNING == 'true'
         run: |
           codesign -dv --verbose=2 "$APP" 2>&1 | tee "$RUNNER_TEMP/sig.txt"
           grep -q '^Authority=Developer ID Application' "$RUNNER_TEMP/sig.txt"
@@ -85,7 +85,7 @@ jobs:
       # notarytool can exit 0 with status "Invalid": decide on the reported status. The stapled app is zipped again,
       # so the zip that is released (and Sparkle-signed below) opens without a network check.
       - name: Notarize and staple
-        if: env.HAS_NOTARY == 'true'
+        if: env.RELEASE == 'true' && env.HAS_NOTARY == 'true'
         env:
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
