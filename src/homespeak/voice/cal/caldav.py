@@ -49,7 +49,7 @@ class CalDAVSource:
         self._authz = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
         self.tz = tz
         self._session_factory = session_factory
-        self._hrefs: dict[str, str] = {}
+        self._hrefs: dict[str, list[str]] = {}
         self._warned_rrule = False
 
     def __repr__(self) -> str:                     # no credentials in reprs or logs
@@ -85,13 +85,15 @@ class CalDAVSource:
                 return urljoin(url, h.text.strip())
         raise CalendarError(f"the calendar server didn't give {prop.split(':')[1]}")
 
-    async def discover(self) -> dict[str, str]:
-        """Display name -> calendar URL, for every calendar that holds events."""
+    async def discover(self) -> dict[str, list[str]]:
+        """Display name -> calendar URLs, for every calendar that holds events. Two calendars can share a display
+        name (Fastmail: the default "Calendar" and another made later): voice.yaml names calendars by display name,
+        so that name reads all of them, in the server's order."""
         principal = await self._href(self.url, "d:current-user-principal")
         home = await self._href(principal, "c:calendar-home-set")
         root = await self._dav("PROPFIND", home, f'<?xml version="1.0"?><d:propfind {NS}><d:prop><d:displayname/>'
                                f'<d:resourcetype/><c:supported-calendar-component-set/></d:prop></d:propfind>', "1")
-        out: dict[str, str] = {}
+        out: dict[str, list[str]] = {}
         for resp in root.iter(f"{{{D}}}response"):
             href = resp.findtext(f"{{{D}}}href")
             if not href or resp.find(f".//{{{D}}}resourcetype/{{{C}}}calendar") is None:
@@ -100,7 +102,10 @@ class CalDAVSource:
             if comps and "VEVENT" not in comps:
                 continue                              # a task list, not a calendar
             name = (resp.findtext(f".//{{{D}}}displayname") or "").strip() or href.rstrip("/").rsplit("/", 1)[-1]
-            out[name] = urljoin(home, href.strip())
+            out.setdefault(name, []).append(urljoin(home, href.strip()))
+        for name, urls in out.items():
+            if len(urls) > 1 and len(self._hrefs.get(name, ())) != len(urls):
+                log.info("calendar: %d calendars are called %r; voice reads them all under that name", len(urls), name)
         self._hrefs = out
         return out
 
@@ -112,13 +117,14 @@ class CalDAVSource:
             await self.discover()
         if name not in self._hrefs:
             raise CalendarError(f"there's no calendar called {name!r} on the account")
-        root = await self._dav("REPORT", self._hrefs[name], query_body(start, end), "1")
         out: list[Event] = []
-        for data in root.iter(f"{{{C}}}calendar-data"):
-            for ev in ical.events(data.text or "", self.tz):
-                if ev.recurring_unexpanded and not self._warned_rrule:
-                    log.warning("calendar %r: the server sent a recurring event unexpanded; only its first time "
-                                "is used", name)
-                    self._warned_rrule = True
-                out.append(ev)
+        for url in self._hrefs[name]:
+            root = await self._dav("REPORT", url, query_body(start, end), "1")
+            for data in root.iter(f"{{{C}}}calendar-data"):
+                for ev in ical.events(data.text or "", self.tz):
+                    if ev.recurring_unexpanded and not self._warned_rrule:
+                        log.warning("calendar %r: the server sent a recurring event unexpanded; only its first "
+                                    "time is used", name)
+                        self._warned_rrule = True
+                    out.append(ev)
         return out
