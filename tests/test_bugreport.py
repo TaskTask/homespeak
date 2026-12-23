@@ -330,7 +330,9 @@ async def test_a_burst_at_once_files_one(github):
 
 async def test_not_set_up_off_and_github_errors(github):
     r, _, _ = reporter(github, env={})
-    assert (await file(r)).result == {"ok": False, "not_set_up": True} and not github.seen
+    f = await file(r)
+    assert f.result == {"ok": False, "not_set_up": True} and not github.seen
+    assert f.say == "Bug reports aren't set up yet. Add GitHub under Settings, Integrations."
     r, _, _ = reporter(github, cfg=BugReportsConfig(enabled=False))
     assert (await file(r)).result == {"ok": False, "off": True}
     github.state["status"] = 401
@@ -464,3 +466,56 @@ def test_a_turns_text_with_a_phone_number_or_address_still_comes_out():
     for line in ("sent call Sam at 555-123-4567 now", "route: dinner at 12 Elm Street with Pat"):
         out = public_line(line, texts, [])
         assert "Sam" not in out and "Pat" not in out and "[said]" in out, out
+
+
+# ------------------------------------------------------------------ the Test button's check (creates nothing)
+@pytest.fixture
+async def gh_check(aiohttp_server):
+    """A fake GitHub that answers like the real one: 401 to an unknown token, 404 to a repository it can't see, and
+    an issue with no title 422 only when the token may write issues (403 when it may only read)."""
+    state = {"tokens": {TOKEN: "write"}, "has_issues": True, "posts": []}
+
+    def who(req):
+        return state["tokens"].get((req.headers.get("Authorization") or "").removeprefix("Bearer "))
+
+    async def repo(req):
+        if who(req) is None:
+            return web.json_response({"message": "Bad credentials"}, status=401)
+        if who(req) == "none":
+            return web.json_response({"message": "Not Found"}, status=404)
+        return web.json_response({"full_name": "TaskTask/homespeak", "has_issues": state["has_issues"]},
+                                 headers={"github-authentication-token-expiration": "2027-06-01 08:00:00 UTC"})
+
+    async def issues(req):
+        state["posts"].append(await req.json())
+        if who(req) is None:
+            return web.json_response({"message": "Bad credentials"}, status=401)
+        if who(req) != "write":
+            return web.json_response({"message": "Resource not accessible by personal access token"}, status=403)
+        return web.json_response({"message": "Invalid request. \"title\" wasn't supplied."}, status=422)
+
+    app = web.Application()
+    app.router.add_get("/repos/{owner}/{repo}", repo)
+    app.router.add_post("/repos/{owner}/{repo}/issues", issues)
+    srv = await aiohttp_server(app)
+    srv.state = state
+    return srv
+
+
+async def test_check_access_proves_issue_writes_without_filing_one(gh_check):
+    from homespeak.voice.bugreport.github import AccessError, check_access
+    api = str(gh_check.make_url(""))
+    assert await check_access(TOKEN, "TaskTask/homespeak", api=api) == "2027-06-01"
+    assert gh_check.state["posts"] == [{}]                  # no title: nothing could be made
+    gh_check.state["tokens"] = {"read-only": "read", "elsewhere": "none"}
+    for token, kind in ((TOKEN, "rejected"), ("read-only", "no_access"), ("elsewhere", "no_access"), ("", "rejected")):
+        with pytest.raises(AccessError) as e:
+            await check_access(token, "TaskTask/homespeak", api=api)
+        assert e.value.kind == kind and TOKEN not in str(e.value)
+    gh_check.state["tokens"] = {TOKEN: "write"}
+    gh_check.state["has_issues"] = False
+    with pytest.raises(AccessError, match="issues are turned off"):
+        await check_access(TOKEN, "TaskTask/homespeak", api=api)
+    with pytest.raises(AccessError) as e:
+        await check_access(TOKEN, "TaskTask/homespeak", api="http://127.0.0.1:9", timeout_s=2)
+    assert e.value.kind == "unreachable"

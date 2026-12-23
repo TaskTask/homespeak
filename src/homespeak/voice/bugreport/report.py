@@ -42,7 +42,8 @@ from .redact import env_secrets, redact, strip_secrets
 
 log = logging.getLogger(__name__)
 
-TOKEN_ENV = "GITHUB_ISSUES_TOKEN"
+TOKEN_ENV = "GITHUB_ISSUES_TOKEN"        # set under Settings > Integrations, GitHub (restarts the voice engine)
+NOT_SET_UP = "Bug reports aren't set up yet. Add GitHub under Settings, Integrations."
 TOOL_NAME = "report_bug"            # how the report shows in the turn log (a server-handled tool call)
 TRANSCRIPTS = ("private", "redacted")
 SKIP_STATUSES = {"in_progress", "no_speech", "false_wake"}
@@ -403,7 +404,7 @@ class BugReporter:
         if cfg is None or not cfg.enabled:
             return Filed("Bug reports are off.", {"ok": False, "off": True})
         if not token:
-            return Filed("Bug reports aren't set up yet.", {"ok": False, "not_set_up": True})
+            return Filed(NOT_SET_UP, {"ok": False, "not_set_up": True})
         now = self.now()
         prior = reported_turn(self.turnlog, device, current.id, now)
         prior_id = prior.id if prior is not None else ""

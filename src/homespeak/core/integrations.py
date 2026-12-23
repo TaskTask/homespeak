@@ -1,11 +1,12 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 """Settings > Integrations: the services Homespeak uses, by type (Model, Voice, Home Automation, Maps, Calendar,
-Photos) and provider. Nothing new is stored to say an integration exists: it is set up when its key, or its entry in
+Photos, Bug reports) and provider. Nothing new is stored to say an integration exists: it is set up when its key, or its entry in
 voice.yaml or photos.yaml, is there. So the keys and settings from before Integrations show up as they are.
 
 Rules (Ryan's answers to the mock-up's questions, Dec 2026):
-- Voice and Calendar may have more than one provider at once; Model, Home Automation, Maps and Photos one each.
+- Voice and Calendar may have more than one provider at once; Model, Home Automation, Maps, Photos and Bug reports
+  one each.
 - No provider twice.
 - Only Voice has a default: ElevenLabs, which does the listening (speech to text) for every device.
 - Secrets are write-only; a value set in the server's environment wins and can't be replaced or removed here.
@@ -23,6 +24,7 @@ TYPES: dict[str, dict[str, Any]] = {
     "maps": {"label": "Maps", "what": "Travel times, routes and places", "multiple": False},
     "calendar": {"label": "Calendar", "what": "\"What's on tomorrow?\" and the morning brief", "multiple": True},
     "photos": {"label": "Photos", "what": "The screensaver on screens set to Photos", "multiple": False},
+    "bugs": {"label": "Bug reports", "what": "\"Report a bug\" by voice files a GitHub issue", "multiple": False},
 }
 
 FASTMAIL_CALDAV = {"url": "https://caldav.fastmail.com/dav/", "username_env": "FASTMAIL_CALDAV_USERNAME",
@@ -45,6 +47,7 @@ class Provider:
     secrets: tuple[Secret, ...] = ()
     needs: str = ""              # another provider it works through
     help: str = ""               # where to get the key
+    steps: tuple[str, ...] = ()  # how to make the key, step by step, when one line isn't enough
     restarts: tuple[str, ...] = ("voice",)   # the processes that read its keys at start
     extra_secrets: tuple[str, ...] = field(default=())   # cleared with it, set elsewhere on its page
 
@@ -76,6 +79,20 @@ PROVIDERS: dict[str, Provider] = {p.id: p for p in (
              (Secret("IMMICH_API_KEY", "API key"),),
              help="In Immich: Account settings, API keys, with only album.read, person.read, asset.read and "
                   "asset.view.", restarts=(), extra_secrets=("IMMICH_KEY_URL",)),
+    # the voice engine reads GITHUB_ISSUES_TOKEN when it starts: saving or removing it restarts just the voice engine
+    Provider("github", "bugs", "GitHub", "\"Report a bug\" by voice files an issue on TaskTask/homespeak.",
+             (Secret("GITHUB_ISSUES_TOKEN", "Fine-grained token"),),
+             help="A fine-grained personal access token for TaskTask/homespeak only, with Issues read and write and "
+                  "nothing else. Test checks it can create issues there without creating one.",
+             steps=("On github.com: your picture, Settings, Developer settings, Personal access tokens, "
+                    "Fine-grained tokens, Generate new token.",
+                    "Name it \"Homespeak bug reports\" and pick an expiration (a year at most; Homespeak shows when "
+                    "it runs out).",
+                    "Resource owner: TaskTask. Repository access: Only select repositories, then TaskTask/homespeak.",
+                    "Permissions, Repository permissions: Issues, Read and write. Leave everything else at No access "
+                    "(Metadata, Read-only, is added on its own).",
+                    "Generate token, copy it (it starts with github_pat_) and paste it here. GitHub shows it once.",
+                    "If TaskTask needs to approve tokens, an owner approves it before it works.")),
 )}
 
 DEFAULT_VOICE = "elevenlabs"
