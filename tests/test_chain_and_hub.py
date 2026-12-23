@@ -1616,6 +1616,13 @@ async def _wake_with(hub, sat, frames, score):
         hub.satellite_audio(sat, 0, f)
 
 
+async def _arbitrated(hub):
+    """Until the arbitration window that is open now has decided (and opened the winner's turn): no fixed sleep,
+    which a busy CI runner can outlast (the flaky SNR tie test on 14d196a)."""
+    assert hub._arbiter is not None
+    await asyncio.wait_for(asyncio.shield(hub._arbiter), 3)
+
+
 async def test_nearest_device_wins_by_speech_over_noise(hub_factory):
     hub = hub_factory([])
     left, ll = await connect(hub, "voice-left")
@@ -1632,20 +1639,21 @@ async def test_nearest_device_wins_by_speech_over_noise(hub_factory):
 async def test_snr_tie_goes_to_the_room_used_last_and_bias_counts(hub_factory):
     hub = hub_factory([])
     hub.cfg.turns.late_wake_ms = 0
+    hub.cfg.turns.arbitration_ms = 200        # both wakes are well inside one window, however slow the runner
     left, ll = await connect(hub, "voice-left")
     right, rl = await connect(hub, "voice-right")
     hub.cfg.device("voice-right").room = "office"
     hub.last_room = "office"
     await _wake_with(hub, left, preroll(200, 8000), 0.99)         # 32 dB
     await _wake_with(hub, right, preroll(200, 6500), 0.5)         # 30.2 dB: within 3 dB, and the room used last
-    await asyncio.sleep(0.06)
+    await _arbitrated(hub)
     assert right.turn is not None and left.turn is None
     await hub.cancel_turn(right)
     hub.last_room = None
     hub.cfg.device("voice-right").wake_bias_db = -10.0            # a hot mic: allowed for
     await _wake_with(hub, left, preroll(200, 4000), 0.5)          # 26 dB
     await _wake_with(hub, right, preroll(200, 8000), 0.99)        # 32 - 10 = 22 dB
-    await asyncio.sleep(0.06)
+    await _arbitrated(hub)
     assert left.turn is not None and right.turn is None
     await hub.cancel_turn(left)
 
