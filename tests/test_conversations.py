@@ -292,8 +292,10 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     assert (await ctl.get("/conversations")).status == 401          # the control token, as ever
     monkeypatch.setattr("homespeak.core.web.read_token", lambda: "ctl")
     tok = "full-api-token-0123456789abcdef0"
+    rtok = "turn-log-reader-0123456789abcdef"     # --scope conversations (D126)
     secrets = Secrets(tmp_path / "data" / "secrets.yaml",
-                      env={"ADMIN_PASSWORD": "pw", "API_TOKENS": f"ci={hash_token(tok)}"})
+                      env={"ADMIN_PASSWORD": "pw",
+                           "API_TOKENS": f"ci={hash_token(tok)},reader={hash_token(rtok)}:conversations"})
     core = Core(Store(cfgdir), secrets, Sessions(tmp_path / "data" / "key", lambda: "pw"),
                 control_url=str(ctl.make_url("")).rstrip("/"), screens_url="http://127.0.0.1:9")
     api = await aiohttp_client(core.app())
@@ -303,6 +305,19 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
                  "/api/reports/cost", "/api/reports/cost/sessions"):
         assert (await api.get(path)).status == 401, path                         # not signed in
         assert (await api.get(path, headers={"Authorization": f"Bearer {tok}"})).status == 403, path
+    # the conversations scope reads the turn log, and only that: no audio, no reports, no writes, nothing else
+    rd = {"Authorization": f"Bearer {rtok}"}
+    d = await (await api.get("/api/conversations?device=voice-left", headers=rd)).json()
+    assert d["total"] == 2
+    assert [t["id"] for t in (await (await api.get("/api/conversations/s-a", headers=rd)).json())["turns"]] == ["t0", "t1"]
+    assert [t["id"] for t in (await (await api.get("/api/conversations/turns?q=time", headers=rd)).json())["turns"]] == ["t2"]
+    assert (await (await api.get("/api/conversations/timers", headers=rd)).json())["total"] == 1
+    r = await api.get("/api/conversations/export?device=voice-left", headers=rd)
+    assert r.status == 200 and [json.loads(x)["id"] for x in (await r.text()).splitlines()] == ["t0", "t1", "t9"]
+    for path in ("/api/conversations/audio/t9.in.wav", "/api/reports/cost", "/api/settings/secrets", "/api/devices",
+                 "/api/agents", "/api/chat/me", "/api/timers"):
+        assert (await api.get(path, headers=rd)).status == 403, path
+    assert (await api.post("/api/conversations/s-a", json={}, headers=rd)).status in (403, 405)
     await api.post("/api/login", json={"user": "admin", "password": "pw"}, headers={"X-Homespeak": "1"})
     d = await (await api.get("/api/conversations")).json()
     assert d["total"] == 4 and [s["id"] for s in d["sessions"]] == ["s-9", "s-3", "s-2", "s-a"]
@@ -333,3 +348,18 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     assert by["total"] == 4 and len(by["sessions"]) == 2 and by["next_offset"] == 2
     assert (await api.get("/api/reports/cost?since=soon")).status == 400
 
+
+
+def test_the_conversations_scope_reads_the_turn_log_only():
+    from homespeak.core.web import conversations_read, scope_allows, split_token_scope
+    _, scopes = split_token_scope("a" * 64 + ":conversations")
+    assert scopes == {"conversations"}
+    for path in ("/api/conversations", "/api/conversations/s-a", "/api/conversations/turns",
+                 "/api/conversations/timers", "/api/conversations/export"):
+        assert conversations_read(scopes, "GET", path) and conversations_read(scopes, "HEAD", path), path
+        assert not conversations_read(scopes, "POST", path) and not conversations_read(scopes, "DELETE", path), path
+        assert not conversations_read({"*"}, "GET", path) and not conversations_read({"screens"}, "GET", path), path
+    for path in ("/api/conversations/audio/t9.in.wav", "/api/conversations/audio", "/api/conversations/s-a/x",
+                 "/api/conversationsx", "/api/reports/cost", "/api/settings/secrets"):
+        assert not conversations_read(scopes, "GET", path), path
+    assert not scope_allows(scopes, "GET", "/api/devices") and not scope_allows(scopes, "GET", "/api/agents")

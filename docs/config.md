@@ -491,7 +491,11 @@ Two ways in, same API:
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen
-  Homespeak doesn't draw: the NSPanels once they move over, #97); `--scope events+timers` for both. History records the
+  Homespeak doesn't draw: the NSPanels once they move over, #97); `--scope events+timers` for both. `--scope
+  conversations` is the turn log, read only (D126): `GET` of `/api/conversations` (with the page's filters),
+  `/api/conversations/<id>`, `/api/conversations/turns`, `/api/conversations/timers` and `/api/conversations/export`
+  (JSON lines, each turn with its `wake`), for an agent investigating a device. It gets no turn audio, no reports and
+  nothing else, and a token with no scope still can't read the turn log. History records the
   save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
   falls back to the cookie.
 * **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has
