@@ -148,8 +148,19 @@ from `sound.fetch` (same origin, same pinned TLS, the full SHA-256 checked) or a
 pink); they are kept in PSRAM only (no free partition), so a restart fetches them again. Downloads share 3 MB: the
 least recently played go first (never the one playing), and the device tells the server (`sound.dropped`), which
 fetches one again when it is wanted. A timer nobody stops rings for 5 minutes (an alarm 10), as on the server, and
-then stops showing on the ring too. Music from FutureProofHomes'
-media player is ducked during a turn.
+then stops showing on the ring too.
+
+**Music** (protocol 1.9, [Music](../docs/protocol.md#music), D120). The device says `caps.media` in its hello
+(`media:` in homespeak.yaml: FLAC, MP3 and WAV, 44.1 and 48 kHz, stereo, 7 s of buffer), and Homespeak plays its
+music on FutureProofHomes' HTTP media player: `media.play` gives a URL on the host the link came in on
+(`media_url_ok`: `/media/<id>`, any port, no other host), fetched over plain http on the server's plain port, so the
+board opens no second TLS session. Plain http isn't authenticated, and ESPHome's media source follows redirects
+(the server never sends one): someone on the LAN could change the music, nothing else. The stream's buffer is 1 MB in PSRAM, its task's stack too. The music's volume
+(`media.volume`, 0-10) is not the player's (that is the DAC's, shared with replies and sleep sounds): it turns the
+music's own mixer input down, 3 dB a step from 10, and only while Homespeak's music plays. A turn, a reply, a cue or
+a ring ducks it 20 dB more; it isn't paused. The player's state goes back as `media.state`; a stream that hasn't
+started 15 s after `media.play` is an error, and the link going stops the music (the next link plays nothing until
+told). Home Assistant can still play on the player as before, and its music is ducked during a turn.
 
 ### The LED ring
 

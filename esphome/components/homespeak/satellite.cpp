@@ -97,6 +97,12 @@ void Satellite::link_up(double now) {
 void Satellite::link_down(double now) {
   this->connected_ = false;
   this->offline_ = true;
+  if (this->media_ != MediaState::STOPPED) {
+    // the stream is the server's (its relay ends with the link): a relinked device plays nothing until told
+    this->io_.media_stop();
+    this->media_ = MediaState::STOPPED;
+  }
+  this->last_media_report_.clear();
   if (this->turn_)
     this->end_turn_(now);
   this->waking_until_ = 0.0;
@@ -157,6 +163,19 @@ void Satellite::hello_() {
   }
   if (this->pre_ != nullptr)
     caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
+  if (this->media_caps_.enabled()) {  // 1.9: the board's media player plays music (D120)
+    JsonObject media = caps["media"].to<JsonObject>();
+    JsonArray f = media["formats"].to<JsonArray>();
+    for (const auto &x : this->media_caps_.formats)
+      f.add(x);
+    JsonArray r = media["rates"].to<JsonArray>();
+    for (int x : this->media_caps_.rates)
+      r.add(x);
+    media["channels"] = this->media_caps_.channels;
+    media["buffer_s"] = this->media_caps_.buffer_s;
+    if (this->media_caps_.max_kbps > 0)
+      media["max_kbps"] = this->media_caps_.max_kbps;
+  }
   JsonObject sound = doc["sound"].to<JsonObject>();
   sound["playing"] = this->mixer_.playing();
   const std::string sid = this->mixer_.sound_id();
@@ -297,6 +316,38 @@ void Satellite::handle_text(std::string_view json, double now) {
   } else if (t == "sound.volume") {
     this->mixer_.set_volume(doc["level"].as<int>());
     this->report_sound_(true, now);
+  } else if (t == "media.play") {
+    // 1.9: the URL is checked by the board against the host it connected to (media_url_ok)
+    const std::string url = str(doc["url"]);
+    if (url.empty() || !this->media_caps_.enabled()) {
+      this->io_.log(2, "media.play without a URL, or no music here");
+      return;
+    }
+    this->media_ = MediaState::BUFFERING;
+    this->media_since_ = now;
+    this->changed_();
+    this->io_.media_play(url);
+    if (this->media_ == MediaState::BUFFERING)  // the board may have refused it (another host): ERROR, said
+      this->report_media_();
+  } else if (t == "media.pause") {
+    if (this->media_ == MediaState::PLAYING || this->media_ == MediaState::BUFFERING)
+      this->io_.media_pause();
+  } else if (t == "media.resume") {
+    if (this->media_ == MediaState::PAUSED)
+      this->io_.media_resume();
+  } else if (t == "media.stop") {
+    this->io_.media_stop();
+    if (this->media_ != MediaState::STOPPED) {
+      this->media_ = MediaState::STOPPED;
+      this->changed_();
+      this->report_media_();
+    }
+  } else if (t == "media.volume") {
+    if (doc["level"].is<int>()) {
+      this->media_volume_ = std::max(0, std::min(10, doc["level"].as<int>()));
+      this->report_media_();
+      this->changed_();  // the YAML sets the music input's level (media_duck_db)
+    }
   } else if (t == "sound.fetch") {
     const std::string id = str(doc["id"]);
     if (!valid_sound_id(id)) {
@@ -758,8 +809,58 @@ void Satellite::set_mute(bool muted, double /*now*/) {
 }
 
 // ------------------------------------------------------------------------------------------------------- the clock
+// ------------------------------------------------------------------------------------------------------ music
+const char *media_state_name(MediaState s) {
+  switch (s) {
+    case MediaState::PLAYING:
+      return "playing";
+    case MediaState::PAUSED:
+      return "paused";
+    case MediaState::BUFFERING:
+      return "buffering";
+    case MediaState::ERROR:
+      return "error";
+    default:
+      return "stopped";
+  }
+}
+
+void Satellite::media_state(MediaState s, double now, const std::string &error) {
+  (void) now;
+  if (!this->media_caps_.enabled())
+    return;
+  // the board's player says IDLE while a new stream opens: still buffering until it plays or fails
+  if (s == MediaState::STOPPED && this->media_ == MediaState::BUFFERING && error.empty())
+    return;
+  if (s != this->media_)
+    this->changed_();  // the music input's level follows (media_duck_db)
+  this->media_ = s;
+  this->report_media_(error);
+}
+
+void Satellite::report_media_(const std::string &error) {
+  if (!this->connected_ || !this->media_caps_.enabled())
+    return;
+  JsonDocument m;
+  m["t"] = "media.state";
+  m["state"] = media_state_name(this->media_);
+  m["volume"] = this->media_volume_;
+  if (this->media_ == MediaState::ERROR && !error.empty())
+    m["error"] = error.substr(0, 80);
+  std::string j = to_json(m);
+  if (j == this->last_media_report_)
+    return;
+  if (this->send_(j))
+    this->last_media_report_ = std::move(j);
+}
+
 void Satellite::tick(double now) {
   this->sync_wall_(now);
+  if (this->media_ == MediaState::BUFFERING && now - this->media_since_ > kMediaStartS) {
+    this->io_.media_stop();
+    this->media_ = MediaState::ERROR;
+    this->report_media_("the stream didn't start");
+  }
   const double n = now + this->clock_offset_;
   for (const auto &id : this->timer_order_) {
     if (!this->clock_known_)
@@ -1002,6 +1103,13 @@ bool Satellite::wants_stop_word(double now) const {
 bool Satellite::wants_duck(double now) const {
   return this->turn_.has_value() || this->ringing(now) || this->mixer_.speech_pending_s() > 0.0 ||
          this->mixer_.cue_playing();
+}
+
+int Satellite::media_duck_db(double now) const {
+  // the music's volume only while Homespeak's music is on: other music on the player (Home Assistant's) keeps 0 dB
+  const bool ours = this->media_ != MediaState::STOPPED && this->media_ != MediaState::ERROR;
+  const int level = !ours ? 0 : this->media_volume_ <= 0 ? kMediaSilentDb : (10 - this->media_volume_) * kMediaStepDb;
+  return std::min(255, level + (this->wants_duck(now) ? kMediaDuckDb : 0));
 }
 
 bool Satellite::timer_active(double now) const {

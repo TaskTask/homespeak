@@ -12,7 +12,7 @@ import struct
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import esp32, microphone, speaker
+from esphome.components import esp32, media_player, microphone, speaker
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MICROPHONE, CONF_SPEAKER, CONF_TRIGGER_ID
 from esphome.core import HexInt
@@ -33,6 +33,27 @@ CONF_MIC_GAIN = "mic_gain"
 CONF_ON_STATE_CHANGE = "on_state_change"
 CONF_ASSETS_ID = "assets_id"
 CONF_WORD = "word"
+CONF_MEDIA = "media"
+CONF_MEDIA_PLAYER = "media_player"
+CONF_FORMATS = "formats"
+CONF_RATES = "rates"
+CONF_CHANNELS = "channels"
+CONF_BUFFER_S = "buffer_s"
+CONF_MAX_KBPS = "max_kbps"
+
+# Music on the device (protocol 1.9, D120): the board's media player, and what it takes (caps.media in hello).
+MEDIA_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_MEDIA_PLAYER): cv.use_id(media_player.MediaPlayer),
+        cv.Optional(CONF_FORMATS, default=["flac", "mp3", "wav"]): cv.ensure_list(
+            cv.one_of("flac", "mp3", "aac", "wav", lower=True)
+        ),
+        cv.Optional(CONF_RATES, default=[44100, 48000]): cv.ensure_list(cv.int_range(min=8000, max=96000)),
+        cv.Optional(CONF_CHANNELS, default=2): cv.int_range(min=1, max=2),
+        cv.Optional(CONF_BUFFER_S, default=0.0): cv.float_range(min=0.0, max=600.0),
+        cv.Optional(CONF_MAX_KBPS, default=0): cv.int_range(min=0, max=100000),
+    }
+)
 
 homespeak_ns = cg.esphome_ns.namespace("homespeak")
 HomespeakComponent = homespeak_ns.class_("HomespeakComponent", cg.Component)
@@ -96,6 +117,7 @@ CONFIG_SCHEMA = cv.Schema(
         # The boost on the turn's mic audio, with a limiter just under full scale (micgain.h), so quiet speech reaches
         # speech to text loud enough and a loud word is turned down rather than clipped. 1: none.
         cv.Optional(CONF_MIC_GAIN, default=1.0): cv.float_range(min=1.0, max=16.0),
+        cv.Optional(CONF_MEDIA): MEDIA_SCHEMA,
         cv.Optional(CONF_ON_STATE_CHANGE): automation.validate_automation(
             {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StateChangeTrigger)}
         ),
@@ -157,6 +179,19 @@ async def to_code(config):
     cg.add(var.set_microphone_source(mic_source))
     spk = await cg.get_variable(config[CONF_SPEAKER])
     cg.add(var.set_speaker(spk))
+
+    if CONF_MEDIA in config:
+        m = config[CONF_MEDIA]
+        cg.add_define("USE_HOMESPEAK_MEDIA")
+        mp = await cg.get_variable(m[CONF_MEDIA_PLAYER])
+        cg.add(var.set_media_player(mp))
+        for f in m[CONF_FORMATS]:
+            cg.add(var.add_media_format(f))
+        for r in m[CONF_RATES]:
+            cg.add(var.add_media_rate(r))
+        cg.add(var.set_media_channels(m[CONF_CHANNELS]))
+        cg.add(var.set_media_buffer_s(m[CONF_BUFFER_S]))
+        cg.add(var.set_media_max_kbps(m[CONF_MAX_KBPS]))
 
     if CONF_MUTED in config:
         muted = await cg.process_lambda(config[CONF_MUTED], [], return_type=cg.bool_)

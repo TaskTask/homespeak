@@ -29,6 +29,9 @@
 #include "sounds.h"
 #include "esphome/components/microphone/microphone_source.h"
 #include "esphome/components/speaker/speaker.h"
+#ifdef USE_HOMESPEAK_MEDIA
+#include "esphome/components/media_player/media_player.h"
+#endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -63,6 +66,15 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void set_muted_lambda(std::function<bool()> &&f) { this->muted_f_ = std::move(f); }
   void set_assets(const uint8_t *blob, size_t len) { this->assets_.set(blob, len); }
   void add_on_state_callback(std::function<void()> &&cb) { this->state_callbacks_.add(std::move(cb)); }
+  // Music (protocol 1.9, D120): the board's media player and what it takes (sent in hello as caps.media).
+  void add_media_format(const std::string &f) { this->media_caps_.formats.push_back(f); }
+  void add_media_rate(int r) { this->media_caps_.rates.push_back(r); }
+  void set_media_channels(int c) { this->media_caps_.channels = c; }
+  void set_media_buffer_s(float s) { this->media_caps_.buffer_s = s; }
+  void set_media_max_kbps(int k) { this->media_caps_.max_kbps = k; }
+#ifdef USE_HOMESPEAK_MEDIA
+  void set_media_player(media_player::MediaPlayer *mp) { this->media_player_ = mp; }
+#endif
 
   // ---- actions (the YAML: wake words and the Action button)
   void wake(const std::string &word);
@@ -77,6 +89,8 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   bool wants_duck();
   bool timer_active();
   LedTimer first_timer();
+  // The music's mixer input level (dB down): its volume while Homespeak's music plays, plus the duck (homespeak.yaml).
+  uint8_t media_duck_db();
   const std::string &device_id() const { return this->hw_; }
 
   // ---- SatelliteIO
@@ -91,6 +105,10 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void free_big(void *p) override;
   void save_state(const std::string &blob) override;
   std::optional<double> wall_time() override;
+  void media_play(const std::string &url) override;
+  void media_pause() override;
+  void media_resume() override;
+  void media_stop() override;
 
  protected:
   enum class Phase : uint8_t {
@@ -163,6 +181,12 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   std::function<bool()> muted_f_;
   ::hs_core::Assets assets_;
   CallbackManager<void()> state_callbacks_;
+  ::hs_core::MediaCaps media_caps_;
+#ifdef USE_HOMESPEAK_MEDIA
+  media_player::MediaPlayer *media_player_ = nullptr;
+  media_player::MediaPlayerState seen_media_ = media_player::MEDIA_PLAYER_STATE_NONE;
+  void media_loop_(double now);
+#endif
 
   // state
   std::string hw_;
