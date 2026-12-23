@@ -539,3 +539,47 @@ async def test_a_bare_stop_in_the_hub_stops_this_devices_music(hub_with_music, m
     await ended(hub)
     assert "media.stop" in link_.types() and hub.llm.requests == []
     assert hub.services.media.dev("voice-left").state == "stopped" and ("command", "voice-left", "stop") in ma.calls
+
+
+# ------------------------------------------------------------------ a device that can't (D124)
+def _caps_for(table):
+    from homespeak.core.capabilities import resolve
+
+    def caps(name):
+        voice, off = table.get(name, (None, []))
+        return resolve(voice_role=voice is not None, display_role=voice is None, voice=voice, off=off)
+    return caps
+
+
+async def test_a_named_device_that_can_t_play_says_why_and_offers_the_nearest(toolset, mctx, media, media_dev,
+                                                                               services):
+    await link(media)                                              # voice-left, in the bedroom, plays
+    sat = {"connected": True, "proto": "1.9", "board": "satellite1", "caps": {"speaker": True, "media": SAT1}}
+    old = {"connected": True, "proto": "1.3", "board": "satellite1", "caps": {"speaker": True}}
+    services.device_rooms = lambda: {"voice-left": "bedroom", "office-satellite1": "office", "den-mac": "bedroom",
+                                     "screen-left": "bedroom"}
+    services.device_caps = _caps_for({"voice-left": (sat, []), "office-satellite1": (sat, ["media"]),
+                                      "den-mac": (old, [])})
+    # switched off: why, and the room's speaker instead
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the office satellite")
+    assert r["error"] == "The office satellite can't play music: music is switched off on it."
+    assert r["instead"] == "office homepod" or "homepod" in r["instead"].lower()
+    assert media_dev.types("office-satellite1") == []
+    next_turn(mctx)
+    # firmware too old: the device in its room that plays
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="den mac")
+    assert r["error"] == "The den mac can't play music: its firmware can't play music yet."
+    assert r["instead"] == "voice-left (bedroom)" and "offer to play it on voice-left (bedroom)" in r["say"]
+
+
+async def test_a_screen_has_no_speaker_for_music(toolset, mctx, media, media_dev, services):
+    services.device_rooms = lambda: {"voice-left": "bedroom", "screen-left": "bedroom", "office-screen": "office"}
+    services.device_caps = _caps_for({})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the office screen")
+    if "error" in r:          # the office has an HA speaker, so the screen's name may still find it; if not:
+        assert r["error"] == "The office screen can't play music: it has no speaker for music."
+        assert r["instead"]
+    # nothing Homespeak knows by that name: the speaker error stands, unchanged
+    next_turn(mctx)
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the garage boombox")
+    assert "instead" not in r

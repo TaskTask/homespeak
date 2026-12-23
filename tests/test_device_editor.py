@@ -1345,6 +1345,30 @@ async def test_wake_priority_saves_per_device_and_reaches_the_voice_engine(devic
     assert (c.cfg / "devices.yaml").read_text() == before
 
 
+
+async def test_off_switches_save_per_device_and_reach_the_voice_engine(device_api):
+    """`off:` (D124): what the owner switched off; only offs, kept as names, and nothing written for none."""
+    c = device_api
+    headers = await _signin(c)
+    detail = await (await c.get("/api/devices/voice-mac", headers=headers)).json()
+    assert detail["device"]["off"] == []
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"off": ["media", "notices"]})
+    assert r.status == 200, await r.text()
+    assert yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]["off"] == ["media", "notices"]
+    assert load_home(c.cfg, env=ENV).devices["voice-mac"].off == ("media", "notices")
+    got = (await (await c.get("/api/devices/voice-mac", headers=headers)).json())["device"]
+    assert got["off"] == ["media", "notices"]
+    assert got["caps"]["media"]["state"] in ("no", "unknown")      # not linked in this test: unknown stays unknown
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"note": "desk"})     # not mentioned: kept
+    assert yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]["off"] == ["media", "notices"]
+    r = await c.put("/api/devices/voice-mac", headers=headers, json={"off": []})
+    assert r.status == 200 and "off" not in yaml.safe_load((c.cfg / "devices.yaml").read_text())["devices"]["voice-mac"]
+    before = (c.cfg / "devices.yaml").read_text()
+    for bad in ("", [1], {"media": True}, [""]):
+        r = await c.put("/api/devices/voice-mac", headers=headers, json={"off": bad})
+        assert r.status == 422 and "off" in (await r.json())["error"], bad
+    assert (c.cfg / "devices.yaml").read_text() == before
+
 # ---------------------------------------------------------------- Settings > Household: night hours
 async def test_night_hours_save_only_the_night_line_of_voice_yaml(device_api):
     c = device_api

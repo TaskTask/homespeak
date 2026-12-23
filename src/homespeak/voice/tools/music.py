@@ -162,6 +162,58 @@ def pick_target(ctx: ToolContext, spoken: str, play: bool = False) -> Any:
     return pick_speaker(ctx, spoken)
 
 
+# What a Homespeak device's `media` capability says, in words, when it can't play (core/capabilities.py, D124).
+_WHY_NOT = {"off": "music is switched off on it", "firmware": "its firmware can't play music yet",
+            "hardware": "it has no speaker for music"}
+
+
+def _device_words(name: str) -> set[str]:
+    return set(normalize(name.replace("_", " ").replace("-", " ")).split())
+
+
+def cant_play(ctx: ToolContext, spoken: str) -> dict[str, Any] | None:
+    """`spoken` names Homespeak devices (by name or room) that can't play music: say why, and offer the nearest
+    that can (Ryan, Dec 23 2026): a device in that room that plays, else that room's speaker, else this device.
+    None when it names none, so the speaker error stands."""
+    caps_of = ctx.services.device_caps
+    rooms = ctx.services.device_rooms() if ctx.services.device_rooms is not None else {}
+    words = [w for w in normalize(spoken or "").split() if w not in _SKIP_WORDS]
+    if caps_of is None or not words or not rooms:
+        return None
+    room = ctx.services.exposure.room_of_name(spoken)
+    # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom)
+    named = [n for n, r in rooms.items()
+             if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) for w in words)]
+    if not named and room is not None:
+        named = [n for n, r in rooms.items() if r == room]
+    if not named:
+        return None
+    if any(caps_of(n).get("media", {}).get("state") == "yes" for n in named):
+        return None             # one of them can: the speaker error is about something else (Music Assistant)
+    first = named[0]
+    media = caps_of(first).get("media") or {}
+    m = _media(ctx)
+    # no: it said so (or was switched off); unknown: it isn't connected, so it hasn't said
+    why = _WHY_NOT.get(media.get("why") or "", _WHY_NOT["hardware"]) if media.get("state") == "no" \
+        else "it isn't connected"
+    where = rooms.get(first) or ""
+    instead = ""
+    if m is not None:
+        near = sorted(n for n, d in m.media_devices().items() if d.room == where and m.can_play(n))
+        instead = _label(ctx, near[0]) if near else ""
+    if not instead:
+        spk = [e for e in speakers(ctx) if e.room == where]
+        instead = _room_default(spk)[0].names[0] if spk else ""
+    if not instead and m is not None and m.can_play(ctx.device.name) and ctx.device.name not in named:
+        instead = "this device"
+    said = " ".join(w for w in normalize(spoken).split() if w not in ("the", "on", "in"))
+    out: dict[str, Any] = {"error": f"The {said} can't play music: {why}.", "device": first}
+    if instead:
+        out["instead"] = instead
+        out["say"] = f"Say so in a few words, and offer to play it on {instead} instead."
+    return out
+
+
 def _label(ctx: ToolContext, name: str) -> str:
     d = _media(ctx).dev(name)
     return f"{d.label or name} ({d.room})" if d.room else (d.label or name)
@@ -200,7 +252,7 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return {"error": f"kind must be one of {KINDS}"}
     spk = pick_target(ctx, str(args.get("speaker") or ""), play=True)
     if isinstance(spk, dict):
-        return spk
+        return (spk.get("error") != "ambiguous" and cant_play(ctx, str(args.get("speaker") or ""))) or spk
     if isinstance(spk, str):
         return await _play_on_device(ctx, spk, query, kind, args.get("by"))
     ha = ctx.services.ha

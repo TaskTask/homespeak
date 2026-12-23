@@ -25,7 +25,7 @@ import yaml
 from ..voice.agents import LINES, TTS_VENDORS
 from ..voice.sounds.wake import WakeSound, WakeSoundError, parse as parse_wake_sound, to_yaml as wake_sound_yaml
 from ..voice.config import (AGENTS_DIR, DEVICES_FILE, PEOPLE_FILE, PHONE_PLATFORMS, ROLES, VOICE_FILE, ConfigError,
-                            device_capabilities, expand_env, load_home, parse_wake_priority)
+                            device_capabilities, expand_env, load_home, parse_off, parse_wake_priority)
 from .voices import LINE_EVENTS, friendly_model_name
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -694,6 +694,13 @@ class Store:
         return device_id
 
     @staticmethod
+    def _off_of(dev: Any) -> list[str]:
+        """The device's `off:` (D124) as the page shows it: [] for none or a bad value (the save reports that)."""
+        v = (dev or {}).get("off") if isinstance(dev, dict) else None
+        v = [v] if isinstance(v, str) else v
+        return [str(x) for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
+
+    @staticmethod
     def _safe_caps(name: str, dev: Any) -> list[str]:
         try:
             return device_capabilities(name, dev)
@@ -814,6 +821,7 @@ class Store:
                 },
                 "legacy_display_record": paired_shadow,
                 "from_screen_only": False,
+                "off": self._off_of(dev),
             })
 
         # Surface any standalone screens/*.yaml not yet listed in devices.yaml.
@@ -950,6 +958,15 @@ class Store:
             updated["room"] = existing["area"] if existing else ""
 
         updated.pop("side", None)   # area is a device's only place: a leftover side is dropped on save
+        if "off" in payload:
+            try:
+                off = parse_off(payload.get("off"), device_id)
+            except ConfigError as e:
+                raise StoreError(str(e)) from None
+            if off:
+                updated["off"] = list(off)
+            else:
+                updated.pop("off", None)
         if "note" in payload:
             note = str(payload.get("note") or "").strip()
             if note:

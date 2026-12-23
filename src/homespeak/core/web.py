@@ -865,7 +865,8 @@ class Core:
         old_screen = None if live_screen or not display.get("enabled") else rec.get("screen")
         caps = resolve_caps(voice_role=bool(voice.get("enabled")), display_role=bool(display.get("enabled")),
                             voice=live_voice or ({**old_voice, "connected": True} if old_voice else voice),
-                            screen=live_screen or old_screen or {}, screen_board=str(display.get("board") or ""))
+                            screen=live_screen or old_screen or {}, screen_board=str(display.get("board") or ""),
+                            off=list(dev.get("off") or []))
         return {**dev, "caps": caps, "caps_seen_at": rec.get("at") if (old_voice or old_screen) else None}
 
     async def _with_firmware(self, dev: dict[str, Any]) -> dict[str, Any]:

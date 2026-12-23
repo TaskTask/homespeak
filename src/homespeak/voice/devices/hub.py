@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from ...core.capabilities import resolve as resolve_caps
 from ..audio import EnergyVAD, level_db, wake_snr_db
 from ..brains.base import Brain, Turn, TurnEvent
 from ..config import Config, DeviceConfig
@@ -191,7 +192,7 @@ class Satellite:
     last_seen: float = field(default_factory=time.monotonic)
     wake_words: list[str] = field(default_factory=list)
     display: bool = False        # hello caps.display: it shows its own UI, so it gets the screen's messages too
-    notices: bool = False        # hello caps.notices (1.7): alerts and the doorbell, for its LED ring (#95)
+    notices_cap: bool = False    # hello caps.notices (1.7): alerts and the doorbell, for its LED ring (#95)
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
     helloed: bool = False        # hello came; nothing else is accepted before it
@@ -204,6 +205,11 @@ class Satellite:
     caps: dict[str, Any] = field(default_factory=dict)   # hello caps{}, without the sound list (core/capabilities.py)
     pending: list[bytes] | None = None   # a wake's audio (turn-0 frames, pre-roll first) until arbitration decides
     pending_pre: int = 0                 # how many of those frames came from before the detection (pre_ms / 20)
+
+    @property
+    def notices(self) -> bool:
+        """It shows alerts on its ring: it said so, and the owner hasn't switched that off (`off: [notices]`)."""
+        return self.notices_cap and "notices" not in self.cfg.off
 
     @property
     def muted(self) -> bool:
@@ -370,6 +376,8 @@ class Hub:
         self.events.on_shown = self._event_shown
         self.events.on_closed = self._events_closed
         services.screen_for_device = self.display_screen_for
+        services.device_caps = self.device_caps
+        services.device_rooms = self.device_rooms
 
     # ------------------------------------------------------------------ helpers
     def display_screen_for(self, device: str) -> str:
@@ -682,6 +690,48 @@ class Hub:
             await self.services.media.device_offline(sat.name)
         await self.to_screen(sat.name, "satellite", online=False)
 
+    @staticmethod
+    def _media_caps(sat: Satellite) -> Any:
+        """caps.media from its hello, unless the owner switched music off on it (`off: [media]`, D124)."""
+        return None if "media" in sat.cfg.off else sat.caps.get("media")
+
+    async def apply_off(self, name: str) -> None:
+        """The owner changed what's switched off on a linked device: its music player comes or goes now, and
+        alerts on its ring follow at once (Satellite.notices reads the config)."""
+        sat = self.satellites.get(name)
+        if sat is None or not sat.helloed or self.services.media is None:
+            return
+        media = self._media_caps(sat)
+        if media is None:
+            await self.services.media.device_offline(name)
+        else:
+            await self.services.media.device_hello(name, media, sat.diag, name, self._room(name))
+
+    def device_caps(self, name: str) -> dict[str, dict[str, Any]]:
+        """What a voice device can do now (core/capabilities.py, D124): its hello if linked, its board otherwise,
+        less what the owner switched off. The voice engine has no screen reports: those are the screens engine's."""
+        dev = self.cfg.device(name)
+        sat = self.satellites.get(name)
+        linked = sat is not None and sat.helloed
+        voice = {"connected": linked, "proto": (f"{sat.proto[0]}.{sat.proto[1]}" if sat.proto else "1.0") if linked
+                 else "", "caps": dict(sat.caps) if linked else None, "board": sat.board if sat else "",
+                 "fw": sat.fw if sat else ""}
+        caps = list(dev.capabilities) if dev else []
+        return resolve_caps(voice_role="voice" in caps, display_role="display" in caps, voice=voice,
+                       off=list(dev.off) if dev else [])
+
+    def device_rooms(self) -> dict[str, str]:
+        """Every device the voice engine knows and its room: voice devices, and screens by their paired device's
+        room (or their area), for tools that name one ("the bedroom screen")."""
+        out = {n: d.room for n, d in self.cfg.devices.items()}
+        for scr, sat in self.cfg.screens.items():
+            if scr not in out:
+                dev = self.cfg.device(sat) if sat else None
+                room = dev.room if dev else str((getattr(self.cfg, "screen_areas", None) or {}).get(scr) or "")
+                if room:
+                    out[scr] = room
+        return out
+
     async def satellite_message(self, sat: Satellite, m: dict[str, Any]) -> None:
         sat.last_seen = time.monotonic()
         t = m["t"]
@@ -704,7 +754,7 @@ class Hub:
             sat.caps = {k: v for k, v in caps.items() if k != "sounds"}
             sat.wake_words = list(caps.get("wake_words") or [])
             sat.display = bool(caps.get("display"))
-            sat.notices = bool(caps.get("notices"))
+            sat.notices_cap = bool(caps.get("notices"))
             sat.lead_s = lead_for(caps.get("playout_s"))
             diag = parse_diag(m.get("diag"))
             sat.diag = {**diag, "at": self.services.now()} if diag else {}
@@ -716,7 +766,7 @@ class Hub:
                 log.info("%s: sound at hello: %s", sat.name, sound_line(self.services.sounds.dev(sat.name)))
             if self.services.media is not None:
                 # caps.media (1.9): a music player for it, in the format the server picks for its link and board
-                await self.services.media.device_hello(sat.name, caps.get("media"), diag, sat.name,
+                await self.services.media.device_hello(sat.name, self._media_caps(sat), diag, sat.name,
                                                        self._room(sat.name))
             timers = self.timers_payload(sat.name)
             sat.sent_config = self.device_config(sat.name)
