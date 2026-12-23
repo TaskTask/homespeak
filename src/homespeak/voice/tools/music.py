@@ -338,18 +338,18 @@ def local_stop_target(services: Any, device: str, room: str) -> str:
     m = getattr(services, "media", None)
     if m is not None and m.has_media(device) and m.dev(device).sounding:
         return "music"
-    if services.sounds.dev(device).playing:
-        return "sound"
     for e in services.exposure.entities.values():
         if e.domain == "media_player" and e.room == room and not (e.read_only or e.confirm or e.security):
             if (services.ha.state(e.entity_id) or {}).get("state") == "playing":
                 return "music"
+    if services.sounds.dev(device).playing:
+        return "sound"
     return ""
 
 
 async def local_stop(services: Any, toolset: Any, ctx: ToolContext) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """A bare "stop" said to this device, after a ring was looked at (the hub's and the evals' one path): its music,
-    else its sleep sound. (name, args, result) for the turn log."""
+    """A bare "stop" said to this device, after a ring was looked at (the hub's and the evals' one path): its music
+    (its own, or its room's HA speaker's), else its sleep sound. (name, args, result) for the turn log."""
     what = local_stop_target(services, ctx.device.name, ctx.device.room)
     if what == "sound":
         try:

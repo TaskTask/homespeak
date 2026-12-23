@@ -459,6 +459,18 @@ async def test_a_bare_stop_stays_local(toolset, ctx, media, services):
     assert media.dev("voice-left").state == "stopped" and media.dev("office-satellite1").state == "playing"
 
 
+async def test_a_bare_stop_takes_the_rooms_music_before_the_sleep_sound(toolset, mctx, services):
+    # D120's order: music (this device's, or its room's HA speaker's) before the sleep sound
+    await services.sounds.play("voice-left", "ocean")
+    services.ha.set_state("media_player.bedroom_display", "playing")
+    assert local_stop_target(services, "voice-left", "bedroom") == "music"
+    name, _, result = await local_stop(services, toolset, mctx)
+    assert name == "music_control" and services.ha.calls[-1].entity_ids == ["media_player.bedroom_display"]
+    assert services.sounds.dev("voice-left").playing                       # the sleep sound plays on
+    services.ha.set_state("media_player.bedroom_display", "paused")
+    assert local_stop_target(services, "voice-left", "bedroom") == "sound"
+
+
 async def test_the_now_line_says_music_only_on_a_device_that_plays_it(services, media):
     assert "Music here" not in describe_now(services, "voice-left", "bedroom")
     await link(media)
