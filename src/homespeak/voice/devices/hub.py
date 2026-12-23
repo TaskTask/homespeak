@@ -27,6 +27,7 @@ from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
+from ..bugreport.phrases import bug_command
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
@@ -328,6 +329,7 @@ class Hub:
         self.firmware: Any = None              # voice/firmware.py FirmwareRelay, set by the server
         self.links = LinkWatch(now=services.now)    # link takeovers and the reconnect limit (#24)
         self.turn_ended_at: dict[str, float] = {}   # satellite -> monotonic time its last turn ended
+        self.bugs: Any = None                  # bugreport/report.py BugReporter ("report a bug", #160), set by the server
         services.timers.on_change = self._timers_changed
         if services.show_view is None:
             services.show_view = self.show_view
@@ -1496,6 +1498,8 @@ class Hub:
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
+                bug = (bug_command(text) if self.bugs is not None and self.bugs.enabled() and text and enroll is None
+                       else None)
                 if acks:
                     cancel.set()
                     at.closing = True
@@ -1532,6 +1536,11 @@ class Hub:
                             t.name for t in await self.services.timers.dismiss(sat.name)]}
                     recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
                     recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
+                elif bug is not None:
+                    # "report a bug": the server files it about the turn before, without asking the model (#160)
+                    cancel.set()
+                    at.closing = True
+                    voice_act.update(kind="bug", desc=bug, text=text)
                 elif enroll is not None or cmd is not None:
                     # speaker enrollment and "who am I?": the server's, without asking the model
                     cancel.set()
@@ -1642,7 +1651,9 @@ class Hub:
         verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
             added = await brain.run_turn(turn)
-            if voice_act:
+            if voice_act.get("kind") == "bug":
+                await self._report_bug(at, voice_act, recorder, speak_clock, spoke)
+            elif voice_act:
                 await self._voice_id(at, dc, voice_act, recorder, speak_clock, spoke)
             else:
                 remember_reply(dc.conv, added)
@@ -1807,6 +1818,37 @@ class Hub:
         recorder.event(TurnEvent("tool_result", {"id": rid, "name": name, "ms": 0, "result": result}))
         recorder.event(TurnEvent("reply_done", {"text": say}))
         log.info("%s: %s %s", sat.name, name, {k: v for k, v in result.items() if k != "score"})
+        await self._say_server(at, say, recorder, clock, spoke, "voice id")
+
+    async def _report_bug(self, at: ActiveTurn, act: dict[str, Any], recorder: Recorder,
+                          clock: dict[str, float], spoke: dict[str, bool]) -> None:
+        """"report a bug": file the issue about the turn before on this device (bugreport/report.py), say the short
+        answer ("Filed bug 150."), and log it as a report_bug tool call whose result holds the link and the private
+        detail (the Conversations page shows it; the turn log is never public)."""
+        from ..bugreport.report import TOOL_NAME
+        sat = at.sat
+        rid = "bug"
+        recorder.event(TurnEvent("tool_call", {"id": rid, "name": TOOL_NAME,
+                                               "args": {"description": act["desc"]} if act.get("desc") else {}}))
+        t0 = time.monotonic()
+        dev_raw = ((self.cfg.raw.get("devices") or {}).get(sat.name) or {}) if isinstance(self.cfg.raw, dict) else {}
+        try:
+            filed = await self.bugs.file(desc=act.get("desc") or "", device=sat.name,
+                                         device_name=str(dev_raw.get("name") or sat.board or sat.variant or ""),
+                                         room=sat.cfg.room, fw=sat.fw, tz=self.cfg.timezone, current=recorder.rec)
+            say, result = filed.say, filed.result
+        except Exception as e:  # noqa: BLE001 - a broken report must still answer
+            log.exception("bug report failed")
+            say, result = "I couldn't file that bug.", {"ok": False, "error": type(e).__name__}
+        recorder.event(TurnEvent("tool_result", {"id": rid, "name": TOOL_NAME,
+                                                 "ms": round((time.monotonic() - t0) * 1000), "result": result}))
+        recorder.event(TurnEvent("reply_done", {"text": say}))
+        await self._say_server(at, say, recorder, clock, spoke, "bug report")
+
+    async def _say_server(self, at: ActiveTurn, say: str, recorder: Recorder, clock: dict[str, float],
+                   spoke: dict[str, bool], what: str) -> None:
+        """A reply the server wrote itself (not the model's), said in the agent's voice and shown on the screen."""
+        sat = at.sat
         tts = self._tts(sat.name)
         if tts is not None:
             spoke["any"] = spoke["answer"] = True
@@ -1824,7 +1866,7 @@ class Hub:
                     recorder.event(TurnEvent("reply_audio", audio=pcm))
                     await self._send_speaker(at, pcm, clock)
             except Exception as e:  # noqa: BLE001
-                log.warning("voice id TTS failed: %s", e)
+                log.warning("%s TTS failed: %s", what, e)
             recorder.event(TurnEvent("tts_usage", tts_usage(tts, say, used=meter.get("model"))))
 
     async def _voice_id_step(self, sat: Satellite, dc: DeviceConversation,

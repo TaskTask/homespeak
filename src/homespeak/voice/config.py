@@ -479,6 +479,11 @@ class TlsConfig:
         return self.port is not None
 
 
+def _bug_reports_default() -> Any:
+    from .bugreport.report import BugReportsConfig      # bugreport/report.py, `bug_reports:` in voice.yaml
+    return BugReportsConfig()
+
+
 @dataclass
 class Config:
     path: Path
@@ -504,6 +509,7 @@ class Config:
     agents: Agents = field(default_factory=lambda: Agents(DEFAULT_AGENT, {DEFAULT_AGENT: Agent()}))
     raw: dict[str, Any] = field(default_factory=dict)
     screen_areas: dict[str, str] = field(default_factory=dict)  # display screen id -> its area (display-only ones too)
+    bug_reports: Any = field(default_factory=lambda: _bug_reports_default())   # `bug_reports:` (#160)
 
     def agent(self, name: str | None = None) -> Agent:
         return self.agents.agents[name or self.agents.default]
@@ -819,6 +825,11 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         raise ConfigError(str(e)) from None
     for name, dev in devices.items():
         dev.agent = agents.devices.get(name)
+    from .bugreport.report import BugReportsConfig, BugReportsError
+    try:
+        bug_reports = BugReportsConfig.parse(data.get("bug_reports"))
+    except BugReportsError as e:
+        raise ConfigError(str(e)) from None
 
     return Config(
         path=path,
@@ -844,4 +855,5 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         agents=agents,
         raw=data,
         screen_areas={str(k): str(v) for k, v in (data.get("_display_areas") or {}).items()},
+        bug_reports=bug_reports,
     )

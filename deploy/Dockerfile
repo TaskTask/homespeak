@@ -30,8 +30,10 @@ COPY prompts ./prompts
 COPY config.example ./config.example
 COPY sounds/LICENSES.md ./sounds/LICENSES.md
 COPY --from=sounds /src/build/sounds ./build/sounds
+# The image's tag (sha-xxxxxxx, from CI), so a bug report says which build the server runs (voice/bugreport/)
+ARG HOMESPEAK_BUILD=""
 ENV HOMESPEAK_APP_DIR=/app HOMESPEAK_CONFIG=/config HOMESPEAK_DATA=/data HOMESPEAK_RUN=/tmp/homespeak \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 HOMESPEAK_BUILD=${HOMESPEAK_BUILD}
 RUN mkdir /config /data && chown homespeak /config /data
 USER homespeak
 VOLUME /config /data

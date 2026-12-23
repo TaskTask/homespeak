@@ -2,11 +2,23 @@
 // SPDX-License-Identifier: MIT
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterQuery, latencyText, retentionText, speakerText, statusLevel, timeline, timerText, turnLevel, turnProblems, usageText,
+import { bugReport, filterQuery, latencyText, retentionText, speakerText, statusLevel, timeline, timerText, turnLevel, turnProblems, usageText,
   usageTotals, wakeText } from "../../src/homespeak/core/ui/conversations.js";
 
 const turn = (o) => ({ id: "t", started_at: 1000, updated_at: 1000, status: "ok", heard: "hi", reply: "Hello.",
   partials: [], tool_calls: [], wake: {}, ...o });
+
+test("a report a bug turn links its issue and the turn it reported (#160)", () => {
+  const r = (result) => turn({ tool_calls: [{ name: "report_bug", args: {}, result }] });
+  assert.deepEqual(bugReport(r({ ok: true, number: 150, url: "https://github.com/TaskTask/homespeak/issues/150",
+    reported_turn: "t0", reported_session: "s-1" })),
+  { number: 150, url: "https://github.com/TaskTask/homespeak/issues/150", duplicate: false, reported: "t0", session: "s-1" });
+  assert.equal(bugReport(r({ ok: true, number: 7, url: "javascript:alert(1)" })).url, "");     // only github.com links
+  assert.equal(bugReport(r({ ok: true, number: 7, url: "http://github.com/x" })).url, "");
+  assert.equal(bugReport(r({ ok: true, duplicate: true, number: 150, url: "" })).duplicate, true);
+  assert.equal(bugReport(r({ ok: false, not_set_up: true })), null);
+  assert.equal(bugReport(turn({})), null);
+});
 
 test("a turn that worked has no problems", () => {
   assert.deepEqual(turnProblems(turn({}), 1001), []);
@@ -110,7 +122,9 @@ test("the list and a conversation render, with the failures marked", async () =>
     turns: [turn({ id: "t1", wake: { word: "hey_jarvis", score: 0.9 }, speaker: { person: "jordan", score: 0.7 }, partials: ["lamp", "lamp of"], heard: "lamp off",
                    tool_calls: [{ id: "a", name: "ha_control", args: { target: "lamp" }, result: { ok: true }, ms: 40 }],
                    llm: [{ text: "", tool_calls: [], usage: { prompt_tokens: 10 } }], latency: { end_of_speech_to_done: 900 }, audio_in: "t1.in.wav", audio_out: "t1.out.wav" }),
-            turn({ id: "t2", started_at: 1010, status: "no_reply", heard: "and the fan", reply: "" })] };
+            turn({ id: "t2", started_at: 1010, status: "no_reply", heard: "and the fan", reply: "" }),
+            turn({ id: "t3", started_at: 1020, heard: "report a bug", reply: "Filed bug 150.", tool_calls: [{ id: "bug", name: "report_bug", args: {}, ms: 300,
+              result: { ok: true, number: 150, url: "https://github.com/TaskTask/homespeak/issues/150", reported_turn: "t2", reported_session: "s-1" } }] })] };
   const calls = [];
   const api = async (m, path) => { calls.push(path); return path.startsWith("api/conversations?") ? sessions : detail; };
   const nav = [];
@@ -127,7 +141,11 @@ test("the list and a conversation render, with the failures marked", async () =>
   const { h: h2, main: main2 } = setup();
   const off = await mountConversations({ h: h2, api, toast: (x) => { throw new Error(x); }, main: main2, navigate() {}, sub: "s-1" });
   const turns = find(main2, (e) => e.tagName === "ARTICLE");
-  assert.equal(turns.length, 2);
+  assert.equal(turns.length, 3);
+  const bugLink = find(turns[2], (e) => e.tagName === "A" && (e.attrs.href || "").startsWith("https://"));
+  assert.equal(bugLink.length, 1);
+  assert.equal(bugLink[0].attrs.href, "https://github.com/TaskTask/homespeak/issues/150");
+  assert.match(turns[2].text, /Filed bug #150 about turn t2/);
   assert.match(turns[0].className, /conv-ok/);
   assert.match(turns[1].className, /conv-bad/);
   assert.match(turns[1].text, /heard words, no reply/);

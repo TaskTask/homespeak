@@ -36,6 +36,8 @@ KNOWN = {
     "API_TOKENS": "name=sha256[:screens+agents],... of each agent API token (homespeak api-token NAME)",
     "FASTMAIL_CALDAV_USERNAME": "calendar login (CalDAV)",
     "FASTMAIL_CALDAV_PASSWORD": "calendar app password (CalDAV)",
+    "GITHUB_ISSUES_TOKEN": "bug reports by voice: a fine-grained GitHub token that may only create issues on the "
+                           "bug_reports repository (TaskTask/homespeak); the voice engine reads it at start",
     "IMMICH_API_KEY": "Immich API key for the photo screensaver (read-only: album.read, person.read, asset.read, "
                       "asset.view); set it with the server under Settings, Photos",
     "IMMICH_KEY_URL": "the Immich server IMMICH_API_KEY was entered for; the key is sent only there (set with it)",

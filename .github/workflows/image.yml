@@ -83,6 +83,8 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: short
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -98,5 +100,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # the sha-xxxxxxx tag inside the image, for bug reports (voice/bugreport/report.py server_build)
+          build-args: HOMESPEAK_BUILD=sha-${{ steps.short.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
