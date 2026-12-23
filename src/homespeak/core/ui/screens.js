@@ -256,6 +256,9 @@ function pageEntities(pg) {
   return out;
 }
 
+// A page's own `nav` button opens `id` only where the screen draws it: on a hidden page (a swiped one shows arrows).
+const navOpens = (p, id) => !!p.hidden && p.nav?.entity === `navigate.${id}`;
+
 const rowLabel = (row) => (row.name ? `${row.name} (${row.entity})` : row.entity);
 
 /**
@@ -317,7 +320,7 @@ export function changePageType(pg, newType, doc = {}) {
         : "Default page: the display has no default page afterwards (a doorbell page never is)");
     }
     const links = (doc.pages || []).filter((p) => p.id !== pg.id
-      && ((p.items || []).some((it) => it.entity === `navigate.${pg.id}`) || p.nav?.entity === `navigate.${pg.id}`)).length;
+      && ((p.items || []).some((it) => it.entity === `navigate.${pg.id}`) || navOpens(p, pg.id))).length;
     if (links) notes.push(`${links} page${links === 1 ? "" : "s"} link${links === 1 ? "s" : ""} here; a doorbell page normally only opens when the bell rings.`);
   } else if (newType === "data") {
     // Numbers go to a stats section; anything else whose state reads well (lights, switches, binary sensors,
@@ -1461,7 +1464,7 @@ export function mountScreenDesigner({
         : null,
       h("p", { class: "hint" }, pg.hidden
         ? "Shown at the top right of the page."
-        : "Shown only when this page is opened from a button; a page you swipe to keeps its arrows."),
+        : "Not shown while this page is in the swipe (it shows its arrows there): set How you get here to From a button only."),
     );
   }
 
@@ -2287,7 +2290,7 @@ export function mountScreenDesigner({
   // The pages whose buttons open `id` (a hidden page is only reached that way).
   function openersOf(id) {
     return (doc.pages || []).filter((p) => p.id !== id
-      && ((p.items || []).some((it) => it.entity === `navigate.${id}`) || p.nav?.entity === `navigate.${id}`));
+      && ((p.items || []).some((it) => it.entity === `navigate.${id}`) || navOpens(p, id)));
   }
 
   // The page a tap on the clock (or a hidden page's back arrow) goes to: the default, else the first in the swipe order.

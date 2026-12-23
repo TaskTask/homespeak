@@ -226,3 +226,13 @@ test("a thermostat's button to another page is kept as it is and listed when the
   assert.equal(page.nav, undefined);
   assert.ok(dropped.includes("Button to another page: Lab"));
 });
+
+test("only a hidden thermostat's nav counts as a link to its target (a swiped one is not drawn)", () => {
+  const doc = house();
+  const spare = { id: "spare", type: "grid", title: "Spare", hidden: true, items: [{ entity: "light.a" }] };
+  doc.pages.push(spare);
+  doc.pages[2] = { ...doc.pages[2], hidden: false, nav: { entity: "navigate.spare" } };
+  assert.ok(!changePageType(spare, "doorbell", doc).notes.some((n) => n.includes("link")));
+  doc.pages[2].hidden = true;
+  assert.ok(changePageType(spare, "doorbell", doc).notes.some((n) => n.startsWith("1 page links here")));
+});
