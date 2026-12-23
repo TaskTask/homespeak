@@ -273,6 +273,7 @@ void HomespeakComponent::loop() {
       this->sat_.mic(buf, n);
     }
   }
+  this->sat_.pump_pre();  // a wake's pre-roll, a piece per loop
 
   if (now >= this->next_tick_) {
     this->next_tick_ = now + 1.0;

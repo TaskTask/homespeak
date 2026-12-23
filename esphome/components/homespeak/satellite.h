@@ -123,6 +123,7 @@ class Satellite {
   // whatever was said straight after it. 48 KB, from SatelliteIO::alloc_big (PSRAM on the board) before the first
   // hello; without it the device has no pre-roll (no caps.preroll, the mic opens at turn_start, as before 1.4).
   static constexpr size_t kPreSamples = 24000;
+  static constexpr size_t kPumpSamples = 1600;  // 100 ms of audio (5 frames) per loop: well ahead of real time
   static constexpr double kErrorS = 2.0;
   static constexpr double kDoorbellS = 2.5;  // the doorbell's sweep
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
@@ -163,6 +164,9 @@ class Satellite {
   // server opens the turn or gives it to another device (as turn 0, after the pre-roll); kept in the pre-roll
   // ring otherwise. The mic runs whenever the link is up and the device isn't muted.
   void mic(const int16_t *pcm, size_t n);
+  // Every loop: send the next piece of a wake's pre-roll (at most kPumpSamples), so a wake never holds the main
+  // loop for the whole 1.5 s of audio (75 TLS sends took 150+ ms, and the Satellite1's mute reading went stale).
+  void pump_pre();
   // Once a second, and after events: ring due timers, report sound changes.
   void tick(double now);
 
@@ -219,6 +223,8 @@ class Satellite {
   void chime_();
   void update_mic_();
   void stop_pre_();
+  void send_mic_(const int16_t *pcm, size_t n);
+  void drain_pre_(size_t most);
   void changed_() { this->revision_++; }
 
   SatelliteIO &io_;
@@ -245,6 +251,8 @@ class Satellite {
   bool pre_tried_ = false;    // alloc_pre_ ran (once, before the first hello)
   size_t pre_head_ = 0;       // where the next sample goes
   size_t pre_len_ = 0;        // samples held
+  size_t pre_tail_ = 0;       // while sending a pre-roll: where its next unsent sample is
+  size_t pre_backlog_ = 0;    // while sending a pre-roll: samples in the ring not sent yet (new mic audio queues behind)
   bool pre_streaming_ = false;  // a wake was sent: mic audio goes out as turn 0 until turn_start or turn_reject
   double clock_offset_ = 0.0;  // server time - local time
   bool clock_known_ = false;   // clock_offset_ is real: a welcome, or a restore against the wall clock

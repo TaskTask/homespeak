@@ -569,6 +569,30 @@ static void test_satellite() {
   sat.wake("Hey Jarvis", 1001);
   auto wake = io.last("wake");
   CHECK_EQ(wake["pre_ms"].as<int>(), 1500);
+  CHECK(io.frames.empty());  // not from inside the wake: the main loop sends it, 5 frames (100 ms) a pass
+  sat.pump_pre();
+  CHECK_EQ(io.frames.size(), 5u);
+  {
+    // live audio that comes while the pre-roll is still going out queues behind it, in order
+    std::vector<int16_t> during(320 * 2);
+    for (size_t i = 0; i < during.size(); i++)
+      during[i] = static_cast<int16_t>((30000 + i) % 1000);
+    sat.mic(during.data(), during.size());
+    CHECK_EQ(io.frames.size(), 5u);
+    for (int i = 0; i < 20; i++)
+      sat.pump_pre();
+    CHECK_EQ(io.frames.size(), 77u);
+    AudioFrame f;
+    bool in_order = true;
+    for (size_t k = 0; k < 77; k++) {
+      CHECK(parse_frame(io.frames[k].data(), io.frames[k].size(), f));
+      for (size_t i = 0; i < 320; i++)
+        in_order = in_order && static_cast<int16_t>(f.pcm[2 * i] | (f.pcm[2 * i + 1] << 8)) ==
+                                   static_cast<int16_t>((6000 + k * 320 + i) % 1000);
+    }
+    CHECK(in_order);
+    io.frames.resize(75);
+  }
   CHECK_EQ(io.frames.size(), 75u);
   CHECK_EQ(io.frames[0][1], 0);  // turn 0
   {
@@ -643,9 +667,12 @@ static void test_satellite() {
   sat.mic(idle.data(), 8000);
   sat.wake("Hey Jarvis", 1005);
   CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 543);  // 700 + 8000 samples held, at 16 per ms
-  CHECK_EQ(io.frames.size(), 27u);
+  sat.pump_pre();
+  CHECK_EQ(io.frames.size(), 5u);
   sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1005.1);
   io.frames.clear();
+  sat.pump_pre();
+  CHECK(io.frames.empty());  // the rest of the pre-roll is dropped with the turn_reject
   sat.mic(live.data(), live.size());
   CHECK(io.frames.empty());
   // and a wake the server never answers stops sending after kWakingS
@@ -660,6 +687,23 @@ static void test_satellite() {
   sat.set_mute(false, 1007);
   CHECK(io.mic);
   CHECK(sat.led_state(1004) == LedState::IDLE);
+
+  // a turn_start before the pre-roll is all out: the rest goes first, still as turn 0, then the turn's own frames
+  sat.mic(idle.data(), idle.size());
+  sat.wake("Hey Jarvis", 1008);
+  io.frames.clear();
+  sat.pump_pre();
+  CHECK_EQ(io.frames.size(), 5u);
+  sat.handle_text(R"({"t":"turn_start","turn":9})", 1008.2);
+  CHECK_EQ(io.frames.size(), 75u);
+  CHECK_EQ(io.frames[74][1], 0);
+  sat.mic(live.data(), live.size());
+  CHECK_EQ(io.frames.size(), 76u);
+  CHECK_EQ(io.frames[75][1], 9);
+  sat.handle_text(R"({"t":"turn_end","turn":9,"reason":"done"})", 1008.5);
+  io.frames.clear();
+  sat.pump_pre();
+  CHECK(io.frames.empty());
 
   // the Action button: push to talk, then cancel the open turn
   sat.action_press(1010);
