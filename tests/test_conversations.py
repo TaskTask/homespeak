@@ -167,6 +167,8 @@ async def test_a_quiet_wake_and_an_announcement_get_a_session(make_hub, services
     await hub.speak_unprompted(sat, "Reminder: bins.")
     rec = hub.turnlog.recent(1)[0]
     assert rec.status == "announce" and rec.session == hub.convs["voice-left"].session
+    tts = hub._tts("voice-left")       # priced at the voice it was said in (#141)
+    assert rec.models == {"tts": getattr(tts, "name", "") if tts is not None else ""}
 
 
 async def test_a_conversation_resumes_after_a_restart(make_hub, tmp_path):

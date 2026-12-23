@@ -72,8 +72,14 @@ def _num(v: Any) -> float:
 
 
 def person_of(rec: Any) -> str:
+    """On the page, who the turn was taken as (`as`: None when the sign-in and the voice disagree, so no one);
+    elsewhere the recognised speaker."""
     sp, wake = rec.speaker or {}, rec.wake or {}
-    return str(sp.get("person") or sp.get("as") or (wake.get("user") if wake.get("web") else "") or "")
+    if "as" in sp:
+        return str(sp.get("as") or "")
+    if wake.get("web") and not sp.get("person"):
+        return str(wake.get("user") or "")
+    return str(sp.get("person") or "")
 
 
 def turn_cost(rec: Any, prices: Mapping[str, Any]) -> dict[str, Any]:
@@ -111,7 +117,8 @@ def turn_cost(rec: Any, prices: Mapping[str, Any]) -> dict[str, Any]:
         out["stt_s"] = round(secs, 1)
         add("stt", stt_model, secs / 3600 * per_h)
     tts_model = str(models.get("tts") or "")
-    spoken = not web and (tts_model or rec.brain == "announce")
+    # an announcement says its TTS model; one from before that did is priced at the default rate
+    spoken = not web and (tts_model or (rec.brain == "announce" and "tts" not in models))
     if spoken and (rec.reply or "").strip():
         chars = len(rec.reply.replace(" / ", " ").strip())
         out["tts_chars"] = chars
@@ -139,6 +146,30 @@ def month_of(ts: float, tz: ZoneInfo) -> str:
 
 def day_of(ts: float, tz: ZoneInfo) -> str:
     return datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")
+
+
+RANGES = ("month", "last-month", "30d", "year", "all")
+
+
+def range_bounds(key: str, timezone: str = "", now: float | None = None) -> tuple[float | None, float | None]:
+    """(since, until) of a Reports range in the house's time zone: this month, last month, the last 30 days, this
+    year, or all time (None, None). ValueError for any other."""
+    if key not in RANGES:
+        raise ValueError(f"range must be one of {', '.join(RANGES)}")
+    t = time.time() if now is None else now
+    d = datetime.fromtimestamp(t, _tz(timezone))
+    first = d.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if key == "month":
+        return first.timestamp(), None
+    if key == "last-month":
+        prev = (first.replace(year=first.year - 1, month=12) if first.month == 1
+                else first.replace(month=first.month - 1))
+        return prev.timestamp(), first.timestamp()
+    if key == "30d":
+        return t - 30 * 86400, None
+    if key == "year":
+        return first.replace(month=1).timestamp(), None
+    return None, None
 
 
 def _blank() -> dict[str, Any]:

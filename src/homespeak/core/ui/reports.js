@@ -30,15 +30,9 @@ export function costText(cost) {
   return `${money(cost.total)}${parts.length ? ` (${parts.join(" · ")})` : ""}${extra.length ? ` · ${extra.join(", ")}` : ""}`;
 }
 
-// since/until (epoch seconds) of a range, in the browser's time (the house's, on the house's page).
-export function rangeFor(key, now = new Date()) {
-  const y = now.getFullYear(), m = now.getMonth();
-  const s = (d) => Math.floor(d.getTime() / 1000);
-  if (key === "month") return { since: s(new Date(y, m, 1)) };
-  if (key === "last-month") return { since: s(new Date(y, m - 1, 1)), until: s(new Date(y, m, 1)) };
-  if (key === "30d") return { since: s(now) - 30 * 86400 };
-  if (key === "year") return { since: s(new Date(y, 0, 1)) };
-  return {};
+// The query for a range: the server works out its dates in the house's time zone, not the browser's.
+export function rangeQuery(key) {
+  return RANGES.some(([k]) => k === key) ? `?range=${encodeURIComponent(key)}` : "?range=month";
 }
 
 export const personName = (p) => p || "Not recognised";
@@ -70,8 +64,7 @@ export async function mountReports({ h, api, toast, main, sub = "cost" }) {
 
   async function draw() {
     const range = page === "monthly" ? "all" : (localStorage.getItem(RANGE_KEY) || "month");
-    const q = new URLSearchParams(Object.entries(rangeFor(range)).map(([k, v]) => [k, String(v)]));
-    const d = await api("GET", "api/reports/costs" + (q.toString() ? "?" + q : ""));
+    const d = await api("GET", "api/reports/costs" + rangeQuery(range));
     if (!alive) return;
     const t = d.total || {};
     const head = h("div", { class: "conv-head" }, h("h2", {}, page === "monthly" ? "Cost by month" : "Cost"),

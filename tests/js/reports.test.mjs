@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { costText, money, monthName, personName, rangeFor, shares } from "../../src/homespeak/core/ui/reports.js";
+import { costText, money, monthName, personName, rangeQuery, shares } from "../../src/homespeak/core/ui/reports.js";
 import { SECTIONS, renderSubnav, sectionOf } from "../../src/homespeak/core/ui/sections.js";
 
 test("money shows cents, and more places under a cent", () => {
@@ -20,15 +20,10 @@ test("a turn's cost in a line says where it went", () => {
   assert.equal(costText({ total: 0, llm: 0, unpriced_tokens: 1200 }), "$0 · 1200 tokens not priced");
 });
 
-test("ranges are whole months and years in local time", () => {
-  const now = new Date(2026, 11, 22, 23, 30);
-  const s = (d) => Math.floor(d.getTime() / 1000);
-  assert.deepEqual(rangeFor("month", now), { since: s(new Date(2026, 11, 1)) });
-  assert.deepEqual(rangeFor("last-month", now), { since: s(new Date(2026, 10, 1)), until: s(new Date(2026, 11, 1)) });
-  assert.deepEqual(rangeFor("last-month", new Date(2027, 0, 5)), { since: s(new Date(2026, 11, 1)), until: s(new Date(2027, 0, 1)) });
-  assert.deepEqual(rangeFor("year", now), { since: s(new Date(2026, 0, 1)) });
-  assert.equal(rangeFor("30d", now).since, s(now) - 30 * 86400);
-  assert.deepEqual(rangeFor("all", now), {});
+test("a range goes to the server by name, which works out its dates in the house's zone", () => {
+  assert.equal(rangeQuery("last-month"), "?range=last-month");
+  assert.equal(rangeQuery("all"), "?range=all");
+  assert.equal(rangeQuery("bogus"), "?range=month");
 });
 
 test("names, months and bar shares", () => {

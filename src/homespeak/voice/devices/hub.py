@@ -1251,6 +1251,7 @@ class Hub:
                          wake={"alert": True, "announce": True})
         self.turnlog.save(rec, progress=True)
         tts = self._tts(sat.name)
+        rec.models = {"tts": getattr(tts, "name", "") if tts is not None else ""}   # what it cost (#141)
         if tts is not None:
             at.phase = "speaking"
             await sat.send(msg("speaking"))
@@ -1314,6 +1315,7 @@ class Hub:
         await self.to_screen(sat.name, "reply", text=text, final=True)
         spk = bytearray(chime_pcm() if chime else b"")
         tts = self._tts(sat.name)
+        rec.models = {"tts": getattr(tts, "name", "") if tts is not None else ""}   # what it cost (#141)
         if tts is not None:
             try:
                 async for pcm in tts.synthesize(text):

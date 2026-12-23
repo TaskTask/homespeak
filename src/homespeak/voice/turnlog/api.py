@@ -57,9 +57,13 @@ def session_detail(log: TurnLog, sid: str) -> dict[str, Any] | None:
 
 def costs_page(log: TurnLog, q: Mapping[str, Any], timezone: str = "") -> dict[str, Any]:
     """What the exchanges the filters match cost (#141): in all, by month, person, model, device and day, and the
-    costliest conversations (costs.report). Live turns only unless ?source= says otherwise."""
-    from .costs import report
+    costliest conversations (costs.report). Live turns only unless ?source= says otherwise. ?range= (month,
+    last-month, 30d, year, all) is worked out in the house's time zone."""
+    from .costs import range_bounds, report
     f = parse_filters(q)
+    if q.get("range"):                  # a range in the house's time zone, whatever the browser's (#141)
+        since, until = range_bounds(str(q["range"]), timezone)
+        f.update({k: v for k, v in (("since", since), ("until", until)) if v is not None})
     top = max(1, min(100, int(q.get("top") or 20)))
     return {"ok": True, **report(log.cost_rows(**f), timezone, top=top)}
 

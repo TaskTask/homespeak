@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from homespeak.voice.tools.base import Tool, ToolSet
-from homespeak.voice.turnlog.costs import DEFAULT_PRICES, Pricer, rate_for, report, turn_cost
+from homespeak.voice.turnlog.costs import DEFAULT_PRICES, Pricer, person_of, range_bounds, rate_for, report, turn_cost
 from homespeak.voice.turnlog.store import Recorder, TurnLog, TurnRecord
 from homespeak.voice.brains.base import TurnEvent
 
@@ -172,3 +172,52 @@ def test_the_costs_page_filters_live_turns(tmp_path):
     with pytest.raises(ValueError):
         costs_page(log, {"until": "later"})
     assert isinstance(log.db, sqlite3.Connection)
+
+
+def test_ranges_are_whole_months_and_years_in_the_houses_zone():
+    tz = "America/Los_Angeles"
+    now = 1798772400.0                           # 2027-01-01 03:00 UTC: still Dec 31 2026 in Los Angeles
+    dec1, jan1_27 = 1796112000.0, 1798790400.0   # 2026-12-01 and 2027-01-01 00:00 Los Angeles
+    nov1, jan1_26 = 1793516400.0, 1767254400.0   # 2026-11-01 00:00 (PDT) and 2026-01-01 00:00 Los Angeles
+    assert range_bounds("month", tz, now) == (dec1, None)
+    assert range_bounds("last-month", tz, now) == (nov1, dec1)
+    assert range_bounds("year", tz, now) == (jan1_26, None)
+    assert range_bounds("30d", tz, now) == (now - 30 * 86400, None)
+    assert range_bounds("all", tz, now) == (None, None)
+    assert range_bounds("month", "", now)[0] == jan1_27 - 8 * 3600   # UTC's January
+    assert range_bounds("last-month", tz, jan1_27 + 86400) == (dec1, jan1_27)   # across the year
+    with pytest.raises(ValueError):
+        range_bounds("week", tz, now)
+
+
+def test_the_costs_page_takes_a_range_in_the_houses_zone(monkeypatch):
+    from homespeak.voice.turnlog import costs
+    from homespeak.voice.turnlog.api import costs_page
+    log = TurnLog(None, pricer=Pricer())
+    log.save(spoken_turn(id="a", started_at=1796112000.0 - 60))          # Nov 30 23:59 in Los Angeles
+    log.save(spoken_turn(id="b", started_at=1796112000.0 + 60, session="s2"))
+    monkeypatch.setattr(costs.time, "time", lambda: 1796112000.0 + 86400)
+    assert costs_page(log, {"range": "month"}, "America/Los_Angeles")["total"]["turns"] == 1
+    assert costs_page(log, {"range": "last-month"}, "America/Los_Angeles")["total"]["turns"] == 1
+    with pytest.raises(ValueError):
+        costs_page(log, {"range": "fortnight"})
+
+
+def test_a_web_turn_is_for_who_it_was_taken_as():
+    t = lambda sp, wake: SimpleNamespace(speaker=sp, wake=wake)
+    # signed in as sam, the voice matched ryan: a conflict, taken as no one
+    assert person_of(t({"person": "ryan", "signed_in": "sam", "as": None, "via": "conflict"}, {"web": True})) == ""
+    assert person_of(t({"person": "sam", "signed_in": "sam", "as": "sam"}, {"web": True})) == "sam"
+    assert person_of(t({}, {"web": True, "user": "admin"})) == "admin"
+    assert person_of(t({"person": "ryan"}, {})) == "ryan"
+    assert person_of(t({}, {})) == ""
+
+
+def test_an_announcement_is_priced_at_its_own_voice():
+    p = Pricer().prices()
+    ann = lambda models: turn_cost(TurnRecord(id="a", started_at=DEC, brain="announce", reply="x" * 1000,
+                                              models=models), p)
+    assert ann({"tts": "elevenlabs/eleven_flash_v2_5"})["tts"] == pytest.approx(0.04)
+    assert ann({"tts": "fish/s1"})["tts"] == pytest.approx(0.015)
+    assert ann({"tts": ""})["tts"] == 0                                  # no voice: only the chime and the screen
+    assert ann({})["tts"] == pytest.approx(0.08)                        # a row from before: the default rate
