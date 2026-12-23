@@ -121,12 +121,13 @@ def _size(text: Any) -> dict[str, int] | None:
     """`800x480` (1.0 startup) or (w, h) (protocol 2 hello) as {w, h}; None when it isn't one."""
     if isinstance(text, (list, tuple)) and len(text) == 2:
         w, h = text
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (w, h)):
+            return None                 # a hello's numbers: only whole ones (never a float, inf or a bool)
     else:
         w, _, h = str(text or "").partition("x")
-    try:
+        if not (w.isdigit() and h.isdigit() and len(w) <= 5 and len(h) <= 5):
+            return None
         w, h = int(w), int(h)
-    except (TypeError, ValueError):
-        return None
     return {"w": w, "h": h} if 0 < w <= 8192 and 0 < h <= 8192 else None
 
 
