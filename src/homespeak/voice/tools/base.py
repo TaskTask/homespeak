@@ -201,6 +201,9 @@ class ToolCallRecord:
     args: dict[str, Any]
     result: dict[str, Any]
     ms: float
+    # a paid call the tool made ({cost, model}, from the tool's `_usage`): for the turn's cost (#141), never shown
+    # to the model
+    usage: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -234,4 +237,6 @@ class ToolSet:
                 result = await tool.handler(args, ctx)
             except Exception as e:  # noqa: BLE001 - a tool failure is reported to the model, not raised
                 result = {"error": f"{type(e).__name__}: {e}"}
-        return ToolCallRecord(name, args, result, (time.monotonic() - t0) * 1000)
+        usage = result.pop("_usage", None) if isinstance(result, dict) else None
+        return ToolCallRecord(name, args, result, (time.monotonic() - t0) * 1000,
+                              usage if isinstance(usage, dict) else {})

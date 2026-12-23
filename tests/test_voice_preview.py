@@ -176,7 +176,8 @@ async def test_preview_signed_in_only_and_cached(preview_client):
     r = await c.post("/api/chat/voice-preview", json=body, headers=h)
     assert r.status == 200 and r.headers["Content-Type"] == "audio/wav" and r.headers["X-Preview-Cache"] == "miss"
     first = await r.read()
-    assert c.calls == [{"agent": "rocky", "tts": ELEVEN, "text": "Hi Jordan, it's Rocky."}]
+    assert c.calls == [{"agent": "rocky", "tts": ELEVEN, "text": "Hi Jordan, it's Rocky.",
+                        "user": "admin"}]   # who asked: the preview's cost is theirs (#141)
     r = await c.post("/api/chat/voice-preview", json={**body, "agent": "default"}, headers=h)  # same voice: cached
     assert r.headers["X-Preview-Cache"] == "hit" and await r.read() == first and len(c.calls) == 1
     r = await c.post("/api/chat/voice-preview", json={**body, "tts": {**ELEVEN, "speed": 0.9}}, headers=h)

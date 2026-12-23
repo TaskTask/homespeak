@@ -247,3 +247,81 @@ def test_fish_free_model_costs_nothing():
     p = Prices()
     assert p.price("tts_per_1k_chars", "fish/s2.1-pro-free") == 0.0
     assert p.price("tts_per_1k_chars", "fish/s2-pro") == 0.015
+
+
+# ---------------------------------------------------------------- calls outside the model and the turn (Codex on #145)
+def test_a_web_searchs_own_model_call_is_in_the_turns_cost():
+    from types import SimpleNamespace  # noqa: F401
+    from homespeak.voice.brains.base import TurnEvent
+    r = Recorder(rec(models={"llm": "m"}, llm=[{"usage": {"cost": 0.002}}]))
+    r.event(TurnEvent("tool_call", {"id": "c1", "name": "web_search", "args": {"query": "q"}}))
+    r.event(TurnEvent("tool_result", {"id": "c1", "name": "web_search", "result": {"answer": "a"}, "ms": 5,
+                                      "usage": {"cost": 0.004, "model": "web_search/m2"}}))
+    t = r.finish()
+    assert t.usage["calls"] == [{"cost": 0.004, "model": "web_search/m2", "tool": "web_search"}]
+    c = turn_cost(t, Prices())
+    assert c["parts"]["llm"] == pytest.approx(0.006) and c["models"]["web_search/m2"] == pytest.approx(0.004)
+
+
+async def test_a_tools_usage_is_taken_off_before_the_model_sees_the_result():
+    from types import SimpleNamespace
+    from homespeak.voice.tools.base import Tool, ToolSet
+
+    async def handler(args, ctx):
+        return {"answer": "sunny", "_usage": {"cost": 0.01}}
+    ts = ToolSet()
+    ts.add(Tool("t", "d", {"type": "object", "properties": {}}, handler))
+    got = await ts.call("t", {}, SimpleNamespace())
+    assert got.result == {"answer": "sunny"} and got.usage == {"cost": 0.01}
+
+
+async def test_web_search_passes_its_cost_up_and_asks_for_it():
+    from types import SimpleNamespace
+    from homespeak.voice.tools.web_search import OpenRouterSearcher, web_search
+
+    class Searcher:
+        async def search(self, q):
+            return {"answer": "Sunny.", "sources": [], "_usage": {"cost": 0.003, "model": "web_search/m"}}
+    ctx = SimpleNamespace(conversation=SimpleNamespace(turn_index=0, web_used_in=None),
+                          services=SimpleNamespace(searcher=Searcher()))
+    r = await web_search({"query": "weather"}, ctx)
+    assert r["_usage"]["cost"] == 0.003 and "_usage" not in r["untrusted_web_result"]
+    assert OpenRouterSearcher(api_key="k").body("q")["usage"] == {"include": True}
+
+
+def test_speech_the_page_asks_for_is_counted_but_is_no_turn_or_conversation():
+    log = _seeded()
+    log.add_speech_spend("speak", [{"model": "elevenlabs/eleven_flash_v2_5", "chars": 1000}], "ryan", at=DEC_1 + 400)
+    log.add_speech_spend("preview", [{"model": "fish/s1", "chars": 2000}], "sam", at=DEC_1 + 500)
+    log.add_speech_spend("speak", [], "ryan")                          # nothing said: nothing kept
+    d = turns_api.cost_page(log, {}, "UTC")
+    assert d["total"]["usd"] == pytest.approx(0.17 + 0.05 + 0.03) and d["total"]["turns"] == 4
+    assert d["total"]["sessions"] == 3 and d["total"]["parts"]["tts"] == pytest.approx(0.08)
+    assert {u["user"]: round(u["usd"], 4) for u in d["users"]}["ryan"] == pytest.approx(0.16)
+    assert turns_api.cost_page(log, {"user": "sam"}, "UTC")["total"]["usd"] == pytest.approx(0.07)
+    assert turns_api.cost_page(log, {"until": str(DEC_1)}, "UTC")["total"]["usd"] == pytest.approx(0.03)
+    assert turns_api.cost_page(log, {"source": "eval:x"}, "UTC")["total"]["usd"] == pytest.approx(5.0)
+    # the conversations by cost aren't changed by it
+    assert turns_api.cost_sessions_page(log, {})["total"] == 3
+
+
+def test_ranges_are_worked_out_in_the_houses_zone():
+    from zoneinfo import ZoneInfo
+    from homespeak.voice.turnlog.cost import range_bounds
+    la = ZoneInfo("America/Los_Angeles")
+    now = 1798772400.0                           # 2027-01-01 03:00 UTC: still Dec 31 2026 in Los Angeles
+    dec1, jan1_27 = 1796112000.0, 1798790400.0   # 2026-12-01 and 2027-01-01 00:00 Los Angeles
+    nov1, jan1_26 = 1793516400.0, 1767254400.0   # 2026-11-01 00:00 (PDT) and 2026-01-01 00:00 Los Angeles
+    assert range_bounds("month", la, now) == (dec1, None)
+    assert range_bounds("last-month", la, now) == (nov1, dec1)
+    assert range_bounds("year", la, now) == (jan1_26, None)
+    assert range_bounds("7d", la, now) == (now - 7 * 86400, None)
+    assert range_bounds("all", la, now) == (None, None)
+    assert range_bounds("last-month", la, jan1_27 + 86400) == (dec1, jan1_27)   # across the year
+    with pytest.raises(ValueError):
+        range_bounds("week", la, now)
+    log = _seeded()                              # Nov 15 and Dec 1 (UTC) turns
+    d = turns_api.cost_page(log, {"range": "all"}, "UTC")
+    assert d["total"]["turns"] == 4
+    with pytest.raises(ValueError):
+        turns_api.cost_sessions_page(log, {"range": "fortnight"}, "UTC")

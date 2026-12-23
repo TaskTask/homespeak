@@ -361,7 +361,8 @@ class Core:
         b = await req.json()
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as s:
-                async with s.post(self.control_url + "/speak", json={"agent": b.get("agent"), "text": b.get("text")},
+                async with s.post(self.control_url + "/speak", json={"agent": b.get("agent"), "text": b.get("text"),
+                                                                    "user": req["user"]},
                                   headers={"Authorization": f"Bearer {read_token()}"}) as r:
                     if r.status >= 400:
                         body = await r.json(content_type=None)
@@ -404,7 +405,7 @@ class Core:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as s:
                 async with s.post(self.control_url + "/speak/preview",
-                                  json={"agent": agent or None, "tts": tts, "text": text},
+                                  json={"agent": agent or None, "tts": tts, "text": text, "user": req["user"]},
                                   headers={"Authorization": f"Bearer {read_token()}"}) as r:
                     if r.status >= 400:
                         body = await r.json(content_type=None)

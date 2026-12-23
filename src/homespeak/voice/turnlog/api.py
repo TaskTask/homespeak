@@ -96,12 +96,18 @@ def audio_file(log: TurnLog, name: str) -> Path | None:
     return p if p.is_file() else None
 
 
-def _range(q: Mapping[str, Any]) -> dict[str, Any]:
+def _range(q: Mapping[str, Any], tz: str | None = None) -> dict[str, Any]:
+    """?range= (month, last-month, 7d, 30d, year, all: worked out in the house's time zone, #141) or
+    ?since=&until=; ?source=; ?user=."""
+    from .cost import range_bounds, zone
     out: dict[str, Any] = {}
     for k in ("since", "until"):
         v = str(q.get(k) or "").strip()
         if v:
             out[k] = float(v)
+    if str(q.get("range") or "").strip():
+        since, until = range_bounds(str(q["range"]).strip(), zone(tz))
+        out.update({k: v for k, v in (("since", since), ("until", until)) if v is not None})
     src = q.get("source")
     out["source"] = "live" if src is None else ("" if str(src) in ("", "all", "*") else str(src))
     if "user" in q:
@@ -112,14 +118,14 @@ def _range(q: Mapping[str, Any]) -> dict[str, Any]:
 def cost_page(log: TurnLog, q: Mapping[str, Any], tz: str | None = None) -> dict[str, Any]:
     """The Cost and Monthly summary pages: the range's total, per user, per part and model, and per month (in
     the house's time zone). ?since=&until= (epoch seconds), ?user= (one person; "" is nobody known)."""
-    f = _range(q)
+    f = _range(q, tz)
     out = log.cost_summary(tz=tz, **f)
     return {"ok": True, **out, "people": log.cost_users(f["source"] or "live"), "timezone": tz or "UTC"}
 
 
-def cost_sessions_page(log: TurnLog, q: Mapping[str, Any]) -> dict[str, Any]:
+def cost_sessions_page(log: TurnLog, q: Mapping[str, Any], tz: str | None = None) -> dict[str, Any]:
     """Conversations with what each cost and whom it was for: ?sort=recent|cost, the range and ?user=, paged."""
-    f = _range(q)
+    f = _range(q, tz)
     limit, offset = page_args(q, default=50)
     limit = min(limit, 200)
     sort = "cost" if q.get("sort") == "cost" else "recent"

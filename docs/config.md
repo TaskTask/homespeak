@@ -129,7 +129,11 @@ names out. ElevenLabs bills keyterm prompting as a premium on the audio transcri
 **Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
 but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio list prices, Dec 2026). Set
 your plan's own rate, or a model the list doesn't know, here; a model takes the price of the longest key it starts
-with. A change prices every turn in the log again at the next reload.
+with. A change prices every turn in the log again at the next reload. A web search's own model call is counted
+with the turn's model cost (what OpenRouter charged). Speech the page asks for outside any turn (a reply read out
+with "Speak replies" or ▶ Play, the agent editor's voice preview) is kept apart (`speech_spend` in the turn log) and
+counted in the totals for the person signed in, as no turn and no conversation. The page's ranges (this month, last
+month, this year...) are worked out on the server in the house's time zone, the same as the months.
 
 ```yaml
 costs:

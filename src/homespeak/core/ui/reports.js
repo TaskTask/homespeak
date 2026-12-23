@@ -51,24 +51,17 @@ export const PART_TEXT = { llm: "Model (OpenRouter)", stt: "Speech to text", key
 
 export const userText = (u) => (u ? u : "Not recognised");
 
-// The range a preset means, in the browser's time: {since, until} epoch seconds (either may be missing).
-export function rangeOf(preset, now = new Date()) {
-  const y = now.getFullYear(), m = now.getMonth();
-  const s = (d) => Math.floor(d.getTime() / 1000);
-  switch (preset) {
-    case "month": return { since: s(new Date(y, m, 1)) };
-    case "last-month": return { since: s(new Date(y, m - 1, 1)), until: s(new Date(y, m, 1)) };
-    case "7d": return { since: s(now) - 7 * 86400 };
-    case "30d": return { since: s(now) - 30 * 86400 };
-    case "year": return { since: s(new Date(y, 0, 1)) };
-    default: return {};
-  }
+// The range a preset means: its name, which the server works out in the house's time zone (not the browser's,
+// so "this month" is the same month the Monthly summary shows). All time is no range.
+export function rangeOf(preset) {
+  return PRESETS.some(([k]) => k === preset) && preset !== "all" ? { range: preset } : {};
 }
 export const PRESETS = [["month", "This month"], ["last-month", "Last month"], ["7d", "Last 7 days"],
   ["30d", "Last 30 days"], ["year", "This year"], ["all", "All time"]];
 
 export function rangeQuery(range = {}, extra = {}) {
   const p = new URLSearchParams();
+  if (range.range) p.set("range", range.range);
   if (range.since != null) p.set("since", String(range.since));
   if (range.until != null) p.set("until", String(range.until));
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) p.set(k, String(v));

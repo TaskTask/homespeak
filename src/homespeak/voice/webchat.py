@@ -34,6 +34,7 @@ from .devices.hub import SPEAKER_PROMPT_WAIT_S, DeviceConversation, keep_convers
 from .speakers import commands
 from .speakers.commands import voice_command
 from .speakers.identity import log_entry, login_person, page_event, web_identity
+from .speech.base import tts_usage
 from .tools.phone import remember_reply
 from .protocol import FRAME_BYTES
 from .tools.base import DeviceContext, ToolContext, ToolSet, keep_for_history
@@ -429,8 +430,21 @@ class WebChat:
         await send({"t": "tool", "name": name, "args": {}})
         await send({"t": "delta", "text": say})
 
-    async def speak(self, agent: str | None, text: str) -> bytes:
-        """The agent's voice saying `text`, as a WAV (16 kHz mono): the same speech as its devices get."""
+    def _spent(self, kind: str, usage: list[dict[str, Any]], user: str | None) -> None:
+        """Speech the page asked for outside any turn, in the turn log's costs (#141), for the person signed in
+        (else the sign-in). Never fails the speech."""
+        log_ = getattr(self.hub, "turnlog", None)
+        if log_ is None or not usage:
+            return
+        try:
+            who = login_person(self.hub.services.features, user) or (user or "")
+            log_.add_speech_spend(kind, usage, who)
+        except Exception:  # noqa: BLE001
+            log.exception("speech cost")
+
+    async def speak(self, agent: str | None, text: str, user: str | None = None) -> bytes:
+        """The agent's voice saying `text`, as a WAV (16 kHz mono): the same speech as its devices get. `user`: who
+        asked (the costs)."""
         agent = self._agent(agent)
         text = (text or "").strip()
         if not text:
@@ -448,18 +462,34 @@ class WebChat:
         if tts is None:
             raise ChatError(f"agent {agent} has no voice")
         pcm = bytearray()
-        for part, language in split_translations(text, self._translations):
-            if language is None:
-                async for chunk in tts.synthesize(part):
-                    pcm += chunk
-                continue
-            other = language_tts(tts)
-            kw = {"language": language} if getattr(other, "takes_language", False) else {}
-            async for chunk in other.synthesize(part, **kw):
-                pcm += chunk
+        usage: list[dict[str, Any]] = []
+        try:
+            for part, language in split_translations(text, self._translations):
+                if language is None:
+                    meter: dict[str, Any] = {}
+                    try:
+                        async for chunk in self._synth(tts, part, meter):
+                            pcm += chunk
+                    finally:
+                        usage.append(tts_usage(tts, part, used=meter.get("model")))
+                    continue
+                other = language_tts(tts)
+                kw = {"language": language} if getattr(other, "takes_language", False) else {}
+                try:
+                    async for chunk in other.synthesize(part, **kw):
+                        pcm += chunk
+                finally:
+                    usage.append(tts_usage(other, part, language))
+        finally:
+            self._spent("speak", usage, user)
         return wav_bytes(bytes(pcm))
 
-    async def preview(self, agent: str | None, tts_cfg: dict[str, Any], text: str) -> bytes:
+    @staticmethod
+    def _synth(tts: Any, text: str, meter: dict[str, Any]):
+        """A voice that says which model it used (a Fish voice that fell back) is asked to."""
+        return tts.synthesize(text, meter=meter) if getattr(tts, "takes_meter", False) else tts.synthesize(text)
+
+    async def preview(self, agent: str | None, tts_cfg: dict[str, Any], text: str, user: str | None = None) -> bytes:
         """The agent editor's voice preview (D66): `text` in a voice that may not be saved yet, as a WAV. `tts_cfg`
         is agents.preview_tts's checked block; {} is the voice the agent's brain has of its own (the editor's
         "Server default"). No fallback voice: if the chosen provider fails, the page says so rather than playing
@@ -483,8 +513,12 @@ class WebChat:
             if tts is None:
                 raise ChatError("this agent's brain has no voice of its own; choose a speech provider")
         pcm = bytearray()
-        async for chunk in tts.synthesize(text):
-            pcm += chunk
+        meter: dict[str, Any] = {}
+        try:
+            async for chunk in self._synth(tts, text, meter):
+                pcm += chunk
+        finally:
+            self._spent("preview", [tts_usage(tts, text, used=meter.get("model"))], user)
         if not pcm:
             raise ChatError("the speech provider sent no audio")
         return wav_bytes(bytes(pcm))
