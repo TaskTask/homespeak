@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from . import protocol as wire
 from . import templates as tpl
-from .model import local_now
+from .model import local_now, page_group
 
 StateFn = Callable[[str], dict[str, Any] | None]
 
@@ -261,6 +261,11 @@ def _nav_pair(doc: dict[str, Any], page: dict[str, Any]) -> list[str]:
         else:
             icon = wire.glyph(page.get("up_icon") or "arrow-up-bold") or wire.glyph("arrow-up-bold")
             up = wire.nav_button(f"navigate.{home}", icon)
+        group = page_group(doc, page["id"])
+        if group:
+            # A page group (a loop): the right button is the next page of the group, the last back to the first.
+            nxt = group[(group.index(page["id"]) + 1) % len(group)]
+            return up + wire.nav_button(f"navigate.{nxt}", wire.glyph("arrow-right-bold"))
         return up + _own_nav(doc, page)
     pages = carousel(doc)
     ids = [p["id"] for p in pages]

@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 from . import p2
 from . import protocol as wire
 from . import templates as tpl
-from .model import ScreenError, load_dir, local_now
+from .model import ScreenError, load_dir, local_now, page_group
 from .render import (PICTURE_PAGE, Frame, driver_for, in_quiet_hours, light_detail, page_by_id, picture_frame,
                      render, shutter_detail, startup_page, wake_page)
 
@@ -715,6 +715,13 @@ class ScreenEngine:
         live = self.live.setdefault(name, {})
         if entity.startswith("navigate."):
             target = entity.split(".", 1)[1]
+            if value in ("swipe_next", "swipe_prev"):
+                # A swipe on a page of a page group moves through the group, either way (firmware that says
+                # swipes: homespeak-hardware e98b4f9); anywhere else it is the press of that side's button.
+                group = page_group(doc, str(live.get("page") or ""))
+                if group:
+                    step = 1 if value == "swipe_next" else -1
+                    target = group[(group.index(live["page"]) + step) % len(group)]
             if page_by_id(doc, target):
                 await self.show(name, target)
             return
