@@ -157,10 +157,10 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
 
 | State | Ring |
 |---|---|
-| Starting, XMOS flashing, Improv | FutureProofHomes' own |
-| No Wi-Fi | FutureProofHomes' "no connection" |
+| XMOS flashing, Improv | FutureProofHomes' own |
+| Starting, or no Wi-Fi | a dim blue twinkle (8%), so a restart in the night doesn't light a dark room |
 | Pairing (waiting for approval) | amber twinkle |
-| Offline (no link to Homespeak) | purple twinkle |
+| Offline (no link to Homespeak) | a dim purple twinkle (10%) |
 | Woken, waiting for the turn | their "waiting for command" |
 | Listening | their listening |
 | Thinking | their thinking |

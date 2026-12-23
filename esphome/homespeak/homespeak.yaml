@@ -274,10 +274,9 @@ script:
             id(control_leds_xmos_flasher_state_update).execute();
           } else if (id(improv_ble_in_progress)) {
             id(control_leds_improv_ble_state).execute();
-          } else if (id(init_in_progress)) {
-            id(control_leds_init_state).execute();
-          } else if (!id(wifi_id).is_connected()) {
-            id(control_leds_no_ha_connection_state).execute();
+          } else if (id(init_in_progress) || !id(wifi_id).is_connected()) {
+            // booting or no Wi-Fi: dim (FutureProofHomes' 66% twinkle lit a dark bedroom at every restart)
+            id(control_leds_homespeak_starting).execute();
           } else if (id(volume_buttons_touched)) {
             id(control_leds_volume_buttons_touched).execute();
           } else if (id(btn_action).state) {
@@ -361,11 +360,24 @@ script:
           id: voice_assistant_leds
           effect: "Twinkle"
 
-  # No link to Homespeak (Wi-Fi is up): slow purple twinkle until it reconnects.
+  # Booting, or no Wi-Fi yet: a dim blue twinkle, so a restart in the night (a power cut, an update) doesn't light
+  # up a dark room. Ryan, Dec 22: "come up dim or dark in a dark room too, not bright".
+  - id: control_leds_homespeak_starting
+    then:
+      - light.turn_on:
+          brightness: 8%
+          red: 9.4%
+          green: 73.3%
+          blue: 94.9%
+          id: voice_assistant_leds
+          effect: "Twinkle"
+
+  # No link to Homespeak (Wi-Fi is up): a dim, slow purple twinkle until it reconnects (a server restart in the
+  # night must not light the room either).
   - id: control_leds_homespeak_offline
     then:
       - light.turn_on:
-          brightness: 50%
+          brightness: 10%
           red: 60%
           green: 0%
           blue: 100%
