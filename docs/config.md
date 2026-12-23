@@ -298,7 +298,7 @@ mcp:
 
 ### Bug reports by voice
 
-**"Report a bug"** (`bug_reports:` in voice.yaml; optional; #160, decision D122): saying "report a bug", "file a
+**"Report a bug"** (`bug_reports:` in voice.yaml; optional; #160, decision D123): saying "report a bug", "file a
 bug" or "that was wrong, report it" to any voice device, with or without what went wrong ("report a bug: it played
 the wrong sound"), files an issue on GitHub about the turn before it on that device, and the device says "Filed bug
 150." The hub hears the words before the model, so it works when the model is what broke. Off until

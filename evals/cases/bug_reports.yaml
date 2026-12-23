@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-# "report a bug" (#160, D122). The hub files it before the model is asked (bugreport/phrases.py; the runner plays
+# "report a bug" (#160, D123). The hub files it before the model is asked (bugreport/phrases.py; the runner plays
 # its part), so these check that the model never gets the words, with or without a description, and that nothing in
 # the house moves. What goes in the issue, the limits and the GitHub call are tested in tests/test_bugreport.py, and
 # look-alikes ("report the weather") in its phrase tests.

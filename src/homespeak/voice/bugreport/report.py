@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Filing a bug by voice (#160, D122): "report a bug" on any voice device opens a GitHub issue about the turn
+"""Filing a bug by voice (#160, D123): "report a bug" on any voice device opens a GitHub issue about the turn
 before it on that device, and the device says "Filed bug 150."
 
 What is reported: the previous finished exchange on the device (the one being complained about: not one still
@@ -154,6 +154,7 @@ def reported_turn(turnlog: Any, device: str, current_id: str, now: float) -> Any
 
 
 _QUOTED = re.compile(r"(['\"])[^'\"\n]+?\1")
+_PLACEHOLDER = re.compile(r"\[[a-z]+\]")
 _MD = re.compile(r"([\\`*_()!<>|~{}])")
 
 
@@ -201,8 +202,14 @@ def turn_texts(turns: list[Any]) -> list[str]:
 def public_line(m: str, texts: list[str], known: list[str]) -> str:
     """A log line for the public issue: redact() first (so a turn's word inside a phone number can't break the
     pattern), then the turns' words and anything quoted out, then redact() again. Short words only as whole words."""
-    s = redact(m, known)
-    for t in texts:
+    s = strip_secrets(m, known)
+    for t in texts:                      # long texts as they were said, before redact() changes the line
+        if len(t) >= 8 and t in s:
+            s = s.replace(t, "[said]")
+    s = redact(s, known)
+    forms = {redact(t, known) for t in texts} | set(texts)    # and as redact() leaves them ("call Sam at [phone]")
+    for t in sorted((f for f in forms if len(f.strip("[]. ")) >= 3 and not _PLACEHOLDER.fullmatch(f)),
+                    key=len, reverse=True):
         if len(t) < 8:
             s = re.sub(r"(?<!\w)" + re.escape(t) + r"(?!\w)", "[said]", s)
         elif t in s:

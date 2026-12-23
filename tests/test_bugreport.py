@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Filing a bug by voice (#160, D122): the words, what goes in the public issue and what never does, the limits,
+"""Filing a bug by voice (#160, D123): the words, what goes in the public issue and what never does, the limits,
 the GitHub call (against a fake API), and the hub's whole turn: "report a bug" after a turn files an issue about
 that turn and says "Filed bug 150."."""
 import asyncio
@@ -454,3 +454,13 @@ async def test_with_bug_reports_off_the_words_go_to_the_model(make_hub, github):
     await wait_follow_up(sat)
     assert len(hub.llm.requests) == 1 and not github.seen
     await hub.cancel_turn(sat)
+
+
+def test_a_turns_text_with_a_phone_number_or_address_still_comes_out():
+    from homespeak.voice.bugreport.report import public_line, turn_texts
+    texts = turn_texts([TurnRecord(id="a", started_at=1, tool_calls=[
+        {"name": "send_to_phone", "args": {"message": "call Sam at 555-123-4567"},
+         "result": {"to": "dinner at 12 Elm Street with Pat"}}])])
+    for line in ("sent call Sam at 555-123-4567 now", "route: dinner at 12 Elm Street with Pat"):
+        out = public_line(line, texts, [])
+        assert "Sam" not in out and "Pat" not in out and "[said]" in out, out
