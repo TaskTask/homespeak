@@ -212,7 +212,12 @@ def test_the_conversations_by_cost_and_whom():
     assert a["users"] == ["ryan"] and a["unattributed"] and a["turns"] == 2 and a["usd"] == pytest.approx(0.03)
     assert [s["id"] for s in turns_api.cost_sessions_page(log, {})["sessions"]] == ["s-c", "s-b", "s-a"]
     assert [s["id"] for s in turns_api.cost_sessions_page(log, {"user": "sam"})["sessions"]] == ["s-b"]
-    assert [s["id"] for s in turns_api.cost_sessions_page(log, {"user": ""})["sessions"]] == ["s-a"]
+    unknown = turns_api.cost_sessions_page(log, {"user": ""})["sessions"]
+    assert [s["id"] for s in unknown] == ["s-a"]
+    # only that person's turns in a shared conversation: the rows add up to their total
+    assert unknown[0]["usd"] == pytest.approx(0.02) and unknown[0]["turns"] == 1 and unknown[0]["users"] == []
+    ryan = turns_api.cost_sessions_page(log, {"user": "ryan"})["sessions"]
+    assert {s["id"]: round(s["usd"], 4) for s in ryan} == {"s-c": 0.10, "s-a": 0.01}
     page = turns_api.cost_sessions_page(log, {"limit": "2"})
     assert len(page["sessions"]) == 2 and page["next_offset"] == 2
     summary = turns_api.sessions_page(log, {})["sessions"]

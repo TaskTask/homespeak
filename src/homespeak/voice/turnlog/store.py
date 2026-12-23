@@ -396,21 +396,20 @@ class TurnLog:
     def cost_sessions(self, since: float | None = None, until: float | None = None, source: str = "live",
                       user: str | None = None, sort: str = "recent", limit: int = 50,
                       offset: int = 0) -> tuple[list[dict[str, Any]], int]:
-        """Conversations with what they cost and whom: ([row], how many in all). sort: recent | cost."""
+        """Conversations with what they cost and whom: ([row], how many in all). sort: recent | cost. With `user`,
+        each conversation's turns, cost and people are that person's only, so the rows add up to their total."""
         where, args = self._where(source=source, since=since, until=until)
-        having = ""
-        hargs: list[Any] = []
         if user is not None:
-            having = " HAVING SUM(CASE WHEN COALESCE(user, '') = ? THEN 1 ELSE 0 END) > 0"
-            hargs.append(user)
+            where += (" AND " if where else " WHERE ") + "COALESCE(user, '') = ?"
+            args.append(user)
         base = (f"SELECT session, MIN(started_at) AS first, MAX(started_at) AS last, COUNT(*) AS n, "
                 f"SUM(COALESCE(cost_usd, 0)) AS usd, MIN(device), GROUP_CONCAT(DISTINCT COALESCE(user, '')), "
-                f"MAX(room) FROM turns{where} GROUP BY session{having}")
-        total = self.db.execute(f"SELECT COUNT(*) FROM ({base})", (*args, *hargs)).fetchone()[0]
+                f"MAX(room) FROM turns{where} GROUP BY session")
+        total = self.db.execute(f"SELECT COUNT(*) FROM ({base})", args).fetchone()[0]
         order = "usd DESC, last DESC" if sort == "cost" else "last DESC"
         out = []
         for sid, first, last, n, usd, device, users, room in self.db.execute(
-                f"{base} ORDER BY {order} LIMIT ? OFFSET ?", (*args, *hargs, int(limit), int(offset))):
+                f"{base} ORDER BY {order} LIMIT ? OFFSET ?", (*args, int(limit), int(offset))):
             out.append({"id": sid, "started_at": first, "last_at": last, "turns": n, "usd": round(usd or 0, 6),
                         "device": device or "", "room": room or "",
                         "users": sorted(set((users or "").split(",")) - {""}),
