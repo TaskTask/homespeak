@@ -37,7 +37,6 @@ static constexpr size_t kMicCapInternal = 2560;        // 160 ms, if there is no
 static constexpr size_t kMaxSoundBytes = 4 * 1024 * 1024;  // a .nsnd from the server (PSRAM)
 static constexpr double kSpeakerIdleS = 2.0;           // stop the speaker after this much silence
 static constexpr int kUnauthorizedToPair = 3;          // 401s in a row before pairing again
-static constexpr int kFailuresToFind = 5;              // failed connects before looking the server up again
 
 HomespeakComponent::HomespeakComponent() : sat_(*this, mixer_, assets_) {}
 
@@ -235,8 +234,19 @@ void HomespeakComponent::loop() {
         break;
       case Phase::BACKOFF:
         if (now >= this->retry_at_ && WsLink::closing()) {
-          this->retry_at_ = now + 0.25;  // the last link is still being torn down: one TLS session at a time
+          // the last link is still being torn down: one TLS session at a time, but not forever (#166)
+          if (this->closing_since_ <= 0.0)
+            this->closing_since_ = now;
+          if (now - this->closing_since_ > ::hs_core::Reconnect::kReapStuckS) {
+            ESP_LOGE(TAG, "The last link's teardown has been stuck for %.0f s: giving it up and connecting anyway",
+                     now - this->closing_since_);
+            WsLink::abandon_closing();
+            this->closing_since_ = 0.0;
+          } else {
+            this->retry_at_ = now + 0.25;
+          }
         } else if (now >= this->retry_at_) {
+          this->closing_since_ = 0.0;
           if (this->after_backoff_ == Phase::FIND)
             this->start_find_();
           else
@@ -254,8 +264,15 @@ void HomespeakComponent::loop() {
         WsLink::Event e;
         while ((this->phase_ == Phase::CONNECTING || this->phase_ == Phase::CONNECTED) && this->link_.pop(e))
           this->handle_device_event_(e);
+        this->link_watchdog_(now);
         break;
       }
+      case Phase::FIND:
+        if (now - this->phase_since_ > ::hs_core::Reconnect::kFindTimeoutS) {
+          ESP_LOGW(TAG, "The mDNS lookup didn't answer in %.0f s", now - this->phase_since_);
+          this->find_failed_();
+        }
+        break;
       default:
         break;
     }
@@ -337,6 +354,8 @@ void HomespeakComponent::sntp_prefer_gateway_() {
 }
 
 void HomespeakComponent::set_phase_(Phase p) {
+  if (p != this->phase_)
+    this->phase_since_ = this->now_();
   this->phase_ = p;
   this->sat_.set_pairing(p == Phase::PAIRING || p == Phase::PAIR_STOPPED);
   this->sat_.set_offline(p != Phase::CONNECTED);
@@ -469,7 +488,7 @@ void HomespeakComponent::handle_pair_event_(const WsLink::Event &e) {
       this->log_rejected_certificate_();
       this->link_.close();
       // Couldn't reach it (or the certificate wasn't the pinned one): after a few tries look the server up again.
-      if (++this->failures_ >= kFailuresToFind && this->server_.empty()) {
+      if (++this->failures_ >= ::hs_core::Reconnect::kFailuresToFind && this->server_.empty()) {
         this->failures_ = 0;
         this->after_(10, Phase::FIND);
       } else {
@@ -575,21 +594,53 @@ void HomespeakComponent::handle_device_event_(const WsLink::Event &e) {
   }
 }
 
-// The link dropped or never came up: wait (2, 5, 10, 30, 60 s) and try again; after a few failed connects look the
-// server up again in case it moved.
+// The link dropped or never came up: wait (2, 5, 10, 30, 60 s) and try again, forever; after a few failed connects
+// look the server up again in case it moved (reconnect.h, #166).
 void HomespeakComponent::link_lost_(bool count_failure) {
   if (this->phase_ == Phase::CONNECTED)
     this->sat_.link_down(this->now_());
   this->link_.close();
-  if (count_failure)
-    this->failures_++;
-  static const double kDelays[] = {2, 5, 10, 30, 60};
-  const int i = std::min(std::max(this->failures_ - 1, 0), 4);
-  if (this->failures_ >= kFailuresToFind && this->server_.empty()) {
-    this->failures_ = 0;
-    this->after_(kDelays[i], Phase::FIND);
+  this->dead_since_ = 0.0;
+  const auto r = ::hs_core::Reconnect::link_lost(this->failures_, count_failure, this->server_.empty());
+  this->after_(r.delay_s, r.find ? Phase::FIND : Phase::CONNECTING);
+}
+
+// Nothing may leave the link waiting for an event that never comes (#166): a connect that doesn't answer, or a link
+// the client says is down with no event to say so, counts as a failed attempt and the backoff goes on.
+void HomespeakComponent::link_watchdog_(double now) {
+  if (this->phase_ == Phase::CONNECTING) {
+    if (now - this->phase_since_ > ::hs_core::Reconnect::kConnectTimeoutS) {
+      ESP_LOGW(TAG, "No answer from Homespeak in %.0f s; trying again", now - this->phase_since_);
+      this->link_lost_(true);
+    }
+    return;
+  }
+  if (this->phase_ != Phase::CONNECTED)
+    return;
+  if (this->link_.connected()) {
+    this->dead_since_ = 0.0;
+    return;
+  }
+  if (this->dead_since_ <= 0.0)
+    this->dead_since_ = now;
+  if (now - this->dead_since_ > ::hs_core::Reconnect::kDeadLinkS) {
+    ESP_LOGW(TAG, "The link is down but nothing said so; connecting again");
+    this->link_lost_(false);
+  }
+}
+
+// The mDNS lookup found nothing: back to the known address if there is one, never round the lookup alone (#166:
+// the server's advert may be off).
+void HomespeakComponent::find_failed_() {
+  const auto r = ::hs_core::Reconnect::find_failed(this->address_.has_value());
+  if (r.find) {
+    ESP_LOGW(TAG, "No Homespeak with this firmware's certificate pin on the network; looking again in %.0f s",
+             r.delay_s);
+    this->after_(r.delay_s, Phase::FIND);
   } else {
-    this->after_(kDelays[i], Phase::CONNECTING);
+    ESP_LOGW(TAG, "No Homespeak advert on the network; trying %s again in %.0f s",
+             ::hs_core::server_url(*this->address_).c_str(), r.delay_s);
+    this->after_(r.delay_s, Phase::CONNECTING);
   }
 }
 
@@ -872,8 +923,7 @@ void HomespeakComponent::handle_result_(Result &r) {
           this->write_stored_();
         this->next_step_();
       } else {
-        ESP_LOGW(TAG, "No Homespeak with this firmware's certificate pin on the network; looking again in 10 s");
-        this->after_(10, Phase::FIND);
+        this->find_failed_();
       }
       break;
     case Job::FETCH:

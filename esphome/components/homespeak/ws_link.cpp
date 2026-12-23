@@ -84,7 +84,9 @@ static void reap_task(void *arg) {
     if (esp_websocket_client_is_connected(c))
       esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
     esp_websocket_client_destroy(c);  // waits for the client's task to stop: fine here
-    s_reaping.fetch_sub(1);
+    int n = s_reaping.load();
+    while (n > 0 && !s_reaping.compare_exchange_weak(n, n - 1)) {
+    }
   }
 }
 
@@ -108,6 +110,13 @@ static bool reap_later(esp_websocket_client_handle_t c) {
 }
 
 bool WsLink::closing() { return s_reaping.load() > 0; }
+
+void WsLink::abandon_closing() {
+  // The stuck task keeps its queue; the next close makes a new task and queue. A client it frees later only
+  // lowers the count, which is floored at 0 here.
+  s_reap_queue = nullptr;
+  s_reaping.store(0);
+}
 
 // ------------------------------------------------------------------------------------------------------ the link
 bool WsLink::open(const std::string &uri, const std::string &headers) {
