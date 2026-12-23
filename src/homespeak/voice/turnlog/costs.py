@@ -64,6 +64,11 @@ def rate_for(table: Mapping[str, float], model: str) -> float:
     return rate
 
 
+def speech_cost(prices: Mapping[str, Any], model: str, chars: int) -> float:
+    """Text to speech outside any turn (the page reading a reply out, a voice preview), at the model's rate."""
+    return round(chars / 1000 * rate_for(prices["tts_per_1k_chars"], model or ""), 6)
+
+
 def _num(v: Any) -> float:
     try:
         return float(v or 0)
@@ -177,8 +182,10 @@ def _blank() -> dict[str, Any]:
 
 
 def _add(b: dict[str, Any], c: Mapping[str, Any], session: str) -> None:
-    b["turns"] += 1
-    b["sessions"].add(session)
+    """A turn's cost, or (session "") speech outside any turn, which counts as neither a turn nor a conversation."""
+    if session:
+        b["turns"] += 1
+        b["sessions"].add(session)
     for k in ("total", *KINDS):
         b[k] += _num(c.get(k))
 
@@ -190,7 +197,8 @@ def _done(b: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 def report(rows: Iterable[tuple[float, str, str, str, Mapping[str, Any]]], timezone: str = "",
            top: int = 20) -> dict[str, Any]:
-    """The Reports page's sums over (started_at, session, device, person, cost) rows: in all, by month (each with
+    """The Reports page's sums over (started_at, session, device, person, cost) rows (session "": speech outside
+    any turn): in all, by month (each with
     its people and models), by person, by model or provider, by device, by day, and the costliest conversations.
     Months and days are in the house's time zone."""
     tz = _tz(timezone)
@@ -215,12 +223,13 @@ def report(rows: Iterable[tuple[float, str, str, str, Mapping[str, Any]]], timez
         _add(people.setdefault(person, _blank()), c, session)
         _add(devices.setdefault(device, _blank()), c, session)
         _add(days.setdefault(day_of(started, tz), _blank()), c, session)
-        s = sessions.setdefault(session, {"id": session, "device": device, "started_at": started, "total": 0.0,
-                                          "turns": 0, "people": set()})
-        s["total"] += _num(c.get("total"))
-        s["turns"] += 1
-        if person:
-            s["people"].add(person)
+        if session:
+            s = sessions.setdefault(session, {"id": session, "device": device, "started_at": started, "total": 0.0,
+                                              "turns": 0, "people": set()})
+            s["total"] += _num(c.get("total"))
+            s["turns"] += 1
+            if person:
+                s["people"].add(person)
         unpriced += int(_num(c.get("unpriced_tokens")))
 
     def ranked(d: Mapping[str, float]) -> list[dict[str, Any]]:

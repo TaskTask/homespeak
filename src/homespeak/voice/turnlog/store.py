@@ -288,6 +288,10 @@ class TurnLog:
         self.db.execute("CREATE TABLE IF NOT EXISTS timer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, "
                         "kind TEXT, item TEXT, device TEXT, event TEXT, name TEXT, detail TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS timer_events_at ON timer_events(at)")
+        # paid calls outside any turn (the page reading a reply out, a voice preview; #141)
+        self.db.execute("CREATE TABLE IF NOT EXISTS extra_costs (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, "
+                        "kind TEXT, device TEXT, person TEXT, model TEXT, units REAL, cost REAL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS extra_costs_at ON extra_costs(at)")
         self.db.commit()
         self._backfill()
         self.audio_dir = Path(audio_dir) if audio_dir else None
@@ -348,8 +352,17 @@ class TurnLog:
             n += len(out)
         return n
 
+    def add_cost(self, kind: str, model: str, usd: float, units: float = 0, person: str = "", device: str = "",
+                 at: float | None = None) -> None:
+        """A paid call outside any turn: speech the page asked for (kind speak or preview, units the characters)."""
+        self.db.execute("INSERT INTO extra_costs (at, kind, device, person, model, units, cost) VALUES (?,?,?,?,?,?,?)",
+                        (at or time.time(), kind, device, person, model, float(units), float(usd)))
+        self.db.commit()
+
     def cost_rows(self, **filters: Any) -> Iterator[tuple[float, str, str, str, dict[str, Any]]]:
-        """(started_at, session, device, person, cost) of every row the filters match, oldest first (costs.report)."""
+        """(started_at, session, device, person, cost) of every row the filters match, oldest first (costs.report),
+        then the paid calls outside any turn (session ""; only when no filter but device and time is set: they
+        have no words, status or session)."""
         from .costs import person_of
         where, args = self._where(**filters)
         cur = self.db.execute(f"SELECT started_at, session, device, speaker, wake, cost FROM turns{where} "
@@ -366,6 +379,23 @@ class TurnLog:
             for started, session, device, speaker, wake, cost in rows:
                 who = person_of(TurnRecord(id="", started_at=0, speaker=js(speaker), wake=js(wake)))
                 yield float(started or 0), session or "", device or "", who, js(cost)
+        if any(filters.get(k) for k in ("room", "session", "status", "q")) or \
+                filters.get("source", "live") not in ("live", "", None):
+            return
+        conds, args = [], []
+        if filters.get("device"):
+            conds.append("device = ?")
+            args.append(filters["device"])
+        for col, op in (("since", ">="), ("until", "<")):
+            if filters.get(col) is not None:
+                conds.append(f"at {op} ?")
+                args.append(float(filters[col]))
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        for at, kind, device, person, model, usd in self.db.execute(
+                f"SELECT at, kind, device, person, model, cost FROM extra_costs{where} ORDER BY at, id", args):
+            usd = float(usd or 0)
+            yield float(at or 0), "", device or "", person or "", {
+                "llm": 0.0, "stt": 0.0, "tts": usd, "total": usd, "by_model": {model or kind: usd}, "extra": kind}
 
     def mark_interrupted(self) -> int:
         """At start: exchanges a stopped or crashed server left in progress. Returns how many."""

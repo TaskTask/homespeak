@@ -322,7 +322,8 @@ brain's model, a realtime brain, a web search) cost what OpenRouter billed (its 
 text to speech aren't priced in any response, so they are estimated from each turn-log row: the time listened (to the
 end of speech, plus the final transcript) at the STT model's hourly rate, plus the keyterm premium when the session
 had a keyterm list (D97), and the spoken reply's characters at the TTS model's rate. A typed web chat costs only its
-model calls; an announcement only its speech. The defaults are ElevenLabs' API prices as of Dec 2026; set `costs:` in
+model calls (a reply the page reads out, and a voice preview, are counted on their own); an announcement only its
+speech. The defaults are ElevenLabs' API prices as of Dec 2026; set `costs:` in
 voice.yaml when they change. A rate table's keys are model-name prefixes (the longest that fits wins), and `default`
 covers the rest; a plain number sets `default`.
 

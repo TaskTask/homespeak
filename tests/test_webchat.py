@@ -319,6 +319,22 @@ async def test_speak_returns_the_agents_voice_as_wav(make_chat):
         await chat.speak(None, "")
 
 
+async def test_speech_the_page_asks_for_is_in_the_costs(make_chat):
+    """#141 (Codex review on #145): a reply read out on the page is text to speech outside any turn."""
+    from homespeak.voice.turnlog.costs import Pricer
+    chat = make_chat([])
+    log = chat.hub.turnlog
+    await chat.speak(None, "Lamp is off now.", user="admin")
+    assert list(log.cost_rows()) == []                  # no pricer: nothing recorded, the speech still works
+    log.pricer = Pricer()
+    await chat.speak(None, "Lamp is off now.", user="admin")
+    rows = list(log.cost_rows())
+    assert len(rows) == 1 and rows[0][1] == "" and rows[0][2] == "web" and rows[0][3] in ("admin", "ryan")
+    assert rows[0][4]["tts"] == pytest.approx(len("Lamp is off now.") / 1000 * 0.08)   # fake voice: default rate
+    assert rows[0][4]["extra"] == "speak"
+    assert list(log.cost_rows(status="ok")) == []      # a turn filter leaves them out
+
+
 # ---------------------------------------------------------------- the voice engine's page: a form, not a pop-up
 async def test_voice_page_signs_in_with_a_form_and_shares_the_session(cfg, services, monkeypatch, tmp_path,
                                                                      aiohttp_client):

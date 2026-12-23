@@ -429,8 +429,24 @@ class WebChat:
         await send({"t": "tool", "name": name, "args": {}})
         await send({"t": "delta", "text": say})
 
-    async def speak(self, agent: str | None, text: str) -> bytes:
-        """The agent's voice saying `text`, as a WAV (16 kHz mono): the same speech as its devices get."""
+    def _spent(self, kind: str, model: str, chars: int, user: str | None) -> None:
+        """Speech the page asked for outside any turn (a reply read out, a voice preview), in the turn log's costs
+        (#141), for the person signed in. Never fails the speech."""
+        log_ = getattr(self.hub, "turnlog", None)
+        prices = getattr(getattr(log_, "pricer", None), "prices", None)
+        if log_ is None or prices is None or chars <= 0:
+            return
+        try:
+            from .turnlog.costs import speech_cost
+            who = login_person(self.hub.services.features, user) or (user or "")
+            log_.add_cost(kind, model, speech_cost(prices(), model, chars), units=chars, person=who,
+                          device=WEB_DEVICE)
+        except Exception:  # noqa: BLE001
+            log.exception("speech cost")
+
+    async def speak(self, agent: str | None, text: str, user: str | None = None) -> bytes:
+        """The agent's voice saying `text`, as a WAV (16 kHz mono): the same speech as its devices get. `user`: who
+        asked (for the costs)."""
         agent = self._agent(agent)
         text = (text or "").strip()
         if not text:
@@ -448,18 +464,25 @@ class WebChat:
         if tts is None:
             raise ChatError(f"agent {agent} has no voice")
         pcm = bytearray()
-        for part, language in split_translations(text, self._translations):
-            if language is None:
-                async for chunk in tts.synthesize(part):
+        chars: dict[str, int] = {}
+        try:
+            for part, language in split_translations(text, self._translations):
+                if language is None:
+                    chars[getattr(tts, "name", "")] = chars.get(getattr(tts, "name", ""), 0) + len(part)
+                    async for chunk in tts.synthesize(part):
+                        pcm += chunk
+                    continue
+                other = language_tts(tts)
+                chars[getattr(other, "name", "")] = chars.get(getattr(other, "name", ""), 0) + len(part)
+                kw = {"language": language} if getattr(other, "takes_language", False) else {}
+                async for chunk in other.synthesize(part, **kw):
                     pcm += chunk
-                continue
-            other = language_tts(tts)
-            kw = {"language": language} if getattr(other, "takes_language", False) else {}
-            async for chunk in other.synthesize(part, **kw):
-                pcm += chunk
+        finally:
+            for model, n in chars.items():
+                self._spent("speak", model, n, user)
         return wav_bytes(bytes(pcm))
 
-    async def preview(self, agent: str | None, tts_cfg: dict[str, Any], text: str) -> bytes:
+    async def preview(self, agent: str | None, tts_cfg: dict[str, Any], text: str, user: str | None = None) -> bytes:
         """The agent editor's voice preview (D66): `text` in a voice that may not be saved yet, as a WAV. `tts_cfg`
         is agents.preview_tts's checked block; {} is the voice the agent's brain has of its own (the editor's
         "Server default"). No fallback voice: if the chosen provider fails, the page says so rather than playing
@@ -483,8 +506,11 @@ class WebChat:
             if tts is None:
                 raise ChatError("this agent's brain has no voice of its own; choose a speech provider")
         pcm = bytearray()
-        async for chunk in tts.synthesize(text):
-            pcm += chunk
+        try:
+            async for chunk in tts.synthesize(text):
+                pcm += chunk
+        finally:
+            self._spent("preview", getattr(tts, "name", ""), len(text), user)
         if not pcm:
             raise ChatError("the speech provider sent no audio")
         return wav_bytes(bytes(pcm))

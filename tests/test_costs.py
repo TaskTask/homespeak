@@ -221,3 +221,23 @@ def test_an_announcement_is_priced_at_its_own_voice():
     assert ann({"tts": "fish/s1"})["tts"] == pytest.approx(0.015)
     assert ann({"tts": ""})["tts"] == 0                                  # no voice: only the chime and the screen
     assert ann({})["tts"] == pytest.approx(0.08)                        # a row from before: the default rate
+
+
+def test_speech_outside_any_turn_is_counted_but_is_no_turn_or_conversation():
+    from homespeak.voice.turnlog.costs import speech_cost
+    log = TurnLog(None, pricer=Pricer())
+    log.save(spoken_turn(id="a"))
+    log.add_cost("speak", "elevenlabs/eleven_flash_v2_5",
+                 speech_cost(Pricer().prices(), "elevenlabs/eleven_flash_v2_5", 1000), units=1000, person="ryan",
+                 device="web", at=DEC + 10)
+    log.add_cost("preview", "fish/s1", 0.5, person="sam", device="web", at=JAN)
+    r = report(log.cost_rows(), "America/Los_Angeles")
+    assert r["total"]["turns"] == 1 and r["total"]["sessions"] == 1
+    assert r["total"]["tts"] == pytest.approx(0.02 + 0.04 + 0.5, abs=1e-4)
+    assert [s["id"] for s in r["sessions"]] == ["s1"]
+    ryan = next(p for p in r["people"] if p["person"] == "ryan")
+    assert ryan["total"] == pytest.approx(0.293 + 0.04, abs=1e-4) and ryan["turns"] == 1
+    assert report(log.cost_rows(since=JAN - 1), "")["total"]["total"] == pytest.approx(0.5)
+    assert report(log.cost_rows(device="voice-left"), "")["total"]["tts"] == pytest.approx(0.02)
+    assert report(log.cost_rows(source=""), "")["total"]["total"] == pytest.approx(0.293 + 0.04 + 0.5, abs=1e-4)
+    assert report(log.cost_rows(source="eval:run1"), "")["total"]["total"] == 0     # an eval run: no page speech
