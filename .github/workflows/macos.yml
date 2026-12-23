@@ -33,7 +33,7 @@ jobs:
       - name: Toolchain
         run: sw_vers && xcodebuild -version && swift --version
       - name: Unit tests (protocol, audio framing, mixer, sounds, timers, satellite)
-        run: swift test
+        run: swift test --force-resolved-versions
       - name: Build the app (universal, ad-hoc signed)
         run: BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
       - id: version
@@ -86,18 +86,18 @@ jobs:
         env:
           ZIP: NightstandVoice-${{ needs.build.outputs.version }}.zip
         run: |
-          python3 - "$ZIP" appcast.xml > "$RUNNER_TEMP/check.sh" <<'PY'
-          import base64, plistlib, sys, zipfile, xml.etree.ElementTree as ET
+          python3 - "$ZIP" appcast.xml <<'PY'
+          import base64, os, plistlib, sys, zipfile, xml.etree.ElementTree as ET
           zip_path, feed = sys.argv[1:]
           info = plistlib.loads(zipfile.ZipFile(zip_path).read("NightstandVoice.app/Contents/Info.plist"))
           enc = ET.parse(feed).find("./channel/item/enclosure")
           sig = enc.get("{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature")
+          if os.path.getsize(zip_path) != int(enc.get("length")):
+              sys.exit("the appcast's length is not the zip's")
           der = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(info["SUPublicEDKey"])
           open("pub.der", "wb").write(der)
           open("sig.bin", "wb").write(base64.b64decode(sig))
-          print(f'test "$(stat -c %s "{zip_path}")" = "{enc.get("length")}"')
           PY
-          sh -e "$RUNNER_TEMP/check.sh"
           openssl pkeyutl -verify -pubin -keyform DER -inkey pub.der -rawin -in "$ZIP" -sigfile sig.bin
           rm -f pub.der sig.bin
       - name: Release

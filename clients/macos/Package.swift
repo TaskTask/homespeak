@@ -15,7 +15,8 @@ var targets: [Target] = [
     .testTarget(name: "NightstandCoreTests", dependencies: ["NightstandCore"]),
 ]
 #if os(macOS)
-dependencies.append(.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"))
+// Pinned exactly (and by revision in Package.resolved): this code runs in the job that holds the update signing key.
+dependencies.append(.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"))
 products.append(.executable(name: "NightstandVoice", targets: ["NightstandVoice"]))
 targets.append(.executableTarget(name: "NightstandVoice",
                                  dependencies: ["NightstandCore", .product(name: "Sparkle", package: "Sparkle")]))

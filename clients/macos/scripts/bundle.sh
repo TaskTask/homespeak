@@ -15,8 +15,9 @@ fi
 BUILD="${BUILD_NUMBER:-1}"
 ARCHS=(--arch arm64 --arch x86_64)
 
-swift build -c release "${ARCHS[@]}"
-BIN="$(swift build -c release "${ARCHS[@]}" --show-bin-path)/NightstandVoice"
+# Only the versions in Package.resolved (Sparkle by revision).
+swift build -c release --force-resolved-versions "${ARCHS[@]}"
+BIN="$(swift build -c release --force-resolved-versions "${ARCHS[@]}" --show-bin-path)/NightstandVoice"
 
 APP=build/NightstandVoice.app
 rm -rf build
