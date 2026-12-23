@@ -130,7 +130,10 @@ Dec 17 2026:
   hello and on the Devices page, reply audio sent up to 1.5 s ahead so a short Wi-Fi stall doesn't break it up
   (kept within the 96 frames the device's link queues), and Wi-Fi modem sleep off (it held every packet to the
   next beacon, about 100 ms) (the dev kit runs `satellite1-056bd14`, seen at the Dec 23 2026 10:01 relink; health on the Devices page live since
-  Dec 20 2026; the 1.5 s lead **not tried in the room**)
+  Dec 20 2026; the 1.5 s lead **not tried in the room**). Health while linked (protocol 1.10 `diag`, every 10 minutes
+  and 5 s after a sleep sound starts or stops or a sound download ends, with `heap_largest`) and the sound state in
+  the log ("sound at hello", each `sound.state` change) (#166, #137): server **live** since Dec 23 2026 15:00
+  (`sha-67e294c`); the device side is firmware-75-1, **not on the dev kit yet**
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
@@ -178,7 +181,7 @@ build order for people, permissions, events and content types: [docs/roadmap.md]
 | Talk to an agent from the web page, typed or by voice (tap to talk, live words, ends when you stop) | **Done** (Talk page, Dec 14 2026; tap to talk Dec 17 2026) |
 | The Homespeak icon (web page, app icon, homespeak.app) | **Done** (`brand/`, decision D28) |
 | Standalone container | **Phase 1: done** (one image, three processes, a compose file) |
-| Display only, voice only, voice and display: one device record with capabilities | **Phase 1: the model** (`devices.yaml` capabilities); display devices are driven from phase 2 |
+| Display only, voice only, voice and display: one device record with capabilities | **Phase 1: the model** (`devices.yaml` capabilities); display devices are driven from phase 2. Capabilities from what each device says (#159): what a device last said kept in `data/devices/caps.json` and the page hiding what a screen can't do (phase 2, #169), the `off:` switch and music offering the nearest device that can (phase 3, #171), the hello's `caps.screen`, `caps.ota` and `caps.timers` (protocol 1.11) and the CrowPanel's on/off backlight (phase 4, #172), the editor previewing an unknown board at the nearest size it reported (phase 5, #173): **live** since Dec 23 2026 15:00 (`sha-67e294c`); `/api/devices` gives 22 capabilities for each of the five devices, the screens' from their protocol 2 hellos; the Satellite1's audio ones unknown (not linked at that deploy) |
 | Our custom-firmware screens (pages, doorbell, data pages, the WASM preview) | **Live on `voice_dev`** over protocol 2 (#7, #9, #10); the other screens are still on the add-on. Data pages with Home Assistant-style templates and recorder sparklines (the lab wall's pages): **not live** |
 | Screen protocol 2: a page's layout sent once and cached, then small state deltas (CBOR) on the screen's wss link instead of whole pages over MQTT; about 95 % less traffic, and no page rebuild per update | Phase 2.5: **live on voice_dev** since 2026-12-16, the other screens on 1.0 (#10, [docs/screen-protocol-2.md](docs/screen-protocol-2.md)); `protocol: 2` per screen, off for every screen; 1.0 removed in phase 5 |
 | Device sensors (light, temperature and humidity, mmWave presence) reported to Home Assistant; devices, firmware updates and health in HA | Phase 3. Devices with Connected, Wi-Fi signal, Firmware, Last restart and a screen's Page by MQTT discovery from the server: **deployed, off** since Dec 23 2026 14:25 (`sha-0193909`; #75, D124; it needs `HA_MQTT=on` and its broker login, neither set in the stack). Light and backlight need the firmware's protocol 2 `sensor` message (#163); OTA with update entities later |
