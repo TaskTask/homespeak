@@ -19,7 +19,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from ..audio import wav_bytes
 from ..brains.base import TurnEvent
@@ -27,8 +27,8 @@ from ..brains.base import TurnEvent
 COLUMNS = ["id", "started_at", "source", "device", "room", "brain", "models", "prompt_hash", "entities_hash",
            "toolset_version", "fw", "heard", "partials", "reply", "tool_calls", "llm", "latency", "audio_in",
            "audio_out", "error", "rating", "note", "promoted", "wake", "speaker", "session", "status", "ended",
-           "updated_at"]
-JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker"}
+           "updated_at", "cost"]
+JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker", "cost"}
 NUM_COLS = {"started_at", "rating", "promoted", "updated_at"}
 # set by hand on the page, never by a save of the exchange's progress
 KEEP_ON_SAVE = {"rating", "note", "promoted"}
@@ -85,6 +85,8 @@ class TurnRecord:
     # disconnected, taken_over, muted, barge_in, task_cancelled, server_stopped
     ended: str = ""
     updated_at: float = 0.0       # when the row was last written
+    # what it cost in USD (costs.turn_cost: llm, stt, tts, total, by_model), worked out at each save (#141)
+    cost: dict[str, Any] = field(default_factory=dict)
 
 
 def outcome(r: TurnRecord) -> str:
@@ -185,6 +187,8 @@ class Recorder:
                 if c.get("id") == ev.data.get("id") and "result" not in c:
                     c["result"] = ev.data.get("result")
                     c["ms"] = round(ev.data.get("ms", 0), 1)
+                    if ev.data.get("usage"):        # a paid call the tool made (a web search's model, #141)
+                        c["usage"] = ev.data["usage"]
                     break
             if ev.data.get("name") == "ha_control":
                 self.mark("first_ha_done", ev.t)
@@ -262,7 +266,9 @@ def page_args(q: Mapping[str, Any], default: int = 50) -> tuple[int, int]:
 
 
 class TurnLog:
-    def __init__(self, path: str | Path | None, audio_dir: str | Path | None = None):
+    def __init__(self, path: str | Path | None, audio_dir: str | Path | None = None,
+                 pricer: Callable[[TurnRecord], dict[str, Any]] | None = None):
+        self.pricer = pricer       # costs.Pricer: each save works out the row's cost (#141)
         self.db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
         if path:
             # each exchange is written several times as it goes: WAL keeps those writes cheap
@@ -318,6 +324,49 @@ class TurnLog:
         self.db.executemany("UPDATE turns SET session = ? WHERE id = ?", out)
         self.db.commit()
 
+    def backfill_costs(self, pricer: Callable[[TurnRecord], dict[str, Any]] | None = None) -> int:
+        """Rows from before costs were kept (#141): their cost from what they hold, at today's rates. Returns how
+        many."""
+        pricer = pricer or self.pricer
+        if pricer is None:
+            return 0
+        n = 0
+        while True:
+            rows = self.db.execute(f"SELECT {', '.join(COLUMNS)} FROM turns WHERE cost IS NULL OR cost = '' "
+                                   "OR cost = '{}' LIMIT 500").fetchall()
+            if not rows:
+                break
+            out = []
+            for r in map(self._row, rows):
+                try:
+                    c = pricer(r)
+                except Exception:  # noqa: BLE001 - one odd row must not stop the rest
+                    c = {"total": 0.0, "error": "not priced"}
+                out.append((json.dumps(c), r.id))
+            self.db.executemany("UPDATE turns SET cost = ? WHERE id = ?", out)
+            self.db.commit()
+            n += len(out)
+        return n
+
+    def cost_rows(self, **filters: Any) -> Iterator[tuple[float, str, str, str, dict[str, Any]]]:
+        """(started_at, session, device, person, cost) of every row the filters match, oldest first (costs.report)."""
+        from .costs import person_of
+        where, args = self._where(**filters)
+        cur = self.db.execute(f"SELECT started_at, session, device, speaker, wake, cost FROM turns{where} "
+                              "ORDER BY started_at, id", args)
+
+        def js(v: str | None) -> dict[str, Any]:
+            try:
+                d = json.loads(v) if v else {}
+            except ValueError:
+                d = {}
+            return d if isinstance(d, dict) else {}
+
+        while rows := cur.fetchmany(500):
+            for started, session, device, speaker, wake, cost in rows:
+                who = person_of(TurnRecord(id="", started_at=0, speaker=js(speaker), wake=js(wake)))
+                yield float(started or 0), session or "", device or "", who, js(cost)
+
     def mark_interrupted(self) -> int:
         """At start: exchanges a stopped or crashed server left in progress. Returns how many."""
         n = self.db.execute("UPDATE turns SET status = 'interrupted', ended = CASE WHEN ended IS NULL OR ended = '' "
@@ -341,6 +390,12 @@ class TurnLog:
         if not rec.session:
             rec.session = f"m-{rec.id}"
         rec.status = "in_progress" if progress else outcome(rec)
+        if self.pricer is not None:
+            try:
+                rec.cost = self.pricer(rec)
+            except Exception:  # noqa: BLE001 - a cost that can't be worked out never loses the row
+                import logging
+                logging.getLogger(__name__).exception("turn cost")
         rec.updated_at = time.time()
         row = asdict(rec)
         vals = [json.dumps(row[c], default=str) if c in JSON_COLS else row[c] for c in COLUMNS]
@@ -357,7 +412,7 @@ class TurnLog:
             except ValueError:
                 d[c] = None
             if d[c] is None:
-                d[c] = {} if c in ("models", "latency", "wake", "speaker") else []
+                d[c] = {} if c in ("models", "latency", "wake", "speaker", "cost") else []
         for c in ("rating", "promoted"):
             d[c] = int(d[c] or 0)
         d["updated_at"] = float(d["updated_at"] or 0)
@@ -568,4 +623,5 @@ def session_summary(sid: str, turns: list[TurnRecord]) -> dict[str, Any]:
             "problems": sum(n for s, n in counts.items() if s not in OK_STATUSES),
             "in_progress": counts.get("in_progress", 0) > 0, "first_heard": heard[:200], "last_reply": reply[:200],
             "brains": sorted({t.brain for t in turns} - {""}), "people": people, "agents": agents,
-            "web_user": str(first.wake.get("user") or "") if first.device == "web" else ""}
+            "web_user": str(first.wake.get("user") or "") if first.device == "web" else "",
+            "cost": round(sum(float((t.cost or {}).get("total") or 0) for t in turns), 6)}

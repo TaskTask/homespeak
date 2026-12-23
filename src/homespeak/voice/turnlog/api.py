@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 """Reading the turn log over HTTP: the voice page's /api/turns (admin sign-in or Basic) and the control API's
-/turns, /conversations and /timer-history, which core's Conversations page reads (a signed-in person only). The
+/turns, /conversations, /timer-history and /costs, which core's Reports pages read (a signed-in person only). The
 same filters everywhere: device, room, session, since/until (epoch seconds), status (comma separated, or
 `problems`), q (text in what was heard, the reply, tool calls, errors), source (live by default; `all`)."""
 from __future__ import annotations
@@ -53,6 +53,15 @@ def session_detail(log: TurnLog, sid: str) -> dict[str, Any] | None:
     timers, _ = log.timer_events(device=summary["device"], since=summary["started_at"] - TIMERS_BEFORE_S,
                                  until=summary["last_at"] + TIMERS_AFTER_S, limit=200)
     return {"ok": True, "session": summary, "turns": [asdict(t) for t in turns], "timers": timers[::-1]}
+
+
+def costs_page(log: TurnLog, q: Mapping[str, Any], timezone: str = "") -> dict[str, Any]:
+    """What the exchanges the filters match cost (#141): in all, by month, person, model, device and day, and the
+    costliest conversations (costs.report). Live turns only unless ?source= says otherwise."""
+    from .costs import report
+    f = parse_filters(q)
+    top = max(1, min(100, int(q.get("top") or 20)))
+    return {"ok": True, **report(log.cost_rows(**f), timezone, top=top)}
 
 
 def timers_page(log: TurnLog, q: Mapping[str, Any]) -> dict[str, Any]:

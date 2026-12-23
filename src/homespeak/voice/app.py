@@ -192,6 +192,7 @@ class Server:
                     dev.wake_bias_db = new.devices[name].wake_bias_db
                     dev.earshot = new.devices[name].earshot
             self.cfg.night = new.night
+            self.cfg.raw = {**self.cfg.raw, "costs": new.raw.get("costs")}   # the cost rates (#141): next save on
             entities = await self.reload_entities(new)
             # who is who (people.yaml or phones: people:, saved on the People page): the services share this object
             self.cfg.features.phones = new.features.phones
@@ -1015,6 +1016,7 @@ async def build(cfg: Config) -> Server:
         services.wake_check = load_wake_check()
         if services.wake_check is not None:
             asyncio.get_running_loop().run_in_executor(None, services.wake_check.warm)   # the first check is slow
+    from .turnlog.costs import Pricer
     turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio")
     stale = turnlog.mark_interrupted()        # exchanges the last run was in the middle of when it stopped
     if stale:
@@ -1022,6 +1024,11 @@ async def build(cfg: Config) -> Server:
     toolset = build_toolset(catalog)
     brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
+    # each exchange's cost at voice.yaml's `costs:` rates, read again after a reload (#141); old rows priced once
+    turnlog.pricer = Pricer(lambda: hub.cfg.raw.get("costs"))
+    priced = turnlog.backfill_costs()
+    if priced:
+        log.info("turn log: worked out the cost of %d earlier exchanges", priced)
     timers.start()
     services.reminders.start()
     from .pairing import Pairing, TokenStore

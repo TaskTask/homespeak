@@ -297,8 +297,8 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     core = Core(Store(cfgdir), secrets, Sessions(tmp_path / "data" / "key", lambda: "pw"),
                 control_url=str(ctl.make_url("")).rstrip("/"), screens_url="http://127.0.0.1:9")
     api = await aiohttp_client(core.app())
-    assert "/api/conversations" in TOKEN_DENIED
-    for path in ("/api/conversations", "/api/conversations/s-a", "/api/conversations/export",
+    assert "/api/conversations" in TOKEN_DENIED and "/api/reports/" in TOKEN_DENIED
+    for path in ("/api/reports/costs", "/api/conversations", "/api/conversations/s-a", "/api/conversations/export",
                  "/api/conversations/audio/t9.in.wav", "/api/conversations/timers", "/api/conversations/turns"):
         assert (await api.get(path)).status == 401, path                         # not signed in
         assert (await api.get(path, headers={"Authorization": f"Bearer {tok}"})).status == 403, path
@@ -324,4 +324,8 @@ async def test_core_shows_conversations_to_a_person_never_a_token(tmp_path, monk
     assert (await api.get("/api/conversations/audio/nope.wav")).status == 404
     assert (await api.get("/api/conversations/audio/..%2Fturns.sqlite")).status == 404
     assert (await (await api.get("/api/conversations/timers")).json())["total"] == 1
+    costs = await (await api.get("/api/reports/costs")).json()                  # Reports > Cost (#141)
+    assert costs["ok"] and costs["total"]["turns"] == 5 and costs["timezone"] == cfg.timezone
+    assert [m["month"] for m in costs["months"]] and costs["devices"]
+    assert (await api.get("/api/reports/costs?since=soon")).status == 400
 

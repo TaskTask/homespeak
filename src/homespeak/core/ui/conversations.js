@@ -7,6 +7,8 @@
 // reply, the model's responses and usage, latencies, errors and why it ended, and the audio both ways. Turns that
 // didn't simply work are marked. The server side is voice/turnlog/api.py, through core's /api/conversations.
 
+import { costText, money } from "./reports.js";
+
 // Statuses that are fine; every other one is something to look at.
 export const OK_STATUSES = new Set(["ok", "announce"]);
 const STATUS_TEXT = {
@@ -211,7 +213,8 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("td", { class: "conv-words" }, s.first_heard || h("span", { class: "muted" }, "nothing heard"),
           s.last_reply ? h("small", { class: "muted" }, s.last_reply) : null),
         h("td", {}, Object.entries(s.statuses || {}).sort((a, b) => (OK_STATUSES.has(a[0]) ? 1 : 0) - (OK_STATUSES.has(b[0]) ? 1 : 0))
-          .map(([k, n]) => tag(`${statusText(k)}${n > 1 ? ` ×${n}` : ""}`, statusLevel(k)))));
+          .map(([k, n]) => tag(`${statusText(k)}${n > 1 ? ` ×${n}` : ""}`, statusLevel(k)))),
+        h("td", { class: "num" }, typeof s.cost === "number" ? money(s.cost) : ""));
     });
     const end = list.offset + (d.sessions || []).length;
     const pager = h("div", { class: "actions" },
@@ -227,7 +230,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
       h("p", { class: "hint" }, "Each conversation is a device's turns within its follow-up window (a web chat's within 30 minutes). Red: an error, no reply, or cut off; amber: nothing heard, a false wake, cancelled."),
       form,
       h("div", { class: "table-scroll" }, h("table", { class: "conv-table" },
-        h("thead", {}, h("tr", {}, ["Started", "Device", "Room", "Turns", "What was said", "Outcome"].map((x) => h("th", {}, x)))),
+        h("thead", {}, h("tr", {}, ["Started", "Device", "Room", "Turns", "What was said", "Outcome", "Cost"].map((x) => h("th", {}, x)))),
         h("tbody", {}, rows))),
       pager));
   }
@@ -268,6 +271,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
     const models = Object.entries(t.models || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : json(v)}`).join(" · ");
     const usage = usageText(t.llm);
     const lat = latencyText(t.latency);
+    const cost = costText(t.cost);
     const audio = [["in", t.audio_in, "Heard"], ["out", t.audio_out, "Said"]].filter(([, a]) => a).map(([, a, label]) =>
       h("div", { class: "conv-audio" }, h("span", { class: "muted" }, label), h("audio", { controls: true, preload: "none", src: "api/conversations/audio/" + encodeURIComponent(a) })));
     return h("article", { class: `conv-turn conv-${level}`, id: "turn-" + t.id },
@@ -283,6 +287,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         lat ? h("div", {}, h("b", {}, "Latency "), lat) : null,
         models ? h("div", {}, h("b", {}, "Models "), models) : null,
         usage ? h("div", {}, h("b", {}, "Usage "), usage) : null,
+        cost ? h("div", {}, h("b", {}, "Cost "), cost) : null,
         t.ended ? h("div", { class: "conv-bad-text" }, h("b", {}, "Ended "), t.ended) : null,
         t.error ? h("div", { class: "conv-bad-text" }, h("b", {}, "Error "), t.error) : null,
         (t.llm || []).length ? det(`${t.id}:llm`, `Model responses (${t.llm.length})`, t.llm.map((r, i) =>
@@ -310,7 +315,8 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("a", { class: "conv-export", href: "api/conversations/export?" + new URLSearchParams({ session: id, source: "all" }), download: `${id}.jsonl` }, "Export JSONL")),
       h("p", { class: "muted" }, `${when(s.started_at)} to ${clock(s.last_at)} · ${s.turns} turn${s.turns === 1 ? "" : "s"}`,
         s.people?.length ? ` · ${s.people.join(", ")}` : "", s.brains?.length ? ` · ${s.brains.join(", ")}` : "",
-        s.web_user ? ` · signed in as ${s.web_user}` : "", " · ", h("code", {}, s.id)),
+        s.web_user ? ` · signed in as ${s.web_user}` : "", typeof s.cost === "number" ? ` · ${money(s.cost)}` : "",
+        " · ", h("code", {}, s.id)),
       h("div", { class: "conv-chat" }, items)));
   }
 

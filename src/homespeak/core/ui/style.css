@@ -23,6 +23,9 @@ nav { display: flex; gap: 1.2rem; align-items: center; flex: 1; }
 nav a { color: var(--muted); text-decoration: none; padding: .3rem 0; border-bottom: 2px solid transparent; }
 nav a.on { color: var(--ink); border-color: var(--accent); }
 nav .quiet { margin-left: auto; }
+/* a section's pages (Reports: Conversations, Cost, Monthly; Settings: General, Agents), on their own line (#141) */
+header { flex-wrap: wrap; row-gap: .4rem; }
+#subnav { flex: 1 0 100%; gap: 1.1rem; font-size: .9rem; padding-left: calc(28px + .55rem); }
 main { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
 h2 { font-size: 1.05rem; margin: 0 0 .8rem; }
 h3 { font-size: .95rem; margin: 1.2rem 0 .5rem; }
@@ -651,3 +654,13 @@ a.int-pick:hover { border-color: var(--accent); }
 .conv-audio { display: flex; align-items: center; gap: .5rem; }
 .conv-audio audio { height: 2rem; max-width: 100%; }
 .conv-sys { text-align: center; font-size: .82rem; color: var(--muted); margin: 0; }
+
+/* Reports > Cost and Monthly (#141) */
+.rep-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; margin: .4rem 0 .8rem; }
+.rep-tile { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; display: flex; flex-direction: column; gap: .2rem; }
+.rep-tile small { color: var(--muted); }
+.rep-tile b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.rep-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rep-bar-cell { width: 22%; min-width: 80px; }
+.rep-bar { display: block; height: .55rem; border-radius: 3px; background: var(--accent); min-width: 1px; }
+.conv-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

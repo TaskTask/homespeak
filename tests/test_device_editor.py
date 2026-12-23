@@ -717,8 +717,11 @@ async def test_screen_designer_preview_draft_and_ui_clean_room_checks(device_api
     index_html = await (await c.get("/", headers=headers, allow_redirects=False)).text()
     assert 'data-tab="devices"' in index_html
     assert 'data-tab="screens"' not in index_html
-    # The agents tab says just "Agents"; its route stays #agents
-    assert '<a href="#agents" data-tab="agents">Agents</a>' in index_html
+    # Agents is a page under Settings now (#141; sections.js); its route stays #agents. Reports holds Conversations.
+    assert 'data-tab="agents"' not in index_html and 'data-tab="settings"' in index_html
+    assert '<a href="#conversations" data-tab="reports">Reports</a>' in index_html
+    sections_js = await (await c.get("/ui/sections.js")).text()
+    assert '["agents", "#agents", "Agents"]' in sections_js
     assert "Voice agent" not in index_html
 
     devices_js = await (await c.get("/ui/devices.js")).text()

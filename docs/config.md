@@ -315,6 +315,31 @@ Making one:
   agent, room and screen as the old server (its `side:` is not carried over) (tested in `tests/test_homespeak.py`).
 - **New:** `homespeak init --out <dir>` copies `config.example/`.
 
+### Cost rates (`costs:`)
+
+Reports > Cost and Monthly on the web page (#141, D119) show what the voice exchanges cost. Model calls (the chain
+brain's model, a realtime brain, a web search) cost what OpenRouter billed (its `usage.cost`). Speech to text and
+text to speech aren't priced in any response, so they are estimated from each turn-log row: the time listened (to the
+end of speech, plus the final transcript) at the STT model's hourly rate, plus the keyterm premium when the session
+had a keyterm list (D97), and the spoken reply's characters at the TTS model's rate. A typed web chat costs only its
+model calls; an announcement only its speech. The defaults are ElevenLabs' API prices as of Dec 2026; set `costs:` in
+voice.yaml when they change. A rate table's keys are model-name prefixes (the longest that fits wins), and `default`
+covers the rest; a plain number sets `default`.
+
+```yaml
+costs:
+  stt_per_hour: 0.22                  # USD an hour of audio (or { default: 0.22, elevenlabs/scribe_v3: 0.22 })
+  stt_keyterms_per_hour: 0.05         # added when a keyterm list was set
+  tts_per_1k_chars:                   # USD per 1,000 characters
+    default: 0.08                     # Multilingual v2, v3, v4
+    elevenlabs/eleven_flash: 0.04
+    elevenlabs/eleven_turbo: 0.04
+    fish/: 0.015
+```
+
+Each row's cost is worked out when it is written and kept in the turn log (`cost`); rows from before were priced
+once at the rates of that start. A change of rates applies after a reload, to the rows written from then on.
+
 ## The web page (core, port 8780)
 
 HTTPS with the voice engine's certificate (the pinned one; the browser warns once: compare the fingerprint with the

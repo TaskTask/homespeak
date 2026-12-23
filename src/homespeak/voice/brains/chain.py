@@ -119,7 +119,10 @@ class ChainBrain:
 
     @property
     def models(self) -> dict[str, str]:
-        return {"llm": self.llm.model, "stt": getattr(self.stt, "name", ""), "tts": getattr(self.tts, "name", "")}
+        m = {"llm": self.llm.model, "stt": getattr(self.stt, "name", ""), "tts": getattr(self.tts, "name", "")}
+        if getattr(self.stt, "keyterms", None):
+            m["stt_keyterms"] = "on"     # billed at the keyterm premium on all its audio (D97), for the costs (#141)
+        return m
 
     @property
     def partials(self) -> bool:

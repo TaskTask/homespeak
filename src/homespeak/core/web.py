@@ -56,10 +56,11 @@ OPEN = (
 # /api/firmware/: turning updates on, the lock, approving and stopping an update are for a person signed in on the
 # page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
 # A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
-# /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
+# /api/conversations and /api/reports/: the turn log (transcripts, tool results, bedroom audio, what each person's
+# conversations cost) is for a person on the page; a script
 # reads the voice engine's own /api/turns with the admin password.
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
-                "/api/conversations")
+                "/api/conversations", "/api/reports/")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -1451,6 +1452,11 @@ class Core:
         status, data = await self._control_json("GET", "/turns?" + urlencode(req.query), None, 15)
         return web.json_response(data, status=status)
 
+    async def costs(self, req: web.Request) -> web.Response:
+        """Reports > Cost and Monthly (#141): what the exchanges cost, from the turn log."""
+        status, data = await self._control_json("GET", "/costs?" + urlencode(req.query), None, 30)
+        return web.json_response(data, status=status)
+
     async def timer_history(self, req: web.Request) -> web.Response:
         status, data = await self._control_json("GET", "/timer-history?" + urlencode(req.query), None, 15)
         return web.json_response(data, status=status)
@@ -1830,6 +1836,7 @@ class Core:
         r.add_get("/api/conversations/export", self.conversations_export)
         r.add_get("/api/conversations/audio/{name}", self.conversation_audio)
         r.add_get("/api/conversations/{sid}", self.conversation)
+        r.add_get("/api/reports/costs", self.costs)
         r.add_post("/api/timers/{action}", self.timer_action)
         r.add_get("/api/screens", self.screens)
         r.add_get("/api/screens/{name}", self.screen_doc)
