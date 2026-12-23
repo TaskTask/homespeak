@@ -26,24 +26,26 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-# The list prices these defaults come from (ElevenLabs API pricing, Nov-Dec 2026; Fish Audio API pricing). They are
-# estimates of what a turn costs, not the bill: a plan's included credits and its overage rate differ.
-PRICES_AS_OF = "2026-12-22"
+# The list prices these defaults come from (ElevenLabs API pricing, elevenlabs.io/pricing/api, read Dec 23 2026: the
+# same dollar price on every plan; Fish Audio API pricing). They are estimates of what a turn costs, not the bill: a
+# plan's included credits and its overage rate differ. Scribe v1 requests have been transcribed and priced as Scribe v3
+# since Nov 30 2026 (ElevenLabs changelog).
+PRICES_AS_OF = "2026-12-23"
 DEFAULT_PRICES: dict[str, dict[str, float]] = {
     # US dollars per hour of audio sent to speech to text
     "stt_per_hour": {
         "elevenlabs/scribe_v3_live": 0.22, "elevenlabs/scribe_v2_realtime": 0.22,
-        "elevenlabs/scribe_v3": 0.20, "elevenlabs/scribe_v2": 0.22, "elevenlabs/scribe": 0.40,
+        "elevenlabs/scribe_v3": 0.20, "elevenlabs/scribe_v2": 0.20, "elevenlabs/scribe": 0.20,
         "fake": 0.0,
     },
     # the keyterm prompting premium, per hour of all the audio of a session that had a keyterm list
     "keyterms_per_hour": {
-        "elevenlabs/scribe_v3_live": 0.08, "elevenlabs/scribe_v2_realtime": 0.08, "elevenlabs/scribe": 0.05,
+        "elevenlabs/scribe_v3_live": 0.05, "elevenlabs/scribe_v2_realtime": 0.05, "elevenlabs/scribe": 0.05,
         "fake": 0.0,
     },
     # US dollars per 1,000 characters sent to text to speech
     "tts_per_1k_chars": {
-        "elevenlabs/eleven_flash": 0.05, "elevenlabs/eleven_turbo": 0.05, "elevenlabs/eleven": 0.10,
+        "elevenlabs/eleven_flash": 0.04, "elevenlabs/eleven_turbo": 0.04, "elevenlabs/eleven": 0.08,
         "fish/": 0.015, "fish/s2.1-pro-free": 0.0, "fake": 0.0,      # the free model needs no credit
     },
 }
