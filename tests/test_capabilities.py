@@ -184,3 +184,53 @@ def test_core_puts_caps_on_each_device():
     # nothing heard: the screen's file board fills in, and an old voice engine without caps is not "no"
     dev = Core._enrich_device(row, {"devices": {"voice-left": {"connected": True}}}, None)
     assert dev["caps"]["screen.icons"]["value"] == "subset" and dev["caps"]["media"]["state"] == "unknown"
+
+
+# ---------------------------------------------------------------- remembered, for a device that is offline
+def _core(tmp_path):
+    from homespeak.core.auth import Sessions
+    from homespeak.core.firmware import FirmwareFeed
+    from homespeak.core.secretstore import Secrets
+    from homespeak.core.store import Store
+    secrets = Secrets(tmp_path / "secrets.yaml", env={"ADMIN_PASSWORD": "pw"})
+    return Core(Store(tmp_path / "config"), secrets, Sessions(tmp_path / "key", lambda: "pw"),
+                firmware=FirmwareFeed(tmp_path / "data" / "firmware"))
+
+
+def test_an_offline_device_keeps_what_it_last_said(tmp_path):
+    core = _core(tmp_path)
+    row = {"id": "aabbcc", "voice": {"enabled": True, "id": "voice-left"},
+           "display": {"enabled": True, "screen_id": "screen-left", "board": "sunton-4.3"}}
+    live = Core._enrich_device(row, {"devices": {"voice-left": {"connected": True, **SATELLITE1_19}}},
+                               {"screens": [{"name": "screen-left", "online": True, "reported": SUNTON_P2}]})
+    dev = core._with_caps(live)
+    assert dev["caps"]["media"]["state"] == "yes" and dev["caps_seen_at"] is None
+    saved = tmp_path / "data" / "devices" / "caps.json"
+    assert saved.exists() and not (tmp_path / "config" / "caps.json").exists()      # runtime data, not config
+
+    # Both offline, and core restarted: the same answer, from the file, with when it was said.
+    offline = Core._enrich_device(row, {"devices": {"voice-left": {"connected": False}}}, None)
+    dev = _core(tmp_path)._with_caps(offline)
+    assert dev["caps"]["media"]["state"] == "yes" and dev["caps"]["screen.photo"]["state"] == "yes"
+    assert dev["caps_seen_at"]
+
+    # A later hello that says less (a rollback): the new answer wins, and is what's remembered.
+    rolled = {**SATELLITE1_13}
+    live = Core._enrich_device(row, {"devices": {"voice-left": rolled}}, None)
+    dev = core._with_caps(live)
+    assert dev["caps"]["media"]["state"] == "no" and dev["caps"]["media"]["why"] == "firmware"
+    dev = core._with_caps(Core._enrich_device(row, {"devices": {}}, None))
+    assert dev["caps"]["media"]["state"] == "no"
+
+
+def test_a_device_never_heard_has_no_memory_and_a_bad_file_is_ignored(tmp_path):
+    from homespeak.core.capabilities import Seen
+    (tmp_path / "caps.json").write_text("{not json")
+    seen = Seen(tmp_path)
+    assert seen.seen == {}
+    assert seen.note("x", None, None) == {}
+    assert not (tmp_path / "caps.json").read_text().startswith("{\n")       # nothing new to write
+    core = _core(tmp_path)
+    row = {"id": "new", "voice": {"enabled": False}, "display": {"enabled": True, "screen_id": "s", "board": ""}}
+    dev = core._with_caps(Core._enrich_device(row, None, None))
+    assert dev["caps"]["screen.photo"]["state"] == "unknown" and dev["caps_seen_at"] is None

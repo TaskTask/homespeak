@@ -16,12 +16,20 @@ sensor, the screen's size, touch) can be missing from an older hello, so the boa
 that it is unknown. A declared value always wins over the table. `off:` on the device (D41's per-device off switch)
 only turns things off.
 
-Pure functions: no I/O, so the page, the voice agent and the tests share one answer.
+`resolve()` is a pure function, so the page, the voice agent and the tests share one answer. `Seen` remembers what
+each device last said (data/devices/caps.json, runtime data, never config), so an offline device keeps its answer.
 """
 from __future__ import annotations
 
+import json
+import logging
+import os
+import time
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
 
 YES, NO, UNKNOWN = "yes", "no", "unknown"
 
@@ -241,3 +249,56 @@ def can(caps: dict[str, dict[str, Any]], name: str) -> str:
 def registry() -> list[dict[str, str]]:
     """For the page: each capability's name, label and what it gates."""
     return [{"name": c.name, "label": c.label, "side": c.side, "note": c.note} for c in REGISTRY]
+
+
+VOICE_FIELDS = ("proto", "caps", "board", "fw")
+SCREEN_FIELDS = ("via", "caps", "size", "board")
+
+
+class Seen:
+    """What each device last said about itself: `{device: {"voice": {proto, caps, board, fw}, "screen": {via, caps,
+    size, board}, "at": epoch s}}`, in `root/caps.json` (None: in memory only). Written only when it changes."""
+
+    def __init__(self, root: Path | None, clock: Callable[[], float] = time.time):
+        self.root = root
+        self.clock = clock
+        self.seen: dict[str, dict[str, Any]] = {}
+        p = self._path()
+        if p and p.exists():
+            try:
+                doc = json.loads(p.read_text())
+                self.seen = doc if isinstance(doc, dict) else {}
+            except (OSError, ValueError) as e:
+                log.warning("capabilities: %s unreadable (%s); starting empty", p, e)
+
+    def _path(self) -> Path | None:
+        return self.root / "caps.json" if self.root else None
+
+    def note(self, device: str, voice: dict[str, Any] | None, screen: dict[str, Any] | None) -> dict[str, Any]:
+        """Remember what a live device says (voice: a linked device's hello; screen: its last report), and return
+        the record: the live parts, and the remembered ones for a part that isn't live."""
+        old = self.seen.get(device) or {}
+        rec = dict(old)
+        if voice:
+            rec["voice"] = {k: voice.get(k) for k in VOICE_FIELDS}
+        if screen:
+            rec["screen"] = {k: screen.get(k) for k in SCREEN_FIELDS}
+        if {k: rec.get(k) for k in ("voice", "screen")} != {k: old.get(k) for k in ("voice", "screen")}:
+            rec["at"] = self.clock()
+            if old:
+                log.info("capabilities: %s said something new about itself", device)
+            self.seen[device] = rec
+            self._save()
+        return rec
+
+    def _save(self) -> None:
+        p = self._path()
+        if not p:
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.seen, indent=1, sort_keys=True))
+            os.replace(tmp, p)
+        except OSError as e:
+            log.warning("capabilities: could not write %s: %s", p, e)

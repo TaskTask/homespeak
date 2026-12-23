@@ -3,7 +3,7 @@
 // What a device can do, on the page (src/homespeak/core/ui/caps.js, D124). Run: node --test tests/js/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { can, capsFacts, shown, unconfirmed } from "../../src/homespeak/core/ui/caps.js";
+import { can, capsFacts, keptNote, shown, unconfirmed, unconfirmedNote, whyNot } from "../../src/homespeak/core/ui/caps.js";
 
 const e = (state, extra = {}) => ({ state, value: state === "yes", source: "declared", why: "", from: "its hello",
   label: extra.label || "X", note: "", ...extra });
@@ -41,4 +41,27 @@ test("the device page's list: has, lacks with why, off, unknown; roles and the m
   assert.deepEqual(f.off.map((i) => i.text), ["Alerts on its light ring"]);
   assert.deepEqual(f.unknown.map((i) => i.text), ["Light sensor"]);
   assert.deepEqual(capsFacts(undefined), { has: [], lacks: [], off: [], unknown: [] });
+});
+
+// A tiny h(): {tag, attrs, kids} trees, enough to read the text and press a button.
+const h = (tag, attrs = {}, ...kids) => ({ tag, attrs: attrs || {}, kids: kids.flat().filter((k) => k != null && k !== false) });
+const text = (n) => (typeof n === "string" ? n : n.kids.map(text).join(""));
+const find = (n, tag) => (typeof n === "string" ? null : n.tag === tag ? n : n.kids.map((k) => find(k, tag)).find(Boolean) || null);
+
+test("a setting the device can't use is kept, said so, with Remove", () => {
+  const dev = { name: "Bedroom", caps: { "screen.photo": e("no", { why: "firmware", label: "Photo screensaver" }) } };
+  let removed = 0;
+  const note = keptNote({ h, dev, name: "screen.photo", what: "Photos when idle", instead: "shows the clock",
+    onRemove: () => { removed += 1; } });
+  assert.equal(text(note), "Photos when idle is set, but Bedroom can't use it: its firmware doesn't support it yet, so it shows the clock.Remove");
+  find(note, "button").attrs.onclick();
+  assert.equal(removed, 1);
+  assert.equal(whyNot({ caps: { media: e("no", { why: "off" }) } }, "media"), "it's switched off for this device");
+  assert.equal(whyNot({ caps: { media: e("no", { why: "hardware" }) } }, "media"), "its hardware can't do it");
+});
+
+test("the not-confirmed note only for unknown", () => {
+  assert.equal(unconfirmedNote({ h, dev: { caps: { "screen.photo": e("yes") } }, name: "screen.photo" }), null);
+  const note = unconfirmedNote({ h, dev: { caps: { "screen.photo": e("unknown") } }, name: "screen.photo" });
+  assert.match(text(note), /Not confirmed yet/);
 });

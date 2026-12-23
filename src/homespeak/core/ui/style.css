@@ -672,3 +672,8 @@ a.int-pick:hover { border-color: var(--accent); }
 .cost-bar { display: inline-block; width: 6rem; height: .5rem; border-radius: 999px; background: var(--code); overflow: hidden;
             vertical-align: middle; }
 .cost-bar > span { display: block; height: 100%; background: var(--accent); }
+
+/* A setting the device can no longer use (ui/caps.js keptNote): kept, said so, with Remove. */
+.warn-box { display: flex; gap: .75rem; align-items: center; justify-content: space-between; margin: .5rem 0;
+  padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 8px; }
+.warn-box p { margin: 0; }

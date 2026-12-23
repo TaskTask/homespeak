@@ -4,7 +4,7 @@
 // Each logical device has 0-or-1 Voice and 0-or-1 Display, uses Home Assistant Area terminology,
 // and embeds the MIT Screen Designer directly inside the Display section.
 
-import { capsFacts } from "./caps.js";
+import { can, capsFacts, keptNote, shown as capShown, unconfirmedNote } from "./caps.js";
 import { BOARDS, TYPE_LABELS, blankScreenDoc, mountScreenDesigner, pageThumbnail, renderBrightnessEditor } from "./screens.js";
 import { pairedTokensSection, pairingPanel } from "./pairing.js";
 import { saveControls, setUnsaved } from "./unsaved.js";
@@ -1295,6 +1295,24 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ...dimOpts.map(([v, l]) => h("option", { value: v, selected: v === dimNow }, l)),
       ),
       help("With nobody touching it, the screen dims and shows the clock (or its first page)."),
+      renderLayoutChoice(sdoc),
+      advanced,
+      renderPagesTeaser(sdoc),
+    );
+
+    return { section, mountDesigner: null };
+  }
+
+  // Density and home layout (screen keys 5 and 6): only on a screen that takes them (caps `screen.layout`). One that
+  // can't keeps a non-default setting, with a warning and Remove (D124).
+  function renderLayoutChoice(sdoc) {
+    const set = (sdoc.density || "comfortable") !== "comfortable" || (sdoc.home_layout || "classic") !== "classic";
+    if (!capShown(dev, "screen.layout")) {
+      return set ? keptNote({ h, dev, name: "screen.layout", what: "A density or home layout",
+        instead: "draws the classic home at comfortable size",
+        onRemove: () => { delete sdoc.density; delete sdoc.home_layout; markDirty(); draw(); designer?.triggerPreview(); } }) : null;
+    }
+    return [
       h("div", { class: "row" },
         h("div", {},
           h("label", { for: "disp-density" }, "Density"),
@@ -1312,12 +1330,9 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
             ...[["classic", "Classic"], ["split", "Split clock"]].map(([v, l]) =>
               h("option", { value: v, selected: (sdoc.home_layout || "classic") === v }, l)),
           ))),
-      help("Comfortable keeps tiles the size they are on the 4.3\" screen; compact fits more. Split clock puts the clock and up to 4 sensors on the left of the home page and its buttons on the right. Needs screen firmware that supports them (the Homespeak link)."),
-      advanced,
-      renderPagesTeaser(sdoc),
-    );
-
-    return { section, mountDesigner: null };
+      help("Comfortable keeps tiles the size they are on the 4.3\" screen; compact fits more. Split clock puts the clock and up to 4 sensors on the left of the home page and its buttons on the right."),
+      unconfirmedNote({ h, dev, name: "screen.layout" }),
+    ];
   }
 
   // The device page's view of the screen's pages: small pictures and the way to the designer.
@@ -1398,6 +1413,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         haEntities,
         onChange: () => markDirty(),
         onErrorChange: (err) => { designerError = err; },
+        device: dev,
         live: {
           reason: () => liveReason(),
           show: async (pageId) => {
@@ -1441,7 +1457,9 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         cf.has.length ? h("div", {}, list(cf.has)) : null,
         cf.lacks.length ? h("div", { class: "hint" }, "Can't: ", list(cf.lacks)) : null,
         cf.off.length ? h("div", { class: "hint" }, "Switched off: ", list(cf.off)) : null,
-        cf.unknown.length ? h("div", { class: "hint" }, "Not confirmed yet (it hasn't said): ", list(cf.unknown)) : null));
+        cf.unknown.length ? h("div", { class: "hint" }, "Not confirmed yet (it hasn't said): ", list(cf.unknown)) : null,
+        dev.caps_seen_at ? h("div", { class: "hint" },
+          `As it said when it last connected, ${new Date(dev.caps_seen_at * 1000).toLocaleString()}.`) : null));
     }
     const health = dev.voice.enabled && dev.voice.connected ? healthText(dev.voice.diag) : null;
     if (health) {
@@ -1454,7 +1472,10 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         h("div", { class: "hint" }, link.hint)));
     }
     const fwText = firmwareText(dev.firmware);
-    if (fwText) {
+    const ota = can(dev, "ota");
+    if (ota.state === "yes" && ota.value === "app") {
+      facts.append(h("dt", {}, "Firmware"), h("dd", {}, "The app updates itself."));
+    } else if (fwText && capShown(dev, "ota")) {
       facts.append(h("dt", {}, "Firmware"), h("dd", {}, firmwareBox({ h, api, toast, ask, dev })));
     }
     const histBox = h("div", {}, h("p", { class: "muted" }, "Loading history…"));

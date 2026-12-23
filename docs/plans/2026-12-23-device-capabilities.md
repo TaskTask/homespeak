@@ -261,10 +261,16 @@ Each phase ships alone and keeps every device in the house working as it does to
 1. **Resolver, read-only.** `core/capabilities.py` with the registry and the table; engines pass raw caps in their
    status; `/api/devices` gets `caps`; the device page shows "What it can do". No option hidden yet. Old firmware: all
    inferred, which is the check that the table is right for the house.
-2. **Remember and gate the page.** `data/devices/caps.json`; the page's `can()`; the existing firmware hints, the
-   brightness editor, photos, SD card, density and layout, page groups, icon picker, music and Firmware section move
-   to it. Unknown always shows, so nothing a device has today disappears.
-3. **Voice agent.** Device context, tool checks with alternatives, display routing on the resolver, eval cases.
+2. **Remember and gate the page.** `data/devices/caps.json` keeps what each device last said, so an offline device
+   keeps its answer ("as it said when it last connected"). The page's `can()` and `shown()` hide density and home
+   layout (`screen.layout`), the photo screensaver (`screen.photo`) and the doorbell and dashboard page types
+   (`screen.doorbell`, `screen.data`) on a screen that can't, keep such a setting with a warning and Remove, and note
+   what isn't confirmed yet; the Mac app's Firmware line says the app updates itself. Unknown always shows, so nothing
+   a device has today disappears. Left for when it has something to gate: page groups (no firmware says `swipe` yet,
+   phase 4), brightness that follows the light sensor (the editor has no such mode), and the icon picker (the
+   CrowPanel's subset is still checked on save).
+3. **Voice agent and the off switch.** `off:` on a device (D41's list); device context, tool checks that offer the
+   nearest device that can, display routing on the resolver, eval cases; the device page's switches for `off:`.
 4. **Devices declare the rest.** Protocol 1.10 voice keys (Mac app, Satellite1 `ota`), protocol 2 caps names `swipe`,
    `backlight-pwm`, `ota` (homespeak-hardware); release manifests carry `caps`. Each table row is kept until no device
    in the house runs a build without the key.

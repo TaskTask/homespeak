@@ -4,6 +4,8 @@
 // Uses the MIT firmware WASM preview (homespeak-hardware tools/web via ./preview/nightstand-ui.js)
 // with automatic debounced updates, visual page-type thumbnails, and structured card editors.
 
+import { keptNote, shown as capShown, unconfirmedNote } from "./caps.js";
+
 export const BOARDS = [
   { id: "sunton-4.3", label: 'Sunton 4.3" (800×480)', width: 800, height: 480 },
   { id: "crowpanel-7", label: 'Elecrow CrowPanel 7.0" (800×480)', width: 800, height: 480 },
@@ -804,8 +806,15 @@ export function mountScreenDesigner({
   onChange = () => {},
   onErrorChange = () => {},
   live = null,
+  device = null,
 }) {
   const root = h("div", { class: "designer-root" });
+  // What the screen can do (/api/devices' caps, ui/caps.js): options it can't are hidden; none given, all show.
+  const capDev = device || {};
+  // The page types it can draw: a doorbell page needs `screen.doorbell`, a dashboard `screen.data`.
+  const TYPE_CAP = { doorbell: "screen.doorbell", data: "screen.data" };
+  const typeShown = (type) => !TYPE_CAP[type] || capShown(capDev, TYPE_CAP[type]);
+  const presetsShown = () => PAGE_PRESETS.filter((p) => typeShown(p.type));
   const activeScreenId = () => (typeof getScreenId === "function" ? getScreenId() : screenId) || "preview";
   container.replaceChildren(root);
 
@@ -1090,18 +1099,24 @@ export function mountScreenDesigner({
       notifyDirty();
       draw();
     };
+    if (!capShown(capDev, "screen.photo")) {
+      // Hidden on a screen that can't show photos; a photo setting it already has is kept, said so, with Remove.
+      return kind === "photos" ? keptNote({ h, dev: capDev, name: "screen.photo", what: "Photos when idle",
+        instead: "shows the clock", onRemove: () => setKind("clock") }) : null;
+    }
     const box = h("div", {},
       h("div", { class: "field-label" }, "Show"),
       h("div", { class: "seg", role: "group", "aria-label": "When idle show" },
         ...[["clock", "Clock"], ["photos", "Photos"]].map(([k, l]) => h("button", {
           type: "button", class: k === kind ? "on" : "", "aria-pressed": k === kind ? "true" : "false",
-          onclick: () => setKind(k) }, l))));
+          onclick: () => setKind(k) }, l))),
+      unconfirmedNote({ h, dev: capDev, name: "screen.photo" }));
     if (kind !== "photos") return box;
     const ph = saver.photos || (saver.photos = PHOTO_DEFAULTS());
     const set = (k, v) => { ph[k] = v; notifyDirty(); };
     const EVERY = [[30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]];
     box.append(
-      h("p", { class: "hint" }, "Photos from the albums chosen under Settings, Photos, while the screen is idle in the photo hours; the clock at other times. A tap goes back to the screen's pages, and a voice reply shows over them. Needs screen firmware with the photo page; older firmware shows the clock."),
+      h("p", { class: "hint" }, "Photos from the albums chosen under Settings, Photos, while the screen is idle in the photo hours; the clock at other times. A tap goes back to the screen's pages, and a voice reply shows over them."),
       h("label", { for: "photos-after" }, "Start after (minutes idle)"),
       h("input", { id: "photos-after", type: "number", min: 0, max: 600, class: "field-narrow", value: String(Math.round((ph.after ?? 120) / 60)),
         oninput: (e) => set("after", Math.max(0, Math.round(Number(e.target.value || 0) * 60))) }),
@@ -2432,6 +2447,19 @@ export function mountScreenDesigner({
     );
   }
 
+  async function deletePage(pg) {
+    if (!await ask({ title: `Delete "${pg.title || pg.id}"?`, text: "The page and its buttons go when you save. History keeps a copy.", ok: "Delete page", danger: true })) return;
+    const at = doc.pages.indexOf(pg);
+    if (at < 0) return;
+    doc.pages.splice(at, 1);
+    if (doc.default_page === pg.id) doc.default_page = doc.pages.find((p) => p.type !== "doorbell" && !p.hidden)?.id || "";
+    selectedId = doc.pages[Math.min(at, doc.pages.length - 1)]?.id || "screensaver";
+    typeChangeOpen = false;
+    setDataJsonError("");
+    notifyDirty();
+    draw();
+  }
+
   function renderPageEditor(pg) {
     if (selectedId === "screensaver") return renderScreensaverEditor();
     if (!pg) {
@@ -2478,6 +2506,8 @@ export function mountScreenDesigner({
           typeChangeOpen ? "Keep this type" : "Change type",
         ),
       ),
+      typeShown(pg.type) ? null : keptNote({ h, dev: capDev, name: TYPE_CAP[pg.type],
+        what: `A ${TYPE_LABELS[pg.type] || pg.type} page`, instead: "doesn't show it", onRemove: () => deletePage(pg) }),
       typeChangeOpen ? renderTypeChangePicker(pg) : null,
       renderReach(pg),
       pg.type === "grid" || pg.type === "entities" ? renderItemsEditor(pg) : null,
@@ -2530,18 +2560,7 @@ export function mountScreenDesigner({
         h("button", {
           type: "button",
           class: "btn-sm danger",
-          onclick: async () => {
-            if (!await ask({ title: `Delete "${pg.title || pg.id}"?`, text: "The page and its buttons go when you save. History keeps a copy.", ok: "Delete page", danger: true })) return;
-            const at = doc.pages.indexOf(pg);
-            if (at < 0) return;
-            doc.pages.splice(at, 1);
-            if (doc.default_page === pg.id) doc.default_page = doc.pages.find((p) => p.type !== "doorbell" && !p.hidden)?.id || "";
-            selectedId = doc.pages[Math.min(at, doc.pages.length - 1)]?.id || "screensaver";
-            typeChangeOpen = false;
-            setDataJsonError("");
-            notifyDirty();
-            draw();
-          },
+          onclick: () => deletePage(pg),
         }, "Delete page"),
       ),
     );
@@ -2549,7 +2568,7 @@ export function mountScreenDesigner({
 
   // One tile per page type, the current one marked.
   function renderTypeChangePicker(pg) {
-    const presets = PAGE_PRESETS;
+    const presets = presetsShown();
     return h(
       "div",
       { class: "type-picker-panel" },
@@ -2618,7 +2637,7 @@ export function mountScreenDesigner({
         h("strong", {}, "Add a page"),
         h("button", { type: "button", class: "quiet", onclick: () => { pickerOpen = false; draw(); } }, "Cancel"),
       ),
-      ...PAGE_PRESETS.map((preset) =>
+      ...presetsShown().map((preset) =>
         h(
           "button",
           {
