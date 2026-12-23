@@ -1545,6 +1545,31 @@ async def test_wake_check_waits_for_the_whole_preroll(cfg, services, toolset, tm
     assert len(llm.requests) == 1
 
 
+async def test_wake_check_resolves_when_the_preroll_ends_after_the_exchange_starts(cfg, services, toolset, tmp_path):
+    """#137: the device paces its pre-roll out, so the words after the wake word open the exchange before the
+    last pre-roll frames come. The check still runs once they are in, and its verdict is logged, not "late"."""
+    cfg.turns.wake_verify = "log"
+    services.wake_check = FakeWakeCheck(True)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(46):                            # the wake word, then 11 frames of speech past the cut
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.08)
+    assert sat.turn is not None and sat.turn.verify is None    # the exchange started and took the verdict's wait
+    assert services.wake_check.calls == []
+    for i in range(46, 50):                        # the rest of the pre-roll, still as turn 0
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.02)
+    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert log_.recent(5)[0].wake["verify"] == {"engine": "fake", "passed": True, "ms": 1.0, "mode": "log"}
+
+
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
     cfg.turns.wake_verify = "enforce"
     services.wake_check = FakeWakeCheck(False)

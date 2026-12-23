@@ -4,6 +4,9 @@
 
 #include <cstring>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 
@@ -66,9 +69,52 @@ esp_err_t pin_tls_attach(void *ssl_conf) {
   return ESP_OK;
 }
 
+// -------------------------------------------------------------------------------------------------- the teardown
+// Old clients are closed and freed here, one at a time, off ESPHome's loop. The task is made at the first close
+// and stays (3 KB of stack); a client that can't be queued is freed on the caller as before.
+static QueueHandle_t s_reap_queue = nullptr;
+static std::atomic<int> s_reaping{0};
+
+static void reap_task(void * /*arg*/) {
+  for (;;) {
+    esp_websocket_client_handle_t c = nullptr;
+    if (xQueueReceive(s_reap_queue, &c, portMAX_DELAY) != pdTRUE || c == nullptr)
+      continue;
+    if (esp_websocket_client_is_connected(c))
+      esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
+    esp_websocket_client_destroy(c);  // waits for the client's task to stop: fine here
+    s_reaping.fetch_sub(1);
+  }
+}
+
+static bool reap_later(esp_websocket_client_handle_t c) {
+  if (s_reap_queue == nullptr) {
+    QueueHandle_t q = xQueueCreate(4, sizeof(esp_websocket_client_handle_t));
+    if (q == nullptr)
+      return false;
+    if (xTaskCreate(reap_task, "hs_ws_reap", 3072, nullptr, 4, nullptr) != pdPASS) {
+      vQueueDelete(q);
+      return false;
+    }
+    s_reap_queue = q;
+  }
+  s_reaping.fetch_add(1);
+  if (xQueueSend(s_reap_queue, &c, 0) != pdTRUE) {
+    s_reaping.fetch_sub(1);
+    return false;
+  }
+  return true;
+}
+
+bool WsLink::closing() { return s_reaping.load() > 0; }
+
 // ------------------------------------------------------------------------------------------------------ the link
 bool WsLink::open(const std::string &uri, const std::string &headers) {
   this->close();
+  if (closing()) {
+    ESP_LOGD(TAG, "the last link is still closing: not opening yet");
+    return false;
+  }
   this->uri_ = uri;
   this->headers_ = headers;
   esp_websocket_client_config_t cfg{};
@@ -88,6 +134,7 @@ bool WsLink::open(const std::string &uri, const std::string &headers) {
     ESP_LOGE(TAG, "can't make a WebSocket client");
     return false;
   }
+  this->current_.store(this->client_);
   esp_websocket_register_events(this->client_, WEBSOCKET_EVENT_ANY, &WsLink::handler_, this);
   if (esp_websocket_client_start(this->client_) != ESP_OK) {
     ESP_LOGE(TAG, "can't start the WebSocket client");
@@ -102,9 +149,12 @@ void WsLink::close() {
     return;
   esp_websocket_client_handle_t c = this->client_;
   this->client_ = nullptr;
-  if (esp_websocket_client_is_connected(c))
-    esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
-  esp_websocket_client_destroy(c);
+  this->current_.store(nullptr);  // from here its events are dropped (handler_)
+  if (!reap_later(c)) {
+    if (esp_websocket_client_is_connected(c))
+      esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
+    esp_websocket_client_destroy(c);
+  }
   std::lock_guard<std::mutex> g(this->lock_);
   this->events_.clear();
   this->partial_.clear();
@@ -154,6 +204,8 @@ void WsLink::push_(Event e) {
 void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *event_data) {
   auto *self = static_cast<WsLink *>(arg);
   auto *d = static_cast<esp_websocket_event_data_t *>(event_data);
+  if (d == nullptr || d->client == nullptr || d->client != self->current_.load())
+    return;  // a closed client's last events (it is being torn down): not this link's
   switch (id) {
     case WEBSOCKET_EVENT_CONNECTED:
       self->push_(Event{Event::CONNECTED, {}, 0});

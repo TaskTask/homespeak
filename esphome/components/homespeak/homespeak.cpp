@@ -230,7 +230,9 @@ void HomespeakComponent::loop() {
         this->next_step_();
         break;
       case Phase::BACKOFF:
-        if (now >= this->retry_at_) {
+        if (now >= this->retry_at_ && WsLink::closing()) {
+          this->retry_at_ = now + 0.25;  // the last link is still being torn down: one TLS session at a time
+        } else if (now >= this->retry_at_) {
           if (this->after_backoff_ == Phase::FIND)
             this->start_find_();
           else
@@ -256,9 +258,12 @@ void HomespeakComponent::loop() {
   }
 
   // Mic audio to the satellite: it keeps the pre-roll while idle and sends frames from a wake and in a turn (#82).
+  // At most kMicChunksPerLoop pieces (320 ms of audio) and about 30 ms a pass: a slow link sends less each pass and
+  // the board's ring holds the rest (or drops its oldest), never holding the loop (#137).
   {
     int16_t buf[640];
-    for (;;) {
+    const uint32_t started = millis();
+    for (int chunk = 0; chunk < kMicChunksPerLoop && millis() - started < 30; chunk++) {
       size_t n = 0;
       {
         std::lock_guard<std::mutex> g(this->mic_lock_);

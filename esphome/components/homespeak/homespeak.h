@@ -42,6 +42,7 @@ using LedTimer = ::hs_core::LedTimer;
 
 class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
  public:
+  static constexpr int kMicChunksPerLoop = 8;  // 640 samples each: 320 ms of mic audio per loop pass at most
   HomespeakComponent();
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
   void setup() override;

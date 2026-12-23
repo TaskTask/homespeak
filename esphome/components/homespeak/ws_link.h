@@ -6,6 +6,7 @@
 // SHA-256 of the certificate the server presents with the pin before anything (the token included) is sent.
 //
 // esp_websocket_client runs its own task; its events are queued here and read from ESPHome's main loop with pop().
+#include <atomic>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -32,8 +33,13 @@ class WsLink {
   ~WsLink() { this->close(); }
   // Opens wss://... with extra request headers ("Authorization: Bearer ...\r\n"). Connects in the background.
   bool open(const std::string &uri, const std::string &headers);
-  // Closes and frees the client. Never call it from the client's own task (pop() hands events to the main loop).
+  // Closes the link and frees the client. The teardown runs on a task of its own, never on the caller's: freeing a
+  // client waits for its task to stop, and that task can sit in a TLS read or write for seconds when the network
+  // stalls, which held ESPHome's loop past the task watchdog (#137). Events from the old client are dropped.
+  // Never call it from the client's own task (pop() hands events to the main loop).
   void close();
+  // An old client is still being torn down: open() waits for it, so two TLS sessions never hold memory at once.
+  static bool closing();
   bool is_open() const { return this->client_ != nullptr; }
   bool connected() const;
   bool send_text(const std::string &text, uint32_t timeout_ms = 200);
@@ -45,6 +51,7 @@ class WsLink {
   void push_(Event e);
 
   esp_websocket_client_handle_t client_ = nullptr;
+  std::atomic<esp_websocket_client_handle_t> current_{nullptr};  // whose events count (read on the client's task)
   std::string uri_, headers_;
   std::mutex lock_;
   std::deque<Event> events_;
