@@ -951,6 +951,76 @@ static void test_sound_checked_on_the_worker() {
   CHECK(!io.last("sound.fetched")["ok"].as<bool>());
 }
 
+// A server that goes away and comes back, again and again (Ryan, Dec 22: a server restart must never make a device
+// reboot or lose its state): 300 link drops and relinks, during playback, in an open turn and mid pre-roll, with an
+// alarm set. After each drop: the turn is closed, nothing more goes out, and the ring (pre-roll) is dropped. The
+// alarm, the clock and the held sound survive, the sound keeps playing, and each relink says hello again with them.
+// Under ASan, so a use-after-free or a leak in any of it fails the run.
+static void test_link_soak() {
+  Assets assets;
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-test");
+  sat.set_wake_words({"hey_jarvis"});
+  double t = 1000;
+  sat.link_up(t);
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":5000,"config":{},"timers":[]})", t);
+  sat.handle_text(R"({"t":"timers","list":[{"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,)"
+                  R"("ends_at":90000,"ringing":false}]})",
+                  t);
+  std::vector<int16_t> tone(16000, 2000);
+  auto blob = make_nsnd(tone, 16000, "ocean");
+  auto shared = std::shared_ptr<uint8_t>(new uint8_t[blob.size()], std::default_delete<uint8_t[]>());
+  std::memcpy(shared.get(), blob.data(), blob.size());
+  sat.sound_fetched("ocean", shared, blob.size(), t);
+  sat.handle_text(R"({"t":"sound.play","sound":"ocean","volume":4})", t);
+  CHECK(mixer.playing());
+  std::vector<int16_t> mic(320 * 3, 100);
+  std::vector<int16_t> idle(30000, 50);
+  int closed_turns = 0, quiet_after_drop = 0, hellos_ok = 0;
+  for (int i = 0; i < 300; i++) {
+    t += 7.0;
+    const int kind = i % 3;
+    sat.mic(idle.data(), idle.size());  // the pre-roll ring, full
+    if (kind >= 1) {
+      sat.wake("Hey Jarvis", t);  // a wake: its pre-roll starts going out
+      sat.pump_pre();
+    }
+    if (kind == 2) {  // and a turn opens, with audio flowing
+      sat.handle_text(R"({"t":"turn_start","turn":)" + std::to_string(1 + i % 200) + "}", t + 0.2);
+      for (int k = 0; k < 20; k++)
+        sat.pump_pre();
+      sat.mic(mic.data(), mic.size());
+      CHECK(sat.turn_open());
+    }
+    sat.link_down(t + 0.5);  // the server goes away (a restart, a deploy, a half-open link timing out)
+    closed_turns += !sat.turn_open();
+    io.frames.clear();
+    sat.pump_pre();
+    sat.mic(mic.data(), mic.size());
+    sat.tick(t + 1.0);
+    quiet_after_drop += io.frames.empty();
+    CHECK(mixer.playing());          // the sleep sound plays on
+    CHECK(sat.timer_active(t + 1));  // the alarm is still set, from the clock it had
+    CHECK(sat.clock_known());
+    io.sent.clear();
+    sat.link_up(t + 3.0);  // back
+    auto hello = io.last("hello");
+    JsonArrayConst sounds = hello["caps"]["sounds"].as<JsonArrayConst>();
+    hellos_ok += sounds.size() == 1 && std::string(sounds[0]["id"] | "") == "ocean";
+    sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":)" + std::to_string(5000 + t - 1000) +
+                        R"(,"config":{},"timers":[{"id":"a1","kind":"alarm","name":"7 AM alarm","duration_s":0,)"
+                        R"("ends_at":90000,"ringing":false}]})",
+                    t + 3.1);
+  }
+  CHECK_EQ(closed_turns, 300);
+  CHECK_EQ(quiet_after_drop, 300);
+  CHECK_EQ(hellos_ok, 300);
+  CHECK(mixer.playing());
+  CHECK(sat.timer_active(t + 5));
+}
+
 // A board without PSRAM for the 48 KB ring: no pre-roll, never an abort. The mic opens at turn_start (as before 1.4).
 static void test_satellite_without_psram() {
   Assets assets;
@@ -1356,6 +1426,7 @@ int main() {
   test_satellite();
   test_satellite_without_psram();
   test_sound_checked_on_the_worker();
+  test_link_soak();
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_fw_offer();
