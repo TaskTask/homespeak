@@ -107,7 +107,10 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
 - A screen that drops its link while on the photos (a reboot, Wi-Fi) keeps the photo page meanwhile, and its hello
   puts the photos back at once: the last photo again if it came over Wi-Fi, else a new one (a card photo can't be
   opened before the screen has its card key, which comes after the page). It does not go to its pages and wait the
-  idle time again.
+  idle time again. A screen that links onto the clock (the screens process restarted, so it doesn't know the screen
+  was on the photos, or the screen was idle on the clock) gets a photo straight away too, inside the hours. The first
+  photo after a hello waits up to 8 s for the screen to say what its card holds, so it comes from the card rather
+  than over Wi-Fi; firmware without the card cache (hello caps without `cache`) doesn't wait.
 - A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
   keeps one frame of up to 48 KB a minute going (under 1 KB/s), and the screen decodes it behind the black.
 - The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo

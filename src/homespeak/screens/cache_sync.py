@@ -30,6 +30,7 @@ PAUSE_S = 300.0
 BUILD_GAP_S = 10.0       # between making two items for a set (an Immich preview and an encode each)
 PLAN_EVERY = 10          # a new plan after this many new items (and when the set is full)
 IDLE_S = 60.0            # nothing to do: look again after this
+SETTLE_S = 8.0           # after a hello, how long the first photo waits for the card to say what it holds
 MAX_RESTARTS = 3         # an item the screen keeps restarting (its bytes never match) is dropped from the set
 
 
@@ -161,6 +162,23 @@ class CardSync:
             item.photos = await self.engine.photos.describe(item.photo_ids)
             shot.photos = item.photos
         return shot
+
+    def _unsettled(self, name: str) -> bool:
+        """The screen has the card cache and wants photos, but hasn't said yet what its card holds since the hello
+        (or since the last plan), so `pick` can't use it yet."""
+        link = self.engine._p2(name)
+        if link is None or not has_cache(link.hello) or not self._wanted(name):
+            return False
+        st = self.state.get(name)
+        if st is None or st.lacking is None:
+            return True
+        return st.status == p2.CARD_READY and st.planned is None
+
+    async def settled(self, name: str, timeout: float | None = None) -> None:
+        """Waits (up to SETTLE_S) until the card's state is known, so a photo just after a hello can come from it."""
+        end = time.monotonic() + (SETTLE_S if timeout is None else timeout)
+        while self._unsettled(name) and time.monotonic() < end:
+            await asyncio.sleep(0.05)
 
     def missed(self, name: str, ref: CardRef) -> None:
         """The screen did not have it after all: lacking again until its next cacheState."""

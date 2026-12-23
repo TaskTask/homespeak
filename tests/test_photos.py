@@ -1013,3 +1013,26 @@ async def test_a_frame_made_while_the_albums_change_is_dropped(tmp_path):
     src.image = image_then_change
     assert await ph.next("sunton-4.3") is None
     assert ph.cache.stats()["frames"] == 0 and ph._queue == []
+
+
+async def test_a_hello_onto_the_clock_starts_the_photos_at_once(tmp_path):
+    """After a restart of the screens process the engine doesn't know the screen was on the photos: the hello puts
+    it on the clock (its startup page), and then a photo straight away, not after the idle wait (2026-12-23, the
+    office 7-inch: 91 s)."""
+    eng, link, _src = await photo_screen(tmp_path, after=120)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    await wait_for_frames(link, 1)
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
+async def test_a_hello_onto_the_clock_outside_the_hours_stays_on_the_clock(tmp_path):
+    night = datetime(2026, 12, 14, 23, 30, tzinfo=timezone.utc)
+    eng, link, src = await photo_screen(tmp_path, now=night, after=120)
+    await asyncio.sleep(0.1)
+    assert eng.live["voice_dev"]["page"] == "screensaver" and src.images == 0
+    assert not any(m[0] == p2.FRAME for m in link.msgs())
+    await stop_engine(eng)

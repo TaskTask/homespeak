@@ -362,3 +362,45 @@ async def test_a_restart_keeps_the_set_and_the_card_is_not_refilled(tmp_path, fa
     await sim2
     await acker2
     await stop_engine(eng)
+
+
+async def test_after_a_restart_the_first_photo_comes_from_the_card_at_once(tmp_path, fast):
+    """The screens process restarts (a deploy) with a screen whose card holds its set: on the hello the screen gets
+    its key, says what its card holds, and the first photo is one of those, within a second, not over Wi-Fi."""
+    eng, link, src = await photo_screen(tmp_path, caps=CAPS, after=120)
+    card = Card(eng, link)
+    stop = asyncio.Event()
+    sim = asyncio.create_task(card.run(stop))
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    assert await _until(lambda: len(card.held) == 5)
+    stop.set()
+    await sim
+    await acker
+    await stop_engine(eng)
+    # a new screens process: nothing known about the screen
+    ph, _ = _photos(tmp_path, source=src)
+    eng.photos = ph
+    eng.cards._sets_obj = None
+    eng.cards.state.clear()
+    eng.live.clear()
+    eng._photo_shown.clear()
+    link.out.clear()
+    await eng.p2_message("voice_dev", p2.cbor([p2.HELLO, [2, 0], "0.9.0", "sunton-4.3", 800, 480, CAPS, []]))
+    card2 = Card(eng, link)
+    card2.held, card2.plan = dict(card.held), list(card.plan)
+    stop2 = asyncio.Event()
+    sim2 = asyncio.create_task(card2.run(stop2))
+    assert await _until(lambda: card2.shown, n=100)          # within a second
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    assert not any(m[0] == p2.FRAME for m in link.msgs())     # nothing over Wi-Fi
+    stop2.set()
+    await sim2
+    await stop_engine(eng)
+
+
+async def test_firmware_without_the_card_does_not_wait_for_one(tmp_path, fast):
+    eng, link, _src = await photo_screen(tmp_path)
+    t0 = asyncio.get_running_loop().time()
+    await eng.cards.settled("voice_dev", timeout=5)
+    assert asyncio.get_running_loop().time() - t0 < 0.5
+    await stop_engine(eng)
