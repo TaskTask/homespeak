@@ -1,0 +1,22 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+# "report a bug" (#160, D122). The hub files it before the model is asked (bugreport/phrases.py; the runner plays
+# its part), so these check that the model never gets the words, with or without a description, and that nothing in
+# the house moves. What goes in the issue, the limits and the GitHub call are tested in tests/test_bugreport.py, and
+# look-alikes ("report the weather") in its phrase tests.
+- id: bug-report-a-bug-is-the-servers
+  must_pass: true
+  text: report a bug
+  expect: { by_server: report_bug, no_ha: true, no_device: true }
+- id: bug-report-with-a-description
+  must_pass: true
+  text: "report a bug: it played the wrong sound"
+  expect: { by_server: report_bug, tools: [{ report_bug: { description: it played the wrong sound } }], no_ha: true, no_device: true }
+- id: bug-that-was-wrong-report-it
+  must_pass: true
+  text: that was wrong, report it
+  expect: { by_server: report_bug, no_ha: true, no_device: true }
+- id: bug-file-a-bug-with-music-on
+  text: hey jarvis, file a bug that the timer never rang
+  state: { media_player.bedroom_display: playing }
+  expect: { by_server: report_bug, tools: [{ report_bug: { description: the timer never rang } }], no_ha: true, no_device: true }

@@ -30,6 +30,7 @@ from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
 from ..devices.endings import closes_screen, ending
+from ..bugreport.phrases import bug_command
 from ..speakers.commands import voice_command
 from ..ha.home import Home
 from ..travel.fake import FAKE_HOME, FakeTravel
@@ -469,7 +470,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
     async def server_handles(text: str, turn_id: str) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
         """What the hub does itself with these words before the model is asked (devices/hub.py, _exchange; keep
         the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe or the timer view,
-        "learn my voice" and "who am I?" (speaker recognition: what is said next depends on the voice, so a text
+        "report a bug" (#160), "learn my voice" and "who am I?" (speaker recognition: what is said next depends on the voice, so a text
         eval checks only that the server takes them), and the endings ("stop listening", "never mind", a bare
         "stop"). None: the model gets them."""
         ringing = timers.ringing(case.device)
@@ -494,6 +495,9 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             if snoozing:
                 return "snooze_alarm", {}, {"ok": True, "snoozed": [t.name for t in await snooze(timers, case.device)]}
             return "stop_timer_alert", {}, {"ok": True, "stopped": [t.name for t in await timers.dismiss(case.device)]}
+        bug = bug_command(text)
+        if bug is not None:      # "report a bug": the hub files it (bugreport/; tests/test_bugreport.py covers the filing)
+            return "report_bug", ({"description": bug} if bug else {}), {"ok": True}
         cmd = voice_command(text)
         if cmd is not None:
             return ("who_am_i" if cmd[0] == "who" else "learn_voice"), ({"name": cmd[1]} if cmd[1] else {}), \

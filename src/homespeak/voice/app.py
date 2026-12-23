@@ -194,6 +194,7 @@ class Server:
                     dev.wake_bias_db = new.devices[name].wake_bias_db
                     dev.earshot = new.devices[name].earshot
             self.cfg.night = new.night
+            self.cfg.bug_reports = new.bug_reports
             n = (self.turnlog.set_prices(Prices.from_config(new.raw.get("costs")))    # a changed price list
                  if self.turnlog is not None else 0)
             if n:
@@ -1055,6 +1056,9 @@ async def build(cfg: Config) -> Server:
     toolset = build_toolset(catalog)
     brains = BrainCache(cfg, catalog.stt_keyterms())
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
+    from .bugreport import logring
+    from .bugreport.report import BugReporter
+    hub.bugs = BugReporter(lambda: hub.cfg.bug_reports, turnlog, logs=logring.install())    # "report a bug" (#160)
     timers.start()
     services.reminders.start()
     from .pairing import Pairing, TokenStore

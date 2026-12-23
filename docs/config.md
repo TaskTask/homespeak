@@ -296,6 +296,43 @@ mcp:
   sends it only to them.
 - A server that is down just offers no tools; the turn goes on. Applies after a reload (no restart).
 
+### Bug reports by voice
+
+**"Report a bug"** (`bug_reports:` in voice.yaml; optional; #160, decision D122): saying "report a bug", "file a
+bug" or "that was wrong, report it" to any voice device, with or without what went wrong ("report a bug: it played
+the wrong sound"), files an issue on GitHub about the turn before it on that device, and the device says "Filed bug
+150." The hub hears the words before the model, so it works when the model is what broke. Off until
+`GITHUB_ISSUES_TOKEN` is set ("Bug reports aren't set up yet.").
+
+```yaml
+bug_reports:               # all optional; these are the defaults (false turns it off)
+  repo: TaskTask/homespeak
+  labels: [bug, voice-assistant]
+  transcripts: private     # private: no words heard or said in the issue; redacted: put them in, cleaned
+  log_lines: 80            # server log lines around the turn, at most (0: none)
+  per_hour: 4              # issues at most, so a stuck loop can't spam
+  per_day: 12
+  dedupe_minutes: 5        # the same turn or description again within this gives back the issue already filed
+```
+
+- **What the issue has:** the description (cleaned; the title, else a summary from the turn's status and tools), the
+  device and its board, the room, firmware, the server build (the image's `sha-` tag), the time in the house's zone and
+  UTC, the reported turn's id, status, errors, tool names with how long each took and whether it worked, timings,
+  cost, and the server's log lines from 30 s before that turn to the report. It is labelled and says it was filed by
+  voice. Never audio.
+- **What it never has:** with `transcripts: private` (the default) no words heard or said, no tool arguments or
+  results (calendar events, search results, messages), and log lines lose any text from the turns of that time (on
+  any device: announcements and reminders are logged as said) and anything quoted. Secrets (tokens, keys, passwords,
+  the values of the process's secret variables) and private details (email addresses, phone numbers, street
+  addresses, IP and MAC addresses, coordinates, URL queries) are stripped from everything that goes. `redacted` adds
+  what was heard and said, cleaned the same way; tool results still never go.
+- **The full detail** stays in the turn log: the report turn's `report_bug` result has the issue link, the reported
+  turn's id and the log lines (secrets stripped only). The Conversations page (signed in only) shows "Filed bug #150
+  about turn ..." on that turn, linked to the issue.
+- **The token:** `GITHUB_ISSUES_TOKEN` in the secrets store (or the environment): a fine-grained token for that one
+  repository with Issues read and write and nothing else. The voice engine reads it when it starts, so restart it
+  after setting it. It is sent only to api.github.com, never logged or kept in the turn log.
+
 **Speaker recognition** (`speakers:` in voice.yaml; optional, decision D37, nightstand-voice #14): who is talking,
 from the exchange's own audio, on the server's CPU (CAM++ through sherpa-onnx, in the image). It does nothing until
 someone enrolls. The people a voice can belong to are the keys of `phones: people:` and the cars' `drivers:` (a
@@ -534,7 +571,7 @@ albums; the server and the key are for a signed-in person (D75).
 Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASSWORD`, `OIDC_CLIENT_SECRET`,
 `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `FISH_AUDIO_API_KEY`, `TOMTOM_API_KEY`, `HA_TOKEN`, `HA_SCREENS_TOKEN`, `MQTT_HOST`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `DEVICE_TOKENS`, `API_TOKENS`, `FASTMAIL_CALDAV_USERNAME`,
-`FASTMAIL_CALDAV_PASSWORD`, `IMMICH_API_KEY`, `IMMICH_KEY_URL`.
+`FASTMAIL_CALDAV_PASSWORD`, `GITHUB_ISSUES_TOKEN` ([bug reports](#bug-reports-by-voice)), `IMMICH_API_KEY`, `IMMICH_KEY_URL`.
 `MCP_TOKEN_<SERVER>` (one per MCP server, set under Settings > MCP servers) and `CAR_LOGIN_<CAR>` are read from the
 store by the voice engine at each use and never put in an environment ([MCP servers](#mcp-servers)).
 `IMMICH_API_KEY` is Homespeak's own read-only Immich key (`album.read`, `person.read`, `asset.read`, `asset.view`;

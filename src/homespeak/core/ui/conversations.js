@@ -37,6 +37,17 @@ const LATENCIES = [
   ["end_of_speech_to_audio", "to audio"], ["end_of_speech_to_done", "to done"],
 ];
 
+// The issue a "report a bug" turn filed (#160, voice/bugreport/): {number, url, duplicate, reported, session}, or
+// null. The link is shown only when it is an https address on github.com.
+export function bugReport(t) {
+  const c = (t.tool_calls || []).find((x) => x.name === "report_bug" && x.result && x.result.number);
+  if (!c) return null;
+  const r = c.result;
+  let url = "";
+  try { const u = new URL(String(r.url || "")); if (u.protocol === "https:" && u.hostname === "github.com") url = u.href; } catch { /* no link */ }
+  return { number: r.number, url, duplicate: !!r.duplicate, reported: r.reported_turn || "", session: r.reported_session || "" };
+}
+
 // "speech 1200 ms · STT final 180 ms · ..." in the order a turn goes.
 export function latencyText(lat) {
   const l = lat || {};
@@ -288,6 +299,15 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("div", { class: "conv-kv" }, h("b", {}, "Arguments")), h("pre", { class: "conv-json" }, json(c.args)),
         h("div", { class: "conv-kv" }, h("b", {}, "Result")), h("pre", { class: "conv-json" }, "result" in c ? json(c.result) : "(never returned)")));
     });
+    const bug = bugReport(t);
+    const bugLine = bug ? h("p", { class: "conv-bug" }, "🐞 ",
+      bug.url ? h("a", { href: bug.url, target: "_blank", rel: "noopener" }, `${bug.duplicate ? "Already filed as" : "Filed"} bug #${bug.number}`)
+        : `${bug.duplicate ? "Already filed as" : "Filed"} bug #${bug.number}`,
+      bug.reported ? h("span", { class: "muted" }, " about turn ",
+        h("a", { href: CONV + "/" + encodeURIComponent(bug.session || ""), onclick: (e) => {
+          const el = document.getElementById("turn-" + bug.reported);
+          if (el) { e.preventDefault(); el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        } }, h("code", {}, bug.reported))) : null) : null;
     const reply = (t.reply || "").trim();
     const agent = h("div", { class: "msg agent" + (reply ? "" : " conv-empty") }, h("p", {}, reply || "no reply"));
     const models = Object.entries(t.models || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : json(v)}`).join(" · ");
@@ -300,6 +320,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("span", { class: "muted" }, wakeText(t.wake, t.brain)), h("code", {}, t.id)),
       problems.length ? h("ul", { class: "conv-problems" }, problems.map((p) => h("li", { class: `conv-${p.level}` }, p.text))) : null,
       user,
+      bugLine,
       partials.length > 1 || (partials.length && heard && partials[partials.length - 1] !== heard)
         ? det(`${t.id}:partials`, `Partial transcripts (${partials.length})`, h("ol", { class: "conv-partials" }, partials.map((p) => h("li", {}, p)))) : null,
       tools,
