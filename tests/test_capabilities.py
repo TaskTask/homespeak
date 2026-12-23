@@ -234,3 +234,46 @@ def test_a_device_never_heard_has_no_memory_and_a_bad_file_is_ignored(tmp_path):
     row = {"id": "new", "voice": {"enabled": False}, "display": {"enabled": True, "screen_id": "s", "board": ""}}
     dev = core._with_caps(Core._enrich_device(row, None, None))
     assert dev["caps"]["screen.photo"]["state"] == "unknown" and dev["caps_seen_at"] is None
+
+
+# ---------------------------------------------------------------- off: (phase 3)
+def test_off_in_devices_yaml():
+    import pytest
+
+    from homespeak.voice.config import ConfigError, parse_off
+    assert parse_off(None, "d") == ()
+    assert parse_off("media", "d") == ("media",)
+    assert parse_off(["media", " notices ", "media", "calendar"], "d") == ("media", "notices", "calendar")  # kept
+    for bad in ({"media": True}, [1], [""], 3):
+        with pytest.raises(ConfigError):
+            parse_off(bad, "d")
+
+
+async def test_music_and_ring_alerts_switched_off_on_a_linked_device(cfg, services, toolset):
+    from homespeak.voice.media.backend import FakeMusicAssistant
+    from homespeak.voice.media.controller import MediaController
+
+    from test_media import SAT1, FakeMediaDevice
+    dev = FakeMediaDevice()
+    services.media = MediaController(dev, backend=FakeMusicAssistant(), sounds=services.sounds)
+    dev.media = services.media
+    hub = Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
+    cfg.devices["voice-left"].off = ("media", "notices")
+    sat = await hub.satellite_connected("voice-left", FakeLink(), "10.0.0.5")
+    await hub.satellite_message(sat, {"t": "hello", "proto": {"major": 1, "minor": 9}, "fw": "t", "mute": False,
+                                      "board": "satellite1", "caps": {"speaker": True, "notices": True,
+                                                                      "media": SAT1}})
+    assert not sat.notices and sat.notices_cap
+    assert not services.media.has_media("voice-left")
+    caps = services.device_caps("voice-left")
+    assert caps["media"]["state"] == "no" and caps["media"]["why"] == "off"
+    assert services.device_rooms()["voice-left"] == cfg.devices["voice-left"].room
+    # switched back on (a config reload): the player comes back at once, from the hello it already sent
+    cfg.devices["voice-left"].off = ()
+    await hub.apply_off("voice-left")
+    assert sat.notices and services.media.has_media("voice-left")
+    assert services.device_caps("voice-left")["media"]["state"] == "yes"
+    cfg.devices["voice-left"].off = ("media",)
+    await hub.apply_off("voice-left")
+    assert not services.media.has_media("voice-left")
+    assert services.device_caps("nobody")["media"]["state"] == "no"        # a name it doesn't know can't play

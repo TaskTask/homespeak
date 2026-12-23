@@ -193,6 +193,9 @@ class Server:
                     dev.wake_priority = new.devices[name].wake_priority
                     dev.wake_bias_db = new.devices[name].wake_bias_db
                     dev.earshot = new.devices[name].earshot
+                    if dev.off != new.devices[name].off:
+                        dev.off = new.devices[name].off
+                        await self.hub.apply_off(name)
             self.cfg.night = new.night
             self.cfg.bug_reports = new.bug_reports
             n = (self.turnlog.set_prices(Prices.from_config(new.raw.get("costs")))    # a changed price list

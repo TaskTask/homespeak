@@ -43,6 +43,9 @@ class Services:
     show_view: Callable[[str, str, str, str], Awaitable[None]] | None = None
     # the hub: the screen paired with the activating voice device (or itself if voice+display), else ""
     screen_for_device: Callable[[str], str] | None = None
+    # the hub: what a voice device can do now (core/capabilities.py, D124), for tools that need a capability
+    device_caps: Callable[[str], dict[str, dict[str, Any]]] | None = None
+    device_rooms: Callable[[], dict[str, str]] | None = None    # the hub: every voice device and its room
     speakers: Any = None                                      # speakers.Speakers: who is talking (#14), when set up
     wake_check: Any = None                                    # wakecheck.WakeCheck: the wake word's second check (#81)
     events: Any = None                                        # events.EventStore: alerts that are up (the hub's if unset)

@@ -57,6 +57,9 @@ class DeviceConfig:
     # Who can hear whom: devices with the same earshot group count as one room for arbitration (a laptop that
     # hears the next room). Empty: the room.
     earshot: str = ""
+    # What the owner switched off on it (D124, D41's per-device list): capability names (`media`, `notices`) for
+    # now, group names later. Only ever turns things off; names this version doesn't know are kept and ignored.
+    off: tuple[str, ...] = ()
 
 
 @dataclass
@@ -549,6 +552,18 @@ AGENTS_DIR = Path("agents")
 CAPABILITIES = ("voice", "display")
 
 
+def parse_off(value: Any, name: str) -> tuple[str, ...]:
+    """A device's `off:` (D124): a list of names, or nothing. A name this version doesn't know is kept, so a newer
+    config (a D41 group, a later capability) still loads."""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
+        raise ConfigError(f"devices.yaml: {name}: off must be a list of names, like [media]")
+    return tuple(dict.fromkeys(x.strip() for x in value))
+
+
 def device_capabilities(name: str, dev: dict[str, Any] | None) -> list[str]:
     """What a device in devices.yaml can do: voice (it listens and speaks: a satellite, a client), display (a screen),
     both on one board, or neither ([] when both are disabled on a logical device). One record per logical device; its
@@ -673,7 +688,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
         for k in ("screen", "agent"):
             if k in dev and dev[k] not in (None, ""):
                 entry[k] = dev[k]
-        for k in ("wake_sound", "wake_priority", "wake_bias_db", "earshot"):
+        for k in ("wake_sound", "wake_priority", "wake_bias_db", "earshot", "off"):
             if k in dev:
                 entry[k] = dev[k]
         if "display" in caps and "screen" not in entry and (cd / "screens" / f"{name}.yaml").exists():
@@ -761,7 +776,7 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
                            agent=d.get("agent") or None, capabilities=tuple(caps), wake_sound=ws,
                            wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"),
                            wake_bias_db=_wake_bias(d.get("wake_bias_db"), name),
-                           earshot=str(d.get("earshot") or "").strip())
+                           earshot=str(d.get("earshot") or "").strip(), off=parse_off(d.get("off"), name))
         devices[name] = dev
         if dev.screen:
             screens[dev.screen] = name

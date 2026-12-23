@@ -322,6 +322,13 @@ export function firmwareBox({ h, api, toast, ask, dev }) {
   return box;
 }
 
+// The capabilities an owner can switch off on a device (D124), each enforced where it acts: the voice engine stops
+// registering the music player and the music tool won't pick it; alerts stop going to its ring.
+export const OFF_SWITCHES = [
+  ["media", "Plays music", "Off: Homespeak never plays music here, and asks for another speaker."],
+  ["notices", "Alerts on its light ring", "Off: urgent alerts and the doorbell don't light its ring."],
+];
+
 export function whatItDoes(dev) {
   if (dev.voice.enabled && dev.display.enabled) return "Voice and screen";
   if (dev.voice.enabled) return "Voice";
@@ -658,6 +665,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
     name: dev.name || dev.id,
     area: dev.area || "",
     note: dev.note || "",
+    off: Array.isArray(dev.off) ? [...dev.off] : [],
     voice: {
       enabled: !!dev.voice.enabled,
       id: dev.voice.id || dev.id,
@@ -724,6 +732,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       name: draft.name.trim(),
       area: draft.area.trim(),
       note: draft.note.trim(),
+      off: [...draft.off],
       voice: draft.voice.enabled
         ? { enabled: true, id: draft.voice.id.trim() || dev.id, agent: draft.voice.agent, wake_sound: { ...draft.voice.wake_sound }, wake_priority: draft.voice.wake_priority }
         : { enabled: false },
@@ -943,6 +952,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       help("Who answers on this device: their voice and personality. A change applies from the next question."),
       renderWakeSound(),
       renderWakePriority(),
+      renderSwitches(),
       h(
         "details",
         { class: "advanced-box" },
@@ -963,6 +973,31 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         help("Only for a device set up by hand with a typed-in token: the name it connects with. A paired device uses its device ID and never needs this."),
       ),
     );
+  }
+
+  // What the owner may switch off on this device (`off:` in devices.yaml, D124 and D41's per-device list). Only what
+  // it can do (or might: not confirmed yet) is offered; what it can't is hidden, like every other option.
+  function renderSwitches() {
+    const offered = OFF_SWITCHES.filter(([name]) => {
+      const e = can(dev, name);
+      return e.state !== "no" || e.why === "off";
+    });
+    if (!offered.length) return null;
+    return h("fieldset", { class: "switches" },
+      h("legend", {}, "On this device"),
+      ...offered.map(([name, label, hint]) => h("div", {},
+        h("label", { class: "check" },
+          h("input", {
+            type: "checkbox",
+            checked: !draft.off.includes(name),
+            onchange: (e) => {
+              draft.off = e.target.checked ? draft.off.filter((n) => n !== name) : [...new Set([...draft.off, name])];
+              markDirty();
+            },
+          }),
+          label),
+        help(hint),
+        unconfirmedNote({ h, dev, name }))));
   }
 
   // Which device answers when several hear the same wake word (wake_priority in devices.yaml, #83).

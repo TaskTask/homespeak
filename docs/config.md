@@ -78,6 +78,13 @@ devices:
   has it (#45); the Mac app (`voice-mac`, push to talk) and the web page's Talk don't yet. When it plays and when it
   doesn't (false wakes, muted, a ringing timer): [protocol.md](protocol.md#the-wake-sound).
 
+**What's switched off on a device** (`off:` on a device in `devices.yaml`, D124; the Devices page's "On this device"
+switches): `off: [media]` and Homespeak never plays music there (its Music Assistant player goes, and the music
+tool offers the nearest device that can instead); `off: [notices]` and alerts and the doorbell don't light its
+ring. It only turns things off, and applies without a restart. Names this version doesn't know are kept (the
+permissions design's per-device groups will use the same list, D41). What a device can do is on its page, under
+Hardware, "What it can do" ([plan](plans/2026-12-23-device-capabilities.md)).
+
 **Which device answers a shared wake** (`wake_priority:` on a voice device in `devices.yaml`; the Devices page's
 Voice section, "When other devices hear it too"; #83, D99): when several devices hear one wake word, only one
 answers. `wake_priority` is a whole number from -9 to 9, 0 by default (the page offers 1 "This device answers", 0

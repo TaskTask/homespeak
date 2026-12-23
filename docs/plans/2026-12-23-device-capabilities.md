@@ -269,8 +269,15 @@ Each phase ships alone and keeps every device in the house working as it does to
    a device has today disappears. Left for when it has something to gate: page groups (no firmware says `swipe` yet,
    phase 4), brightness that follows the light sensor (the editor has no such mode), and the icon picker (the
    CrowPanel's subset is still checked on save).
-3. **Voice agent and the off switch.** `off:` on a device (D41's list); device context, tool checks that offer the
-   nearest device that can, display routing on the resolver, eval cases; the device page's switches for `off:`.
+3. **The off switch and the voice agent.** `off:` on a device (D41's list) with the page's "On this device"
+   switches (music, alerts on the ring), enforced in the voice engine: no music player and no music tool target with
+   `media` off, no ring alerts with `notices` off, applied on a config reload without a restart. The voice engine
+   resolves a device's capabilities the same way (`Hub.device_caps`), and the music tool, asked to play on a device
+   that can't (switched off, firmware too old, a screen with no speaker, not connected), says why and offers the
+   nearest that can: a device in that room that plays, else that room's speaker, else this device. Not changed: the
+   turn context the model reads (it is part of every recorded eval's prompt, so adding capabilities there means
+   re-recording the evals with keys), and no new eval cases (they need recording too); the tool results carry the
+   reason and the alternative instead, and the unit tests hold them.
 4. **Devices declare the rest.** Protocol 1.10 voice keys (Mac app, Satellite1 `ota`), protocol 2 caps names `swipe`,
    `backlight-pwm`, `ota` (homespeak-hardware); release manifests carry `caps`. Each table row is kept until no device
    in the house runs a build without the key.
