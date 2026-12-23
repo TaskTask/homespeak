@@ -10,7 +10,13 @@ with how far it got. At start the server marks the rows a stopped server left in
 (HISTORY_KEEP_S, 90 s) or a web chat's (CONV_KEEP_S, 30 min). Rows from before sessions existed are grouped by
 device and time gap once, when the column is added. The follow-up history itself is kept in `conversations`, so a
 conversation still in its window resumes after a restart. Timers, alarms and reminders keep a history in
-`timer_events` (set, rang, stopped, cancelled...): the timer stores delete what is over."""
+`timer_events` (set, rang, stopped, cancelled...): the timer stores delete what is over.
+
+Retention (item 275): audio goes after `turns.keep_audio_days` (14), the text after `turns.keep_text_days` (90): a turn
+row (what was heard, the reply, tool calls and results, the model's responses), its audio if still there, timer
+history and kept follow-up history older than that are deleted, a batch at a time (retention.py). A turn promoted to an
+eval case keeps its text and audio. What a pruned turn cost stays in `cost_ledger` (dollars, its conversation id, whom
+it was charged to; no text), so the Cost and Monthly summary pages keep their months."""
 from __future__ import annotations
 
 import json
@@ -43,6 +49,7 @@ STATUSES = ["ok", "announce", "in_progress", "interrupted", "error", "no_reply",
 DEVICE_SESSION_GAP_S = 90.0
 WEB_SESSION_GAP_S = 30 * 60.0
 MAX_PAGE = 1000
+DAY_S = 86400.0
 
 
 def new_turn_id() -> str:
@@ -285,6 +292,11 @@ class TurnLog:
     def __init__(self, path: str | Path | None, audio_dir: str | Path | None = None, prices: Prices | None = None):
         self.prices = prices or Prices()
         self.db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
+        # a new file frees what the text retention deletes a step at a time (vacuum_step); an older one is converted
+        # once at start (enable_incremental_vacuum). Before any table, or it only takes effect at a VACUUM.
+        self.db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+        # what the page shows of the retention (turns.keep_text_days and keep_audio_days; the server sets it)
+        self.retention: dict[str, Any] = {}
         if path:
             # each exchange is written several times as it goes: WAL keeps those writes cheap
             self.db.execute("PRAGMA journal_mode=WAL")
@@ -310,6 +322,10 @@ class TurnLog:
         self.db.execute("CREATE TABLE IF NOT EXISTS speech_spend (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, "
                         "kind TEXT, user TEXT, usage TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS speech_spend_at ON speech_spend(at)")
+        # what turns pruned by the text retention cost (no text: when, which conversation, whom, the cost.py dict)
+        self.db.execute("CREATE TABLE IF NOT EXISTS cost_ledger (id TEXT PRIMARY KEY, at REAL, source TEXT, "
+                        "session TEXT, user TEXT, cost TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS cost_ledger_at ON cost_ledger(at)")
         self.db.commit()
         self._backfill()
         self.set_prices(self.prices)
@@ -398,6 +414,7 @@ class TurnLog:
                     except ValueError:
                         c = {}
                     yield float(started or 0), session or "", u, c
+            yield from self._ledger_rows(source, since, until, user)
             if source in ("live", "", None):        # page speech is live; an eval run has none
                 yield from self._spend_rows(since, until, user)
         return summarize(rows(), zone(tz))
@@ -434,6 +451,35 @@ class TurnLog:
             rec = TurnRecord(id="", started_at=float(at or 0), device="web", brain=str(kind or "speak"),
                              usage={"metered": True, "stt": [], "tts": tts if isinstance(tts, list) else []})
             yield float(at or 0), "", u or "", turn_cost(rec, self.prices)
+
+    def _ledger_rows(self, source: str | None, since: float | None, until: float | None,
+                     user: str | None) -> Iterator[tuple[float, str, str, dict[str, Any]]]:
+        """Pruned turns' costs, as cost_summary's rows (their conversations are gone, so not in cost_sessions)."""
+        conds, args = [], []
+        if source:
+            conds.append("source = ?")
+            args.append(source)
+        if since is not None:
+            conds.append("at >= ?")
+            args.append(float(since))
+        if until is not None:
+            conds.append("at < ?")
+            args.append(float(until))
+        if user is not None:
+            conds.append("COALESCE(user, '') = ?")
+            args.append(user)
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        cur = self.db.execute(f"SELECT at, session, COALESCE(user, ''), cost FROM cost_ledger{where} ORDER BY at", args)
+        while True:
+            chunk = cur.fetchmany(500)
+            if not chunk:
+                return
+            for at, session, u, cost in chunk:
+                try:
+                    c = json.loads(cost) if cost else {}
+                except ValueError:
+                    c = {}
+                yield float(at or 0), session or "", u, c if isinstance(c, dict) else {}
 
     def cost_sessions(self, since: float | None = None, until: float | None = None, source: str = "live",
                       user: str | None = None, sort: str = "recent", limit: int = 50,
@@ -695,6 +741,92 @@ class TurnLog:
             self.db.execute("UPDATE turns SET audio_in = '', audio_out = '' WHERE id = ?", (tid,))
         self.db.commit()
         return n
+
+    # ---------------------------------------------------------------- text retention (item 275; retention.py)
+    @staticmethod
+    def text_cutoff(keep_days: float, now: float | None = None) -> float | None:
+        """Rows that started before this go; None: keep_days 0 or less keeps the text for good."""
+        if not keep_days or keep_days <= 0:
+            return None
+        return (now or time.time()) - float(keep_days) * DAY_S
+
+    def text_purge_counts(self, keep_days: float, now: float | None = None) -> dict[str, int]:
+        """What purge_text_batch would delete, without deleting it (the dry-run line at start)."""
+        cutoff = self.text_cutoff(keep_days, now)
+        if cutoff is None:
+            return {"turns": 0, "sessions": 0, "timer_events": 0, "promoted_kept": 0}
+        turns, sessions = self.db.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT session) FROM turns WHERE started_at < ? AND COALESCE(promoted, 0) = 0",
+            (cutoff,)).fetchone()
+        gone = self.db.execute(
+            "SELECT COUNT(DISTINCT session) FROM turns t WHERE started_at < ? AND COALESCE(promoted, 0) = 0 AND NOT "
+            "EXISTS (SELECT 1 FROM turns k WHERE k.session = t.session AND (k.started_at >= ? OR "
+            "COALESCE(k.promoted, 0) != 0))", (cutoff, cutoff)).fetchone()[0]
+        timers = self.db.execute("SELECT COUNT(*) FROM timer_events WHERE at < ?", (cutoff,)).fetchone()[0]
+        kept = self.db.execute("SELECT COUNT(*) FROM turns WHERE started_at < ? AND COALESCE(promoted, 0) != 0",
+                               (cutoff,)).fetchone()[0]
+        return {"turns": turns, "sessions": gone, "timer_events": timers, "promoted_kept": kept}
+
+    def purge_text_batch(self, keep_days: float, now: float | None = None, limit: int = 500) -> dict[str, int]:
+        """Delete up to `limit` turn rows that started more than keep_days ago (oldest first) and up to `limit` timer
+        events from then, in one short transaction, so the voice path's writes wait for at most one batch. A
+        promoted turn (an eval case) is kept, text and audio, as purge_audio keeps its audio. A deleted turn's audio
+        files go with it; its cost goes to cost_ledger. A conversation is gone once none of its turns is left
+        (conversations are their turns); kept follow-up history from before the cutoff goes too (it is dropped
+        after an hour anyway, so a conversation still in its window is never touched). Returns what it deleted:
+        {turns, sessions (conversations left with no turn), timer_events, audio_files}."""
+        out = {"turns": 0, "sessions": 0, "timer_events": 0, "audio_files": 0}
+        cutoff = self.text_cutoff(keep_days, now)
+        if cutoff is None:
+            return out
+        rows = self.db.execute(
+            "SELECT id, started_at, source, session, user, cost, audio_in, audio_out FROM turns WHERE started_at < ? "
+            "AND COALESCE(promoted, 0) = 0 ORDER BY started_at, id LIMIT ?", (cutoff, int(limit))).fetchall()
+        files = []
+        with self.db:                       # one transaction: all of the batch or none of it
+            if rows:
+                self.db.executemany("INSERT OR REPLACE INTO cost_ledger (id, at, source, session, user, cost) "
+                                    "VALUES (?,?,?,?,?,?)",
+                                    [(tid, at, src, ses, u, cost or "{}") for tid, at, src, ses, u, cost, _, _ in rows])
+                self.db.executemany("DELETE FROM turns WHERE id = ?", [(r[0],) for r in rows])
+                sessions = {r[3] for r in rows if r[3]}
+                out["turns"] = len(rows)
+                out["sessions"] = sum(1 for sid in sessions if not self.db.execute(
+                    "SELECT 1 FROM turns WHERE session = ? LIMIT 1", (sid,)).fetchone())
+                files = [n for r in rows for n in (r[6], r[7]) if n]
+            out["timer_events"] = self.db.execute(
+                "DELETE FROM timer_events WHERE id IN (SELECT id FROM timer_events WHERE at < ? ORDER BY at LIMIT ?)",
+                (cutoff, int(limit))).rowcount
+            self.db.execute("DELETE FROM conversations WHERE last_at < ?", (cutoff,))
+        if self.audio_dir:
+            for name in files:              # after the commit: a file without its row can't be played anyway
+                p = self.audio_dir / name
+                if "/" not in name and p.exists():
+                    p.unlink()
+                    out["audio_files"] += 1
+        return out
+
+    def vacuum_mode(self) -> int:
+        """SQLite's auto_vacuum: 0 none, 1 full, 2 incremental."""
+        return int(self.db.execute("PRAGMA auto_vacuum").fetchone()[0])
+
+    def enable_incremental_vacuum(self) -> bool:
+        """Once, at start, before the server listens: a turn log made before retention has auto_vacuum off, so the
+        space deleted rows leave is reused but never given back. A VACUUM (it rewrites the file, a moment for a few
+        MB of text) turns incremental vacuum on. Returns whether it ran; a busy file is left for the next start."""
+        if self.vacuum_mode() == 2:
+            return False
+        self.db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+        self.db.execute("VACUUM")
+        return self.vacuum_mode() == 2
+
+    def vacuum_step(self, pages: int = 1000) -> int:
+        """Give back up to `pages` free pages (4 KB each) to the file system. Returns the free pages left."""
+        if self.vacuum_mode() != 2:
+            return 0
+        self.db.execute(f"PRAGMA incremental_vacuum({int(pages)})").fetchall()
+        self.db.commit()
+        return int(self.db.execute("PRAGMA freelist_count").fetchone()[0])
 
     def export_jsonl(self, path: str | Path, since: float = 0, **filters: Any) -> int:
         n = 0

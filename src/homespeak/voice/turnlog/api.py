@@ -43,7 +43,8 @@ def sessions_page(log: TurnLog, q: Mapping[str, Any]) -> dict[str, Any]:
     devices = [r[0] for r in log.db.execute("SELECT DISTINCT device FROM turns WHERE device != '' ORDER BY device")]
     rooms = [r[0] for r in log.db.execute("SELECT DISTINCT room FROM turns WHERE room != '' ORDER BY room")]
     return {"ok": True, "sessions": sessions, "total": total, "limit": limit, "offset": offset,
-            "next_offset": nxt if nxt < total else None, "devices": devices, "rooms": rooms, "statuses": STATUSES}
+            "next_offset": nxt if nxt < total else None, "devices": devices, "rooms": rooms, "statuses": STATUSES,
+            "retention": log.retention}
 
 
 def session_detail(log: TurnLog, sid: str) -> dict[str, Any] | None:

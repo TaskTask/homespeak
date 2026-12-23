@@ -38,9 +38,10 @@ brains:
     llm: { vendor: openrouter, model: anthropic/claude-sonnet-5.5, effort: low }
     tts: { vendor: elevenlabs, model: eleven_flash_v2_5, voice: "${ELEVENLABS_VOICE:-21m00Tcm4TlvDq8ikWAM}" }
 
+# keep_text_days: the turn log's text goes after this many days (0: never; promoted eval turns stay)
 # min_wake_score: a device's wake below this score starts no turn (push-to-talk and screen taps always do)
 turns: { follow_up_seconds: 5, follow_up_max_seconds: 10, max_turn_seconds: 20, no_speech_seconds: 4, keep_audio_days: 14,
-         min_wake_score: 0.5 }
+         keep_text_days: 90, min_wake_score: 0.5 }
 night: { start: "21:00", end: "07:00" }
 timezone: ${TZ:-UTC}
 

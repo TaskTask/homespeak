@@ -12,6 +12,14 @@ import { money } from "./reports.js";
 // The page's place: Reports > Conversations (#141; #conversations/... still leads here, reports.js oldRoute).
 export const CONV = "#reports/conversations";
 
+// turns.keep_text_days and keep_audio_days, as the voice engine says them (item 275).
+export function retentionText(r) {
+  if (!r || r.audio_days == null) return "";
+  const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
+  const text = r.text_days ? `Text is kept ${days(r.text_days)}` : "Text is kept for good";
+  return ` ${text}, audio ${days(r.audio_days)}${r.promoted_kept ? "; a turn promoted to an eval case keeps both" : ""}.`;
+}
+
 // Statuses that are fine; every other one is something to look at.
 export const OK_STATUSES = new Set(["ok", "announce"]);
 const STATUS_TEXT = {
@@ -241,7 +249,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("button", { type: "button", onclick: () => drawList().catch((x) => toast(x.message, true)) }, "Refresh"), liveBox(),
         h("a", { class: "conv-export", href: "api/conversations/export" + (exportQ ? "?" + exportQ : ""), download: "turns.jsonl" }, "Export JSONL"),
         h("a", { href: CONV + "/timers" }, "Timer history")),
-      h("p", { class: "hint" }, "Each conversation is a device's turns within its follow-up window (a web chat's within 30 minutes). Red: an error, no reply, or cut off; amber: nothing heard, a false wake, cancelled."),
+      h("p", { class: "hint" }, "Each conversation is a device's turns within its follow-up window (a web chat's within 30 minutes). Red: an error, no reply, or cut off; amber: nothing heard, a false wake, cancelled.", retentionText(d.retention)),
       form,
       h("div", { class: "table-scroll" }, h("table", { class: "conv-table" },
         h("thead", {}, h("tr", {}, ["Started", "Device", "Room", "Turns", "Cost", "What was said", "Outcome"].map((x) => h("th", {}, x)))),

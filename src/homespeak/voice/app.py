@@ -31,6 +31,7 @@ from .sounds.controller import SoundController
 from .timers.store import TimerStore
 from .tools.web_search import OpenRouterSearcher
 from .turnlog.cost import Prices
+from .turnlog.retention import EVERY_S as TEXT_PURGE_EVERY_S, describe as describe_retention, purge_text
 from .turnlog.store import WEB_SESSION_GAP_S, TurnLog
 
 log = logging.getLogger("homespeak.voice")
@@ -1038,6 +1039,16 @@ async def build(cfg: Config) -> Server:
             asyncio.get_running_loop().run_in_executor(None, services.wake_check.warm)   # the first check is slow
     turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio",
                       prices=Prices.from_config(cfg.raw.get("costs")))    # prices rows not priced yet (#141)
+    turnlog.retention = describe_retention(cfg.turns.keep_text_days, cfg.turns.keep_audio_days)
+    if cfg.turns.keep_text_days > 0 and turnlog.vacuum_mode() != 2:
+        # once, before the server listens: a turn log from before the text retention gives deleted space back from
+        # now on (item 275)
+        t0 = time.monotonic()
+        try:
+            if turnlog.enable_incremental_vacuum():
+                log.info("turn log: incremental vacuum on (took %.1f s)", time.monotonic() - t0)
+        except Exception as e:  # noqa: BLE001 - busy or short of disk: deleted space is still reused, try next start
+            log.warning("turn log: couldn't turn incremental vacuum on: %s", e)
     stale = turnlog.mark_interrupted()        # exchanges the last run was in the middle of when it stopped
     if stale:
         log.info("turn log: %d exchanges were cut off by the last stop", stale)
@@ -1129,6 +1140,7 @@ async def _log_calendars(reader, configured: dict[str, str]) -> None:
 
 
 async def _housekeeping(cfg: Config, turnlog: TurnLog) -> None:
+    text_at: float | None = None          # when the text retention last ran (monotonic): at start, then daily
     while True:
         try:
             n = turnlog.purge_audio(cfg.turns.keep_audio_days)
@@ -1138,6 +1150,12 @@ async def _housekeeping(cfg: Config, turnlog: TurnLog) -> None:
             turnlog.prune_conversations(2 * WEB_SESSION_GAP_S)
         except Exception:  # noqa: BLE001
             log.exception("purge failed")
+        if text_at is None or time.monotonic() - text_at >= TEXT_PURGE_EVERY_S:
+            try:
+                await purge_text(turnlog, cfg.turns.keep_text_days, dry_run_log=text_at is None)
+            except Exception:  # noqa: BLE001
+                log.exception("turn log text retention failed")
+            text_at = time.monotonic()
         await asyncio.sleep(3600)
 
 
