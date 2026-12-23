@@ -228,7 +228,7 @@ def test_speech_outside_any_turn_is_counted_but_is_no_turn_or_conversation():
     log = TurnLog(None, pricer=Pricer())
     log.save(spoken_turn(id="a"))
     log.add_cost("speak", "elevenlabs/eleven_flash_v2_5",
-                 speech_cost(Pricer().prices(), "elevenlabs/eleven_flash_v2_5", 1000), units=1000, person="ryan",
+                 speech_cost(Pricer().prices(), "elevenlabs/eleven_flash_v2_5", "x" * 1000), units=1000, person="ryan",
                  device="web", at=DEC + 10)
     log.add_cost("preview", "fish/s1", 0.5, person="sam", device="web", at=JAN)
     r = report(log.cost_rows(), "America/Los_Angeles")
@@ -241,3 +241,22 @@ def test_speech_outside_any_turn_is_counted_but_is_no_turn_or_conversation():
     assert report(log.cost_rows(device="voice-left"), "")["total"]["tts"] == pytest.approx(0.02)
     assert report(log.cost_rows(source=""), "")["total"]["total"] == pytest.approx(0.293 + 0.04 + 0.5, abs=1e-4)
     assert report(log.cost_rows(source="eval:run1"), "")["total"]["total"] == 0     # an eval run: no page speech
+
+
+def test_a_translation_is_priced_at_the_words_said_not_the_ones_shown():
+    show = "Spanish: ¿Dónde está la estación de tren? — “Where is the train station?”"
+    said = "¿Dónde está la estación de tren?"
+    t = spoken_turn(reply=show + " That's the polite form.", llm=[],
+                    tool_calls=[{"name": "say_translation", "result": {"speak_in": {"text": said, "show": show}}}])
+    c = turn_cost(t, Pricer().prices())
+    assert c["tts_chars"] == len(said + " That's the polite form.")
+
+
+def test_fish_is_billed_by_bytes_and_its_free_model_costs_nothing():
+    from homespeak.voice.turnlog.costs import speech_cost, speech_units
+    p = Pricer().prices()
+    assert speech_units("fish/s1", "日本") == 6 and speech_units("elevenlabs/eleven_v4", "日本") == 2
+    assert speech_cost(p, "fish/s1", "日" * 1000) == pytest.approx(0.045)
+    assert speech_cost(p, "fish/s2.1-pro-free", "hello" * 200) == 0
+    t = spoken_turn(models={**CHAIN, "tts": "fish/s2.1-pro-free"})
+    assert turn_cost(t, p)["tts"] == 0

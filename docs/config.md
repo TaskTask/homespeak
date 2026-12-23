@@ -321,7 +321,8 @@ Reports > Cost and Monthly on the web page (#141, D119) show what the voice exch
 brain's model, a realtime brain, a web search) cost what OpenRouter billed (its `usage.cost`). Speech to text and
 text to speech aren't priced in any response, so they are estimated from each turn-log row: the time listened (to the
 end of speech, plus the final transcript) at the STT model's hourly rate, plus the keyterm premium when the session
-had a keyterm list (D97), and the spoken reply's characters at the TTS model's rate. A typed web chat costs only its
+had a keyterm list (D97), and the spoken reply's characters at the TTS model's rate (a translation counts the words said, not the original
+shown with them). A typed web chat costs only its
 model calls (a reply the page reads out, and a voice preview, are counted on their own); an announcement only its
 speech. The defaults are ElevenLabs' API prices as of Dec 2026; set `costs:` in
 voice.yaml when they change. A rate table's keys are model-name prefixes (the longest that fits wins), and `default`
@@ -331,11 +332,12 @@ covers the rest; a plain number sets `default`.
 costs:
   stt_per_hour: 0.22                  # USD an hour of audio (or { default: 0.22, elevenlabs/scribe_v3: 0.22 })
   stt_keyterms_per_hour: 0.05         # added when a keyterm list was set
-  tts_per_1k_chars:                   # USD per 1,000 characters
+  tts_per_1k_chars:                   # USD per 1,000 characters (Fish: per 1,000 bytes of UTF-8, as it bills)
     default: 0.08                     # Multilingual v2, v3, v4
     elevenlabs/eleven_flash: 0.04
     elevenlabs/eleven_turbo: 0.04
     fish/: 0.015
+    fish/s2.1-pro-free: 0
 ```
 
 Each row's cost is worked out when it is written and kept in the turn log (`cost`); rows from before were priced

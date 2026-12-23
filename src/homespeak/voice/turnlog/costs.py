@@ -21,12 +21,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # USD. ElevenLabs API pricing page, Dec 2026: Scribe v3 realtime $0.22 an hour, keyterm prompting $0.05 an hour more
 # (cut Nov 30 2026); Flash and Turbo $0.04 per 1,000 characters, Multilingual v2, v3 and v4 $0.08. Fish Audio
-# about $15 per million bytes of text.
+# about $15 per million bytes of text; its s2.1-pro-free model costs nothing.
 DEFAULT_PRICES: dict[str, Any] = {
     "stt_per_hour": {"default": 0.22},
     "stt_keyterms_per_hour": 0.05,
+    # per 1,000 characters; for Fish (`fish/`), per 1,000 bytes of UTF-8, as it bills
     "tts_per_1k_chars": {"default": 0.08, "elevenlabs/eleven_flash": 0.04, "elevenlabs/eleven_turbo": 0.04,
-                         "fish/": 0.015},
+                         "fish/": 0.015, "fish/s2.1-pro-free": 0.0},
 }
 KINDS = ("llm", "stt", "tts")
 
@@ -64,9 +65,28 @@ def rate_for(table: Mapping[str, float], model: str) -> float:
     return rate
 
 
-def speech_cost(prices: Mapping[str, Any], model: str, chars: int) -> float:
-    """Text to speech outside any turn (the page reading a reply out, a voice preview), at the model's rate."""
-    return round(chars / 1000 * rate_for(prices["tts_per_1k_chars"], model or ""), 6)
+def speech_units(model: str, text: str) -> int:
+    """What a TTS provider bills `text` by: UTF-8 bytes for Fish, characters for the rest."""
+    return len(text.encode("utf-8")) if (model or "").startswith("fish/") else len(text)
+
+
+def speech_cost(prices: Mapping[str, Any], model: str, text: str) -> float:
+    """Text to speech of `text` at the model's rate (also outside any turn: the page reading a reply out, a voice
+    preview)."""
+    return round(speech_units(model, text) / 1000 * rate_for(prices["tts_per_1k_chars"], model or ""), 6)
+
+
+def spoken_text(rec: Any) -> str:
+    """The reply as it was spoken: a translation (say_translation's `speak_in`) is shown with its original and any
+    romanization but only the translated words are said."""
+    said = (rec.reply or "").replace(" / ", " ").strip()
+    for c in rec.tool_calls or []:
+        line = ((c or {}).get("result") or {}).get("speak_in") if isinstance((c or {}).get("result"), dict) else None
+        if isinstance(line, dict):
+            show, text = str(line.get("show") or ""), str(line.get("text") or "").strip()
+            if show and show in said:
+                said = said.replace(show, text, 1)
+    return said
 
 
 def _num(v: Any) -> float:
@@ -125,9 +145,9 @@ def turn_cost(rec: Any, prices: Mapping[str, Any]) -> dict[str, Any]:
     # an announcement says its TTS model; one from before that did is priced at the default rate
     spoken = not web and (tts_model or (rec.brain == "announce" and "tts" not in models))
     if spoken and (rec.reply or "").strip():
-        chars = len(rec.reply.replace(" / ", " ").strip())
-        out["tts_chars"] = chars
-        add("tts", tts_model or "tts", chars / 1000 * rate_for(prices["tts_per_1k_chars"], tts_model))
+        said = spoken_text(rec)
+        out["tts_chars"] = speech_units(tts_model, said)
+        add("tts", tts_model or "tts", speech_cost(prices, tts_model, said))
     for k in KINDS:
         out[k] = round(out[k], 6)
     out["by_model"] = {m: round(v, 6) for m, v in by.items()}
