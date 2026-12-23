@@ -6,7 +6,6 @@
 // SHA-256 of the certificate the server presents with the pin before anything (the token included) is sent.
 //
 // esp_websocket_client runs its own task; its events are queued here and read from ESPHome's main loop with pop().
-#include <atomic>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -48,10 +47,10 @@ class WsLink {
 
  protected:
   static void handler_(void *arg, esp_event_base_t base, int32_t id, void *data);
-  void push_(Event e);
+  void push_locked_(Event e);  // lock_ held
 
   esp_websocket_client_handle_t client_ = nullptr;
-  std::atomic<esp_websocket_client_handle_t> current_{nullptr};  // whose events count (read on the client's task)
+  esp_websocket_client_handle_t current_ = nullptr;  // whose events count (lock_; read on the client's task)
   std::string uri_, headers_;
   std::mutex lock_;
   std::deque<Event> events_;

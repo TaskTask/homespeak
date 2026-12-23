@@ -75,10 +75,11 @@ esp_err_t pin_tls_attach(void *ssl_conf) {
 static QueueHandle_t s_reap_queue = nullptr;
 static std::atomic<int> s_reaping{0};
 
-static void reap_task(void * /*arg*/) {
+static void reap_task(void *arg) {
+  auto q = static_cast<QueueHandle_t>(arg);  // its own queue, given at creation: never the global before it is set
   for (;;) {
     esp_websocket_client_handle_t c = nullptr;
-    if (xQueueReceive(s_reap_queue, &c, portMAX_DELAY) != pdTRUE || c == nullptr)
+    if (xQueueReceive(q, &c, portMAX_DELAY) != pdTRUE || c == nullptr)
       continue;
     if (esp_websocket_client_is_connected(c))
       esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
@@ -92,7 +93,7 @@ static bool reap_later(esp_websocket_client_handle_t c) {
     QueueHandle_t q = xQueueCreate(4, sizeof(esp_websocket_client_handle_t));
     if (q == nullptr)
       return false;
-    if (xTaskCreate(reap_task, "hs_ws_reap", 3072, nullptr, 4, nullptr) != pdPASS) {
+    if (xTaskCreate(reap_task, "hs_ws_reap", 3072, q, 4, nullptr) != pdPASS) {
       vQueueDelete(q);
       return false;
     }
@@ -134,7 +135,10 @@ bool WsLink::open(const std::string &uri, const std::string &headers) {
     ESP_LOGE(TAG, "can't make a WebSocket client");
     return false;
   }
-  this->current_.store(this->client_);
+  {
+    std::lock_guard<std::mutex> g(this->lock_);
+    this->current_ = this->client_;
+  }
   esp_websocket_register_events(this->client_, WEBSOCKET_EVENT_ANY, &WsLink::handler_, this);
   if (esp_websocket_client_start(this->client_) != ESP_OK) {
     ESP_LOGE(TAG, "can't start the WebSocket client");
@@ -149,15 +153,18 @@ void WsLink::close() {
     return;
   esp_websocket_client_handle_t c = this->client_;
   this->client_ = nullptr;
-  this->current_.store(nullptr);  // from here its events are dropped (handler_)
+  {
+    // from here its events are dropped: handler_ checks current_ under the same lock it reads the buffers with
+    std::lock_guard<std::mutex> g(this->lock_);
+    this->current_ = nullptr;
+    this->events_.clear();
+    this->partial_.clear();
+  }
   if (!reap_later(c)) {
     if (esp_websocket_client_is_connected(c))
       esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
     esp_websocket_client_destroy(c);
   }
-  std::lock_guard<std::mutex> g(this->lock_);
-  this->events_.clear();
-  this->partial_.clear();
 }
 
 bool WsLink::connected() const { return this->client_ != nullptr && esp_websocket_client_is_connected(this->client_); }
@@ -185,8 +192,7 @@ bool WsLink::pop(Event &out) {
   return true;
 }
 
-void WsLink::push_(Event e) {
-  std::lock_guard<std::mutex> g(this->lock_);
+void WsLink::push_locked_(Event e) {
   if (this->events_.size() >= kMaxEvents) {
     // the main loop fell behind: keep control messages, drop the oldest audio
     for (auto it = this->events_.begin(); it != this->events_.end(); ++it) {
@@ -204,20 +210,23 @@ void WsLink::push_(Event e) {
 void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *event_data) {
   auto *self = static_cast<WsLink *>(arg);
   auto *d = static_cast<esp_websocket_event_data_t *>(event_data);
-  if (d == nullptr || d->client == nullptr || d->client != self->current_.load())
-    return;  // a closed client's last events (it is being torn down): not this link's
+  // the buffers and the queue are read under lock_, and so is current_: a closed client's last events (it is being
+  // torn down on another task) are not this link's, and can't touch what a new client is filling
+  std::lock_guard<std::mutex> g(self->lock_);
+  if (d == nullptr || d->client == nullptr || d->client != self->current_)
+    return;
   switch (id) {
     case WEBSOCKET_EVENT_CONNECTED:
-      self->push_(Event{Event::CONNECTED, {}, 0});
+      self->push_locked_(Event{Event::CONNECTED, {}, 0});
       break;
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
-      self->push_(Event{Event::DISCONNECTED, {}, 0});
+      self->push_locked_(Event{Event::DISCONNECTED, {}, 0});
       break;
     case WEBSOCKET_EVENT_ERROR:
       if (d != nullptr && d->error_handle.esp_ws_handshake_status_code != 0)
-        self->push_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
-      self->push_(Event{Event::DISCONNECTED, {}, 0});
+        self->push_locked_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
+      self->push_locked_(Event{Event::DISCONNECTED, {}, 0});
       break;
     case WEBSOCKET_EVENT_DATA: {
       if (d == nullptr)
@@ -229,7 +238,7 @@ void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *ev
         std::string reason;
         if (d->data_len > 2)
           reason.assign(d->data_ptr + 2, d->data_len - 2);
-        self->push_(Event{Event::CLOSED_BY_SERVER, reason, code});
+        self->push_locked_(Event{Event::CLOSED_BY_SERVER, reason, code});
         break;
       }
       if (d->op_code != 0x01 && d->op_code != 0x02 && d->op_code != 0x00)
@@ -243,7 +252,7 @@ void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *ev
         break;  // nothing Homespeak sends is this big
       self->partial_.append(d->data_ptr, d->data_len);
       if (d->payload_offset + d->data_len >= d->payload_len) {
-        self->push_(Event{self->partial_op_ == 0x02 ? Event::BINARY : Event::TEXT, std::move(self->partial_), 0});
+        self->push_locked_(Event{self->partial_op_ == 0x02 ? Event::BINARY : Event::TEXT, std::move(self->partial_), 0});
         self->partial_.clear();
       }
       break;
