@@ -3,8 +3,8 @@
 """The screen engine: one protocol driver per screen, Home Assistant state, MQTT when it is configured.
 
 A screen with `enabled: false` is never published to, so importing a live panel cannot take it over. MQTT is
-used only when MQTT_HOST is set; this process does not invent a broker login. Home Assistant is used only
-with HA_SCREENS_TOKEN (for now the voice user's token, D33; its own user `homespeak-screens` later).
+used only when MQTT_HOST is set and SCREENS_MQTT or HA_MQTT is on (D124); this process does not invent a broker
+login. Home Assistant is used only with HA_SCREENS_TOKEN (for now the voice user's token, D33; its own user `homespeak-screens` later).
 """
 from __future__ import annotations
 
@@ -32,8 +32,9 @@ SERIES_RETRY_S = 60         # a fetch that failed is tried again after a minute
 
 CREDENTIALS = (
     "Screens read Home Assistant with HA_URL and HA_SCREENS_TOKEN (the voice user's token is fine for now, D33). "
-    "Protocol 1.0 also needs MQTT (MQTT_HOST, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD), with its own login; "
-    "a screen on protocol 2 needs none."
+    "Protocol 1.0 also needs MQTT (MQTT_HOST, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD), with its own login, and "
+    "SCREENS_MQTT=on; a screen on protocol 2 needs none. HA_MQTT=on publishes the devices to Home Assistant by "
+    "MQTT discovery on the same login."
 )
 
 
@@ -231,7 +232,8 @@ class ScreenEngine:
                         "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc),
                         **(self.cards.status(name) if self.cards is not None else {})})
         return {"ok": True, "screens": out, "doorbell_at": getattr(self, "doorbell_at", None), "ha": bool(self.ha and getattr(self.ha, "connected", False)),
-                "mqtt": mqtt_configured(), "credentials": CREDENTIALS}
+                "mqtt": mqtt_configured(), "screens_mqtt": screens_mqtt_enabled(), "ha_mqtt": ha_mqtt_enabled(),
+                "credentials": CREDENTIALS}
 
     async def reload(self) -> dict[str, Any]:
         self.load()
@@ -1652,7 +1654,22 @@ def _fit_jpeg(data: bytes, board: str, max_bytes: int, hard_max: int = 0) -> byt
 
 
 def mqtt_configured() -> bool:
+    """A broker is set (MQTT_HOST). On its own it starts nothing: each use has its own switch (D124)."""
     return bool(os.environ.get("MQTT_HOST"))
+
+
+def _switch(name: str) -> bool:
+    return str(os.environ.get(name) or "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def screens_mqtt_enabled() -> bool:
+    """Protocol 1.0 screens over MQTT: MQTT_HOST and SCREENS_MQTT=on."""
+    return mqtt_configured() and _switch("SCREENS_MQTT")
+
+
+def ha_mqtt_enabled() -> bool:
+    """Homespeak's devices to Home Assistant by MQTT discovery (#75, screens/ha_mqtt.py): MQTT_HOST and HA_MQTT=on."""
+    return mqtt_configured() and _switch("HA_MQTT")
 
 
 def screens_port() -> int:

@@ -80,7 +80,8 @@ no deploy at all.
 Screens are off until a screen file says `enabled: true` (D33). To move a screen from the old Home Assistant add-on:
 
 1. Give the screen engine its own MQTT login (never a reused one): `MQTT_HOST`, `MQTT_PORT` (1883 if omitted),
-   `MQTT_USERNAME` and `MQTT_PASSWORD` in the environment, and `HA_SCREENS_TOKEN` for its Home Assistant token.
+   `MQTT_USERNAME` and `MQTT_PASSWORD` in the environment, `SCREENS_MQTT=on` (the broker alone starts nothing,
+   D124), and `HA_SCREENS_TOKEN` for its Home Assistant token.
 2. `homespeak import-screens --panels <add-on panels.yaml> --devices <panel_devices.yaml> --out <config>`
    writes `screens/<name>.yaml` with `enabled: false`. Passwords in `panel_devices.yaml` are not copied. An
    NSPanel model with no custom page is skipped. `homespeak check` then loads the voice config and every screen file.
@@ -90,6 +91,36 @@ Screens are off until a screen file says `enabled: true` (D33). To move a screen
    `PUT api/screens/<name>/settings`). The two must not both publish.
 5. Rollback: set `enabled: false` (or restore that screen's history entry) and put the panel back in the add-on's
    `panels.yaml`. The screen process stops publishing when the config reloads.
+
+## Devices in Home Assistant (MQTT discovery)
+
+Homespeak's devices show up in Home Assistant as one HA device each (D124, #75): Connected, Wi-Fi signal,
+Firmware, Last restart and, for a screen, Page. The screen process publishes them; the devices never talk to the
+broker.
+
+1. A broker login of its own, `home-mqtt-homespeak`, with an ACL for these topics (Mosquitto syntax):
+
+   ```
+   user homespeak
+   topic readwrite homespeak/#
+   topic readwrite homeassistant/device/#
+   topic write homeassistant/sensor/#
+   topic read homeassistant/status
+   ```
+
+   `homeassistant/sensor/#` is only for clearing the retained discovery that protocol 1.0 firmware published for
+   itself (`homeassistant/sensor/<panel>_<what>/config`); it can be narrowed to those panels' topics.
+2. `MQTT_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD` (Settings, Advanced, or the environment) and `HA_MQTT=on` in the
+   environment. Leave `SCREENS_MQTT` off unless a screen is on protocol 1.0. The screen process reads them when it
+   starts.
+3. Check: the log says `screen MQTT ... Home Assistant discovery`, and HA's MQTT integration lists a device per
+   Homespeak device. Each entity is unavailable while Homespeak is down (`homespeak/status` is its last will);
+   Connected says off while the device is unlinked.
+4. A screen on protocol 2 keeps its old entity IDs (`sensor.<panel>_firmware`, `sensor.<panel>_last_reset`), and
+   their history, once its old discovery is cleared. If its firmware still connects to the broker itself (an MQTT
+   login in its setup portal), it publishes that discovery again: clear its MQTT settings first.
+
+Light and backlight readings need the protocol 2 `sensor` message in firmware (#163).
 
 ## Behind a reverse proxy
 
