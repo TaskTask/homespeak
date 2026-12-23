@@ -135,6 +135,14 @@ def call_batches(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return out
 
 
+def quiet_round(results: list[Any]) -> bool:
+    """Every tool of the round says it is the answer itself (`quiet`: play_sound started the sound, #143): the
+    exchange ends there, with no further model response and nothing more said, and the hub opens no follow-up
+    window."""
+    return bool(results) and all(isinstance(r, dict) and r.get("quiet") is True and not r.get("error")
+                                 for r in results)
+
+
 async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]], allowed: set[str] | None,
                          on_slow: Callable[[], Awaitable[None]] | None = None,
                          ) -> list[tuple[dict[str, Any], ToolCallRecord]]:

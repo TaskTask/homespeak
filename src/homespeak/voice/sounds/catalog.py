@@ -15,7 +15,9 @@ from ..ha.entities import normalize
 GENERIC = {"sleep sounds", "sleep sound", "something to sleep to", "noise", "sounds", "the noise",
            "background noise", "sleep noise", ""}
 MAX_VOLUME = 8
-DEFAULT_VOLUME = 3
+# Where a device starts: 6 is -8 dB, so a loop (-18 LUFS at full scale) plays about as loud as a spoken reply
+# (#144: measured -18.7 dB against speech at -25.5 dB, gated RMS). At 3 (-20 dB) it was 13 dB under the speech.
+DEFAULT_VOLUME = 6
 
 
 class CatalogError(ValueError):

@@ -16,7 +16,8 @@ from typing import Any, Callable
 
 from ..protocol import FRAME_BYTES
 from ..speech.base import STT, TTS, tts_usage
-from .base import LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, run_tool_calls, split_sentences, strip_tags
+from .base import (LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, quiet_round, run_tool_calls, split_sentences,
+                   strip_tags)
 from .llm import LLM
 
 MAX_ROUNDS = 5
@@ -182,6 +183,7 @@ class ChainBrain:
         speaker = (asyncio.create_task(self._speak(turn, speech_q, lambda: spoken(pending["text"])))
                    if (turn.speak and self.tts) else None)
         reply_parts: list[str] = []
+        quiet = False
 
         async def working() -> None:
             if speaker is not None:
@@ -266,7 +268,9 @@ class ChainBrain:
                     if speaker is not None and not said:      # nothing said before the tools: say we're on it
                         await speech_q.put(Filler(FILLER))
 
+                results = []
                 for c, rec in await run_tool_calls(turn, calls, {t.name for t in tools}, on_slow=filler):
+                    results.append(rec.result)
                     result, line = take_speak_in(rec.result)
                     if line is not None and not turn.cancelled.is_set():
                         # a translation (#36): both languages in the reply (the screen shows it), the translated
@@ -280,6 +284,9 @@ class ChainBrain:
                     tm = {"role": "tool", "id": c["id"], "name": c["name"], "result": result}
                     messages.append(tm)
                     added.append(tm)
+                if quiet_round(results) and len(results) == len(calls):
+                    quiet = True
+                    break
         finally:
             await cue.stop()
             await speech_q.put(None)
@@ -290,7 +297,7 @@ class ChainBrain:
                     await speaker
                 except asyncio.CancelledError:
                     pass
-        await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts)}))
+        await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts), **({"quiet": True} if quiet else {})}))
         return added
 
     async def _transcribe(self, meters: list[dict[str, Any]], frames, partial):

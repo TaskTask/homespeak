@@ -22,7 +22,7 @@ import numpy as np
 
 from ..audio import resample
 from ..keys import key
-from .base import Turn, TurnEvent, WorkingCue, run_tool_calls
+from .base import Turn, TurnEvent, WorkingCue, quiet_round, run_tool_calls
 from .chain import LAST_ROUND_NOTE, OUT_OF_STEPS
 
 # All model access goes through OpenRouter. Another provider that speaks the OpenAI Realtime protocol
@@ -137,6 +137,7 @@ class Session:
         self.done = asyncio.Event()
         self.audio_carry = b""
         self.rounds = 0
+        self.quiet = False           # a round ended the exchange with nothing more to say (#143)
         self.allowed = {x.name for x in turn.tools.for_brain(brain.name)} if brain.tools_enabled else set()
         # nothing heard 2 s after the end of speech: the earcon (#31); a typed turn's comes from run_turn, started
         # before the socket was opened
@@ -189,7 +190,8 @@ class Session:
             await self.cue.stop()
             if pump:
                 pump.cancel()
-        await t.emit(TurnEvent("reply_done", {"text": "".join(self.reply).strip()}))
+        await t.emit(TurnEvent("reply_done", {"text": "".join(self.reply).strip(),
+                                              **({"quiet": True} if self.quiet else {})}))
         user = {"role": "user", "text": self.heard}
         return [user, *self.added, {"role": "assistant", "text": "".join(self.reply).strip(), "tool_calls": []}]
 
@@ -292,7 +294,8 @@ class Session:
                     if not self.text_mode and t.speak and pcm:
                         await t.emit(TurnEvent("reply_audio", {"filler": True, "filler_start": True}, audio=pcm))
 
-                for c, rec in await run_tool_calls(t, calls, self.allowed, on_slow=cue):
+                done = await run_tool_calls(t, calls, self.allowed, on_slow=cue)
+                for c, rec in done:
                     args = c["args"]
                     self.added.append({"role": "assistant", "text": "", "tool_calls": [
                         {"id": c["id"], "name": c["name"], "args": args}]})
@@ -300,6 +303,9 @@ class Session:
                     await self.send({"type": "conversation.item.create", "item": {
                         "type": "function_call_output", "call_id": c["id"], "output": json.dumps(rec.result)}})
                 if t.cancelled.is_set():
+                    return
+                if len(done) == len(calls) and quiet_round([rec.result for _, rec in done]):
+                    self.quiet = True       # the sound starting was the answer (#143): no response after it
                     return
                 await self._response(last=self.rounds >= MAX_ROUNDS - 1)   # as the chain: MAX_ROUNDS responses
 

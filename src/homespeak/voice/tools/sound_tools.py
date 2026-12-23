@@ -29,6 +29,8 @@ async def play_sound(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return {"error": str(e)}
     if minutes:
         r["fades_out_at"] = _until(ctx, float(minutes))
+    # the sound starting is the answer: nothing is said and the turn ends, with no follow-up window (#143)
+    r["quiet"] = True
     return r
 
 
