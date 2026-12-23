@@ -40,6 +40,10 @@ services:
       VOICE_SHOPPING_LIST: ${VOICE_SHOPPING_LIST:-}
       TZ: ${TZ:-UTC}
       # The screen engine (screens/<name>.yaml). Empty = off: no MQTT client, no Home Assistant for screens.
+      # MQTT_HOST alone starts nothing (D124): HA_MQTT=on publishes the devices to Home Assistant by MQTT discovery,
+      # SCREENS_MQTT=on drives protocol 1.0 screens. Both use the one login below.
+      HA_MQTT: ${HA_MQTT:-}
+      SCREENS_MQTT: ${SCREENS_MQTT:-}
       MQTT_HOST: ${MQTT_HOST:-}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: ${MQTT_USERNAME:-}             # its own broker login, never another client's

@@ -591,7 +591,9 @@ screen engine reads it at once (the store first, then the environment, where bot
 without a key clears both (D75).
 `HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
 `homespeak-screens`. The MQTT values are
-the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). Leave all of these unset
-until a screen cutover is approved: the screen process does not connect without them, and it never uses
+the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). They start nothing on their
+own (D124): `HA_MQTT=on` in the environment publishes the devices to Home Assistant by MQTT discovery
+([deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)), `SCREENS_MQTT=on` drives protocol 1.0 screens.
+Leave the screen values unset until they are approved: the screen process does not connect without them, and it never uses
 `HA_TOKEN` or another client's MQTT login. The supervisor gives each process the store's values where the
 environment has none, so a secret set on the page applies when that process next starts.

@@ -3,7 +3,9 @@
 """Localhost control API for the screen engine, plus the optional MQTT and Home Assistant loops.
 
 The loops start only when their env vars are set. MQTT uses the login `home-mqtt-homespeak`
-(`MQTT_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD`). Home Assistant uses `HA_SCREENS_TOKEN`: for now the voice
+(`MQTT_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD`), one client for both of its uses, each with its own switch (D124):
+`SCREENS_MQTT=on` drives protocol 1.0 screens, `HA_MQTT=on` publishes the devices to Home Assistant
+(screens/ha_mqtt.py). Home Assistant uses `HA_SCREENS_TOKEN`: for now the voice
 user's token (D33), later the user `homespeak-screens`. With neither set, this process serves the control API
 and publishes nothing.
 """
@@ -19,7 +21,8 @@ import aiohttp
 from aiohttp import web
 
 from ..voice.control import control_port, read_token
-from .engine import CREDENTIALS, ScreenEngine, mqtt_configured, screens_port
+from . import ha_mqtt
+from .engine import CREDENTIALS, ScreenEngine, ha_mqtt_enabled, mqtt_configured, screens_mqtt_enabled, screens_port
 from .model import ScreenError
 from .render import render
 
@@ -77,10 +80,16 @@ class _Runner:
         await self.runner.cleanup()
 
 
+def _text(payload: Any) -> str:
+    return payload.decode("utf-8", "replace") if isinstance(payload, (bytes, bytearray)) else str(payload)
+
+
 class Control:
     def __init__(self, engine: ScreenEngine, token: str | None = None):
         self.engine = engine
         self._token = token
+        self._ha_lock = asyncio.Lock()
+        self.ha_publisher: ha_mqtt.HAPublisher | None = None
 
     def _expected(self) -> str:
         return self._token if self._token is not None else read_token()
@@ -123,7 +132,8 @@ class Control:
         except aiohttp.ClientError as e:
             log.warning("doorbell to the voice engine: %s", e)
 
-    async def start(self, connect_mqtt: bool | None = None, connect_ha: bool | None = None) -> _Runner:
+    async def start(self, connect_mqtt: bool | None = None, connect_ha: bool | None = None,
+                    publish_ha: bool | None = None) -> _Runner:
         if self.engine.voice_mute is None:
             self.engine.voice_mute = self._voice_mute
         if self.engine.post_event is None:
@@ -146,11 +156,16 @@ class Control:
         log.info("screen control API on 127.0.0.1:%d", screens_port())
         tasks: list[asyncio.Task[Any]] = [asyncio.create_task(self._clock_loop(), name="screens-clock")]
         if connect_mqtt is None:
-            connect_mqtt = mqtt_configured()
+            connect_mqtt = screens_mqtt_enabled()
+        if publish_ha is None:
+            publish_ha = ha_mqtt_enabled()
         if connect_ha is None:
             connect_ha = bool(os.environ.get("HA_URL") and os.environ.get("HA_SCREENS_TOKEN"))
-        if connect_mqtt:
-            tasks.append(asyncio.create_task(self._mqtt_loop(), name="screens-mqtt"))
+        if connect_mqtt or publish_ha:
+            tasks.append(asyncio.create_task(self._mqtt_loop(screens=connect_mqtt, ha=publish_ha),
+                                             name="screens-mqtt"))
+        elif mqtt_configured():
+            log.info("MQTT_HOST is set but neither SCREENS_MQTT nor HA_MQTT is on; not connecting. %s", CREDENTIALS)
         else:
             log.info("screen engine idle on MQTT: no MQTT_HOST. %s", CREDENTIALS)
         if connect_ha:
@@ -290,7 +305,9 @@ class Control:
         return web.json_response({"ok": True, "page": frame.page_id, "messages": frame.messages, "note": frame.note,
                                   "board": doc.get("board") or "sunton-4.3", "protocol": frame.protocol})
 
-    async def _mqtt_loop(self) -> None:
+    async def _mqtt_loop(self, screens: bool = True, ha: bool = False) -> None:
+        """One broker client for both uses: protocol 1.0 screens (`screens`) and the HA publisher (`ha`). The 1.0
+        driver gets the bus only when `screens` is on, so turning on the HA publisher never drives a 1.0 screen."""
         try:
             import aiomqtt
         except ImportError:
@@ -305,18 +322,42 @@ class Control:
         username = os.environ.get("MQTT_USERNAME") or None
         password = os.environ.get("MQTT_PASSWORD") or None
         bus = MqttBus()
-        self.engine.bus = bus
-        log.info("screen MQTT %s:%s as %s (the login must be home-mqtt-homespeak)", host, port, username or "(none)")
+        if screens:
+            self.engine.bus = bus
+        publisher = self.ha_publisher = None
+        will = None
+        if ha:
+            will = aiomqtt.Will(ha_mqtt.STATUS_TOPIC, "offline", qos=1, retain=True)
+        log.info("screen MQTT %s:%s as %s (the login must be home-mqtt-homespeak): %s", host, port,
+                 username or "(none)", ", ".join(x for x, on in (("1.0 screens", screens),
+                                                                 ("Home Assistant discovery", ha)) if on))
         delay = 1.0
         while True:
+            feeder: asyncio.Task[Any] | None = None
             try:
-                async with aiomqtt.Client(hostname=host, port=port, username=username, password=password) as client:
+                async with aiomqtt.Client(hostname=host, port=port, username=username, password=password,
+                                          will=will) as client:
                     bus.client = client
-                    self.engine._last.clear()
                     delay = 1.0
-                    await client.subscribe("tele/+/RESULT")
+                    if screens:
+                        self.engine._last.clear()
+                        await client.subscribe("tele/+/RESULT")
+                    if ha:
+                        async def publish(topic: str, payload: str, retain: bool, client: Any = client) -> None:
+                            await client.publish(topic, payload, qos=1, retain=retain)
+                        if publisher is None:
+                            publisher = self.ha_publisher = ha_mqtt.HAPublisher(publish, sleep=asyncio.sleep)
+                        publisher.publish = publish
+                        await client.subscribe(ha_mqtt.HA_STATUS_TOPIC)
+                        feeder = asyncio.create_task(self._ha_publish_loop(publisher), name="screens-ha-mqtt")
                     async for message in client.messages:
-                        await self._on_mqtt(message)
+                        if ha and str(message.topic) == ha_mqtt.HA_STATUS_TOPIC:
+                            if _text(message.payload).strip() == "online" and publisher is not None:
+                                log.info("Home Assistant came online: publishing the devices again")
+                                async with self._ha_lock:
+                                    await publisher.ha_online(await self._ha_devices(publisher))
+                        elif screens:
+                            await self._on_mqtt(message)
             except asyncio.CancelledError:
                 bus.client = None
                 raise
@@ -328,6 +369,46 @@ class Control:
                 log.warning("screen MQTT: %s", text[:200])
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 30.0)
+            finally:
+                if feeder is not None:
+                    feeder.cancel()
+
+    async def _voice_status(self) -> dict[str, Any] | None:
+        """The voice engine's GET /status (who is linked, their hello's firmware and diag); None if it is down."""
+        url = f"http://127.0.0.1:{control_port()}/status"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+                async with session.get(url, headers={"Authorization": f"Bearer {read_token()}"}) as resp:
+                    if resp.status >= 400:
+                        return None
+                    body = await resp.json()
+                    return body if isinstance(body, dict) else None
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            return None
+
+    async def _ha_devices(self, publisher: ha_mqtt.HAPublisher) -> list[ha_mqtt.Device]:
+        voice = await self._voice_status()
+        if voice is None:
+            # The voice engine holds the links: while it is down (a restart) its devices are not linked either.
+            voice = {"devices": {n: {"connected": False} for n in publisher.voice_devices()}}
+        return ha_mqtt.devices_from(voice, self.engine.status())
+
+    async def _ha_publish_loop(self, publisher: ha_mqtt.HAPublisher) -> None:
+        first = True
+        while True:
+            try:
+                async with self._ha_lock:
+                    devices = await self._ha_devices(publisher)
+                    if first:
+                        await publisher.connected(devices)
+                        first = False
+                    else:
+                        await publisher.update(devices)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 - one bad round must not stop the publisher
+                log.warning("Home Assistant discovery: %s", str(e)[:200])
+            await asyncio.sleep(ha_mqtt.POLL_S)
 
     async def _on_mqtt(self, message: Any) -> None:
         topic = str(message.topic)

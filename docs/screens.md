@@ -150,7 +150,10 @@ the moment it is due (Ryan's answers, 2026-12-18):
 ## What the engine does, and what it does not
 
 MQTT starts only when `MQTT_HOST` is set, as `home-mqtt-homespeak` (`MQTT_USERNAME`, `MQTT_PASSWORD`,
-`MQTT_PORT` default 1883). Home Assistant starts only with `HA_URL` and `HA_SCREENS_TOKEN`; it never falls
+`MQTT_PORT` default 1883), and a switch is on (D124): `SCREENS_MQTT=on` drives protocol 1.0 screens, `HA_MQTT=on`
+publishes Homespeak's devices to Home Assistant by MQTT discovery (`screens/ha_mqtt.py`,
+[deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)). Both share one client; the 1.0 driver gets it only
+with `SCREENS_MQTT`. Home Assistant starts only with `HA_URL` and `HA_SCREENS_TOKEN`; it never falls
 back to `HA_TOKEN`. For the voice_dev test `HA_SCREENS_TOKEN` holds the voice user's token (D33, the owner's choice);
 screens get their own user `homespeak-screens` before they write Home Assistant entities. MQTT is not set in
 this deploy (voice_dev is on protocol 2).

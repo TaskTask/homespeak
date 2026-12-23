@@ -29,7 +29,8 @@ KNOWN = {
     "HA_URL": "Home Assistant's address (not a secret: the page shows it), set under Integrations, Home Assistant",
     "HA_TOKEN": "Home Assistant long-lived token of the voice user",
     "HA_SCREENS_TOKEN": "Home Assistant long-lived token for the screens (for now the voice user's token, D33)",
-    "MQTT_HOST": "broker hostname for custom screens (login home-mqtt-homespeak; unset until a screen is cut over)",
+    "MQTT_HOST": "broker hostname (login home-mqtt-homespeak): HA_MQTT=on publishes the devices to Home Assistant, "
+                 "SCREENS_MQTT=on drives protocol 1.0 screens; on its own it starts nothing",
     "MQTT_USERNAME": "MQTT username, home-mqtt-homespeak",
     "MQTT_PASSWORD": "MQTT password for home-mqtt-homespeak",
     "DEVICE_TOKENS": "name=sha256,... of each voice device's token (voice-server token NAME)",

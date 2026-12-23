@@ -51,7 +51,9 @@ A plan; step 1 is built and deployed (2026-12-17), the rest is not. Asked for by
 3. **Firmware: the `NS_P2_ONLY` build.** No MQTT client, no 1.0 fallback, the offline page. First on voice_dev
    (USB-free: an OTA from the current image), then nightstand_dev after a week, and the CrowPanel last (it gains
    the flash).
-4. **Sensors to HA, step 1.** `[40]` in firmware and Homespeak, then REST states.
+4. **Sensors to HA, step 1.** Changed (D124, #75): no REST states. Homespeak publishes its devices by MQTT
+   discovery from the server on its own login (Connected, Wi-Fi signal, Firmware, Last restart, Page: built);
+   `[40]` in firmware and Homespeak adds lux and backlight (#163).
 5. **The HA integration (step 2)** and screen controls as entities.
 6. **OTA through Homespeak** (phase 3).
 
