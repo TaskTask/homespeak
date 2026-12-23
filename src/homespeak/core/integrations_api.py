@@ -21,7 +21,9 @@ A car's login is kept sealed in the secrets store (voice/cars/login.py), read by
 sign-in needs no restart. The email and password are used once and never kept, logged or shown back.
 
 Keys are read by the voice and screen engines when they start (the supervisor puts the store into their
-environment), so a change of key restarts the engines that use it; devices and screens relink on their own."""
+environment), so a change of key restarts the engines that use it; devices and screens relink on their own. GitHub's
+token (GITHUB_ISSUES_TOKEN, "report a bug" by voice) restarts just the voice engine, between turns, so saving it
+turns bug reports on and removing it turns them off."""
 from __future__ import annotations
 
 import asyncio
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("homespeak.core")
 CHECK_TIMEOUT = aiohttp.ClientTimeout(total=6)
 STATUS_TTL_S = 60.0
+GITHUB_API = "https://api.github.com"     # where GITHUB_ISSUES_TOKEN goes (tests point it at a fake)
 LEVELS = ("owner", "known", "anyone")
 
 
@@ -152,7 +155,19 @@ class IntegrationsAPI:
             doc = self.core.store.photos()
             host = urlsplit(doc["immich"]["url"]).hostname or ""
             return f"{host} · {n(len(doc['albums']), 'album')}".lstrip(" ·")
+        if pid == "github":
+            cfg = self._bug_reports()
+            return f"Issues on {cfg.repo}" if cfg.enabled else "Off in voice.yaml (bug_reports: false)"
         return ""
+
+    def _bug_reports(self) -> Any:
+        """voice.yaml's `bug_reports:` (the defaults when it's missing or doesn't parse: the voice engine says why)."""
+        from ..voice.bugreport.report import BugReportsConfig, BugReportsError
+        _, doc = self.core.store._voice_yaml()
+        try:
+            return BugReportsConfig.parse(doc.get("bug_reports"))
+        except BugReportsError:
+            return BugReportsConfig()
 
     async def _ha_status(self) -> tuple[int, dict[str, Any]]:
         return await self.core._control_json("GET", "/ha/status", None, 5)
@@ -178,6 +193,8 @@ class IntegrationsAPI:
             out = {"level": "ok", "text": "Key saved"}
         elif pid == "immich":
             out = await self._immich_status()
+        elif pid == "github":
+            out = await self._github_status()
         else:
             try:
                 await self._test(p, {}, None)
@@ -188,6 +205,23 @@ class IntegrationsAPI:
                 out = {"level": "attn", "text": str(e)[:60]}
         self._status[pid] = (time.monotonic(), out)
         return out
+
+    async def _github_status(self) -> dict[str, str]:
+        """Set, then works or rejected: the same check as Test (it creates nothing)."""
+        from ..voice.bugreport.github import AccessError
+        cfg = self._bug_reports()
+        try:
+            await self._github_check(self.core.secrets.get("GITHUB_ISSUES_TOKEN"), cfg.repo)
+        except AccessError as e:
+            return {"level": "attn" if e.kind == "unreachable" else "bad",
+                    "text": {"rejected": "Token rejected", "no_access": "Can't create issues"}.get(e.kind, "GitHub didn't answer")}
+        if not cfg.enabled:
+            return {"level": "attn", "text": "Works · off in voice.yaml"}
+        return {"level": "ok", "text": "Works"}
+
+    async def _github_check(self, token: str, repo: str) -> str:
+        from ..voice.bugreport.github import check_access
+        return await check_access(token, repo, api=GITHUB_API)
 
     async def _immich_status(self) -> dict[str, str]:
         doc = self.core.store.photos()
@@ -230,6 +264,7 @@ class IntegrationsAPI:
         for pid, p in PROVIDERS.items():
             ok, why = can_add(pid, present)
             providers.append({"id": pid, "type": p.type, "name": p.name, "what": p.what, "help": p.help,
+                              "steps": list(p.steps),
                               "needs": p.needs, "can_add": ok, "why_not": why,
                               "secrets": [{"key": s.key, "label": s.label, "login": s.login} for s in p.secrets]})
         return {"types": [{"id": k, **v} for k, v in TYPES.items()], "providers": providers}
@@ -251,7 +286,8 @@ class IntegrationsAPI:
         ha = await self._ha_status() if p.id in ("home_assistant", "ha_calendars") else (503, {})
         out: dict[str, Any] = {
             "ok": True, "id": p.id, "type": p.type, "type_label": TYPES[p.type]["label"], "name": p.name,
-            "what": p.what, "help": p.help, "secrets": secret_state(p, secrets), "default": p.id == DEFAULT_VOICE,
+            "what": p.what, "help": p.help, "steps": list(p.steps), "secrets": secret_state(p, secrets),
+            "default": p.id == DEFAULT_VOICE,
             "from_server": from_server(p, secrets) + [k for k in p.extra_secrets
                                                      if (secrets.get(k) or {}).get("from") == "environment"],
             "status": await self._status_of(p.id, secrets, ha),
@@ -299,6 +335,10 @@ class IntegrationsAPI:
                     "caldav_url": (cal["caldav"] or {}).get("url", "") if not ha_names else "",
                     "breaks": [f"Voice stops reading {', '.join(c['say'] for c in mine)}."] if mine else
                     ["Nothing: voice reads none of its calendars yet."]}
+        if p.id == "github":
+            cfg = self._bug_reports()
+            return {"repo": cfg.repo, "enabled": cfg.enabled,
+                    "breaks": ["\"Report a bug\" by voice stops: devices answer \"Bug reports aren't set up yet.\""]}
         if p.id == "immich":
             screens = self._photo_screens()
             return {"screens": screens, "breaks": ["Screens set to Photos show the clock instead."] if screens else
@@ -373,6 +413,17 @@ class IntegrationsAPI:
             except CalendarError as e:
                 raise TestFailed(str(e)) from None
             return f"Fastmail answered: {len(names)} calendar{'' if len(names) == 1 else 's'}."
+        if p.id == "github":
+            from ..voice.bugreport.github import AccessError
+            token, repo = key("GITHUB_ISSUES_TOKEN"), self._bug_reports().repo
+            if not token:
+                raise StoreError("paste the token")
+            try:
+                expires = await self._github_check(token, repo)
+            except AccessError as e:
+                raise TestFailed(str(e)) from None
+            return (f"Works: the token can create issues on {repo} (nothing was filed)."
+                    + (f" It runs out on {expires}." if expires else ""))
         if p.id == "immich":
             albums = await self._immich_albums(url or self.core.store.photos()["immich"]["url"],
                                                (typed.get("IMMICH_API_KEY") or "").strip())
@@ -414,6 +465,8 @@ class IntegrationsAPI:
         try:
             text = await self._test(p, self._typed(body, p), str(body.get("url") or "") or None)
         except TestFailed as e:
+            if not body.get("secrets"):
+                self._status.pop(p.id, None)        # the saved keys failed: the status checks again
             return web.json_response({"ok": False, "error": str(e)}, status=422)
         self._status.pop(p.id, None)
         return web.json_response({"ok": True, "text": text})

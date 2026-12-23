@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Opening an issue on GitHub (#160): POST /repos/{owner}/{repo}/issues with a fine-grained token that may only
 create issues on that one repository (`GITHUB_ISSUES_TOKEN`). The token goes only to `api` (https://api.github.com
-unless a test points it at a fake), and never into a log, an error or the turn log."""
+unless a test points it at a fake), and never into a log, an error or the turn log.
+
+`check_access` is the Test button under Settings > Integrations, GitHub: it proves the token can create issues there
+without creating one (GET the repository, then POST an issue with no title, which GitHub turns away with 422 only
+after it has checked the token may write issues; a token that may not gets 403 or 404)."""
 from __future__ import annotations
 
 import re
@@ -18,6 +22,61 @@ TIMEOUT_S = 15.0
 
 class IssueError(Exception):
     """GitHub said no, or didn't answer. The message is safe to log: a status and GitHub's own short message."""
+
+
+class AccessError(IssueError):
+    """What `check_access` found wrong. `kind`: rejected (GitHub doesn't know the token), no_access (it may not
+    create issues on the repository), unreachable (no answer, or an answer that settles nothing)."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "homespeak-bug-reports"}
+
+
+async def check_access(token: str, repo: str, api: str = API, timeout_s: float = 8.0) -> str:
+    """Can `token` create issues on `repo`? Creates nothing. Returns when the token runs out ("" if it doesn't say)
+    or raises AccessError; the message never has the token in it."""
+    if not REPO_RE.match(repo or ""):
+        raise ValueError(f"not a GitHub repository: {repo!r} (owner/name)")
+    if not token:
+        raise AccessError("rejected", "no token")
+    base, headers = api.rstrip("/"), _headers(token)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s)) as s:
+            async with s.get(f"{base}/repos/{repo}", headers=headers) as r:
+                status = r.status
+                expires = r.headers.get("github-authentication-token-expiration", "")
+                try:
+                    data = await r.json(content_type=None)
+                except ValueError:
+                    data = None
+            if status == 401:
+                raise AccessError("rejected", "GitHub rejected the token (wrong, revoked or expired)")
+            if status in (403, 404):
+                raise AccessError("no_access", f"the token can't see {repo}: give it access to that repository")
+            if status != 200 or not isinstance(data, dict):
+                raise AccessError("unreachable", f"GitHub answered {status}")
+            if data.get("has_issues") is False:
+                raise AccessError("no_access", f"issues are turned off on {repo}")
+            # no title: GitHub checks the token may write issues, then turns the request away (422); nothing is made
+            async with s.post(f"{base}/repos/{repo}/issues", json={}, headers=headers) as r:
+                status = r.status
+    except (aiohttp.ClientError, TimeoutError) as e:
+        raise AccessError("unreachable", f"GitHub didn't answer ({type(e).__name__})") from None
+    if status == 422:
+        return expires.removesuffix(" UTC").split(" ")[0] if expires else ""
+    if status == 401:
+        raise AccessError("rejected", "GitHub rejected the token (wrong, revoked or expired)")
+    if status in (403, 404):
+        raise AccessError("no_access", f"the token can't create issues on {repo}: give it Issues, Read and write")
+    if status == 410:
+        raise AccessError("no_access", f"issues are turned off on {repo}")
+    raise AccessError("unreachable", f"GitHub answered {status}")
 
 
 @dataclass
@@ -39,8 +98,7 @@ class GitHubIssues:
         return f"GitHubIssues({self.repo!r}, api={self.api!r})"
 
     async def create(self, title: str, body: str, labels: list[str]) -> Issue:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "homespeak-bug-reports"}
+        headers = _headers(self._token)
         payload: dict[str, Any] = {"title": title[:250], "body": body[:65000], "labels": labels}
         url = f"{self.api}/repos/{self.repo}/issues"
         try:

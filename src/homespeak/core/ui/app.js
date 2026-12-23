@@ -827,7 +827,8 @@ async function showDevices(sub = "") {
 // ------------------------------------------------------------------ settings
 // Keys that aren't an integration's (Settings > Integrations has those), in plain words; the variable names show.
 const INTEGRATION_KEYS = ["OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "FISH_AUDIO_API_KEY", "HA_URL", "HA_TOKEN", "HA_SCREENS_TOKEN",
-  "TOMTOM_API_KEY", "FASTMAIL_CALDAV_USERNAME", "FASTMAIL_CALDAV_PASSWORD", "IMMICH_API_KEY", "IMMICH_KEY_URL"];
+  "TOMTOM_API_KEY", "FASTMAIL_CALDAV_USERNAME", "FASTMAIL_CALDAV_PASSWORD", "IMMICH_API_KEY", "IMMICH_KEY_URL",
+  "GITHUB_ISSUES_TOKEN"];
 const SIGNIN = [
   { name: "Admin password", what: "For this page (user admin) when single sign-on isn't used", keys: ["ADMIN_PASSWORD"], labels: ["New password"],
     replace: "Change the password" },

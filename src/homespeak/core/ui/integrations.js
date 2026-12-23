@@ -12,6 +12,7 @@ const ICONS = {
   home: "M12 3 2 12h3v8h5v-5h4v5h5v-8h3z",
   maps: "M15 5.1 9 3 3 5v16l6-2.1 6 2.1 6-2V3zM15 19l-6-2.1V5l6 2.1z",
   calendar: "M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2zM5 9h14v11H5z",
+  bugs: "M20 8h-2.8a6 6 0 0 0-1.8-2l1.6-1.6L15.6 3l-2.2 2.2a6 6 0 0 0-2.8 0L8.4 3 7 4.4 8.6 6a6 6 0 0 0-1.8 2H4v2h2.1a6 6 0 0 0 0 2H4v2h2.8a6 6 0 0 0 10.4 0H20v-2h-2.1a6 6 0 0 0 0-2H20zm-6 8h-4v-2h4zm0-4h-4v-2h4z",
   photos: "M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5z",
 };
 export const LEVELS = [["anyone", "Anyone"], ["known", "Anyone recognised"], ["owner", "Only its owner"]];
@@ -27,6 +28,9 @@ function icon(type) {
   return svg;
 }
 const glyph = (h, type) => h("span", { class: "dev-glyph", "aria-hidden": "true" }, icon(type));
+// how to make a key, step by step (GitHub's fine-grained token)
+const stepsList = (h, steps) => (steps?.length
+  ? h("ol", { class: "hint int-howto" }, steps.map((t) => h("li", {}, t))) : null);
 const cap = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : "");
 const statusEl = (h, st) => h("span", { class: "status" + (st?.level === "ok" ? " ok" : st?.level ? " attn" : "") }, cap(st?.text || ""));
 
@@ -146,6 +150,7 @@ export async function mountAddIntegration({ h, api, toast, main, navigate, type,
       url ? [h("label", { for: "int-url" }, p.id === "immich" ? "Immich server" : "Home Assistant address"), url] : null,
       p.secrets.flatMap((s, i) => [h("label", { for: `int-${s.key}` }, s.label), inputs[i]]),
       h("p", { class: "hint" }, p.help),
+      stepsList(h, p.steps),
       p.secrets.length ? h("p", { class: "hint" }, "It is tested first and only saved when it answers. Saved on the server and never shown again.") : null,
       h("div", { class: "actions" }, go, h("a", { class: "btn", href: "#settings" }, "Cancel")), status));
   (url || inputs[0])?.focus();
@@ -206,6 +211,12 @@ export async function mountIntegration({ h, api, toast, ask, main, navigate, id 
     body.push(section("Connection", ...d.secrets.map(secretField), d.id === "tomtom"
       ? h("p", { class: "hint" }, "TomTom has no free test call, so the key is checked the first time it's used.")
       : h("div", { class: "actions" }, test, testOut)));
+    if (d.id === "github") {
+      body.push(section("Repository", h("p", {}, "Issues go to ", h("a", { href: `https://github.com/${d.repo}/issues`, target: "_blank", rel: "noopener" }, d.repo),
+        d.enabled ? "." : ", but bug reports are off in voice.yaml (bug_reports: false)."),
+        h("p", { class: "hint" }, "Say \"report a bug\" to any device after something goes wrong; it answers \"Filed bug N.\"")));
+      body.push(section("Making the token", h("p", { class: "hint" }, d.help), stepsList(h, d.steps)));
+    }
     if (d.id === "openrouter") {
       body.push(section("Models", h("p", { class: "hint" }, "Each agent picks its model on the ", h("a", { href: "#settings/agents" }, "Agents"), " page."),
         h("ul", { class: "used-by" }, d.agents.map((a) => agentLi(a, a.model)))));

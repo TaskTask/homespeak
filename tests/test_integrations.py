@@ -120,7 +120,8 @@ def test_one_of_a_kind_except_voice_and_calendar():
     assert can_add("fastmail", {"fastmail"}) == (False, "Added")
     assert added("immich", {}, {}, {"immich": {"url": "https://p.lan"}})
     assert not added("tomtom", {}, {}, {})
-    assert {p.type for p in PROVIDERS.values()} == {"model", "voice", "home", "maps", "calendar", "photos"}
+    assert {p.type for p in PROVIDERS.values()} == {"model", "voice", "home", "maps", "calendar", "photos", "bugs"}
+    assert added("github", {"GITHUB_ISSUES_TOKEN": {"from": "store"}}, {}, {})
 
 
 async def test_adding_tests_the_key_first_and_never_saves_a_refused_one(api):
@@ -344,3 +345,110 @@ def test_make_calendar_reads_home_assistant_calendars_without_a_caldav_login():
     assert make_calendar(f, "America/Los_Angeles", env={}) is None          # no HA link: nothing to read with
     r = make_calendar(f, "America/Los_Angeles", env={}, ha=_HA())
     assert isinstance(r.source, MultiSource) and r.source.caldav is None
+
+
+# ------------------------------------------------------------------ GitHub: "report a bug" by voice (#160, D123)
+GH_TOKEN = "github_pat_11MADEUPMADEUP_madeupmadeupmadeupmadeup0123456789"
+
+
+@pytest.fixture
+async def gh(aiohttp_server, monkeypatch):
+    """A fake api.github.com: the given tokens may write issues ("write") or only read them ("read")."""
+    state = {"tokens": {GH_TOKEN: "write"}, "posts": [], "seen": []}
+
+    def who(req):
+        token = (req.headers.get("Authorization") or "").removeprefix("Bearer ")
+        state["seen"].append((req.method, req.path))
+        return state["tokens"].get(token)
+
+    async def repo(req):
+        if who(req) is None:
+            return web.json_response({"message": "Bad credentials"}, status=401)
+        return web.json_response({"full_name": "TaskTask/homespeak", "has_issues": True})
+
+    async def issues(req):
+        state["posts"].append(await req.json())
+        if who(req) is None:
+            return web.json_response({"message": "Bad credentials"}, status=401)
+        if who(req) != "write":
+            return web.json_response({"message": "Resource not accessible by personal access token"}, status=403)
+        return web.json_response({"message": "Invalid request."}, status=422)
+
+    app = web.Application()
+    app.router.add_get("/repos/{owner}/{repo}", repo)
+    app.router.add_post("/repos/{owner}/{repo}/issues", issues)
+    srv = await aiohttp_server(app)
+    monkeypatch.setattr(integrations_api, "GITHUB_API", str(srv.make_url("")).rstrip("/"))
+    srv.state = state
+    return srv
+
+
+async def test_github_token_is_tested_saved_write_only_and_restarts_only_voice(api, gh, caplog):
+    caplog.set_level("DEBUG")
+    body = await (await api.get("/api/settings/integrations", headers=api.h)).json()
+    prov = {p["id"]: p for p in body["providers"]}["github"]
+    assert prov["type"] == "bugs" and prov["can_add"] and any("Issues, Read and write" in s for s in prov["steps"])
+    assert any("Only select repositories" in s and "TaskTask/homespeak" in s for s in prov["steps"])
+    # a rejected token, and one that may only read issues: not saved, nothing restarted
+    gh.state["tokens"]["read-only-token"] = "read"
+    for bad, why in (("github_pat_wrong", "rejected"), ("read-only-token", "can't create issues")):
+        r = await api.put("/api/settings/integrations/github", json={"secrets": {"GITHUB_ISSUES_TOKEN": bad}},
+                          headers=api.h)
+        assert r.status == 422 and why in (await r.json())["error"]
+    assert "GITHUB_ISSUES_TOKEN" not in _stored(api) and api.restarts == []
+    # the Test button with a typed token: not saved
+    r = await api.post("/api/settings/integrations/github/test", json={"secrets": {"GITHUB_ISSUES_TOKEN": GH_TOKEN}},
+                       headers=api.h)
+    assert r.status == 200 and "can create issues on TaskTask/homespeak" in (await r.json())["text"]
+    assert "GITHUB_ISSUES_TOKEN" not in _stored(api)
+    # saving it: tested, stored, and just the voice engine restarts (it reads the token at start)
+    r = await api.put("/api/settings/integrations/github", json={"secrets": {"GITHUB_ISSUES_TOKEN": GH_TOKEN}},
+                      headers=api.h)
+    assert r.status == 200, await r.text()
+    out = await r.json()
+    assert out["added"] is True and out["restarted"] == ["voice"] and api.restarts == [("voice",)]
+    assert _stored(api)["GITHUB_ISSUES_TOKEN"] == GH_TOKEN
+    assert gh.state["posts"] and all(p == {} for p in gh.state["posts"])        # no issue was ever made
+    # the page: set (never its value), works, and how to make it
+    page_text = await (await api.get("/api/settings/integrations/github", headers=api.h)).text()
+    page = yaml.safe_load(page_text)
+    assert page["secrets"] == [{"key": "GITHUB_ISSUES_TOKEN", "label": "Fine-grained token", "login": False,
+                                "from": "store"}]
+    assert page["status"] == {"level": "ok", "text": "Works"} and page["repo"] == "TaskTask/homespeak"
+    assert page["detail"] == "Issues on TaskTask/homespeak" and page["steps"]
+    listing = await (await api.get("/api/settings/integrations", headers=api.h)).text()
+    secrets = await (await api.get("/api/settings/secrets", headers=api.h)).text()
+    # never echoed or logged
+    for text in (page_text, listing, secrets, out.get("text", ""), caplog.text):
+        assert GH_TOKEN not in text and "MADEUP" not in text
+    assert "GITHUB_ISSUES_TOKEN set by" in caplog.text
+    # revoked later: the status says so
+    gh.state["tokens"].clear()
+    r = await api.post("/api/settings/integrations/github/test", json={}, headers=api.h)
+    assert r.status == 422 and "rejected" in (await r.json())["error"]
+    page = await (await api.get("/api/settings/integrations/github", headers=api.h)).json()
+    assert page["status"] == {"level": "bad", "text": "Token rejected"}
+    # Remove: the token goes and the voice engine restarts, so "report a bug" turns off
+    api.restarts.clear()
+    r = await api.delete("/api/settings/integrations/github", headers=api.h)
+    assert r.status == 200 and (await r.json())["removed"] == ["github"]
+    assert "GITHUB_ISSUES_TOKEN" not in _stored(api) and api.restarts == [("voice",)]
+    assert (await api.get("/api/settings/integrations/github", headers=api.h)).status == 404
+    assert GH_TOKEN not in caplog.text
+
+
+async def test_github_set_on_the_server_cant_be_replaced_or_removed_here(api, gh):
+    api.secrets.env["GITHUB_ISSUES_TOKEN"] = GH_TOKEN
+    page = await (await api.get("/api/settings/integrations/github", headers=api.h)).json()
+    assert page["from_server"] == ["GITHUB_ISSUES_TOKEN"] and page["status"]["text"] == "Works"
+    r = await api.put("/api/settings/integrations/github", json={"secrets": {"GITHUB_ISSUES_TOKEN": "x"}},
+                      headers=api.h)
+    assert r.status == 422 and "environment" in (await r.json())["error"]
+    r = await api.delete("/api/settings/integrations/github", headers=api.h)
+    assert r.status == 422
+
+
+def test_the_settings_page_lists_github_s_token_once():
+    app = (ROOT / "src/homespeak/core/ui/app.js").read_text()
+    keys = app.split("const INTEGRATION_KEYS = [", 1)[1].split("];", 1)[0]
+    assert '"GITHUB_ISSUES_TOKEN"' in keys      # on GitHub's integration page, not again under Advanced

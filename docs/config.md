@@ -302,7 +302,8 @@ mcp:
 bug" or "that was wrong, report it" to any voice device, with or without what went wrong ("report a bug: it played
 the wrong sound"), files an issue on GitHub about the turn before it on that device, and the device says "Filed bug
 150." The hub hears the words before the model, so it works when the model is what broke. Off until
-`GITHUB_ISSUES_TOKEN` is set ("Bug reports aren't set up yet.").
+`GITHUB_ISSUES_TOKEN` is set ("Bug reports aren't set up yet. Add GitHub under Settings, Integrations."): add it
+under Settings > Integrations > Add integration > Bug reports > GitHub.
 
 ```yaml
 bug_reports:               # all optional; these are the defaults (false turns it off)
@@ -339,9 +340,19 @@ bug_reports:               # all optional; these are the defaults (false turns i
 - **The full detail** stays in the turn log: the report turn's `report_bug` result has the issue link, the reported
   turn's id and the log lines (secrets stripped only). The Conversations page (signed in only) shows "Filed bug #150
   about turn ..." on that turn, linked to the issue.
-- **The token:** `GITHUB_ISSUES_TOKEN` in the secrets store (or the environment): a fine-grained token for that one
-  repository with Issues read and write and nothing else. The voice engine reads it when it starts, so restart it
-  after setting it. It is sent only to api.github.com, never logged or kept in the turn log.
+- **The token:** `GITHUB_ISSUES_TOKEN`, pasted under Settings > Integrations > GitHub (saved in the secrets store,
+  write-only: the page shows only that it is set) or set in the server's environment (which wins, and then can't be
+  replaced or removed from the page). A fine-grained token for that one repository with Issues read and write and
+  nothing else. To make it, on github.com: your picture, Settings, Developer settings, Personal access tokens,
+  Fine-grained tokens, Generate new token; resource owner TaskTask; Repository access, Only select repositories,
+  TaskTask/homespeak; Repository permissions, Issues, Read and write (Metadata, Read-only, comes with it); everything
+  else No access. Saving it on the page tests it first and restarts just the voice engine (between turns; devices
+  relink), so "report a bug" works straight away; Remove deletes it and restarts the voice engine, so it stops.
+  **Test** (and the status on Settings, checked when the page opens) reads the repository and then asks GitHub to
+  make an issue with no title, which it turns away (422) only after checking the token may write issues: so it
+  proves the token works without filing anything. The status says Works, Token rejected (wrong, revoked or
+  expired) or Can't create issues (the wrong repository or only Read access), and Test shows when the token runs
+  out. It is sent only to api.github.com, never logged, shown back or kept in the turn log.
 
 **Speaker recognition** (`speakers:` in voice.yaml; optional, decision D37, nightstand-voice #14): who is talking,
 from the exchange's own audio, on the server's CPU (CAM++ through sherpa-onnx, in the image). It does nothing until
