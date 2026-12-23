@@ -218,6 +218,40 @@ async def test_a_satellite1_pairs_and_connects_with_the_firmwares_own_hellos(sta
         assert stack.srv.hub.satellites[hw].lead_s == 1.5
 
 
+async def test_the_log_says_a_devices_health_and_sound_while_linked(stack, caplog):
+    """#137 case b and #166: the server's log shows what the device's sleep sound is doing (at hello and when it
+    changes) and the health it reports while linked (the `diag` message, 1.10), so a soak is provable from logs."""
+    import logging
+    caplog.set_level(logging.INFO, logger="homespeak.voice.devices.hub")
+    hello = {"t": "hello", "proto": {"major": 1, "minor": 10}, "fw": "satellite1-test", "mute": False,
+             "caps": {"wake_words": ["hey_jarvis"], "sounds": [], "generated": [], "speaker": True},
+             "diag": {"rssi": -50, "uptime_s": 100, "heap_free": 80000, "heap_min": 30000, "links": 2},
+             "sound": {"playing": True, "sound": "ocean", "volume": 3, "ends_at": None}}
+    async with stack.http.ws_connect(stack.url("/v1/device?name=voice-jordan"),
+                                     headers={"Authorization": f"Bearer {ENV_TOKEN}"}) as dev:
+        await dev.send_str(json.dumps(hello))
+        assert (await stack.next(dev))["t"] == "welcome"
+        await dev.send_str(json.dumps({"t": "sound.state", "playing": True, "sound": "ocean", "volume": 3,
+                                       "ends_at": None}))          # the same: no second line
+        await dev.send_str(json.dumps({"t": "diag", "why": "sound_started",
+                                       "diag": {"uptime_s": 700, "heap_free": 64000, "heap_min": 7000,
+                                                "heap_largest": 30720, "links": 2, "bogus": "x"}}))
+        await dev.send_str(json.dumps({"t": "sound.state", "playing": False, "sound": "ocean", "volume": 3,
+                                       "ends_at": None}))
+        await dev.send_str(json.dumps({"t": "diag", "why": "../junk", "diag": {"heap_free": 60000}}))
+        await dev.send_str(json.dumps({"t": "ping"}))
+        assert (await stack.next(dev))["t"] == "pong"   # everything before it was handled
+        st = stack.srv.status()["devices"]["voice-jordan"]
+        assert st["diag"]["heap_free"] == 60000 and "at" in st["diag"]   # the newest health, for the Devices page
+    lines = [r.getMessage() for r in caplog.records if r.name == "homespeak.voice.devices.hub"]
+    assert "voice-jordan: sound at hello: ocean playing, volume 3" in lines
+    assert "voice-jordan: health (sound_started), up 700 s, heap 62 kB (min 6 kB, largest 30 kB), link 2" in lines
+    assert "voice-jordan: sound: nothing playing" in lines
+    assert "voice-jordan: health (?), heap 58 kB" in lines
+    assert sum(x.startswith("voice-jordan: sound") for x in lines) == 2
+    assert not any("unknown message diag" in x for x in lines)
+
+
 def test_parse_hello_model():
     h = parse_hello({"hw": "satellite1-a1b2c3", "kind": "voice", "model": "Satellite1"})
     assert h["model"] == "satellite1"

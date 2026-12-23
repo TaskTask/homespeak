@@ -827,13 +827,15 @@ bool HomespeakComponent::diag(::hs_core::DeviceDiag &out) {
   out.uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
   out.heap_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   out.heap_min = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  out.heap_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   out.psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   out.wifi_drops = this->wifi_drops_;
-  ESP_LOGI(TAG, "Health: Wi-Fi %d dBm on %s (channel %d), last reset %s, up %u s, heap %u (min %u), PSRAM %u, "
-           "Wi-Fi drops %u",
+  ESP_LOGI(TAG, "Health: Wi-Fi %d dBm on %s (channel %d), last reset %s, up %u s, heap %u (min %u, largest %u), "
+           "PSRAM %u, Wi-Fi drops %u",
            out.rssi.value_or(0), out.bssid.empty() ? "?" : out.bssid.c_str(), out.channel, out.reset.c_str(),
            static_cast<unsigned>(out.uptime_s), static_cast<unsigned>(out.heap_free),
-           static_cast<unsigned>(out.heap_min), static_cast<unsigned>(out.psram_free),
+           static_cast<unsigned>(out.heap_min), static_cast<unsigned>(out.heap_largest),
+           static_cast<unsigned>(out.psram_free),
            static_cast<unsigned>(out.wifi_drops));
   return true;
 }

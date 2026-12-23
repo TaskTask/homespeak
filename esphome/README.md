@@ -199,8 +199,10 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
   look-ahead: it drops the gain at the sample that would pass -1 dBFS and recovers over 150 ms), so nothing passes
   -1 dBFS and nothing clips. FutureProofHomes boosts only the wake-word channel (`gain_factor: 6`), which stays theirs.
 - **Its health goes in every hello** (`diag`: Wi-Fi RSSI, the access point's BSSID and channel, the reset reason,
-  uptime, free internal RAM and its low point, free PSRAM, Wi-Fi drops and links since boot). The server logs it in
-  one line at each connect and the Devices page shows it under Hardware.
+  uptime, free internal RAM, its low point and its largest free block, free PSRAM, Wi-Fi drops and links since
+  boot). The server logs it in one line at each connect and the Devices page shows it under Hardware. While linked
+  the device also sends it as a `diag` message (protocol 1.10, #166) every 10 minutes and 5 s after a sleep sound
+  starts or stops or a sound download ends, so the server's log shows where internal RAM goes.
 - **Reply audio up to 2 s ahead.** The device holds 4 s of reply speech (128 kB of PSRAM, already allocated) and says
   so (`caps.playout_s`); the server sends up to half of that ahead instead of the 400 ms every other device gets, so a
   Wi-Fi stall shorter than about 2 s no longer breaks a reply up. No extra RAM.

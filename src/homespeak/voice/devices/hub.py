@@ -97,11 +97,13 @@ def lead_for(playout_s: Any) -> float:
 
 _BSSID = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 _RESET = re.compile(r"[a-z_]{1,32}")
-_DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "psram_free", "wifi_drops", "links")
+_DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "heap_largest", "psram_free", "wifi_drops", "links")
+_DIAG_WHY = re.compile(r"[a-z_]{1,32}")
 
 
 def parse_diag(value: Any) -> dict[str, Any]:
-    """A hello's `diag` (1.3, optional: the device's health), only the fields we know, checked; {} if none."""
+    """A hello's or a `diag` message's `diag` (1.3, 1.10: the device's health), only the fields we know, checked;
+    {} if none."""
     if not isinstance(value, dict):
         return {}
     out: dict[str, Any] = {}
@@ -136,8 +138,8 @@ def diag_line(d: dict[str, Any]) -> str:
     if "uptime_s" in d:
         parts.append(f"up {d['uptime_s']} s")
     if "heap_free" in d:
-        parts.append(f"heap {d['heap_free'] // 1024} kB" +
-                     (f" (min {d['heap_min'] // 1024} kB)" if "heap_min" in d else ""))
+        extra = ", ".join(f"{k} {d['heap_' + k] // 1024} kB" for k in ("min", "largest") if "heap_" + k in d)
+        parts.append(f"heap {d['heap_free'] // 1024} kB" + (f" ({extra})" if extra else ""))
     if "psram_free" in d:
         parts.append(f"PSRAM {d['psram_free'] // 1024} kB")
     if "wifi_drops" in d:
@@ -145,6 +147,25 @@ def diag_line(d: dict[str, Any]) -> str:
     if "links" in d:
         parts.append(f"link {d['links']}")
     return ", ".join(parts)
+
+
+def sound_line(d: Any) -> str:
+    """What a device's sleep sound is doing, for the log (#137): "ocean playing, volume 3, until 06:30:00" or
+    "nothing playing". `d` is the server's DeviceSound for it (sounds/controller.py)."""
+    if not d.playing:
+        return "nothing playing"
+    out = f"{d.sound or '?'} playing, volume {d.volume}"
+    if isinstance(d.ends_at, (int, float)) and not isinstance(d.ends_at, bool) and d.ends_at > 0:
+        try:
+            out += ", until " + time.strftime("%H:%M:%S", time.localtime(d.ends_at))
+        except (OverflowError, OSError, ValueError):
+            pass
+    return out
+
+
+def _sound_key(d: Any) -> tuple:
+    return (d.playing, d.sound if d.playing else None, d.volume if d.playing else None,
+            d.ends_at if d.playing else None)
 
 
 class Link:
@@ -686,6 +707,9 @@ class Hub:
             if diag:
                 log.info("%s: hello, %s; %s", sat.name, sat.fw or "no fw", diag_line(diag))
             self.services.sounds.device_hello(sat.name, caps, m.get("sound"))
+            if isinstance(m.get("sound"), dict):
+                # what it was playing as it linked: a sleep sound that kept going through a server restart (#137)
+                log.info("%s: sound at hello: %s", sat.name, sound_line(self.services.sounds.dev(sat.name)))
             if self.services.media is not None:
                 # caps.media (1.9): a music player for it, in the format the server picks for its link and board
                 await self.services.media.device_hello(sat.name, caps.get("media"), diag, sat.name,
@@ -753,7 +777,20 @@ class Hub:
                 await self._end_turn(sat, m.get("reason") or "cancelled", notify=False,
                                      why=f"{str(m.get('reason') or 'cancelled')[:40]} (device)")
         elif t == "sound.state":
+            d = self.services.sounds.dev(sat.name)
+            before = _sound_key(d)
             await self.services.sounds.device_state(sat.name, m)
+            if _sound_key(d) != before:
+                log.info("%s: sound: %s", sat.name, sound_line(d))
+        elif t == "diag":
+            # its health while linked (1.10, #166): every 10 minutes, and after a sleep sound starts or stops or a
+            # download ends
+            diag = parse_diag(m.get("diag"))
+            if diag:
+                sat.diag = {**diag, "at": self.services.now()}
+                why = m.get("why")
+                why = why if isinstance(why, str) and _DIAG_WHY.fullmatch(why) else "?"
+                log.info("%s: health (%s), %s", sat.name, why, diag_line(diag))
         elif t == "media.state":
             if self.services.media is not None:
                 await self.services.media.device_state(sat.name, m)
