@@ -64,7 +64,10 @@ class TurnsConfig:
     follow_up_seconds: float = 5.0
     follow_up_max_seconds: float = 10.0    # after a reply the mic closes by then unless words have been heard
     max_turn_seconds: float = 20.0
-    keep_audio_days: int = 14
+    keep_audio_days: float = 14
+    # The turn log's text (what was heard, replies, tool calls, timer history) goes after this many days; audio goes
+    # with its row if it is still there. A turn promoted to an eval case keeps both. 0 keeps the text for good.
+    keep_text_days: float = 90
     no_speech_seconds: float = 4.0
     arbitration_ms: int = 150
     # A wake that comes this long after another device's wake opened a turn is the same words heard late: it loses
@@ -767,6 +770,14 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         raise ConfigError(f"turns.min_wake_score must be a number from 0 to 1 (got {turns.min_wake_score!r})")
     if not 0 <= turns.min_wake_score <= 1:
         raise ConfigError(f"turns.min_wake_score must be from 0 to 1 (got {turns.min_wake_score})")
+    for k in ("keep_audio_days", "keep_text_days"):
+        try:
+            v = float(getattr(turns, k))
+        except (TypeError, ValueError):
+            raise ConfigError(f"turns.{k} must be a number of days (got {getattr(turns, k)!r})")
+        if v < 0:
+            raise ConfigError(f"turns.{k} must be 0 or more (got {v:g})")
+        setattr(turns, k, v)
     turns.wake_verify = str(turns.wake_verify).strip().lower() if turns.wake_verify is not False else "off"
     if turns.wake_verify not in ("off", "log", "enforce"):
         raise ConfigError(f"turns.wake_verify must be off, log or enforce (got {turns.wake_verify!r})")

@@ -119,6 +119,15 @@ devices:
 - While a device is in a turn (its follow-up and alert turns too), another device in the **same room** can't open
   one from a wake: the person is talking to the first, and the second may be hearing its reply. Push-to-talk always
   opens a turn.
+- `turns.keep_audio_days` (14) and `turns.keep_text_days` (90): how long the turn log (`data/voice/turns.sqlite` and
+  `data/voice/audio/`) keeps a turn's audio, and its text: what was heard, the reply, the tool calls and their
+  results, the model's responses, with the timer and reminder history from then. Older text goes at start (the log
+  says how many turns and conversations first) and then once a day, a few hundred rows at a time so a turn never
+  waits on it; a conversation goes when its last turn does, and the audio of a deleted turn goes with it (so a
+  `keep_text_days` under `keep_audio_days` keeps audio that long only). A turn promoted to an eval case
+  (`voice-eval capture`) keeps its text and audio. What a deleted turn cost stays (no text: its date, conversation id
+  and whom it was charged to), so Reports > Cost and Monthly summary still add up the months before. `keep_text_days:
+  0` keeps the text for good. A restart applies a change; the Conversations page says both (D122, item 275).
 
 **Speech to text** (a chain brain's `stt:` block in voice.yaml): `keyterms:` is a list of words to bias Scribe
 toward (names, places). Every live session also gets the sleep sounds' names from sounds.yaml (each display name and

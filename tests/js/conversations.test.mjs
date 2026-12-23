@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterQuery, latencyText, speakerText, statusLevel, timeline, timerText, turnLevel, turnProblems, usageText,
+import { filterQuery, latencyText, retentionText, speakerText, statusLevel, timeline, timerText, turnLevel, turnProblems, usageText,
   usageTotals, wakeText } from "../../src/homespeak/core/ui/conversations.js";
 
 const turn = (o) => ({ id: "t", started_at: 1000, updated_at: 1000, status: "ok", heard: "hi", reply: "Hello.",
@@ -137,4 +137,12 @@ test("the list and a conversation render, with the failures marked", async () =>
   assert.deepEqual(audio, ["api/conversations/audio/t1.in.wav", "api/conversations/audio/t1.out.wav"]);
   assert.ok(find(main2, (e) => (e.className || "") === "conv-sys").length === 1);
   off();
+});
+
+test("the list says how long text and audio are kept (item 275)", () => {
+  assert.equal(retentionText({ text_days: 90, audio_days: 14, promoted_kept: true }),
+    " Text is kept 90 days, audio 14 days; a turn promoted to an eval case keeps both.");
+  assert.equal(retentionText({ text_days: null, audio_days: 1, promoted_kept: false }), " Text is kept for good, audio 1 day.");
+  assert.equal(retentionText(undefined), "");
+  assert.equal(retentionText({}), "");
 });
