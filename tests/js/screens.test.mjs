@@ -236,3 +236,15 @@ test("only a hidden thermostat's nav counts as a link to its target (a swiped on
   doc.pages[2].hidden = true;
   assert.ok(changePageType(spare, "doorbell", doc).notes.some((n) => n.startsWith("1 page links here")));
 });
+
+test("page groups keep only hidden, existing, non-doorbell pages, each once, in groups of two or more", async () => {
+  const { cleanPageGroups } = await import("../../src/homespeak/core/ui/screens.js");
+  const doc = house();
+  doc.pages.push({ id: "t1", type: "thermo", title: "T1", hidden: true, entity: "climate.a" },
+    { id: "t2", type: "thermo", title: "T2", hidden: true, entity: "climate.b" });
+  doc.page_groups = [["t1", "gone", "t2", "home", "door"], ["t2", "lab"], ["lab"]];
+  assert.deepEqual(cleanPageGroups(doc), [["t1", "t2"]]);
+  doc.pages.find((p) => p.id === "t2").hidden = false;
+  assert.deepEqual(cleanPageGroups(doc), []);
+  assert.deepEqual(cleanPageGroups({ pages: [] }), []);
+});

@@ -256,6 +256,28 @@ function pageEntities(pg) {
   return out;
 }
 
+/**
+ * `doc.page_groups` with what a save would refuse left out: pages that are gone, not hidden, a doorbell, or already in
+ * a group, and groups of fewer than two. Called on every edit, so deleting a page or making it swiped tidies its group.
+ */
+export function cleanPageGroups(doc) {
+  const byId = new Map((doc.pages || []).map((p) => [p.id, p]));
+  const seen = new Set();
+  const out = [];
+  for (const group of Array.isArray(doc.page_groups) ? doc.page_groups : []) {
+    const kept = (Array.isArray(group) ? group : []).filter((id) => {
+      const p = byId.get(id);
+      if (!p || !p.hidden || p.type === "doorbell" || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (kept.length >= 2) out.push(kept);
+  }
+  return out;
+}
+
+export const pageGroupOf = (doc, id) => (doc.page_groups || []).find((g) => g.includes(id)) || null;
+
 // A page's own `nav` button opens `id` only where the screen draws it: on a hidden page (a swiped one shows arrows).
 const navOpens = (p, id) => !!p.hidden && p.nav?.entity === `navigate.${id}`;
 
@@ -891,6 +913,9 @@ export function mountScreenDesigner({
       const bar = root.querySelector(".undo-bar");
       if (bar) bar.hidden = true;
     }
+    const groups = cleanPageGroups(doc);
+    if (groups.length) doc.page_groups = groups;
+    else delete doc.page_groups;
     onErrorChange(dataJsonError);
     const jsonBox = root.querySelector("[data-sections-json]");
     const pg = currentPage();
@@ -1426,6 +1451,9 @@ export function mountScreenDesigner({
 
   // A thermostat page's own button to another page (`nav`), the right-hand button of a hidden page.
   function renderThermoNav(pg) {
+    if (pageGroupOf(doc, pg.id)) {
+      return h("p", { class: "hint" }, "Its top-right arrow goes to the next page of its swipe group (see How you get here).");
+    }
     const targets = (doc.pages || []).filter((p) => p.id !== pg.id && p.type !== "doorbell");
     const current = String(pg.nav?.entity || "").startsWith("navigate.") ? pg.nav.entity.slice(9) : "";
     const known = targets.some((p) => p.id === current);
@@ -2289,8 +2317,9 @@ export function mountScreenDesigner({
 
   // The pages whose buttons open `id` (a hidden page is only reached that way).
   function openersOf(id) {
+    const group = pageGroupOf(doc, id) || [];
     return (doc.pages || []).filter((p) => p.id !== id
-      && ((p.items || []).some((it) => it.entity === `navigate.${id}`) || navOpens(p, id)));
+      && ((p.items || []).some((it) => it.entity === `navigate.${id}`) || navOpens(p, id) || group.includes(p.id)));
   }
 
   // The page a tap on the clock (or a hidden page's back arrow) goes to: the default, else the first in the swipe order.
@@ -2302,6 +2331,58 @@ export function mountScreenDesigner({
 
   const titleOf = (p) => (p ? p.title || p.id : "");
   const listWords = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+  // A loop of hidden pages: the top-right arrow goes to the next one (the last back to the first) and a swipe either
+  // way moves through them; the top-left button stays the way home.
+  function renderPageGroup(pg) {
+    const group = pageGroupOf(doc, pg.id);
+    const candidates = (doc.pages || []).filter((p) => p.id !== pg.id && p.hidden && p.type !== "doorbell"
+      && !(group || []).includes(p.id));
+    const join = (otherId) => {
+      if (!otherId) return;
+      doc.page_groups = Array.isArray(doc.page_groups) ? doc.page_groups : [];
+      const theirs = pageGroupOf(doc, otherId);
+      if (group) {
+        if (theirs) theirs.splice(theirs.indexOf(otherId), 1);
+        group.push(otherId);
+      } else if (theirs) {
+        theirs.push(pg.id);
+      } else {
+        doc.page_groups.push([pg.id, otherId]);
+      }
+      // a grouped page's top-right arrow is the group's
+      for (const id of pageGroupOf(doc, pg.id) || []) {
+        const p = (doc.pages || []).find((x) => x.id === id);
+        if (p) delete p.nav;
+      }
+      notifyDirty();
+      draw();
+    };
+    const leave = () => {
+      if (group) group.splice(group.indexOf(pg.id), 1);
+      notifyDirty();
+      draw();
+    };
+    return h(
+      "div",
+      { class: "page-group" },
+      h("div", { class: "field-label" }, "Swipe group"),
+      group
+        ? h("p", { class: "hint" },
+          `Swipe left or right, or tap the top-right arrow, to go round: ${group.map((id) => titleOf((doc.pages || []).find((p) => p.id === id))).join(" → ")} → back to the first. The top-left button stays Home.`)
+        : h("p", { class: "hint" }, "Pages in a group swipe to each other and get a top-right arrow to the next one; the top-left button stays Home."),
+      candidates.length
+        ? h("select", {
+            "aria-label": "Add a page to the swipe group",
+            onchange: (e) => join(e.target.value),
+          },
+          h("option", { value: "", selected: true }, group ? "Add a page to this group" : "Swipe between this page and…"),
+          ...candidates.map((p) => h("option", { value: p.id },
+            `${titleOf(p)}${pageGroupOf(doc, p.id) ? (group ? " (leaves its group)" : " (and its group)") : ""}`)))
+        : null,
+      group ? h("button", { type: "button", class: "linkish", onclick: leave }, "Leave the group") : null,
+    );
+  }
 
   function renderReach(pg) {
     if (pg.type === "doorbell") {
@@ -2338,6 +2419,7 @@ export function mountScreenDesigner({
         h("button", { type: "button", class: pg.hidden ? "on" : "", "aria-pressed": pg.hidden ? "true" : "false", onclick: () => setHidden(true) }, "From a button only"),
       ),
       h("p", { class: "hint" }, help),
+      pg.hidden && pg.type !== "doorbell" ? renderPageGroup(pg) : null,
       pg.hidden
         ? null
         : h("p", { class: "hint" }, isDefault

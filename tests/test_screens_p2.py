@@ -666,3 +666,19 @@ async def test_a_thermo_pages_nav_button_goes_out_on_protocol_2_and_opens_its_pa
     assert scr.ents[right[0]] == ("navigate.floors", "nav")
     await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, right[0], "button"]))
     assert eng.live["voice_dev"]["page"] == "floors"
+
+
+async def test_a_swipe_on_protocol_2_moves_through_a_page_group(tmp_path):
+    from test_screens import _group_doc
+    doc = _group_doc([["t0", "t1"]])
+    doc["protocol"] = "2"
+    eng, bus, link = await linked(tmp_path, doc=doc)
+    await eng.show("voice_dev", "t0")
+    scr = eng.p2links["voice_dev"].screen
+    up, right = [m for m in link.msgs() if m[0] == p2.LAYOUT][-1][5]
+    assert scr.ents[up[0]] == ("navigate.home", "nav") and scr.ents[right[0]] == ("navigate.t1", "nav")
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, up[0], "button", "swipe_prev"]))
+    assert eng.live["voice_dev"]["page"] == "t1"
+    up, _right = [m for m in link.msgs() if m[0] == p2.LAYOUT][-1][5]
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, up[0], "button"]))
+    assert eng.live["voice_dev"]["page"] == "home"

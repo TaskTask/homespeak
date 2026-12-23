@@ -165,7 +165,13 @@ Limits, on purpose:
   thermostat page with `nav: {entity: navigate.<id>, icon: mdi:..., name: ...}` (the add-on's `navItem2`, imported
   when it opens a page): a button to that page, drawn as its icon (a right arrow when unset; `name` is for the
   designer, the firmware draws nav buttons as icons). A page you swipe to keeps its prev/next arrows, and a `nav`
-  to a page that is not on the screen draws nothing (D117). A hidden dashboard
+  to a page that is not on the screen draws nothing (D117). Hidden pages can also be a loop, `page_groups: [[climate,
+  floors], ...]` (only hidden, non-doorbell pages, each in one group, two or more): on each, the right button is an
+  arrow to the next page of the group (the last back to the first), the left button stays the way home, and a swipe
+  either way moves through the group, never home. That takes firmware whose swipes say so (homespeak-hardware
+  e98b4f9: a swipe is that side's nav `button` tap with value `swipe_next` or `swipe_prev`); older firmware sends a
+  plain tap, so there a right swipe still presses Home. A grouped page has no `nav` of its own (a save refuses
+  one); the importer makes a group of hidden cards whose `navItem2` buttons go round in a circle (D118). A hidden dashboard
   (`data`) page also gets no page dots; homespeak-hardware draws its button as a back tile in the header (it
   draws none on the carousel's dashboard pages, which are swiped).
 - A binary sensor reads as Home Assistant shows it: Open/Closed, Detected/Clear, Wet/Dry and so on by its device

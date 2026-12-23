@@ -310,6 +310,53 @@ def _page(raw: Any, where: str, strict: bool = False) -> dict[str, Any]:
     return page
 
 
+def _page_groups(raw: Any, pages: list[dict[str, Any]], strict: bool) -> list[list[str]]:
+    """Loops of hidden pages (`page_groups: [[climate, floors], ...]`): on each, the right button goes to the next
+    page of its group (the last back to the first) and a swipe either way moves through it; the left button stays
+    the way home. A save refuses a page that is not hidden or not on the screen, a page in two groups, or a group
+    of fewer than two; a file on disk loads with those left out, so a hand edit never stops a screen."""
+    if raw in (None, "", []):
+        return []
+    if not isinstance(raw, list):
+        raise ScreenError("page_groups must be a list of lists of page ids")
+    by_id = {p["id"]: p for p in pages}
+    seen: set[str] = set()
+    out: list[list[str]] = []
+    for i, group in enumerate(raw):
+        if not isinstance(group, list):
+            raise ScreenError(f"page_groups[{i}] must be a list of page ids")
+        kept: list[str] = []
+        for pid in group:
+            pid = str(pid or "")
+            page = by_id.get(pid)
+            problem = ("is not a page of this screen" if page is None
+                       else "is a doorbell page" if page["type"] == "doorbell"
+                       else "is not hidden (pages you swipe to are already a loop)" if not page["hidden"]
+                       else "is in another page group" if pid in seen or pid in kept
+                       else "")
+            if problem:
+                if strict:
+                    raise ScreenError(f"page_groups[{i}]: {pid!r} {problem}")
+                continue
+            kept.append(pid)
+        if len(kept) < 2:
+            if strict:
+                raise ScreenError(f"page_groups[{i}] needs at least two pages")
+            continue
+        seen.update(kept)
+        out.append(kept)
+    if strict:
+        for pid in seen:
+            if by_id[pid].get("nav"):
+                raise ScreenError(f"{pid} is in a page group, which sets its right button: remove its nav")
+    return out
+
+
+def page_group(doc: dict[str, Any], page_id: str) -> list[str] | None:
+    """The page group `page_id` is in, or None."""
+    return next((g for g in doc.get("page_groups") or [] if page_id in g), None)
+
+
 def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, Any]:
     """Normalize a screen document or raise ScreenError with a message that names the field.
 
@@ -371,9 +418,10 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     home_layout = str(doc.get("home_layout") or "classic")
     if home_layout not in HOME_LAYOUTS:
         raise ScreenError("home_layout must be classic or split")
+    groups = _page_groups(doc.get("page_groups"), pages, strict)
     # `rotation:` from before 2026-12-18 is ignored and dropped on the next save: nothing ever sent it to a screen
     # and the firmware has no rotation (docs/ux/2026-12-18-ux-pass.md).
-    return {
+    out = {
         "enabled": bool(doc.get("enabled")),
         "topic": topic,
         "locale": str(doc.get("locale") or "en"),
@@ -395,6 +443,9 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
         "screensaver": _saver(saver),
         "pages": pages,
     }
+    if groups:
+        out["page_groups"] = groups
+    return out
 
 
 # A board whose firmware embeds a subset of the icon font (4 MB flash): it draws nothing for any other icon.

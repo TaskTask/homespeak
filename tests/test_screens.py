@@ -1627,3 +1627,95 @@ def test_import_maps_a_hidden_thermo_cards_second_nav_button():
     assert "nav" not in floors
     # the import passes a strict save as it is
     validate("voice_dev", doc, strict=True)
+
+
+def _group_doc(groups, n=2):
+    """A home page and n hidden thermostat pages (t0, t1, ...), in a page group as given."""
+    base = sample()
+    home = {**base["pages"][0], "items": [{"entity": "navigate.t0", "name": "Climate"}]}
+    pages = [home] + [{"id": f"t{i}", "type": "thermo", "title": f"T{i}", "hidden": True, "up_icon": "mdi:home",
+                       "entity": f"climate.t{i}"} for i in range(n)]
+    return {**base, "pages": pages, "page_groups": groups}
+
+
+def test_page_groups_are_loops_of_hidden_pages():
+    doc = validate("voice_dev", _group_doc([["t0", "t1", "t2"]], 3), strict=True)
+    assert doc["page_groups"] == [["t0", "t1", "t2"]]
+    assert yaml.safe_load(dump_screen(doc))["page_groups"] == [["t0", "t1", "t2"]]
+    assert "page_groups" not in validate("voice_dev", _group_doc([]), strict=True)
+    bad = {
+        "not a page of this screen": [["t0", "gone"]],
+        "is not hidden": [["t0", "home"]],
+        "is in another page group": [["t0", "t1"], ["t1", "t2"]],
+        "needs at least two pages": [["t0"]],
+    }
+    for msg, groups in bad.items():
+        with pytest.raises(ScreenError, match=msg):
+            validate("voice_dev", _group_doc(groups, 3), strict=True)
+        # a file on disk loads with what is wrong left out
+        validate("voice_dev", _group_doc(groups, 3))
+    assert validate("voice_dev", _group_doc([["t0", "gone", "t1"]], 3))["page_groups"] == [["t0", "t1"]]
+    assert "page_groups" not in validate("voice_dev", _group_doc([["t0", "home"]], 3))
+    with pytest.raises(ScreenError, match="page_groups must be a list"):
+        validate("voice_dev", _group_doc("t0,t1"))
+    # a grouped page's right button is the group's: a save refuses a nav of its own
+    nav = _group_doc([["t0", "t1"]])
+    nav["pages"][1]["nav"] = {"entity": "navigate.home"}
+    with pytest.raises(ScreenError, match="t0 is in a page group.*remove its nav"):
+        validate("voice_dev", nav, strict=True)
+
+
+def test_a_grouped_page_keeps_home_on_the_left_and_loops_on_the_right():
+    from homespeak.screens.protocol import glyph
+    doc = validate("voice_dev", _group_doc([["t0", "t1", "t2"]], 3))
+    right = {}
+    for pid in ("t0", "t1", "t2"):
+        f = upd(render(doc, pid, lambda _e: None, WHEN).messages)
+        assert f[1:4] == ["button", "navigate.home", glyph("home")]
+        assert f[9] == glyph("arrow-right-bold")
+        right[pid] = f[8]
+    assert right == {"t0": "navigate.t1", "t1": "navigate.t2", "t2": "navigate.t0"}
+
+
+async def test_a_swipe_moves_through_the_group_either_way_and_never_goes_home(tmp_path):
+    eng, _bus = engine(tmp_path, _group_doc([["t0", "t1", "t2"]], 3))
+    await eng.show("voice_dev", "t0")
+    live = eng.live["voice_dev"]
+    # the firmware presses that side's nav button and says it was a swipe; left is Home, right is the next page
+    await eng._press("voice_dev", "navigate.home", "button", "swipe_prev")
+    assert live["page"] == "t2"
+    await eng._press("voice_dev", "navigate.t0", "button", "swipe_next")
+    assert live["page"] == "t0"
+    await eng._press("voice_dev", "navigate.t1", "button", "swipe_next")
+    assert live["page"] == "t1"
+    # a tap is a tap: Home is Home
+    await eng._press("voice_dev", "navigate.home", "button", "")
+    assert live["page"] == "home"
+    # off a group a swipe is that side's button, as before
+    await eng.show("voice_dev", "t0")
+    eng.docs["voice_dev"]["page_groups"] = []
+    await eng._press("voice_dev", "navigate.home", "button", "swipe_prev")
+    assert live["page"] == "home"
+
+
+def test_import_makes_a_group_of_hidden_cards_whose_second_buttons_go_round():
+    from homespeak.screens.importer import panel_to_screen
+
+    def thermo(key, to=None):
+        card = {"type": "cardThermo", "title": key.title(), "key": key, "entity": f"climate.{key}"}
+        if to:
+            card["navItem2"] = {"entity": f"navigate.{to}", "icon": "mdi:arrow-right"}
+        return card
+    panel = {"cards": [{"type": "cardGrid", "title": "Home", "key": "home",
+                        "entities": [{"entity": "navigate.ac", "name": "AC"}]}],
+             "hiddenCards": [thermo("ac", "floors"), thermo("floors", "ac"), thermo("spare", "ac")],
+             "defaultCard": "navigate.home"}
+    doc = panel_to_screen("voice_dev", panel, {})
+    assert doc["page_groups"] == [["ac", "floors"]]
+    by_id = {p["id"]: p for p in doc["pages"]}
+    assert "nav" not in by_id["ac"] and "nav" not in by_id["floors"]
+    assert by_id["spare"]["nav"]["entity"] == "navigate.ac"  # a chain into the loop stays a button
+    validate("voice_dev", doc, strict=True)
+    # one way only (the bedroom's AC -> Floors, Floors back by its up arrow): no group
+    panel["hiddenCards"] = [thermo("ac", "floors"), thermo("floors")]
+    assert "page_groups" not in panel_to_screen("voice_dev", panel, {})

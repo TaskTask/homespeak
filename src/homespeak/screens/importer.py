@@ -148,12 +148,30 @@ def _page(card: dict[str, Any], index: int, hidden: bool, used: set[str]) -> tup
     return page, raw_key
 
 
+def _loops(links: dict[str, str]) -> list[list[str]]:
+    """Hidden cards whose navItem2 buttons lead round in a circle (A -> B -> A) are a page group: the add-on's
+    nearest thing to one. A chain that ends, or runs into a circle it is not part of, stays as it is."""
+    groups: list[list[str]] = []
+    placed: set[str] = set()
+    for start in links:
+        if start in placed:
+            continue
+        path = [start]
+        while (nxt := links.get(path[-1])) is not None and nxt not in path:
+            path.append(nxt)
+        if links.get(path[-1]) == start and len(path) >= 2:
+            groups.append(path)
+            placed.update(path)
+    return groups
+
+
 def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(panel, dict):
         raise ImportError(f"{name}: a panel entry must be a mapping")
     pages: list[dict[str, Any]] = []
     used: set[str] = set()
     key_map: dict[str, str] = {}
+    links: dict[str, str] = {}  # hidden page id -> the raw target of its navItem2
     idx = 0
     for hidden, key in ((False, "cards"), (True, "hiddenCards")):
         for i, card in enumerate(panel.get(key) or []):
@@ -164,6 +182,9 @@ def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | N
             except ImportError as e:
                 raise ImportError(f"{name}: {e}") from None
             pages.append(page)
+            nav2 = card.get("navItem2")
+            if hidden and isinstance(nav2, dict) and str(nav2.get("entity") or "").startswith("navigate."):
+                links[page["id"]] = str(nav2["entity"]).split(".", 1)[1].strip()
             if raw_key:
                 key_map.setdefault(raw_key, page["id"])
                 key_map.setdefault(_slug(raw_key, ""), page["id"])
@@ -175,6 +196,10 @@ def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | N
                 raw_target = ent.split(".", 1)[1]
                 resolved = key_map.get(raw_target) or _slug(raw_target, raw_target)
                 item["entity"] = f"navigate.{resolved}"
+    groups = _loops({pid: key_map.get(t) or _slug(t, t) for pid, t in links.items()})
+    for page in pages:
+        if any(page["id"] in g for g in groups):
+            page.pop("nav", None)
     saver = panel.get("screensaver") or {}
     disabled = isinstance(saver, dict) and bool(saver.get("disable"))
     doc: dict[str, Any] = {
@@ -196,6 +221,8 @@ def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | N
         "screensaver": {"enabled": not disabled},
         "pages": pages,
     }
+    if groups:
+        doc["page_groups"] = groups
     default = str(panel.get("defaultCard") or "").strip()
     if default:
         raw_default = default.split(".", 1)[1] if default.startswith("navigate.") else default
