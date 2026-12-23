@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 """Reading the turn log over HTTP: the voice page's /api/turns (admin sign-in or Basic) and the control API's
-/turns, /conversations and /timer-history, which core's Conversations page reads (a signed-in person only). The
+/turns, /conversations, /timer-history and /costs, which core's Reports pages read (a signed-in person only). The
 same filters everywhere: device, room, session, since/until (epoch seconds), status (comma separated, or
 `problems`), q (text in what was heard, the reply, tool calls, errors), source (live by default; `all`)."""
 from __future__ import annotations
@@ -94,3 +94,36 @@ def audio_file(log: TurnLog, name: str) -> Path | None:
         return None
     p = log.audio_dir / name
     return p if p.is_file() else None
+
+
+def _range(q: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k in ("since", "until"):
+        v = str(q.get(k) or "").strip()
+        if v:
+            out[k] = float(v)
+    src = q.get("source")
+    out["source"] = "live" if src is None else ("" if str(src) in ("", "all", "*") else str(src))
+    if "user" in q:
+        out["user"] = str(q.get("user") or "")[:200]
+    return out
+
+
+def cost_page(log: TurnLog, q: Mapping[str, Any], tz: str | None = None) -> dict[str, Any]:
+    """The Cost and Monthly summary pages: the range's total, per user, per part and model, and per month (in
+    the house's time zone). ?since=&until= (epoch seconds), ?user= (one person; "" is nobody known)."""
+    f = _range(q)
+    out = log.cost_summary(tz=tz, **f)
+    return {"ok": True, **out, "people": log.cost_users(f["source"] or "live"), "timezone": tz or "UTC"}
+
+
+def cost_sessions_page(log: TurnLog, q: Mapping[str, Any]) -> dict[str, Any]:
+    """Conversations with what each cost and whom it was for: ?sort=recent|cost, the range and ?user=, paged."""
+    f = _range(q)
+    limit, offset = page_args(q, default=50)
+    limit = min(limit, 200)
+    sort = "cost" if q.get("sort") == "cost" else "recent"
+    rows, total = log.cost_sessions(sort=sort, limit=limit, offset=offset, **f)
+    nxt = offset + len(rows)
+    return {"ok": True, "sessions": rows, "total": total, "limit": limit, "offset": offset,
+            "next_offset": nxt if nxt < total else None}

@@ -18,6 +18,7 @@ import aiohttp
 import numpy as np
 
 from ..keys import key
+from .base import billed_name
 
 log = logging.getLogger(__name__)
 
@@ -102,13 +103,23 @@ class FishTTS:
             headers["model"] = self.model
         return body, headers
 
-    async def synthesize(self, text: str) -> AsyncIterator[bytes]:
+    # synthesize(meter=...) says which voice spoke: this one, or the fallback (the turn's cost, turnlog/cost.py)
+    takes_meter = True
+
+    def _fell_back(self, meter: dict | None) -> None:
+        if meter is not None:
+            meter["model"] = billed_name(self.fallback)
+
+    async def synthesize(self, text: str, meter: dict | None = None) -> AsyncIterator[bytes]:
+        if meter is not None:
+            meter["model"] = self.name
         if not key("fish"):
             if not self._warned:
                 log.warning("fish tts: FISH_AUDIO_API_KEY is not set; speaking with the brain's own voice")
                 self._warned = True
             if self.fallback is None:
                 raise RuntimeError("FISH_AUDIO_API_KEY is not set")
+            self._fell_back(meter)
             async for pcm in self.fallback.synthesize(text):
                 yield pcm
             return
@@ -121,6 +132,7 @@ class FishTTS:
             if sent or self.fallback is None:
                 raise
             log.warning("fish tts failed, using the fallback voice: %s", e)
+            self._fell_back(meter)
             async for pcm in self.fallback.synthesize(text):
                 yield pcm
 

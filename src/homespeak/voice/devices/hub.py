@@ -38,7 +38,8 @@ from ...events.ack import is_ack_phrase
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
-from ..turnlog.store import Recorder, TurnLog, TurnRecord, new_session_id, new_turn_id
+from ..speech.base import tts_usage
+from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
 
 log = logging.getLogger(__name__)
 
@@ -289,6 +290,12 @@ def keep_conversation(turnlog: TurnLog, key: str, device: str, dc: DeviceConvers
 
 BrainFactory = Callable[[str], Brain]
 
+
+
+def _meter(tts: Any) -> tuple[dict[str, str], dict[str, Any]]:
+    """(meter, synthesize's kwargs): a voice that says which voice spoke (Fish may fall back) fills the meter."""
+    meter: dict[str, str] = {}
+    return meter, ({"meter": meter} if getattr(tts, "takes_meter", False) else {})
 
 class Hub:
     def __init__(self, cfg: Config, services: Services, toolset: ToolSet, brain_factory: BrainFactory,
@@ -1252,8 +1259,9 @@ class Hub:
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={"alert": True, "announce": True})
-        self.turnlog.save(rec, progress=True)
         tts = self._tts(sat.name)
+        rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
+        self.turnlog.save(rec, progress=True)
         if tts is not None:
             at.phase = "speaking"
             await sat.send(msg("speaking"))
@@ -1263,8 +1271,9 @@ class Hub:
         if tts is not None:
             clock = {"start": time.monotonic(), "samples": 0}
             spk = bytearray()
+            meter, kw = _meter(tts)
             try:
-                async for pcm in tts.synthesize(text):
+                async for pcm in tts.synthesize(text, **kw):
                     if at.cancelled.is_set():
                         break
                     spk += pcm
@@ -1272,6 +1281,7 @@ class Hub:
             except Exception as e:  # noqa: BLE001
                 log.warning("announcement TTS failed: %s", e)
                 rec.error = f"tts: {e}"
+            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"))])
             left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
             if left > 0 and not at.cancelled.is_set():
                 await asyncio.sleep(left)
@@ -1313,17 +1323,20 @@ class Hub:
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
                          wake={**(wake or {}), "announce": True})
+        tts = self._tts(sat.name)
+        rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
         self.turnlog.save(rec, progress=True)
         await self.to_screen(sat.name, "reply", text=text, final=True)
         spk = bytearray(chime_pcm() if chime else b"")
-        tts = self._tts(sat.name)
         if tts is not None:
+            meter, kw = _meter(tts)
             try:
-                async for pcm in tts.synthesize(text):
+                async for pcm in tts.synthesize(text, **kw):
                     spk += pcm
             except Exception as e:  # noqa: BLE001 - the chime and the screen still tell them
                 log.warning("announcement TTS failed: %s", e)
                 rec.error = f"tts: {e}"
+            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"))])
         await self._send_unprompted(sat, bytes(spk))
         self.turnlog.save(rec, b"", bytes(spk))
 
@@ -1782,14 +1795,16 @@ class Hub:
             await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
         await self.to_screen(sat.name, "reply", text=say, final=True)
         if tts is not None:
+            meter, kw = _meter(tts)
             try:
-                async for pcm in tts.synthesize(say):
+                async for pcm in tts.synthesize(say, **kw):
                     if at.cancelled.is_set():
                         break
                     recorder.event(TurnEvent("reply_audio", audio=pcm))
                     await self._send_speaker(at, pcm, clock)
             except Exception as e:  # noqa: BLE001
                 log.warning("voice id TTS failed: %s", e)
+            recorder.event(TurnEvent("tts_usage", tts_usage(tts, say, used=meter.get("model"))))
 
     async def _voice_id_step(self, sat: Satellite, dc: DeviceConversation,
                              act: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:

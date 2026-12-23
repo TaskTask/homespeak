@@ -30,6 +30,7 @@ from .sounds.catalog import Catalog
 from .sounds.controller import SoundController
 from .timers.store import TimerStore
 from .tools.web_search import OpenRouterSearcher
+from .turnlog.cost import Prices
 from .turnlog.store import WEB_SESSION_GAP_S, TurnLog
 
 log = logging.getLogger("homespeak.voice")
@@ -192,6 +193,10 @@ class Server:
                     dev.wake_bias_db = new.devices[name].wake_bias_db
                     dev.earshot = new.devices[name].earshot
             self.cfg.night = new.night
+            n = (self.turnlog.set_prices(Prices.from_config(new.raw.get("costs")))    # a changed price list
+                 if self.turnlog is not None else 0)
+            if n:
+                log.info("turn log: priced %d turns again", n)
             entities = await self.reload_entities(new)
             # who is who (people.yaml or phones: people:, saved on the People page): the services share this object
             self.cfg.features.phones = new.features.phones
@@ -1015,7 +1020,8 @@ async def build(cfg: Config) -> Server:
         services.wake_check = load_wake_check()
         if services.wake_check is not None:
             asyncio.get_running_loop().run_in_executor(None, services.wake_check.warm)   # the first check is slow
-    turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio")
+    turnlog = TurnLog(cfg.data_dir / "turns.sqlite", cfg.data_dir / "audio",
+                      prices=Prices.from_config(cfg.raw.get("costs")))    # prices rows not priced yet (#141)
     stale = turnlog.mark_interrupted()        # exchanges the last run was in the middle of when it stopped
     if stale:
         log.info("turn log: %d exchanges were cut off by the last stop", stale)

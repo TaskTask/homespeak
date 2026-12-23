@@ -256,6 +256,10 @@ class ElevenLabsTTS:
                                                    ("style", style), ("speed", speed)) if v not in (None, "")}
         self.tags = bool(tags) and takes_tags(model)       # audio tags reach the model (D96); else they're removed
 
+    def billed_model(self, language: str | None = None) -> str:
+        """The model a request goes to, as the cost's price list names it (tts_usage)."""
+        return f"elevenlabs/{language_model(self.model, language) if language is not None else self.model}"
+
     async def voice_settings(self, model: str | None = None) -> dict:
         """What goes in voice_settings: nothing when the agent sets nothing (the voice's saved settings apply, as
         the API does without the field); else the agent's values over the voice's saved ones (fetched once), so

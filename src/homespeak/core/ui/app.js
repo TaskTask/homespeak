@@ -13,6 +13,7 @@ import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
 import { restartText } from "./restart.js";
 import { mountConversations } from "./conversations.js";
+import { SECTIONS, mountCost, mountMonthly, oldRoute, sectionOf } from "./reports.js";
 
 // An agent's form is redrawn from the server when you pick another agent or leave the page: ask first when it has
 // unsaved changes. (A device's unsaved draft is kept while you move around, so it needs no question.)
@@ -935,7 +936,7 @@ function household(house) {
   for (const inp of [start, end]) inp.addEventListener("input", () => { controls.set(true); setUnsaved("settings:night", true); });
   box.append(
     h("p", {}, "Devices that don't pick their own assistant use ", h("strong", {}, agentTitle(house.default_agent)), ". ",
-      h("a", { href: "#agents" }, "Change on the Agents page"), "."),
+      h("a", { href: "#settings/agents" }, "Change on the Agents page"), "."),
     h("label", { for: "night-start" }, "Night hours"),
     h("div", { class: "night-row" }, start, h("span", { class: "hint" }, "to"), end, controls.render()),
     h("p", { class: "hint" }, "Wake chimes play at their night volume then."),
@@ -991,11 +992,25 @@ function restartVoice(box, v) {
 }
 
 // ------------------------------------------------------------------ routing
-const pages = { talk: showTalk, agents: showAgents, devices: showDevices, settings: showSettings };
+const pages = { talk: showTalk, devices: showDevices, settings: showSettings };
+const subnav = document.getElementById("subnav");
 let lastHash = location.hash;
+
+// Reports and Settings have pages of their own (#141): a row of them under the bar, the open one marked.
+function drawSubnav(tab, sub) {
+  const section = SECTIONS[tab];
+  subnav.hidden = !section;
+  if (!section) { subnav.replaceChildren(); return; }
+  const on = sectionOf(tab, sub);
+  subnav.replaceChildren(...section.map((p) => h("a", { href: p.hash, class: p.id === on ? "on" : null,
+    "aria-current": p.id === on ? "page" : null }, p.title)));
+}
+
 async function route() {
-  if (location.hash !== lastHash && (lastHash || "").startsWith("#agents") && !(await leaveAgentOk())) {
-    history.replaceState(null, "", lastHash || "#agents");
+  const moved = oldRoute(location.hash);       // #agents, #conversations...: where they live now
+  if (moved !== null) { history.replaceState(null, "", moved); }
+  if (location.hash !== lastHash && (lastHash || "").startsWith("#settings/agents") && !(await leaveAgentOk())) {
+    history.replaceState(null, "", lastHash || "#settings/agents");
     return;
   }
   if (location.hash !== lastHash && lastHash === "#settings/voice-access" && anyUnsaved("voice-access")) {
@@ -1023,18 +1038,23 @@ async function route() {
     return;
   }
   main.style.maxWidth = tab === "devices" && sub.endsWith("/screen") ? "1500px" : tab === "devices" && sub ? "1380px"
-    : tab === "conversations" ? "1300px" : "";
+    : tab === "reports" ? "1300px" : "";
   for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.tab === tab);
+  drawSubnav(tab, sub);
+  const [page, ...rest] = sub.split("/");
   try {
     if (tab === "devices") await showDevices(sub);
-    else if (tab === "conversations") activeUnmount = await mountConversations({ h, api, toast, main, navigate, sub });
+    else if (tab === "reports" && page === "cost") activeUnmount = await mountCost({ h, api, toast, main, navigate });
+    else if (tab === "reports" && page === "monthly") activeUnmount = await mountMonthly({ h, api, toast, main, navigate });
+    else if (tab === "reports") activeUnmount = await mountConversations({ h, api, toast, main, navigate, sub: rest.join("/") });
+    else if (tab === "settings" && page === "agents") await showAgents();
     else if (tab === "settings" && sub === "voice-access") activeUnmount = await mountVoiceAccess({ h, api, toast, main, reloadNote });
     else if (tab === "settings" && sub.startsWith("integrations/")) {
       const [, first = "", type = "", provider = ""] = sub.split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
       if (first === "add") await mountAddIntegration({ h, api, toast, main, navigate, type, provider });
       else await mountIntegration({ h, api, toast, ask, main, navigate, id: first });
     }
-    else await (pages[tab] || showAgents)();
+    else await (pages[tab] || showTalk)();
   } catch (x) { if (x.message !== "sign in") toast(x.message, true); }
 }
 window.addEventListener("hashchange", route);

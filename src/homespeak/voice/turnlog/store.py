@@ -23,13 +23,14 @@ from typing import Any, Iterator, Mapping
 
 from ..audio import wav_bytes
 from ..brains.base import TurnEvent
+from .cost import Prices, summarize, turn_cost, user_of, zone
 
 COLUMNS = ["id", "started_at", "source", "device", "room", "brain", "models", "prompt_hash", "entities_hash",
            "toolset_version", "fw", "heard", "partials", "reply", "tool_calls", "llm", "latency", "audio_in",
            "audio_out", "error", "rating", "note", "promoted", "wake", "speaker", "session", "status", "ended",
-           "updated_at"]
-JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker"}
-NUM_COLS = {"started_at", "rating", "promoted", "updated_at"}
+           "updated_at", "usage", "user", "cost", "cost_usd"]
+JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker", "usage", "cost"}
+NUM_COLS = {"started_at", "rating", "promoted", "updated_at", "cost_usd"}
 # set by hand on the page, never by a save of the exchange's progress
 KEEP_ON_SAVE = {"rating", "note", "promoted"}
 
@@ -85,6 +86,12 @@ class TurnRecord:
     # disconnected, taken_over, muted, barge_in, task_cancelled, server_stopped
     ended: str = ""
     updated_at: float = 0.0       # when the row was last written
+    # what the speech calls metered (cost.py): {metered: True, stt: [{model, seconds, keyterms}], tts: [{model,
+    # chars}]}; {} on rows from before the meter
+    usage: dict[str, Any] = field(default_factory=dict)
+    user: str = ""                # whom the turn is charged to (cost.user_of), "" if nobody is known
+    cost: dict[str, Any] = field(default_factory=dict)       # cost.turn_cost: dollars by part and model
+    cost_usd: float = 0.0
 
 
 def outcome(r: TurnRecord) -> str:
@@ -108,6 +115,11 @@ def outcome(r: TurnRecord) -> str:
     return "ok"
 
 
+def metered_usage(tts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """A turn's `usage` with the meter on (cost.py): what its speech calls sent, filled in as it goes."""
+    return {"metered": True, "stt": [], "tts": list(tts or [])}
+
+
 class Recorder:
     """Collects a turn's events into a TurnRecord and derives per-stage latencies (ms)."""
 
@@ -124,6 +136,8 @@ class Recorder:
         self._reply = []
         self.keep_audio = True     # False: this exchange keeps no audio at all (a rejected wake, #81)
         self.log = log             # given: the row is written now and as the exchange goes (progress)
+        if not rec.usage.get("metered"):
+            rec.usage = {**metered_usage(), **rec.usage, "metered": True}
         self._flushed = 0.0
         if log is not None:
             self.progress()
@@ -201,6 +215,10 @@ class Recorder:
             elif self._reply and not r.reply:
                 r.reply = "".join(self._reply).strip()
             self._reply = []
+        elif k == "stt_usage":
+            r.usage.setdefault("stt", []).append(dict(ev.data))
+        elif k == "tts_usage":
+            r.usage.setdefault("tts", []).append(dict(ev.data))
         elif k == "error":
             r.error = (r.error + "; " if r.error else "") + str(ev.data.get("message", ""))
         if self.log is not None and (k in self.FLUSH_ON or (
@@ -262,7 +280,8 @@ def page_args(q: Mapping[str, Any], default: int = 50) -> tuple[int, int]:
 
 
 class TurnLog:
-    def __init__(self, path: str | Path | None, audio_dir: str | Path | None = None):
+    def __init__(self, path: str | Path | None, audio_dir: str | Path | None = None, prices: Prices | None = None):
+        self.prices = prices or Prices()
         self.db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
         if path:
             # each exchange is written several times as it goes: WAL keeps those writes cheap
@@ -277,13 +296,16 @@ class TurnLog:
         self.db.execute("CREATE INDEX IF NOT EXISTS turns_started ON turns(started_at)")
         self.db.execute("CREATE INDEX IF NOT EXISTS turns_session ON turns(session, started_at)")
         self.db.execute("CREATE INDEX IF NOT EXISTS turns_device ON turns(device, started_at)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS turns_user ON turns(user, started_at)")
         self.db.execute("CREATE TABLE IF NOT EXISTS conversations (key TEXT PRIMARY KEY, session TEXT, device TEXT, "
                         "started_at REAL, last_at REAL, history TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS timer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, "
                         "kind TEXT, item TEXT, device TEXT, event TEXT, name TEXT, detail TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS timer_events_at ON timer_events(at)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         self.db.commit()
         self._backfill()
+        self.set_prices(self.prices)
         self.audio_dir = Path(audio_dir) if audio_dir else None
         if self.audio_dir:
             self.audio_dir.mkdir(parents=True, exist_ok=True)
@@ -318,6 +340,86 @@ class TurnLog:
         self.db.executemany("UPDATE turns SET session = ? WHERE id = ?", out)
         self.db.commit()
 
+    # ---------------------------------------------------------------- cost (cost.py)
+    def set_prices(self, prices: Prices) -> int:
+        """Use this price list from now on. Rows not priced yet (from before the cost columns), and every row when
+        the list changed since they were priced, are priced again: the model's cost is what OpenRouter charged and
+        stays; speech is priced by the list. Returns how many rows were priced."""
+        self.prices = prices
+        sig = prices.signature()
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'prices'").fetchone()
+        where = "" if row is None or row[0] != sig else " WHERE cost_usd IS NULL"
+        n = self.reprice(where)
+        self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('prices', ?)", (sig,))
+        self.db.commit()
+        return n
+
+    def reprice(self, where: str = "") -> int:
+        cur = self.db.execute(f"SELECT {', '.join(COLUMNS)} FROM turns{where}")
+        n = 0
+        while True:
+            rows = cur.fetchmany(500)
+            if not rows:
+                break
+            out = []
+            for rec in map(self._row, rows):
+                c = turn_cost(rec, self.prices)
+                out.append((json.dumps(c), c["usd"], user_of(rec), rec.id))
+            self.db.executemany("UPDATE turns SET cost = ?, cost_usd = ?, user = ? WHERE id = ?", out)
+            n += len(out)
+        self.db.commit()
+        return n
+
+    def cost_summary(self, since: float | None = None, until: float | None = None, tz: str | None = None,
+                     source: str = "live", user: str | None = None) -> dict[str, Any]:
+        """The Cost and Monthly summary pages: the range in all, per user, per month (cost.summarize)."""
+        where, args = self._where(source=source, since=since, until=until)
+        if user is not None:
+            where += (" AND " if where else " WHERE ") + "COALESCE(user, '') = ?"
+            args.append(user)
+        cur = self.db.execute(f"SELECT started_at, session, COALESCE(user, ''), cost FROM turns{where} "
+                              "ORDER BY started_at", args)
+
+        def rows():
+            while True:
+                chunk = cur.fetchmany(500)
+                if not chunk:
+                    return
+                for started, session, u, cost in chunk:
+                    try:
+                        c = json.loads(cost) if cost else {}
+                    except ValueError:
+                        c = {}
+                    yield float(started or 0), session or "", u, c
+        return summarize(rows(), zone(tz))
+
+    def cost_sessions(self, since: float | None = None, until: float | None = None, source: str = "live",
+                      user: str | None = None, sort: str = "recent", limit: int = 50,
+                      offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+        """Conversations with what they cost and whom: ([row], how many in all). sort: recent | cost. With `user`,
+        each conversation's turns, cost and people are that person's only, so the rows add up to their total."""
+        where, args = self._where(source=source, since=since, until=until)
+        if user is not None:
+            where += (" AND " if where else " WHERE ") + "COALESCE(user, '') = ?"
+            args.append(user)
+        base = (f"SELECT session, MIN(started_at) AS first, MAX(started_at) AS last, COUNT(*) AS n, "
+                f"SUM(COALESCE(cost_usd, 0)) AS usd, MIN(device), GROUP_CONCAT(DISTINCT COALESCE(user, '')), "
+                f"MAX(room) FROM turns{where} GROUP BY session")
+        total = self.db.execute(f"SELECT COUNT(*) FROM ({base})", args).fetchone()[0]
+        order = "usd DESC, last DESC" if sort == "cost" else "last DESC"
+        out = []
+        for sid, first, last, n, usd, device, users, room in self.db.execute(
+                f"{base} ORDER BY {order} LIMIT ? OFFSET ?", (*args, int(limit), int(offset))):
+            out.append({"id": sid, "started_at": first, "last_at": last, "turns": n, "usd": round(usd or 0, 6),
+                        "device": device or "", "room": room or "",
+                        "users": sorted(set((users or "").split(",")) - {""}),
+                        "unattributed": "" in (users or "").split(",")})
+        return out, total
+
+    def cost_users(self, source: str = "live") -> list[str]:
+        return [r[0] for r in self.db.execute(
+            "SELECT DISTINCT COALESCE(user, '') FROM turns WHERE source = ? ORDER BY 1", (source,))]
+
     def mark_interrupted(self) -> int:
         """At start: exchanges a stopped or crashed server left in progress. Returns how many."""
         n = self.db.execute("UPDATE turns SET status = 'interrupted', ended = CASE WHEN ended IS NULL OR ended = '' "
@@ -342,6 +444,14 @@ class TurnLog:
             rec.session = f"m-{rec.id}"
         rec.status = "in_progress" if progress else outcome(rec)
         rec.updated_at = time.time()
+        rec.user = user_of(rec)
+        try:
+            rec.cost = turn_cost(rec, self.prices)
+        except Exception:  # noqa: BLE001 - a price can't fail the row
+            import logging
+            logging.getLogger(__name__).exception("turn cost")
+            rec.cost = {}
+        rec.cost_usd = float(rec.cost.get("usd") or 0)
         row = asdict(rec)
         vals = [json.dumps(row[c], default=str) if c in JSON_COLS else row[c] for c in COLUMNS]
         upd = ", ".join(f"{c} = excluded.{c}" for c in COLUMNS[1:] if c not in KEEP_ON_SAVE)
@@ -357,10 +467,11 @@ class TurnLog:
             except ValueError:
                 d[c] = None
             if d[c] is None:
-                d[c] = {} if c in ("models", "latency", "wake", "speaker") else []
+                d[c] = {} if c in ("models", "latency", "wake", "speaker", "usage", "cost") else []
         for c in ("rating", "promoted"):
             d[c] = int(d[c] or 0)
         d["updated_at"] = float(d["updated_at"] or 0)
+        d["cost_usd"] = float(d["cost_usd"] or 0)
         for c in COLUMNS:
             if d[c] is None:
                 d[c] = ""
@@ -568,4 +679,5 @@ def session_summary(sid: str, turns: list[TurnRecord]) -> dict[str, Any]:
             "problems": sum(n for s, n in counts.items() if s not in OK_STATUSES),
             "in_progress": counts.get("in_progress", 0) > 0, "first_heard": heard[:200], "last_reply": reply[:200],
             "brains": sorted({t.brain for t in turns} - {""}), "people": people, "agents": agents,
+            "usd": round(sum(t.cost_usd or 0 for t in turns), 6), "users": sorted({t.user for t in turns} - {""}),
             "web_user": str(first.wake.get("user") or "") if first.device == "web" else ""}

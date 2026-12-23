@@ -7,6 +7,11 @@
 // reply, the model's responses and usage, latencies, errors and why it ended, and the audio both ways. Turns that
 // didn't simply work are marked. The server side is voice/turnlog/api.py, through core's /api/conversations.
 
+import { money } from "./reports.js";
+
+// The page's place: Reports > Conversations (#141; #conversations/... still leads here, reports.js oldRoute).
+export const CONV = "#reports/conversations";
+
 // Statuses that are fine; every other one is something to look at.
 export const OK_STATUSES = new Set(["ok", "announce"]);
 const STATUS_TEXT = {
@@ -44,6 +49,17 @@ export function usageText(llm) {
   const keys = Object.keys(u);
   if (!keys.length) return "";
   return keys.map((k) => `${k.replace(/_tokens$/, "").replace(/_/g, " ")} ${Number.isInteger(u[k]) ? u[k] : u[k].toFixed(4)}`).join(" · ");
+}
+
+// A conversation's or turn's dollars (reports.js money), and a turn's cost by part with what is estimated.
+export const costText = (usd) => (typeof usd === "number" ? money(usd) : "");
+export function turnCostText(c = {}) {
+  const names = { llm: "model", stt: "speech to text", keyterms: "keyterms", tts: "speech" };
+  const parts = Object.entries(c.parts || {}).filter(([, v]) => v > 0).map(([k, v]) => `${names[k] || k} ${money(v)}`);
+  const notes = [];
+  if ((c.estimated || []).length) notes.push(`estimated: ${c.estimated.join(", ")}`);
+  if ((c.unpriced || []).length) notes.push(`no price for ${c.unpriced.join(", ")}`);
+  return [money(c.usd || 0) + (parts.length ? ` (${parts.join(", ")})` : ""), ...notes].join(" · ");
 }
 
 const num = (v, d = 2) => (typeof v === "number" ? v.toFixed(d) : "");
@@ -202,12 +218,13 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         h("button", { type: "button", onclick: () => { list.filters = { status: "" }; list.offset = 0; drawList().catch((x) => toast(x.message, true)); } }, "Reset")));
     const rows = (d.sessions || []).map((s) => {
       const level = s.problems ? (Object.keys(s.statuses || {}).some((k) => BAD.has(k)) ? "bad" : "warn") : "ok";
-      const go = () => navigate("#conversations/" + encodeURIComponent(s.id));
+      const go = () => navigate(CONV + "/" + encodeURIComponent(s.id));
       return h("tr", { class: `conv-row conv-${level}`, tabindex: 0, onclick: go, onkeydown: (e) => { if (e.key === "Enter") go(); } },
         h("td", {}, h("span", { class: `dot ${level === "ok" ? "ok" : level}` }), when(s.started_at)),
         h("td", {}, s.device, s.web_user ? h("small", { class: "muted" }, ` ${s.web_user}`) : null),
         h("td", {}, s.room || h("span", { class: "muted" }, "—")),
         h("td", {}, String(s.turns)),
+        h("td", { class: "num" }, costText(s.usd)),
         h("td", { class: "conv-words" }, s.first_heard || h("span", { class: "muted" }, "nothing heard"),
           s.last_reply ? h("small", { class: "muted" }, s.last_reply) : null),
         h("td", {}, Object.entries(s.statuses || {}).sort((a, b) => (OK_STATUSES.has(a[0]) ? 1 : 0) - (OK_STATUSES.has(b[0]) ? 1 : 0))
@@ -223,11 +240,11 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
       h("div", { class: "conv-head" }, h("h2", {}, "Conversations"),
         h("button", { type: "button", onclick: () => drawList().catch((x) => toast(x.message, true)) }, "Refresh"), liveBox(),
         h("a", { class: "conv-export", href: "api/conversations/export" + (exportQ ? "?" + exportQ : ""), download: "turns.jsonl" }, "Export JSONL"),
-        h("a", { href: "#conversations/timers" }, "Timer history")),
+        h("a", { href: CONV + "/timers" }, "Timer history")),
       h("p", { class: "hint" }, "Each conversation is a device's turns within its follow-up window (a web chat's within 30 minutes). Red: an error, no reply, or cut off; amber: nothing heard, a false wake, cancelled."),
       form,
       h("div", { class: "table-scroll" }, h("table", { class: "conv-table" },
-        h("thead", {}, h("tr", {}, ["Started", "Device", "Room", "Turns", "What was said", "Outcome"].map((x) => h("th", {}, x)))),
+        h("thead", {}, h("tr", {}, ["Started", "Device", "Room", "Turns", "Cost", "What was said", "Outcome"].map((x) => h("th", {}, x)))),
         h("tbody", {}, rows))),
       pager));
   }
@@ -237,7 +254,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
     const d = await api("GET", "api/conversations/timers?limit=300");
     if (!alive) return;
     main.replaceChildren(h("section", { class: "panel conv" },
-      h("div", { class: "conv-head" }, h("a", { href: "#conversations" }, "← Conversations"), h("h2", {}, "Timer, alarm and reminder history"),
+      h("div", { class: "conv-head" }, h("a", { href: CONV }, "← Conversations"), h("h2", {}, "Timer, alarm and reminder history"),
         h("button", { type: "button", onclick: () => drawTimers().catch((x) => toast(x.message, true)) }, "Refresh"), liveBox()),
       h("p", { class: "hint" }, `The latest ${(d.events || []).length} of ${d.total || 0} events.`),
       h("div", { class: "table-scroll" }, h("table", {},
@@ -283,6 +300,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
         lat ? h("div", {}, h("b", {}, "Latency "), lat) : null,
         models ? h("div", {}, h("b", {}, "Models "), models) : null,
         usage ? h("div", {}, h("b", {}, "Usage "), usage) : null,
+        t.cost && Object.keys(t.cost).length ? h("div", {}, h("b", {}, "Cost "), turnCostText(t.cost), t.user ? ` · for ${t.user}` : "") : null,
         t.ended ? h("div", { class: "conv-bad-text" }, h("b", {}, "Ended "), t.ended) : null,
         t.error ? h("div", { class: "conv-bad-text" }, h("b", {}, "Error "), t.error) : null,
         (t.llm || []).length ? det(`${t.id}:llm`, `Model responses (${t.llm.length})`, t.llm.map((r, i) =>
@@ -296,7 +314,7 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
     try { d = await api("GET", "api/conversations/" + encodeURIComponent(id)); }
     catch (x) {
       if (x.status !== 404) throw x;
-      main.replaceChildren(h("section", { class: "panel" }, h("a", { href: "#conversations" }, "← Conversations"), h("p", {}, "That conversation isn't in the turn log.")));
+      main.replaceChildren(h("section", { class: "panel" }, h("a", { href: CONV }, "← Conversations"), h("p", {}, "That conversation isn't in the turn log.")));
       return;
     }
     if (!alive) return;
@@ -304,13 +322,14 @@ export async function mountConversations({ h, api, toast, main, navigate, sub = 
     const items = timeline(d.turns, d.timers).map((x) => x.type === "turn" ? turnView(x.item)
       : h("p", { class: "conv-sys" }, `⏱ ${clock(x.at)} · ${timerText(x.item)}`));
     main.replaceChildren(h("section", { class: "panel conv" },
-      h("div", { class: "conv-head" }, h("a", { href: "#conversations" }, "← Conversations"),
+      h("div", { class: "conv-head" }, h("a", { href: CONV }, "← Conversations"),
         h("h2", {}, `${s.device}${s.room ? ` · ${s.room}` : ""}`),
         h("button", { type: "button", onclick: () => drawConversation(id).catch((x) => toast(x.message, true)) }, "Refresh"), liveBox(),
         h("a", { class: "conv-export", href: "api/conversations/export?" + new URLSearchParams({ session: id, source: "all" }), download: `${id}.jsonl` }, "Export JSONL")),
       h("p", { class: "muted" }, `${when(s.started_at)} to ${clock(s.last_at)} · ${s.turns} turn${s.turns === 1 ? "" : "s"}`,
         s.people?.length ? ` · ${s.people.join(", ")}` : "", s.brains?.length ? ` · ${s.brains.join(", ")}` : "",
-        s.web_user ? ` · signed in as ${s.web_user}` : "", " · ", h("code", {}, s.id)),
+        s.web_user ? ` · signed in as ${s.web_user}` : "", typeof s.usd === "number" ? ` · ${costText(s.usd)}` : "",
+        " · ", h("code", {}, s.id)),
       h("div", { class: "conv-chat" }, items)));
   }
 
