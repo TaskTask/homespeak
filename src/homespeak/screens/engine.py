@@ -229,6 +229,7 @@ class ScreenEngine:
                         "reported_board": (live.get("announcement") or {}).get("board") or "",
                         "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
                         "doorbell": _is_doorbell(doc, live.get("page")),
+                        "reported": self._reported(name, live),
                         "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc),
                         **(self.cards.status(name) if self.cards is not None else {})})
         return {"ok": True, "screens": out, "doorbell_at": getattr(self, "doorbell_at", None), "ha": bool(self.ha and getattr(self.ha, "connected", False)),
@@ -1158,6 +1159,19 @@ class ScreenEngine:
             return "protocol 2 asked; the screen has not said hello on its link, driving 1.0"
         return ""
 
+    def _reported(self, name: str, live: dict[str, Any]) -> dict[str, Any]:
+        """What the screen said it can do (core/capabilities.py): its protocol 2 hello when its link has one (also
+        one kept on 1.0 by its file), else its last announcement; {} for a screen never heard."""
+        link = self.p2links.get(name)
+        if link is not None and len(link.hello) >= 7:
+            return {"via": "2", "caps": _hello_caps(link.hello), "size": _hello_size(link.hello),
+                    "board": str(link.hello[3])}
+        ann = live.get("announcement") or {}
+        if not ann:
+            return {}
+        return {"via": ann.get("via") or "1.0", "caps": list(ann.get("caps") or []), "size": ann.get("screen") or "",
+                "board": ann.get("board") or ""}
+
     def _p2_status(self, name: str) -> dict[str, Any]:
         link = self._p2(name)
         if link is None:
@@ -1297,8 +1311,8 @@ class ScreenEngine:
         link.active = True
         live = self.live.setdefault(name, {"online": False, "page": "", "announcement": None, "doorbell_from": ""})
         live["online"] = True
-        live["announcement"] = {"device": "custom", "firmware": str(msg[2]), "screen": "", "board": str(msg[3]),
-                                "caps": [], "model": ""}
+        live["announcement"] = {"device": "custom", "firmware": str(msg[2]), "screen": _hello_size(msg),
+                                "board": str(msg[3]), "caps": _hello_caps(msg), "model": "", "via": "2"}
         log.info("%s on protocol 2 (%s, %s, %d layouts held)", name, msg[2], msg[3], len(link.screen.cached))
         page = str(live.get("page") or "")
         if page not in ("screensaver", PHOTO_PAGE) and not page_by_id(doc, page):
@@ -1514,7 +1528,19 @@ class FrameResult:
 
 def _ann_dict(ann: Any) -> dict[str, Any]:
     return {"device": ann.device, "firmware": ann.firmware, "screen": ann.screen, "board": ann.board,
-            "caps": sorted(ann.caps), "model": ann.model}
+            "caps": sorted(ann.caps), "model": ann.model, "via": "1.0"}
+
+
+def _hello_caps(msg: list[Any]) -> list[str]:
+    """A protocol 2 hello's caps (`photo+layout+...`), sorted."""
+    return sorted({c for c in str(msg[6]).split("+") if c}) if len(msg) > 6 and isinstance(msg[6], str) else []
+
+
+def _hello_size(msg: list[Any]) -> str:
+    """A protocol 2 hello's width and height as `WxH` ("" when it has none)."""
+    if len(msg) > 5 and isinstance(msg[4], int) and isinstance(msg[5], int) and msg[4] > 0 and msg[5] > 0:
+        return f"{msg[4]}x{msg[5]}"
+    return ""
 
 
 def _is_doorbell(doc: dict[str, Any], page_id: str | None) -> bool:

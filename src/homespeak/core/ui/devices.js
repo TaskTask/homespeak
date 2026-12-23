@@ -4,6 +4,7 @@
 // Each logical device has 0-or-1 Voice and 0-or-1 Display, uses Home Assistant Area terminology,
 // and embeds the MIT Screen Designer directly inside the Display section.
 
+import { capsFacts } from "./caps.js";
 import { BOARDS, TYPE_LABELS, blankScreenDoc, mountScreenDesigner, pageThumbnail, renderBrightnessEditor } from "./screens.js";
 import { pairedTokensSection, pairingPanel } from "./pairing.js";
 import { saveControls, setUnsaved } from "./unsaved.js";
@@ -1432,6 +1433,15 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ? [(dev.display.live_protocol || dev.display.protocol) === "2" ? "Homespeak link" : "MQTT",
            dev.display.firmware ? `firmware ${dev.display.firmware}` : "", dev.display.page ? `showing ${dev.display.page}` : ""].filter(Boolean).join(" · ")
         : "Not connected"));
+    }
+    const cf = capsFacts(dev.caps);
+    if (cf.has.length || cf.lacks.length || cf.unknown.length || cf.off.length) {
+      const list = (items) => items.map((it, i) => [i ? " · " : "", h("span", { title: it.from }, it.text)]);
+      facts.append(h("dt", {}, "What it can do"), h("dd", { class: "caps-facts" },
+        cf.has.length ? h("div", {}, list(cf.has)) : null,
+        cf.lacks.length ? h("div", { class: "hint" }, "Can't: ", list(cf.lacks)) : null,
+        cf.off.length ? h("div", { class: "hint" }, "Switched off: ", list(cf.off)) : null,
+        cf.unknown.length ? h("div", { class: "hint" }, "Not confirmed yet (it hasn't said): ", list(cf.unknown)) : null));
     }
     const health = dev.voice.enabled && dev.voice.connected ? healthText(dev.voice.diag) : null;
     if (health) {

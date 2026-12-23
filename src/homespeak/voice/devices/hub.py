@@ -180,6 +180,7 @@ class Satellite:
     sent_config: dict[str, Any] | None = None    # the config it was last sent (welcome or config)
     diag: dict[str, Any] = field(default_factory=dict)   # hello `diag` (1.3): its health when it connected, and `at`
     lead_s: float = LEAD_S       # how far ahead reply audio is sent (hello caps.playout_s)
+    caps: dict[str, Any] = field(default_factory=dict)   # hello caps{}, without the sound list (core/capabilities.py)
     pending: list[bytes] | None = None   # a wake's audio (turn-0 frames, pre-roll first) until arbitration decides
     pending_pre: int = 0                 # how many of those frames came from before the detection (pre_ms / 20)
 
@@ -677,6 +678,9 @@ class Hub:
             sat.board, sat.variant = _image_id(m.get("board")), _image_id(m.get("variant"))
             sat.mute = bool(m.get("mute"))
             caps = m.get("caps") or {}
+            if not isinstance(caps, dict):
+                caps = {}
+            sat.caps = {k: v for k, v in caps.items() if k != "sounds"}
             sat.wake_words = list(caps.get("wake_words") or [])
             sat.display = bool(caps.get("display"))
             sat.notices = bool(caps.get("notices"))

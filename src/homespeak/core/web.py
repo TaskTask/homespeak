@@ -27,6 +27,7 @@ from ..paths import config_dir, data_dir
 from ..screens.engine import screens_port
 from ..voice.auth import hash_token, parse_tokens
 from ..voice.control import control_port, read_token
+from .capabilities import resolve as resolve_caps
 from .firmware import FirmwareFeed, parse_fw
 from .firmware_updates import FirmwareUpdates, UpdateRefused
 from .auth import COOKIE, Sessions, client_of, set_session_cookie
@@ -815,6 +816,8 @@ class Core:
             voice["busy"] = bool(st.get("busy"))
             voice["diag"] = dict(st.get("diag") or {}) if isinstance(st.get("diag"), dict) else {}
             voice["links"] = dict(st.get("links") or {}) if isinstance(st.get("links"), dict) else {}
+            voice["proto"] = str(st.get("proto") or "")
+            voice["caps"] = dict(st.get("caps") or {}) if isinstance(st.get("caps"), dict) else {}
         else:
             voice["connected"] = False
             voice["secure"] = False
@@ -824,6 +827,8 @@ class Core:
             voice["busy"] = False
             voice["diag"] = {}
             voice["links"] = {}
+            voice["proto"] = ""
+            voice["caps"] = {}
 
         if display["enabled"]:
             sl = screens_live.get(display["screen_id"]) or {}
@@ -833,6 +838,7 @@ class Core:
             display["live_protocol"] = str(sl.get("protocol") or display.get("protocol") or "1.0")
             display["reported_board"] = str(sl.get("reported_board") or "")
             display["note"] = str(sl.get("note") or "")
+            display["reported"] = dict(sl.get("reported") or {}) if isinstance(sl.get("reported"), dict) else {}
         else:
             display["online"] = False
             display["page"] = ""
@@ -840,8 +846,11 @@ class Core:
             display["live_protocol"] = ""
             display["reported_board"] = ""
             display["note"] = ""
+            display["reported"] = {}
 
-        return {**row, "voice": voice, "display": display}
+        caps = resolve_caps(voice_role=bool(voice["enabled"]), display_role=bool(display["enabled"]),
+                            voice=voice, screen=display["reported"], screen_board=str(display.get("board") or ""))
+        return {**row, "voice": voice, "display": display, "caps": caps}
 
     async def _with_firmware(self, dev: dict[str, Any]) -> dict[str, Any]:
         """The device's firmware against the newest release for its board (core/firmware.py), read-only. A screen's
