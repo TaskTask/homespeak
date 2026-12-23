@@ -285,7 +285,12 @@ Each phase ships alone and keeps every device in the house working as it does to
    hellos (a Mac change cuts a signed app release, a Satellite1 change a firmware build, and their table rows already
    describe them; they take the 1.11 keys with their next release), and release manifests listing caps (CI doesn't
    know what a build can do at run time, such as a light sensor or a card: left as a follow-up on #159).
-5. **Pi app** declares from its first build (item 279).
+5. **Ready for the Pi screen app** (item 279, the Home chat builds it). What it needs from Homespeak is in place:
+   the protocol 2 hello with its own `board` id, its real `w` and `h`, and the caps names for what it does
+   (protocol.md, "What a device can do"); with voice, the voice hello's 1.11 keys too. The page editor previews a
+   board it doesn't know at the compiled size nearest the screen's reported resolution (1280x800 draws as the 7B's
+   1024x600) and says so. Left for the Pi work: `screens/<name>.yaml`'s `board:` takes only the three boards today
+   (screens/model.py), and a preview at the Pi's own size needs a WASM build for it (homespeak-hardware tools/web).
 6. Later: drop table rows nothing needs; `screen.touch: false` displays get view-only pages.
 
 ## Questions for Ryan

@@ -65,3 +65,13 @@ test("the not-confirmed note only for unknown", () => {
   const note = unconfirmedNote({ h, dev: { caps: { "screen.photo": e("unknown") } }, name: "screen.photo" });
   assert.match(text(note), /Not confirmed yet/);
 });
+
+test("the preview draws a board it knows, else the one nearest the size the screen said (the Pi app)", async () => {
+  const { previewBoard } = await import("../../src/homespeak/core/ui/screens.js");
+  assert.equal(previewBoard("crowpanel-7", { w: 1280, h: 800 }), "crowpanel-7");   // its own board wins
+  assert.equal(previewBoard("rpi", { w: 1280, h: 800 }), "waveshare-7b");
+  assert.equal(previewBoard("rpi", { w: 800, h: 480 }), "sunton-4.3");
+  assert.equal(previewBoard("", { w: 1024, h: 600 }), "waveshare-7b");            // a file without a board
+  assert.equal(previewBoard("", null), "sunton-4.3");
+  assert.equal(previewBoard("rpi", { w: 0, h: 0 }), "sunton-4.3");
+});
