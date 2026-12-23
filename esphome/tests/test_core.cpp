@@ -672,7 +672,8 @@ static void test_satellite() {
   // another device answers: the wake's audio stops at turn_reject and the ring starts again
   sat.mic(idle.data(), 8000);
   sat.wake("Hey Jarvis", 1005);
-  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 543);  // 700 + 8000 samples held, at 16 per ms
+  // 700 + 8000 samples since the turn ended, less the spoken turn's 6400-sample tail (#142), at 16 per ms
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 143);
   sat.pump_pre();
   CHECK_EQ(io.frames.size(), 5u);
   sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1005.1);
@@ -695,6 +696,8 @@ static void test_satellite() {
   CHECK(sat.led_state(1004) == LedState::IDLE);
 
   // a turn_start before the pre-roll is all out: the rest goes first, still as turn 0, then the turn's own frames
+  mixer.clear_cues();  // the last wake's chime has played (nothing renders here), and its tail goes by (#142)
+  sat.mic(idle.data(), Satellite::kOwnVoiceTailSamples);
   sat.mic(idle.data(), idle.size());
   sat.wake("Hey Jarvis", 1008);
   io.frames.clear();
@@ -1057,6 +1060,63 @@ static void test_satellite_without_psram() {
   sat.link_down(1004);
   sat.link_up(1005);
   CHECK_EQ(io.big_allocs, 1);  // tried once, not at every link
+}
+
+// The device's own voice is not kept for the next wake's pre-roll (#142): while reply speech or a cue plays with no
+// turn open, and kOwnVoiceTailSamples after, the ring starts again. A sleep sound doesn't stop it.
+static void test_preroll_skips_own_voice() {
+  Assets assets;
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-test");
+  sat.set_wake_words({"hey_jarvis"});
+  sat.link_up(1000);
+  sat.handle_text(R"({"t":"welcome","proto":{"major":1,"minor":8},"server_time":1000})", 1000);
+  CHECK(sat.has_preroll());
+  std::vector<int16_t> room(8000, 3);
+  sat.mic(room.data(), room.size());
+  sat.wake("Hey Jarvis", 1001);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 500);  // the room as before: 8000 samples
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1001.1);
+
+  // an announcement (turn 0 speech) while idle: the mic during it is not kept, nor the tail after it
+  sat.mic(room.data(), room.size());
+  uint8_t spk[4 + 640] = {0x02, 0, 0, 0};
+  sat.handle_audio(spk, sizeof(spk));
+  CHECK(mixer.speech_pending_s() > 0.0);
+  sat.mic(room.data(), 1600);
+  sat.wake("Hey Jarvis", 1002);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 0);  // the room before it went too: the ring starts again
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1002.1);
+  std::vector<int16_t> out(320);
+  mixer.render(out.data(), out.size(), 1002.2);  // the speech has played
+  CHECK_EQ(mixer.speech_pending_s(), 0.0);
+  sat.mic(room.data(), 4000);  // inside the tail
+  sat.wake("Hey Jarvis", 1003);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 0);
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1003.1);
+  sat.mic(room.data(), 4000);  // 2400 more of the tail, then 1600 kept
+  sat.wake("Hey Jarvis", 1004);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 100);
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1004.1);
+
+  // a turn that spoke and ended with nothing left in the mixer: its tail may still be in the board's buffers
+  sat.handle_text(R"({"t":"turn_start","turn":4})", 1004.2);
+  sat.handle_text(R"({"t":"speaking"})", 1004.3);
+  sat.handle_text(R"({"t":"turn_end","turn":4,"reason":"done"})", 1004.4);
+  CHECK_EQ(mixer.speech_pending_s(), 0.0);
+  sat.mic(room.data(), 8000);  // 6400 of tail, then 1600 kept
+  sat.wake("Hey Jarvis", 1004.5);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 100);
+  sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1004.6);
+
+  // a sleep sound playing doesn't stop the ring
+  sat.handle_text(R"({"t":"sound.play","sound":"brown"})", 1005);
+  sat.tick(1005);
+  sat.mic(room.data(), room.size());
+  sat.wake("Hey Jarvis", 1006);
+  CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 500);
 }
 
 // Alerts and the doorbell on the LED ring (protocol 1.7, #95).
@@ -1566,6 +1626,7 @@ int main() {
   test_satellite_without_psram();
   test_sound_checked_on_the_worker();
   test_link_soak();
+  test_preroll_skips_own_voice();
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_fw_offer();

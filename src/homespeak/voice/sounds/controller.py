@@ -158,8 +158,9 @@ class SoundController:
                 self._fetch_waiters.pop((name, sid), None)
             if not res.get("ok"):
                 raise SoundError(f"I couldn't download the {s.display.lower()} sound.")
-        else:
-            await self.send(name, {"t": "sound.play", **play})
+        elif await self.send(name, {"t": "sound.play", **play}) is False:
+            # the link dropped after the online check: nothing started, so it must not end the turn quietly (#143)
+            raise SoundError("The nightstand speaker didn't get that. Try again in a moment.")
         d.last = sid
         return {"ok": True, "sound": s.display, **({"minutes": minutes} if minutes else {}),
                 **({"volume": vol} if vol is not None else {})}

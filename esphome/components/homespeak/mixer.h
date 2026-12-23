@@ -116,7 +116,7 @@ class Mixer {
   // sleep sound
   std::shared_ptr<LoopSource> loop_;
   std::string sound_id_;
-  int volume_ = 3;
+  int volume_ = 6;  // -8 dB: a loop plays about as loud as a reply (#144); the server's DEFAULT_VOLUME
   std::optional<double> ends_at_;
   Ramp fade_{0.0f};
   Ramp duck_{1.0f};

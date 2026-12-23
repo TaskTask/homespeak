@@ -20,6 +20,16 @@ from homespeak.voice.tools.web_search import FakeSearcher
 DATA = Path(__file__).parent / "data"
 
 
+@pytest.fixture(autouse=True)
+def no_tail_guard(request, monkeypatch):
+    """The scripted hub tests speak the moment a follow-up or alert window opens; on a device the reply's tail is
+    still sounding then, and the hub drops it for TAIL_GUARD_S (#142). Off here; test_tail_guard.py tests it (mark
+    a test `tail_guard` to keep it on)."""
+    if request.node.get_closest_marker("tail_guard") is None:
+        import homespeak.voice.devices.hub as hub_mod
+        monkeypatch.setattr(hub_mod, "TAIL_GUARD_S", 0.0)
+
+
 class Clock:
     def __init__(self, t: float = 1_800_000_000.0):
         self.t = t

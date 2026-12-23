@@ -11,7 +11,7 @@ from typing import Callable
 
 import numpy as np
 
-from ..sounds.catalog import MAX_VOLUME
+from ..sounds.catalog import DEFAULT_VOLUME, MAX_VOLUME
 
 FADE_IN_S = 2.0
 FADE_OUT_S = 3.0
@@ -84,7 +84,7 @@ class Mixer:
         self.loop: np.ndarray | None = None
         self.loop_pos = 0
         self.sound_id: str | None = None
-        self.volume = 3
+        self.volume = DEFAULT_VOLUME     # about as loud as speech (#144)
         self.ends_at: float | None = None
         self.fade = Ramp(0.0)        # 0..1 sound on/off fades
         self.duck = Ramp(1.0)

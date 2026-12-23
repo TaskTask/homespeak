@@ -46,6 +46,9 @@ log = logging.getLogger(__name__)
 HISTORY_KEEP_S = 90.0
 PREROLL_FRAMES = 25          # 500 ms of audio before speech is confirmed, for follow-ups: 300 ms before it began
 SPEECH_START_FRAMES = 10     # 200 ms of speech (VAD hangover included) before listening counts it: not a click
+TAIL_GUARD_S = 0.5           # after a reply (or an alert's words) has played by the server's clock, the device's
+                             # output buffers and the room still sound its last syllables: mic frames this long
+                             # after are neither words nor a follow-up's pre-speech audio (#142, "All noise")
 QUIET_END_S = 3.0            # stop sending audio after this long without speech, if the STT hasn't ended the turn
 NO_WORDS_S = 4.0             # stop sending audio after this long without a word from an STT that streams partials
 ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
@@ -232,6 +235,7 @@ class ActiveTurn:
     task: asyncio.Task | None = None
     exchange_cancel: asyncio.Event = field(default_factory=asyncio.Event)
     speech_frames: int = 0
+    guard_until: float = 0.0     # monotonic: a listening window's frames before this are the reply's tail (#142)
     last_speech: float = 0.0     # monotonic time of the last frame the VAD called speech
     last_level: float = 0.0
     recorder: Recorder | None = None
@@ -865,6 +869,9 @@ class Hub:
                 at.last_level = now
                 asyncio.create_task(self.to_screen(sat.name, "level", db=round(level_db(pcm), 1)))
         else:
+            if at.phase in ("follow_up", "alert") and now < at.guard_until:
+                at.speech_frames = 0        # the reply's echo tail: not words, and not the words' start either
+                return
             at.ring.append(pcm)
             if at.phase in ("follow_up", "alert") and sustained:
                 at.speech.set()
@@ -1135,15 +1142,20 @@ class Hub:
                 else:
                     at.phase = "follow_up"
                     at.speech.clear()
-                    at.speech_frames = 0        # the window opens on fresh speech, not on the reply's echo tail
+                    # the window opens on fresh speech, not on the reply's echo tail: what the pre-speech ring
+                    # holds is the reply, and the next TAIL_GUARD_S still is (#142)
+                    at.ring.clear()
+                    at.speech_frames = 0
+                    at.guard_until = time.monotonic() + TAIL_GUARD_S
                     # after a reply the mic is open at most follow_up_max_seconds unless words are heard by then
                     cap = self.cfg.turns.follow_up_max_seconds
                     timeout = min(self.cfg.turns.follow_up_seconds, cap)
                     if timeout <= 0:
                         break
-                    follow_up_end = time.monotonic() + cap
+                    follow_up_end = time.monotonic() + cap + TAIL_GUARD_S
                     await sat.send(msg("reply_end", follow_up_s=timeout))
                     await self.to_screen(sat.name, "state", phase="listening", turn=at.number, follow_up=True)
+                    timeout += TAIL_GUARD_S     # the guard doesn't shorten the window: it starts after the tail
                 try:
                     await asyncio.wait_for(at.speech.wait(), timeout)
                 except asyncio.TimeoutError:
@@ -1201,6 +1213,8 @@ class Hub:
                     at.phase = "alert"
                     at.ring.clear()
                     at.speech.clear()
+                    at.speech_frames = 0
+                    at.guard_until = time.monotonic() + TAIL_GUARD_S     # the announcement's tail (#142)
                     await sat.send(msg("alert"))
                     await self.to_screen(sat.name, "state", phase="listening", turn=at.number, alert=True)
                 left = min(t.ends_at + t.ring_max for t in ringing) - store.now()
@@ -1593,6 +1607,8 @@ class Hub:
                     await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
                 await self._send_speaker(at, audio, speak_clock)
             elif k == "reply_done":
+                if ev.data.get("quiet"):
+                    at.closing = True           # the tool's action was the answer (#143): no follow-up window
                 done_text = (ev.data.get("text") or "".join(reply_text)).strip()
                 if done_text or not ev.data.get("empty"):
                     # nothing heard, nothing said: the answer on the screen from before stays (no empty reply)
@@ -1904,6 +1920,8 @@ class Hub:
                     await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
                 await self._send_speaker(at, ev.audio, clock)
             elif ev.kind == "reply_done":
+                if ev.data.get("quiet"):
+                    at.closing = True           # the tool's action was the answer (#143): no follow-up window
                 await self.to_screen(sat.name, "reply", text=ev.data.get("text", ""), final=True)
             elif ev.kind == "tool_call":
                 calls[ev.data.get("id")] = ev.data

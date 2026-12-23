@@ -6,7 +6,7 @@
   text: play ocean noise
   expect:
     device: [{ t: sound.play, sound: ocean }]
-    reply_max_words: 10
+    silent: true             # the sound starting is the answer (#143)
 - id: ocean-sounds-please
   text: ocean sounds please
   expect: { device: [{ t: sound.play, sound: ocean }] }
@@ -16,7 +16,7 @@
 - id: white-noise-is-ocean
   must_pass: true
   text: white noise
-  expect: { device: [{ t: sound.play, sound: ocean }] }
+  expect: { device: [{ t: sound.play, sound: ocean }], silent: true }
 - id: sleep-sounds-default
   text: play sleep sounds
   expect: { device: [{ t: sound.play, sound: ocean }] }

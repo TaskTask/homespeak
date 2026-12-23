@@ -79,7 +79,7 @@ public final class Mixer {
     private var loop: [Float]?
     private var loopPos = 0
     private var _soundID: String?
-    private var _volume = 3
+    private var _volume = 6  // about as loud as speech (#144); the server's DEFAULT_VOLUME
     private var _endsAt: Double?
     private var fade = Ramp(0)
     private var duck = Ramp(1)

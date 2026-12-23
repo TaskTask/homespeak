@@ -147,6 +147,11 @@ class Satellite {
   // hello; without it the device has no pre-roll (no caps.preroll, the mic opens at turn_start, as before 1.4).
   static constexpr size_t kPreSamples = 24000;
   static constexpr size_t kPumpSamples = 1600;  // 100 ms of audio (5 frames) per loop: well ahead of real time
+  // While the device plays its own voice (reply speech still draining after turn_end, an announcement, a cue) and
+  // this long after, the idle mic is not kept for the next wake's pre-roll: the wake would send the device's own
+  // words to speech to text (#142). 0.4 s covers the board's output buffers and the room's echo. A sleep sound
+  // doesn't count: the XMOS cancels it, and gating on it would leave no pre-roll all night.
+  static constexpr size_t kOwnVoiceTailSamples = 6400;
   static constexpr double kErrorS = 2.0;
   static constexpr double kDoorbellS = 2.5;  // the doorbell's sweep
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
@@ -293,6 +298,7 @@ class Satellite {
   bool pre_tried_ = false;    // alloc_pre_ ran (once, before the first hello)
   size_t pre_head_ = 0;       // where the next sample goes
   size_t pre_len_ = 0;        // samples held
+  size_t own_tail_ = 0;       // idle mic samples still to skip after the device's own speech or cue (#142)
   size_t pre_tail_ = 0;       // while sending a pre-roll: where its next unsent sample is
   bool renumber_pending_ = false;  // turn_start came while a pre-roll was going out: renumber once it is out
   size_t pre_backlog_ = 0;    // while sending a pre-roll: samples in the ring not sent yet (new mic audio queues behind)

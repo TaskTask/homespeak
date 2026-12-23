@@ -308,8 +308,10 @@ def test_earlier_tool_call_not_rerun_eval_case_with_a_scripted_model(monkeypatch
                "play ocean sounds": turn("Ocean noise, all night.", ("play_sound", {"sound": "ocean"}))}
     r = run_cases(monkeypatch, tmp_path, answers, [cid])[cid]
     assert r.passed, r.fails
-    answers["play ocean sounds"] = turn("Ocean noise, all night.", ("play_sound", {"sound": "ocean"}),
-                                        ("get_travel_time", {"destination": "Maple Middle School"}))
+    # the re-run first: a started sound ends the exchange (#143), so nothing after play_sound would run
+    answers["play ocean sounds"] = turn("Ocean noise, all night.",
+                                        ("get_travel_time", {"destination": "Maple Middle School"}),
+                                        ("play_sound", {"sound": "ocean"}))
     assert not run_cases(monkeypatch, tmp_path, answers, [cid])[cid].passed
 
 

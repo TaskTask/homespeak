@@ -561,6 +561,20 @@ void Satellite::mic(const int16_t *pcm, size_t n) {
     // idle: keep the last kPreSamples for the next wake (nothing, without the ring)
     if (this->pre_ == nullptr)
       return;
+    // not while the device's own speech or a cue plays, nor kOwnVoiceTailSamples after (#142): the ring starts
+    // again from there, so the next wake's pre-roll never holds the device's own words
+    if (this->mixer_.speech_pending_s() > 0.0 || this->mixer_.cue_playing()) {
+      this->own_tail_ = kOwnVoiceTailSamples;
+    } else if (this->own_tail_ > 0) {
+      const size_t k = std::min(this->own_tail_, n);
+      this->own_tail_ -= k;
+      pcm += k;
+      n -= k;
+    }
+    if (this->own_tail_ > 0) {
+      this->pre_len_ = 0;
+      return;
+    }
     for (size_t i = 0; i < n; i++) {
       this->pre_[this->pre_head_] = pcm[i];
       this->pre_head_ = (this->pre_head_ + 1) % kPreSamples;
@@ -629,6 +643,10 @@ void Satellite::set_phase_(Phase p, double now) {
 }
 
 void Satellite::end_turn_(double now) {
+  // a turn that played something (a reply, a filler, an alert): its tail may still be in the board's output
+  // buffers though the mixer has none left, so the idle ring waits it out too (#142)
+  if (this->phase_ != Phase::IDLE && this->phase_ != Phase::LISTENING)
+    this->own_tail_ = kOwnVoiceTailSamples;
   this->turn_.reset();
   this->alert_turn_ = false;
   this->stop_pre_();  // the ring starts again from now: nothing of the turn is sent with the next wake
