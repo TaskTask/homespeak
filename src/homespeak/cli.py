@@ -9,7 +9,7 @@
     homespeak import-screens --panels FILE --out DIR [--devices FILE] [--include NAME]
                                custom-firmware panels into screens/<name>.yaml, each enabled: false
     homespeak init --out DIR   a config directory from config.example (a new install)
-    homespeak api-token NAME [--hash-only] [--scope screens+agents|events|timers]
+    homespeak api-token NAME [--hash-only] [--scope screens+agents|events|timers|conversations]
                                a token for an agent or script calling the web API (port 8780):
                                prints the token and its API_TOKENS entry (with --hash-only, reads the token on stdin)
     homespeak speakers fetch-model [--dir DIR]   download the speaker-recognition model (hash-checked)
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     tok = sub.add_parser("api-token")
     tok.add_argument("name")
     tok.add_argument("--hash-only", action="store_true")
-    tok.add_argument("--scope", default="", help="screens, agents, events or timers, or several joined by + (screens+agents); empty is the whole API except settings")
+    tok.add_argument("--scope", default="", help="screens, agents, events, timers or conversations, or several joined by + (screens+agents); empty is the whole API except settings")
     spk = sub.add_parser("speakers")
     spk.add_argument("action", choices=["fetch-model", "list", "delete", "eval"])
     spk.add_argument("name", nargs="?")
@@ -142,8 +142,9 @@ def main(argv: list[str] | None = None) -> None:
         parts: list[str] = []
         if args.scope:
             parts = args.scope.split("+")
-            if any(part not in {"screens", "agents", "events", "timers"} for part in parts):
-                raise SystemExit("scope must be screens, agents, events or timers, or several joined by + (screens+agents)")
+            if any(part not in {"screens", "agents", "events", "timers", "conversations"} for part in parts):
+                raise SystemExit("scope must be screens, agents, events, timers or conversations, or several joined by + "
+                                 "(screens+agents)")
             parts = list(dict.fromkeys(parts))
         if args.hash_only:
             t = sys.stdin.read().strip()

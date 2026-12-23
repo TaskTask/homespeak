@@ -11,6 +11,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -60,8 +61,11 @@ OPEN = (
 # /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
 # reads the voice engine's own /api/turns with the admin password.
 # /api/reports: what the turns cost and whom they were for (#141), the same.
+# The one way past it is a token made with `--scope conversations` (D126): it reads the turn log (GET only, no audio)
+# and nothing else, so a whole-API token still can't. CONVERSATIONS_READ is what it reads.
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
                 "/api/conversations", "/api/reports")
+CONVERSATIONS_READ = re.compile(r"/api/conversations(/turns|/timers|/export|/(?!audio(/|$))[^/]+)?")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
@@ -74,7 +78,13 @@ SECURITY_HEADERS = {
 }
 
 
-_SCOPES = {"screens", "agents", "events", "timers"}
+_SCOPES = {"screens", "agents", "events", "timers", "conversations"}
+
+
+def conversations_read(scopes: set[str], method: str, path: str) -> bool:
+    """A `conversations` token's whole reach: GET (or HEAD) of the turn log's list, a conversation, its turns, the
+    timer events and the export. Never a turn's audio, a write or anything else under TOKEN_DENIED."""
+    return "conversations" in scopes and method in ("GET", "HEAD") and CONVERSATIONS_READ.fullmatch(path) is not None
 
 
 def split_token_scope(raw: str) -> tuple[str, set[str]]:
@@ -514,6 +524,8 @@ class Core:
             req["user"], req["scopes"] = self.token_access(auth)
             if not req["user"]:
                 raise web.HTTPUnauthorized(text="bad API token")
+            if conversations_read(req["scopes"], req.method, req.path):
+                return await handler(req)
             if req.path.startswith(TOKEN_DENIED):
                 raise web.HTTPForbidden(text="API tokens can't use the settings")
             if not scope_allows(req["scopes"], req.method, req.path):
