@@ -1716,6 +1716,12 @@ def test_import_makes_a_group_of_hidden_cards_whose_second_buttons_go_round():
     assert "nav" not in by_id["ac"] and "nav" not in by_id["floors"]
     assert by_id["spare"]["nav"]["entity"] == "navigate.ac"  # a chain into the loop stays a button
     validate("voice_dev", doc, strict=True)
+    # a circle through a doorbell is no group: the thermostat keeps its button
+    bell = {"type": "cardDoorbell", "key": "bell", "title": "Bell", "doorbell": "binary_sensor.bell",
+            "camera": "camera.door", "navItem2": {"entity": "navigate.ac"}}
+    panel["hiddenCards"] = [thermo("ac", "bell"), bell]
+    doc = panel_to_screen("voice_dev", panel, {})
+    assert "page_groups" not in doc and doc["pages"][1]["nav"]["entity"] == "navigate.bell"
     # one way only (the bedroom's AC -> Floors, Floors back by its up arrow): no group
     panel["hiddenCards"] = [thermo("ac", "floors"), thermo("floors")]
     assert "page_groups" not in panel_to_screen("voice_dev", panel, {})

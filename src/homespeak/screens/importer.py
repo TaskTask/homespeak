@@ -183,7 +183,9 @@ def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | N
                 raise ImportError(f"{name}: {e}") from None
             pages.append(page)
             nav2 = card.get("navItem2")
-            if hidden and isinstance(nav2, dict) and str(nav2.get("entity") or "").startswith("navigate."):
+            # a doorbell can't be in a page group, so a circle through one is not a group
+            if (hidden and page["type"] != "doorbell" and isinstance(nav2, dict)
+                    and str(nav2.get("entity") or "").startswith("navigate.")):
                 links[page["id"]] = str(nav2["entity"]).split(".", 1)[1].strip()
             if raw_key:
                 key_map.setdefault(raw_key, page["id"])
