@@ -74,6 +74,7 @@ class MediaController:
         self.now = now or time.time
         self.devices: dict[str, DevicePlayer] = {}
         self.bases: dict[str, str] = {}       # device -> where it fetches /media/ from (the host its link came in on)
+        self.remotes: dict[str, str] = {}     # device -> the address its link came from (only it may fetch)
         self.relay.on_end = self._stream_ended
         if sounds is not None:
             sounds.before_play = self.stop_for_sound
@@ -84,11 +85,12 @@ class MediaController:
         if backend is not None:
             backend.on_command = self.on_command
 
-    def set_base(self, name: str, base: str | None) -> None:
+    def set_base(self, name: str, base: str | None, remote: str = "") -> None:
         if base:
             self.bases[name] = base.rstrip("/")
         else:
             self.bases.pop(name, None)
+        self.remotes[name] = remote
 
     def dev(self, name: str) -> DevicePlayer:
         return self.devices.setdefault(name, DevicePlayer())
@@ -181,7 +183,7 @@ class MediaController:
                 log.warning("%s: music play without a usable stream (%s)", name, "no base" if not base else "url")
                 return
             await self.stop_sleep_sound(name)          # music replaces the sleep sound
-            sid = self.relay.open(name, url, d.fmt.content_type)
+            sid = self.relay.open(name, url, d.fmt.content_type, self.remotes.get(name, ""))
             d.title, d.artist, d.album = _text(cmd.get("title")), _text(cmd.get("artist")), _text(cmd.get("album"))
             d.state, d.error, d.since = "buffering", "", self.now()
             await self._send(name, {"t": "media.play", "url": f"{base}/media/{sid}", **d.fmt.as_msg(),

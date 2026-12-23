@@ -363,7 +363,7 @@ class Server:
         # a device downloads sounds from the origin it connected to (protocol 1.8): over the same pinned TLS on wss://
         self.services.sounds.set_base(name, f"{'https' if req.secure else 'http'}://{req.host}")
         if self.services.media is not None:
-            self.services.media.set_base(name, media_base(req, self.cfg))
+            self.services.media.set_base(name, media_base(req, self.cfg), req.remote or "")
         log.info("satellite %s connected (%s)", name, "wss" if req.secure else "ws")
         self._note_link("satellite", name, req)
         pinger = asyncio.create_task(self._pinger(ws, lambda: sat.last_seen))

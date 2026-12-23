@@ -278,6 +278,22 @@ async def test_the_relay_passes_the_stream_on(relay_client, upstream):
     assert (await relay_client.get(f"/media/{bad}")).status == 502
 
 
+async def test_only_the_devices_own_address_may_fetch(relay_client, upstream):
+    relay = relay_client.relay
+    sid = relay.open("voice-left", str(upstream.make_url("/slow")), "audio/flac", remote="10.0.0.99")
+    assert (await relay_client.get(f"/media/{sid}")).status == 404      # the test client is 127.0.0.1
+    assert relay.current("voice-left") == sid and upstream.seen["n"] == 0  # the device's stream is untouched
+    sid = relay.open("voice-left", str(upstream.make_url("/music")), "audio/flac", remote="127.0.0.1")
+    assert (await relay_client.get(f"/media/{sid}")).status == 200
+
+
+async def test_the_controller_binds_the_stream_to_the_link(media, media_dev):
+    media.set_base("voice-left", "http://voice.invalid:8765", "192.168.1.40")
+    await media.device_hello("voice-left", SAT1, {}, "voice-left", "bedroom")
+    await media.play("voice-left", "Norah Jones")
+    assert media.relay.streams[media.relay.current("voice-left")].remote == "192.168.1.40"
+
+
 async def drain(r) -> int:
     """Bytes read until the stream ends or is cut (a cut chunked body ends in a payload error)."""
     from aiohttp import ClientPayloadError

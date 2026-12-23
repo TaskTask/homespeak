@@ -5,8 +5,10 @@
 Music Assistant's stream server (plain http, a session id in the URL) is reached only by the server; a device gets
 `http://<the host its link came in on>:<plain port>/media/<id>` (or https on a TLS-only server) and fetches only
 from there (protocol 1.9, the same rule as sound downloads). The id is random and one per play: it stops working
-when the device is told to play something else, to stop, or when its link goes. One fetch at a time per device: a
-second GET of the same id (the device reconnected) closes the first. Bytes are passed on as they come (no decoding,
+when the device is told to play something else, to stop, or when its link goes. It is bound to the address the
+device's link came from: a fetch from any other address is refused (404) before it can touch the device's stream,
+so an id seen on the LAN (plain http) is worth nothing elsewhere. One fetch at a time per device: a second GET of
+the same id from the device (it reconnected) closes the first. Bytes are passed on as they come (no decoding,
 no ffmpeg); the device's reading pace holds the upstream back (aiohttp's write waits for the socket to drain).
 """
 from __future__ import annotations
@@ -32,6 +34,7 @@ class Stream:
     device: str
     source: Source
     content_type: str
+    remote: str = ""                           # the device link's address; a fetch from another one is refused
     task: asyncio.Task | None = None          # the fetch being served now
     served: int = 0                            # bytes passed on, all fetches
     done: asyncio.Event = field(default_factory=asyncio.Event)
@@ -67,12 +70,13 @@ class MediaRelay:
             self._session = ClientSession()
         return self._session
 
-    def open(self, device: str, source: Source | str, content_type: str) -> str:
-        """A new stream for `device` (its old one stops); its id, for the URL."""
+    def open(self, device: str, source: Source | str, content_type: str, remote: str = "") -> str:
+        """A new stream for `device` (its old one stops); its id, for the URL. `remote`: the address its link came
+        from (only that address may fetch it; empty: any, for tests and a link whose address isn't known)."""
         self.cancel(device)
         sid = secrets.token_urlsafe(18)
         src = url_source(source, self.session) if isinstance(source, str) else source
-        self.streams[sid] = Stream(sid, device, src, content_type)
+        self.streams[sid] = Stream(sid, device, src, content_type, remote)
         self.by_device[device] = sid
         return sid
 
@@ -100,7 +104,9 @@ class MediaRelay:
     async def handle(self, req: web.Request) -> web.StreamResponse:
         sid = req.match_info.get("mid", "")
         s = self.streams.get(sid)
-        if s is None:
+        if s is None or (s.remote and (req.remote or "") != s.remote):
+            if s is not None:
+                log.warning("media %s: a fetch from %s, not the device's %s; refused", s.device, req.remote, s.remote)
             raise web.HTTPNotFound()
         if s.task is not None and not s.task.done():
             s.task.cancel()                 # the device came back for it: the newest fetch wins
