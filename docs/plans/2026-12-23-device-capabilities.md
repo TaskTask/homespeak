@@ -118,7 +118,7 @@ New firmware adds `swipe`, `backlight` and `ota` to the caps it already sends; u
 
 No new message. Each device keeps its current hello and adds keys:
 
-- **Voice hello** (`caps{}`, JSON): new keys at protocol **1.10**, all optional: `screen{w, h, touch}` for a device
+- **Voice hello** (`caps{}`, JSON): new keys at protocol **1.11** (1.10 went to the device's `diag` message, #166), all optional: `screen{w, h, touch}` for a device
   that shows its own UI (the Mac app, the Pi app), `ota` (`"homespeak"`, `"app"`, ...), `timers` (it shows
   countdowns). An older server ignores them.
 - **Screen protocol 2 hello** (the `+`-joined string): new names `swipe`, `backlight-pwm`, `ota`. The firmware's minor
@@ -229,7 +229,7 @@ behalf beyond the "last seen" file.
 
 ## Apps: the Mac app and the Pi screen
 
-- **Mac app (NightstandVoice):** already sends `caps.display`, `speaker`, `aec` and `wake_words`. Adds, at 1.10,
+- **Mac app (NightstandVoice):** already sends `caps.display`, `speaker`, `aec` and `wake_words`. Adds, at 1.11 (with its next release),
   `screen{w, h, touch: false}` (its window), `ota: "app"`, and `timers: true`. Until then the `mac-` table row covers
   it.
 - **Raspberry Pi screen app (item 279):** declare from day one, with no inference row needed. Recommended: speak the
@@ -251,7 +251,7 @@ behalf beyond the "last seen" file.
   kept-with-warning on a lost capability.
 - Voice: tool tests for the refusal and the alternative device; the music tool's existing tests still pass through
   the resolver; the two eval cases above.
-- Protocol: a 1.10 hello with the new keys against an old-server fixture (ignored), and a 1.9 hello against the new
+- Protocol: a 1.11 hello with the new keys against an old-server fixture (ignored), and a 1.9 hello against the new
   server (inferred). `docs/protocol.md` and the hardware repo's `docs/protocol-2.md` list the new keys.
 
 ## Rollout
@@ -278,9 +278,13 @@ Each phase ships alone and keeps every device in the house working as it does to
    turn context the model reads (it is part of every recorded eval's prompt, so adding capabilities there means
    re-recording the evals with keys), and no new eval cases (they need recording too); the tool results carry the
    reason and the alternative instead, and the unit tests hold them.
-4. **Devices declare the rest.** Protocol 1.10 voice keys (Mac app, Satellite1 `ota`), protocol 2 caps names `swipe`,
-   `backlight-pwm`, `ota` (homespeak-hardware); release manifests carry `caps`. Each table row is kept until no device
-   in the house runs a build without the key.
+4. **Devices declare the rest.** The server reads protocol 1.11's `caps.screen{w, h, touch}`, `caps.ota` and
+   `caps.timers`, and the protocol 2 caps names `swipe`, `backlight-pwm` and `ota`, which homespeak-hardware's
+   screens now send (its own PR). The CrowPanel 7.0's backlight is on or off, so its row says it doesn't dim and its
+   screen settings say levels above 0 mean on. Not in this phase: the Mac app and the Satellite1 firmware keep their
+   hellos (a Mac change cuts a signed app release, a Satellite1 change a firmware build, and their table rows already
+   describe them; they take the 1.11 keys with their next release), and release manifests listing caps (CI doesn't
+   know what a build can do at run time, such as a light sensor or a card: left as a follow-up on #159).
 5. **Pi app** declares from its first build (item 279).
 6. Later: drop table rows nothing needs; `screen.touch: false` displays get view-only pages.
 
