@@ -40,11 +40,11 @@ def test_a_turn_costs_its_model_calls_its_speech_to_text_with_keyterms_and_its_s
     c = turn_cost(r, Prices())
     assert c["parts"]["llm"] == pytest.approx(0.0015)
     assert c["parts"]["stt"] == pytest.approx(0.22 / 10)              # 6 minutes at $0.22 an hour
-    assert c["parts"]["keyterms"] == pytest.approx(0.08 / 10)         # the premium on all of it
-    assert c["parts"]["tts"] == pytest.approx(0.10)                   # 2,000 characters at $0.05 per 1,000
-    assert c["usd"] == pytest.approx(0.0015 + 0.022 + 0.008 + 0.10)
+    assert c["parts"]["keyterms"] == pytest.approx(0.05 / 10)         # the premium on all of it
+    assert c["parts"]["tts"] == pytest.approx(0.08)                   # 2,000 characters at $0.04 per 1,000
+    assert c["usd"] == pytest.approx(0.0015 + 0.022 + 0.005 + 0.08)
     assert c["models"]["anthropic/claude-haiku-4.5"] == pytest.approx(0.0015)
-    assert c["models"]["elevenlabs/scribe_v3_live"] == pytest.approx(0.030)
+    assert c["models"]["elevenlabs/scribe_v3_live"] == pytest.approx(0.027)
     assert c["estimated"] == [] and c["unknown"] == [] and c["unpriced"] == []
 
 
@@ -52,10 +52,10 @@ def test_a_call_with_tokens_but_no_price_is_named_and_voice_yaml_can_set_prices(
     r = rec(models={"realtime": "openrouter/gpt-realtime"}, brain="realtime", llm=[{"usage": {"total_tokens": 50}}],
             usage={"metered": True, "stt": [], "tts": [{"model": "elevenlabs/eleven_v3", "chars": 1000}]})
     c = turn_cost(r, Prices())
-    assert c["unpriced"] == ["openrouter/gpt-realtime"] and c["parts"]["tts"] == pytest.approx(0.10)
+    assert c["unpriced"] == ["openrouter/gpt-realtime"] and c["parts"]["tts"] == pytest.approx(0.08)
     p = Prices.from_config({"tts_per_1k_chars": {"elevenlabs/eleven_v3": 0.3}})
     assert turn_cost(r, p)["parts"]["tts"] == pytest.approx(0.3)
-    assert p.price("tts_per_1k_chars", "elevenlabs/eleven_flash_v2_5") == 0.05      # the rest stay
+    assert p.price("tts_per_1k_chars", "elevenlabs/eleven_flash_v2_5") == 0.04      # the rest stay
     with pytest.raises(ValueError):
         Prices.from_config({"tts_per_1k_chars": {"x": "cheap"}})
     with pytest.raises(ValueError):
@@ -110,7 +110,7 @@ async def test_the_chain_brain_meters_its_speech_to_text_and_speech(toolset, ctx
     # the two sentences go in one request or two (joined by a space when together): every character is counted
     assert sum(t["chars"] for t in got.usage["tts"]) in (len("Hello. How are you?"), len("Hello.How are you?"))
     assert got.cost["parts"]["llm"] == pytest.approx(0.001)
-    assert got.cost["parts"]["keyterms"] == pytest.approx(0.08 / 3600, rel=1e-4)
+    assert got.cost["parts"]["keyterms"] == pytest.approx(0.05 / 3600, rel=1e-4)
     assert got.cost_usd == pytest.approx(got.cost["usd"]) and got.cost["estimated"] == []
 
 
@@ -156,7 +156,7 @@ def test_old_rows_are_priced_once_from_what_they_hold_and_say_what_is_estimated(
     assert o1.user == "ryan" and o2.user == "admin"
     assert o1.cost["parts"]["llm"] == pytest.approx(0.002)
     assert o1.cost["parts"]["stt"] == pytest.approx(0.22 * 3.6 / 3600)            # listened 3.6 s
-    assert o1.cost["parts"]["tts"] == pytest.approx(0.05 * 50 / 1000)             # the reply's 50 characters
+    assert o1.cost["parts"]["tts"] == pytest.approx(0.04 * 50 / 1000)             # the reply's 50 characters
     assert o1.cost["estimated"] == ["stt", "tts"] and "keyterms" in o1.cost["unknown"]
     # a typed web turn: no speech either way, so nothing is estimated
     assert o2.cost["usd"] == pytest.approx(0.001) and o2.cost["estimated"] == []
@@ -295,9 +295,9 @@ def test_speech_the_page_asks_for_is_counted_but_is_no_turn_or_conversation():
     log.add_speech_spend("preview", [{"model": "fish/s1", "chars": 2000}], "sam", at=DEC_1 + 500)
     log.add_speech_spend("speak", [], "ryan")                          # nothing said: nothing kept
     d = turns_api.cost_page(log, {}, "UTC")
-    assert d["total"]["usd"] == pytest.approx(0.17 + 0.05 + 0.03) and d["total"]["turns"] == 4
-    assert d["total"]["sessions"] == 3 and d["total"]["parts"]["tts"] == pytest.approx(0.08)
-    assert {u["user"]: round(u["usd"], 4) for u in d["users"]}["ryan"] == pytest.approx(0.16)
+    assert d["total"]["usd"] == pytest.approx(0.17 + 0.04 + 0.03) and d["total"]["turns"] == 4
+    assert d["total"]["sessions"] == 3 and d["total"]["parts"]["tts"] == pytest.approx(0.07)
+    assert {u["user"]: round(u["usd"], 4) for u in d["users"]}["ryan"] == pytest.approx(0.15)
     assert turns_api.cost_page(log, {"user": "sam"}, "UTC")["total"]["usd"] == pytest.approx(0.07)
     assert turns_api.cost_page(log, {"until": str(DEC_1)}, "UTC")["total"]["usd"] == pytest.approx(0.03)
     assert turns_api.cost_page(log, {"source": "eval:x"}, "UTC")["total"]["usd"] == pytest.approx(5.0)
