@@ -199,7 +199,8 @@ calendar:                       # read-only, over CalDAV (the login from the env
 Settings > Integrations sets all of this from the page: Fastmail (the CalDAV account and its login) and Home
 Assistant calendars are each an integration, and each one's page lists its calendars with Read, the spoken name, the
 owner and who may hear it. A name that starts with `calendar.` is Home Assistant's; any other is the CalDAV
-account's. Home Assistant calendars need the Home Assistant integration (no login of their own).
+account's. Home Assistant calendars need the Home Assistant integration (no login of their own). When several of the
+account's calendars share a display name (Fastmail can have two called "Calendar"), that name reads all of them.
 
 `access:` is who may hear a calendar (D45, `voice/personal.py`): `owner` (only its `owner:`, present), `known` (any
 present person), `anyone`, or `off`. Present means recognised by voice on a device (a clear match), or signed in on

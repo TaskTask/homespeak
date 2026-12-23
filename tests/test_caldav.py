@@ -101,6 +101,8 @@ def _multistatus(*responses: str) -> str:
 @pytest.fixture
 async def server(aiohttp_server):
     seen: list[tuple[str, str, str, str]] = []
+    extra: list[tuple[str, str]] = []                 # more calendars: (id, display name), each with no events
+    empty: set[str] = set()
 
     async def dav(request: web.Request) -> web.Response:
         auth = request.headers.get("Authorization", "")
@@ -125,7 +127,10 @@ async def server(aiohttp_server):
                  + cal.format(id="a1", name="Personal", rt="<c:calendar/>", comp="VEVENT")
                  + cal.format(id="b2", name="Family &amp; friends", rt="<c:calendar/>", comp="VEVENT")
                  + cal.format(id="t3", name="Tasks", rt="<c:calendar/>", comp="VTODO")
-                 + cal.format(id="x4", name="Inbox", rt="", comp="VEVENT"))
+                 + cal.format(id="x4", name="Inbox", rt="", comp="VEVENT")
+                 + "".join(cal.format(id=i, name=n, rt="<c:calendar/>", comp="VEVENT") for i, n in extra))
+        elif request.method == "REPORT" and p in empty:
+            r = ""
         elif request.method == "REPORT" and p == "/dav/calendars/user/someone/a1/":
             ics = ICS.replace("&", "&amp;").replace("<", "&lt;")
             r = f'<d:response><d:href>{p}e.ics</d:href><d:propstat><d:prop><c:calendar-data>{ics}' \
@@ -138,6 +143,11 @@ async def server(aiohttp_server):
     app.router.add_route("*", "/{tail:.*}", dav)
     srv = await aiohttp_server(app)
     srv.seen = seen
+
+    def add_calendar(cid: str, name: str) -> None:
+        extra.append((cid, name))
+        empty.add(f"/dav/calendars/user/someone/{cid}/")
+    srv.add_calendar = add_calendar
     return srv
 
 
@@ -155,6 +165,21 @@ async def test_discovery_and_expanded_report(server, caplog):
     with pytest.raises(CalendarError):
         await src.events("Nope", start, start + dt.timedelta(days=1))
     assert USER not in caplog.text and PW not in caplog.text and PW not in repr(src)
+
+
+async def test_calendars_sharing_a_display_name_are_all_read(server, caplog):
+    # Fastmail can hold two calendars both called "Calendar" (the default one and an empty one made later): the
+    # name in voice.yaml means both, so an empty one listed after it doesn't hide the real one's events (item 277).
+    server.add_calendar("c5", "Personal")
+    caplog.set_level(logging.INFO)
+    src = CalDAVSource(str(server.make_url("/dav/")), USER, PW, TZ)
+    assert await src.names() == ["Family & friends", "Personal"]           # one name, however many calendars
+    assert "2 calendars are called 'Personal'" in caplog.text
+    start = dt.datetime(2026, 12, 11, tzinfo=TZ)
+    evs = await src.events("Personal", start, start + dt.timedelta(days=1))
+    assert "Team standup" in [e.title for e in evs]
+    assert {s[1] for s in server.seen if s[0] == "REPORT"} == {"/dav/calendars/user/someone/a1/",
+                                                               "/dav/calendars/user/someone/c5/"}
 
 
 async def test_bad_login_and_dead_server(server, caplog):
