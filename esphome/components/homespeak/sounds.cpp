@@ -142,6 +142,63 @@ bool sound_url_ok(std::string_view url, std::string_view host, uint16_t port) {
   return url.size() > origin.size() && url.compare(0, origin.size(), origin) == 0;
 }
 
+bool media_url_ok(std::string_view url, std::string_view host) {
+  if (host.empty())
+    return false;
+  std::string_view rest;
+  if (url.substr(0, 7) == "http://")
+    rest = url.substr(7);
+  else if (url.substr(0, 8) == "https://")
+    rest = url.substr(8);
+  else
+    return false;
+  const size_t slash = rest.find('/');
+  if (slash == std::string_view::npos)
+    return false;
+  std::string_view authority = rest.substr(0, slash), path = rest.substr(slash);
+  if (authority.find('@') != std::string_view::npos)
+    return false;  // no userinfo: "http://host@evil/..." is evil's
+  std::string_view h = authority;
+  if (!h.empty() && h[0] == '[') {  // an IPv6 literal
+    const size_t close = h.find(']');
+    if (close == std::string_view::npos)
+      return false;
+    const std::string_view after = h.substr(close + 1);
+    if (!after.empty() && after[0] != ':')
+      return false;
+    h = h.substr(1, close - 1);
+  } else {
+    const size_t colon = h.find(':');
+    if (colon != std::string_view::npos) {
+      const std::string_view port = h.substr(colon + 1);
+      if (port.empty() || port.size() > 5)
+        return false;
+      for (char c : port)
+        if (c < '0' || c > '9')
+          return false;
+      h = h.substr(0, colon);
+    }
+  }
+  if (h.size() != host.size())
+    return false;
+  for (size_t i = 0; i < h.size(); i++) {
+    char a = h[i], b = host[i];
+    if (a >= 'A' && a <= 'Z')
+      a = char(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z')
+      b = char(b - 'A' + 'a');
+    if (a != b)
+      return false;
+  }
+  constexpr std::string_view kPrefix = "/media/";
+  if (path.size() <= kPrefix.size() || path.substr(0, kPrefix.size()) != kPrefix || path.size() > 200)
+    return false;
+  for (char c : path.substr(kPrefix.size()))
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+      return false;
+  return true;
+}
+
 bool sound_hash_ok(std::string_view want, std::string_view have) {
   if (want.size() < 16 || want.size() > 64 || have.size() != 64)
     return false;

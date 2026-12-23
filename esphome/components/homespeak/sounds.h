@@ -75,6 +75,10 @@ bool valid_sound_id(std::string_view id);
 // the host and port the device connected to (IPv6 literals in brackets), so the file comes over the same pinned
 // TLS. Nothing else, not even another port on the same host.
 bool sound_url_ok(std::string_view url, std::string_view host, uint16_t port);
+// media.play's URL (protocol 1.9, D120): http:// or https:// on the host the link came in on (any port: the server
+// sends its plain port, so the board's media source needn't open a second TLS session), path /media/ and an id of
+// URL-safe characters. Nothing on another host, no query, no fragment, no userinfo.
+bool media_url_ok(std::string_view url, std::string_view host);
 // The hash a downloaded file must have: `want` is the server's `sha256` (64 hex, 1.8) or, from an older server, the
 // 16-hex `hash` prefix; `have` is the file's sha256 as 64 lower-case hex. A `want` shorter than 16 hex (or none),
 // longer than 64, or not hex, never matches.

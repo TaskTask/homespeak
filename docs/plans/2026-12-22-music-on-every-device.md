@@ -32,7 +32,9 @@ speaker, and the hub's bare "stop" and the evals share one path (`tools/music.py
    websocket) is the likely one; a UPnP renderer needs multicast from the container, which the bridged network
    doesn't give. Until it is set up, music asked for on a device plays on its room's Home Assistant speaker as
    before.
-2. **Satellite1 firmware:** `caps.media` in hello, `media.*` driving the board's media player (it already ducks),
-   `media.state`, the heap check. Then a test in the room: wake over music, ducking, an hour of play.
+2. **Satellite1:** the firmware is built (Dec 23: `caps.media`, `media.*` on the board's HTTP media player, the
+   music's volume as its own mixer input's level, the 20 dB duck on top, a 1 MB stream buffer in PSRAM). Left: the
+   update to the dev kit, then a test in the room: wake over music, ducking, Wi-Fi, an hour of play, and `diag`'s
+   heap before and after.
 3. Mac app, Voice PE, laptop client (deep duck, no echo canceller), in that order. The nightstand screens have no
    speaker path; at most a "now playing" card.

@@ -145,3 +145,18 @@ def test_a_reply_never_bursts_more_frames_than_the_device_can_queue():
     assert clock["samples"] == 16000 * 6                       # all of it went
     assert max(bursts) <= hub_mod.DEVICE_EVENT_QUEUE - hub_mod.EVENT_MARGIN
     assert max(bursts) >= int(hub_mod.MAX_LEAD_S / hub_mod.FRAME_S)  # and the lead is still used
+
+
+def test_the_satellite1s_hello_gets_flac_48k():
+    """Its caps.media (homespeak.yaml's media:, in the firmware's own hello) on a good link: FLAC 16-bit 48 kHz."""
+    from homespeak.voice.devices.hub import parse_diag
+    from homespeak.voice.media.formats import choose, parse_media_caps
+    hello = json.loads((ROOT / "esphome" / "tests" / "fixtures" / "device_hello.json").read_text())
+    assert hello["proto"] == {"major": 1, "minor": 9}
+    caps = parse_media_caps(hello["caps"]["media"])
+    f = choose(caps, parse_diag(hello["diag"]))
+    assert (f.codec, f.rate, f.channels, f.bits) == ("flac", 48000, 2, 16)
+    assert choose(caps, {**parse_diag(hello["diag"]), "rssi": -80}).codec == "mp3"   # weak Wi-Fi: MP3 320
+    conf = yaml.safe_load((ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text().replace("!", ""))
+    assert conf["homespeak"]["media"]["formats"] == hello["caps"]["media"]["formats"]
+    assert conf["homespeak"]["media"]["buffer_s"] == hello["caps"]["media"]["buffer_s"]

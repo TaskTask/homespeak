@@ -75,6 +75,10 @@ void HomespeakComponent::setup() {
   this->sat_.set_board(this->model_);
   this->sat_.set_wake_words(this->wake_words_);
   this->sat_.set_aec(this->aec_);
+#ifdef USE_HOMESPEAK_MEDIA
+  if (this->media_player_ != nullptr)
+    this->sat_.set_media(this->media_caps_);  // 1.9: caps.media in hello (none without a player)
+#endif
 
   {
     const esp_partition_t *running = esp_ota_get_running_partition();
@@ -295,6 +299,9 @@ void HomespeakComponent::loop() {
       }
     }
     this->sat_.tick(now);
+#ifdef USE_HOMESPEAK_MEDIA
+    this->media_loop_(now);
+#endif
     if (this->sat_.timer_active(now))
       this->seen_revision_ = ~this->sat_.revision();  // the timer LEDs count down: tell the YAML each second
   }
@@ -635,6 +642,76 @@ void HomespeakComponent::notify_state_() {
   this->seen_duck_ = duck;
   this->seen_stop_ = stop;
   this->state_callbacks_.call();
+}
+
+// ------------------------------------------------------------------------------------------------------- music
+uint8_t HomespeakComponent::media_duck_db() {
+  return static_cast<uint8_t>(std::min(255, this->sat_.media_duck_db(this->now_())));
+}
+
+#ifdef USE_HOMESPEAK_MEDIA
+void HomespeakComponent::media_loop_(double now) {
+  // The player's state, as media.state (protocol 1.9). An announcement (Home Assistant's, over the music) says
+  // nothing about the music.
+  if (this->media_player_ == nullptr || !this->sat_.has_media())
+    return;
+  const auto st = this->media_player_->state;
+  if (st == this->seen_media_)
+    return;
+  this->seen_media_ = st;
+  switch (st) {
+    case media_player::MEDIA_PLAYER_STATE_PLAYING:
+      this->sat_.media_state(::hs_core::MediaState::PLAYING, now);
+      break;
+    case media_player::MEDIA_PLAYER_STATE_PAUSED:
+      this->sat_.media_state(::hs_core::MediaState::PAUSED, now);
+      break;
+    case media_player::MEDIA_PLAYER_STATE_ANNOUNCING:
+      break;
+    default:
+      this->sat_.media_state(::hs_core::MediaState::STOPPED, now);
+      break;
+  }
+}
+#endif
+
+void HomespeakComponent::media_play(const std::string &url) {
+#ifdef USE_HOMESPEAK_MEDIA
+  if (this->media_player_ == nullptr)
+    return;
+  // Only the server's own stream, on the host the link came in on (protocol 1.9; sounds.h media_url_ok). Plain
+  // http on the server's plain port: the media source needn't open a second TLS session.
+  if (!this->address_.has_value() || !::hs_core::media_url_ok(url, this->address_->host)) {
+    ESP_LOGW(TAG, "Not playing music from another host");
+    this->sat_.media_state(::hs_core::MediaState::ERROR, this->now_(), "not the server's URL");
+    return;
+  }
+  ESP_LOGI(TAG, "Music: playing the server's stream");
+  this->media_player_->make_call().set_media_url(url).perform();
+#else
+  (void) url;
+#endif
+}
+
+void HomespeakComponent::media_pause() {
+#ifdef USE_HOMESPEAK_MEDIA
+  if (this->media_player_ != nullptr)
+    this->media_player_->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
+#endif
+}
+
+void HomespeakComponent::media_resume() {
+#ifdef USE_HOMESPEAK_MEDIA
+  if (this->media_player_ != nullptr)
+    this->media_player_->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PLAY).perform();
+#endif
+}
+
+void HomespeakComponent::media_stop() {
+#ifdef USE_HOMESPEAK_MEDIA
+  if (this->media_player_ != nullptr)
+    this->media_player_->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+#endif
 }
 
 // ------------------------------------------------------------------------------------------------- SatelliteIO

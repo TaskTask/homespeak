@@ -187,6 +187,12 @@ struct FakeIO : SatelliteIO {
   std::optional<double> wall_time() override { return wall; }
   void set_mic(bool on) override { mic = on; }
   void log(int, const std::string &m) override { logs.push_back(m); }
+  // the board's music player (1.9): what it was told, in order
+  std::vector<std::string> media;
+  void media_play(const std::string &url) override { media.push_back("play " + url); }
+  void media_pause() override { media.push_back("pause"); }
+  void media_resume() override { media.push_back("resume"); }
+  void media_stop() override { media.push_back("stop"); }
   // the last message of type t, or an empty document
   JsonDocument last(const std::string &t) {
     for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
@@ -538,7 +544,7 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 8);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 9);
   CHECK(hello["caps"]["preroll"].as<bool>());
   CHECK(io.mic);  // the mic runs while linked and unmuted: the pre-roll ring needs it
   CHECK(hello["board"].isNull());  // no board set: not sent
@@ -1153,6 +1159,12 @@ static void test_fixtures() {
   sat.set_fw("satellite1-dev");
   sat.set_board("satellite1");
   sat.set_wake_words({"hey_jarvis", "okay_nabu"});
+  MediaCaps media;  // as homespeak.yaml configures the Satellite1's player (1.9)
+  media.formats = {"flac", "mp3", "wav"};
+  media.rates = {44100, 48000};
+  media.channels = 2;
+  media.buffer_s = 7.0f;
+  sat.set_media(media);
   sat.link_up(1000);
   check_fixture("device_hello.json", io.sent.empty() ? std::string() : io.sent.front());
 }
@@ -1415,6 +1427,133 @@ static void test_kept_timers() {
   }
 }
 
+// ------------------------------------------------------------------------------------------------------ music
+static void test_media_url_rules() {
+  // protocol 1.9: only /media/<id> on the host the link came in on, http or https, any port
+  CHECK(media_url_ok("http://homespeak.lan:8765/media/AbC_12-x", "homespeak.lan"));
+  CHECK(media_url_ok("https://homespeak.lan:8766/media/abc", "homespeak.lan"));
+  CHECK(media_url_ok("http://HomeSpeak.LAN/media/abc", "homespeak.lan"));
+  CHECK(media_url_ok("http://[fd00::5]:8765/media/abc", "fd00::5"));
+  CHECK(media_url_ok("http://192.168.1.5:8765/media/abc", "192.168.1.5"));
+  CHECK(!media_url_ok("http://other.lan:8765/media/abc", "homespeak.lan"));       // another host
+  CHECK(!media_url_ok("http://homespeak.lan.evil:8765/media/abc", "homespeak.lan"));
+  CHECK(!media_url_ok("http://homespeak.lan@evil:8765/media/abc", "homespeak.lan"));  // userinfo
+  CHECK(!media_url_ok("http://homespeak.lan:8765/sounds/rain.nsnd", "homespeak.lan"));  // not /media/
+  CHECK(!media_url_ok("http://homespeak.lan:8765/media/", "homespeak.lan"));
+  CHECK(!media_url_ok("http://homespeak.lan:8765/media/a?x=1", "homespeak.lan"));
+  CHECK(!media_url_ok("http://homespeak.lan:8765/media/../x", "homespeak.lan"));
+  CHECK(!media_url_ok("http://homespeak.lan:87x5/media/a", "homespeak.lan"));
+  CHECK(!media_url_ok("file:///media/a", "homespeak.lan"));
+  CHECK(!media_url_ok("ftp://homespeak.lan/media/a", "homespeak.lan"));
+  CHECK(!media_url_ok("http://homespeak.lan:8765/media/a", ""));
+  CHECK(!media_url_ok("http://[fd00::5]x/media/a", "fd00::5"));
+}
+
+static void test_media() {
+  Assets assets;
+  Mixer mixer(16000, 4);
+  {
+    FakeIO io;  // no media caps: no caps.media, and media.play is ignored
+    Satellite sat(io, mixer, assets);
+    sat.link_up(1000);
+    CHECK(io.last("hello")["caps"]["media"].isNull());
+    sat.handle_text(R"({"t":"media.play","url":"http://h/media/a","format":"flac"})", 1001);
+    CHECK(io.media.empty() && io.count("media.state") == 0);
+  }
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  CHECK_EQ(sat.media_duck_db(999), 0);  // no Homespeak music: other music on the player isn't turned down
+  MediaCaps caps;
+  caps.formats = {"flac", "mp3", "wav"};
+  caps.rates = {44100, 48000};
+  caps.channels = 2;
+  caps.buffer_s = 7.0f;
+  sat.set_media(caps);
+  sat.link_up(1000);
+  JsonDocument hello = io.last("hello");
+  JsonVariantConst m = hello["caps"]["media"];
+  CHECK_EQ(std::string(m["formats"][0] | ""), std::string("flac"));
+  CHECK_EQ(m["formats"].size(), size_t(3));
+  CHECK_EQ(m["rates"][1].as<int>(), 48000);
+  CHECK_EQ(m["channels"].as<int>(), 2);
+  CHECK_EQ(m["buffer_s"].as<double>(), 7.0);
+  CHECK(m["max_kbps"].isNull());
+  // play: the board is told the URL and the volume; the server hears buffering, then what the player says
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/a","format":"flac","rate":48000,"channels":2})",
+                  1001);
+  CHECK_EQ(io.media.back(), std::string("play http://h:8765/media/a"));
+  CHECK_EQ(sat.media_duck_db(1001), 18);  // volume 4: 6 steps of 3 dB down on the music's own input
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
+  sat.media_state(MediaState::STOPPED, 1001.5);  // the player's idle while the stream opens: still buffering
+  CHECK_EQ(io.count("media.state"), 1);
+  sat.media_state(MediaState::PLAYING, 1002);
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("playing"));
+  sat.media_state(MediaState::PLAYING, 1002.5);  // no change: nothing sent
+  CHECK_EQ(io.count("media.state"), 2);
+  const uint32_t rev = sat.revision();
+  sat.handle_text(R"({"t":"media.volume","level":7})", 1003);
+  CHECK_EQ(sat.media_duck_db(1003), 9);
+  CHECK(sat.revision() != rev);  // the YAML hears of it and sets the input's level
+  CHECK_EQ(io.last("media.state")["volume"].as<int>(), 7);
+  sat.handle_text(R"({"t":"media.volume","level":40})", 1003);
+  CHECK_EQ(sat.media_duck_db(1003), 0);
+  sat.handle_text(R"({"t":"media.volume","level":0})", 1003);
+  CHECK_EQ(sat.media_duck_db(1003), Satellite::kMediaSilentDb);
+  sat.handle_text(R"({"t":"media.volume","level":10})", 1003);
+  // a turn ducks the music by 20 dB more, on top of its volume (it isn't paused)
+  sat.handle_text(R"({"t":"turn_start","turn":1})", 1003);
+  CHECK_EQ(sat.media_duck_db(1003), Satellite::kMediaDuckDb);
+  CHECK(io.media.back() != std::string("pause"));
+  sat.handle_text(R"({"t":"turn_end","turn":1,"reason":"done"})", 1003.5);
+  CHECK_EQ(sat.media_duck_db(1004), 0);
+  sat.handle_text(R"({"t":"media.pause"})", 1004);
+  CHECK_EQ(io.media.back(), std::string("pause"));
+  sat.media_state(MediaState::PAUSED, 1004);
+  sat.handle_text(R"({"t":"media.pause"})", 1004);  // already paused: not told twice
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("pause")), 1);
+  sat.handle_text(R"({"t":"media.resume"})", 1005);
+  CHECK_EQ(io.media.back(), std::string("resume"));
+  sat.media_state(MediaState::PLAYING, 1005);
+  // the track ends: stopped, and the player's input is back at 0 dB for anyone else's music
+  sat.handle_text(R"({"t":"media.volume","level":4})", 1099);
+  sat.media_state(MediaState::STOPPED, 1100);
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("stopped"));
+  CHECK_EQ(sat.media_duck_db(1100), 0);
+  // a stream that never starts is an error after kMediaStartS, and the player is stopped
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/b"})", 1200);
+  sat.tick(1200 + Satellite::kMediaStartS - 1);
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
+  sat.tick(1200 + Satellite::kMediaStartS + 1);
+  JsonDocument e = io.last("media.state");
+  CHECK_EQ(std::string(e["state"] | ""), std::string("error"));
+  CHECK_EQ(std::string(e["error"] | ""), std::string("the stream didn't start"));
+  CHECK_EQ(io.media.back(), std::string("stop"));
+  // the board's own error, cut short
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/c"})", 1300);
+  sat.media_state(MediaState::ERROR, 1301, std::string(200, 'x'));
+  CHECK_EQ(std::string(io.last("media.state")["error"] | "").size(), size_t(80));
+  // stop
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/d"})", 1400);
+  sat.media_state(MediaState::PLAYING, 1401);
+  sat.handle_text(R"({"t":"media.stop"})", 1402);
+  CHECK_EQ(io.media.back(), std::string("stop"));
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("stopped"));
+  // the link going stops the music; the next link plays nothing until told
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/e"})", 1500);
+  sat.media_state(MediaState::PLAYING, 1501);
+  const size_t told = io.media.size();
+  sat.link_down(1502);
+  CHECK_EQ(io.media.size(), told + 1);
+  CHECK_EQ(io.media.back(), std::string("stop"));
+  CHECK(sat.media() == MediaState::STOPPED);
+  const int states = io.count("media.state");
+  sat.link_up(1510);
+  sat.media_state(MediaState::STOPPED, 1511);   // the player's idle after the relink: said once, as stopped
+  CHECK_EQ(io.count("media.state"), states + 1);
+  sat.handle_text(R"({"t":"media.play"})", 1512);  // no URL: ignored
+  CHECK_EQ(io.media.size(), told + 1);
+}
+
 int main() {
   test_fixtures();
   test_wire();
@@ -1432,6 +1571,8 @@ int main() {
   test_fw_offer();
   test_sound_fetch_rules();
   test_kept_timers();
+  test_media_url_rules();
+  test_media();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

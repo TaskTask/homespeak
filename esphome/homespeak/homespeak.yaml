@@ -83,6 +83,16 @@ homespeak:
   # loud turn (-8 dBFS) would pass full scale by 4 dB at x4. The limiter turns that word down instead (micgain.h).
   mic_gain: 4
   speaker: homespeak_resampling_speaker
+  # Music (protocol 1.9, D120): Homespeak plays its music on FutureProofHomes' HTTP media player, from the server's
+  # own stream (plain http on its plain port, so no second TLS session). The player's pipeline takes FLAC, MP3 and
+  # WAV, stereo, resampled to the mixer's 48 kHz; buffer_s is what the 1 MB buffer below holds of stereo FLAC
+  # (about 137 KB/s), so the server picks FLAC on a good link and MP3 320 on a weak one.
+  media:
+    media_player: external_media_player
+    formats: [flac, mp3, wav]
+    rates: [44100, 48000]
+    channels: 2
+    buffer_s: 7
   wake_words: [hey_jarvis, okay_nabu]
   # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch. Not effectively_muted():
   # that is also true while the XMOS reading is over 100 ms old (UNKNOWN), so a busy loop (a wake) read as a mute
@@ -94,13 +104,15 @@ homespeak:
     - lambda: |-
         // The stop word stops a ringing timer, or a reply, without the wake word.
         if (id(hs).wants_stop_word()) id(stop).enable(); else id(stop).disable();
+    # The music's input: its volume while Homespeak's music plays, 20 dB more while a turn, a reply, a cue or a ring
+    # is on (music ducks, it isn't paused); media_duck_db() says both.
     - if:
         condition:
           lambda: return id(hs).wants_duck();
         then:
           - mixer_speaker.apply_ducking:
               id: media_mixing_input
-              decibel_reduction: 20
+              decibel_reduction: !lambda return id(hs).media_duck_db();
               duration: 0s
         else:
           - if:
@@ -110,7 +122,7 @@ homespeak:
               then:
                 - mixer_speaker.apply_ducking:
                     id: media_mixing_input
-                    decibel_reduction: 0
+                    decibel_reduction: !lambda return id(hs).media_duck_db();
                     duration: 1s
     - script.execute: control_leds
 
@@ -149,8 +161,16 @@ media_player:
           then:
             - mixer_speaker.apply_ducking:
                 id: media_mixing_input
-                decibel_reduction: 0
+                decibel_reduction: !lambda return id(hs).media_duck_db();
                 duration: 1s
+
+# Homespeak's music stream (1.9): 1 MB of buffer (FutureProofHomes' is 500 KB, about 3.6 s of stereo FLAC), in
+# PSRAM with its task's stack, to ride out a 2.4 GHz Wi-Fi gap without taking internal RAM (#137).
+media_source:
+  - platform: audio_http
+    id: !extend http_media_source
+    buffer_size: 1000000
+    task_stack_in_psram: true
 
 binary_sensor:
   - platform: gpio

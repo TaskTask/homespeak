@@ -16,8 +16,9 @@
 namespace hs_core {
 
 constexpr int kProtoMajor = 1;
-constexpr int kProtoMinor = 8;  // 1.3: `board` and `variant` in hello; 1.4: the wake pre-roll (#82); 1.7: caps.notices (#95);
-                                // 1.8: sound.fetch's full sha256 and same-origin rule (#26)
+constexpr int kProtoMinor = 9;  // 1.3: `board` and `variant` in hello; 1.4: the wake pre-roll (#82); 1.7: caps.notices (#95);
+                                // 1.8: sound.fetch's full sha256 and same-origin rule (#26); 1.9: music (caps.media,
+                                // media.*, D120)
 
 // The device ID from the Wi-Fi MAC: the board's prefix and the last three bytes in lower-case hex
 // ("satellite1-a1b2c3"). It is the pair link's hw and the name the device connects as. Never configured or stored:

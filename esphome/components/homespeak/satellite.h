@@ -80,6 +80,21 @@ struct DeviceDiag {
   uint32_t wifi_drops = 0;  // Wi-Fi lost since boot
 };
 
+// Music on the device (protocol 1.9, D120): what the board's media player can take, sent in hello as caps.media.
+// No formats: the device plays no music (no caps.media).
+struct MediaCaps {
+  std::vector<std::string> formats;  // flac, mp3, aac, wav: in the device's order of preference
+  std::vector<int> rates;            // Hz
+  int channels = 2;
+  float buffer_s = 0.0f;  // seconds of music the player holds
+  int max_kbps = 0;       // 0: no limit
+  bool enabled() const { return !this->formats.empty(); }
+};
+
+// The board's music player, as media.state says it.
+enum class MediaState : uint8_t { STOPPED, PLAYING, PAUSED, BUFFERING, ERROR };
+const char *media_state_name(MediaState s);
+
 // What the satellite needs from the board.
 class SatelliteIO {
  public:
@@ -98,6 +113,14 @@ class SatelliteIO {
   // when there is none; the caller then does without (no pre-roll), never aborts.
   virtual void *alloc_big(size_t bytes) { return std::malloc(bytes); }
   virtual void free_big(void *p) { std::free(p); }
+  // The board's music player (protocol 1.9). media_play gets only a URL on the link's host (media_url_ok is the
+  // board's to check, with the host it connected to; a refusal answers with media_state ERROR). The music's volume
+  // is not the player's (on the Satellite1 that is the DAC's, shared with replies and sleep sounds): it is
+  // media_duck_db, an attenuation of the music's own mixer input.
+  virtual void media_play(const std::string &url) { (void) url; }
+  virtual void media_pause() {}
+  virtual void media_resume() {}
+  virtual void media_stop() {}
   // The board's health for hello; false: none (no `diag` is sent).
   virtual bool diag(DeviceDiag &out) {
     (void) out;
@@ -128,6 +151,8 @@ class Satellite {
   static constexpr double kDoorbellS = 2.5;  // the doorbell's sweep
   // PSRAM kept for downloaded sleep sounds (8 MB in all, shared with the audio pipeline and the wake word models).
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
+  // A music stream that hasn't started playing this long after media.play is an error (the player stays idle).
+  static constexpr double kMediaStartS = 15.0;
 
   Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
   ~Satellite();
@@ -143,6 +168,8 @@ class Satellite {
   }
   void set_wake_words(std::vector<std::string> w) { this->wake_words_ = std::move(w); }
   void set_aec(bool aec) { this->aec_ = aec; }
+  void set_media(MediaCaps caps) { this->media_caps_ = std::move(caps); }
+  bool has_media() const { return this->media_caps_.enabled(); }
 
   // ---- kept across restarts (#28)
   // At boot, before the first link: the timers and the clock from SatelliteIO::save_state. The device then rings
@@ -184,6 +211,18 @@ class Satellite {
   void sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now,
                      const std::string &sha256 = "", bool checked = false);
   void sound_generated(const std::string &id, std::shared_ptr<int16_t> pcm, size_t n, double now);
+
+  // ---- the board's music player changed (protocol 1.9): sent as media.state when it differs from the last one
+  // sent. `error`: a short reason, with ERROR.
+  void media_state(MediaState s, double now, const std::string &error = "");
+  MediaState media() const { return this->media_; }
+  int media_volume() const { return this->media_volume_; }
+  // What the music's mixer input is turned down by, in dB: its volume (10 is 0 dB, each step down kMediaStepDb,
+  // 0 silent) and, while a turn, a reply, a cue or a ring is on, the duck as well (music ducks, it isn't paused).
+  static constexpr int kMediaStepDb = 3;
+  static constexpr int kMediaSilentDb = 60;
+  static constexpr int kMediaDuckDb = 20;
+  int media_duck_db(double now) const;
 
   // Times the link came up since boot (sent in hello's diag: 1 on the first link).
   uint32_t links() const { return this->links_; }
@@ -305,6 +344,13 @@ class Satellite {
   };
   std::optional<PendingPlay> pending_play_;
   std::string last_sound_report_;
+  // music (1.9)
+  MediaCaps media_caps_;
+  MediaState media_ = MediaState::STOPPED;
+  int media_volume_ = 4;  // 0..10, what the server last set
+  double media_since_ = 0.0;  // when the last media.play came (a stream that never starts is an error)
+  std::string last_media_report_;
+  void report_media_(const std::string &error = "");
   uint32_t revision_ = 0;
 };
 
