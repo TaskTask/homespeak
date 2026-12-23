@@ -942,8 +942,10 @@ static void test_sound_checked_on_the_worker() {
   sat.link_up(1002);
   auto hello = io.last("hello");
   bool listed = false;
-  for (JsonVariantConst s : hello["caps"]["sounds"].as<JsonArrayConst>())
-    listed = listed || (std::string(s["id"] | "") == "surf" && std::string(s["hash"] | "") == sha.substr(0, 16));
+  JsonArrayConst held = hello["caps"]["sounds"].as<JsonArrayConst>();
+  for (size_t k = 0; k < held.size(); k++)
+    listed = listed ||
+             (std::string(held[k]["id"] | "") == "surf" && std::string(held[k]["hash"] | "") == sha.substr(0, 16));
   CHECK(listed);
   sat.sound_fetched("surf2", bad, blob.size(), 1003);
   CHECK(!io.last("sound.fetched")["ok"].as<bool>());
