@@ -20,6 +20,7 @@
 #include "micgain.h"
 #include "mixer.h"
 #include "pairing.h"
+#include "reconnect.h"
 #include "satellite.h"
 #include "sha256.h"
 #include "sounds.h"
@@ -1278,6 +1279,57 @@ static void test_diag_message() {
   CHECK_EQ(io.last("diag")["diag"]["links"].as<int>(), 2);
 }
 
+// The link is tried again forever (#166): backoff on failed connects, a lookup after a few, and a lookup that finds
+// nothing goes back to the known address. The server's advert may be off, and the device then searched forever.
+static void test_reconnect_forever() {
+  using R = Reconnect;
+  int failures = 0;
+  // a link that drops (it had come up) doesn't count: try again in 2 s
+  auto r = R::link_lost(failures, false, true);
+  CHECK_EQ(failures, 0);
+  CHECK(!r.find && r.delay_s == 2.0);
+  // failed connects back off 2, 5, 10, 30, then look the server up
+  const double want[] = {2, 5, 10, 30};
+  for (double w : want) {
+    r = R::link_lost(failures, true, true);
+    CHECK(!r.find);
+    CHECK_EQ(r.delay_s, w);
+  }
+  r = R::link_lost(failures, true, true);
+  CHECK(r.find);
+  CHECK_EQ(failures, 0);
+  // the lookup finds nothing: back to the known address, and the backoff starts again
+  r = R::find_failed(true);
+  CHECK(!r.find);
+  CHECK_EQ(r.delay_s, 2.0);
+  // round and round, for a day of a server that is gone: every step is a connect or a lookup, never a stop, and
+  // never more than a minute apart
+  int connects = 0, finds = 0;
+  double t = 0;
+  bool finding = false;
+  while (t < 86400) {
+    r = finding ? R::find_failed(true) : R::link_lost(failures, true, true);
+    CHECK(r.delay_s > 0 && r.delay_s <= 60);
+    t += r.delay_s;
+    finding = r.find;
+    (r.find ? finds : connects)++;
+  }
+  CHECK(connects > 1000);
+  CHECK(finds > 100);
+  // a typed server is never looked up: the backoff stays at a minute
+  failures = 0;
+  for (int i = 0; i < 20; i++)
+    r = R::link_lost(failures, true, false);
+  CHECK(!r.find);
+  CHECK_EQ(r.delay_s, 60.0);
+  // no address known yet (first boot): only looking again makes sense
+  r = R::find_failed(false);
+  CHECK(r.find);
+  CHECK_EQ(r.delay_s, R::kFindAgainS);
+  // the watchdogs give the client's own 10 s network timeout room
+  CHECK(R::kConnectTimeoutS > 10.0);
+}
+
 static void test_fixtures() {
   check_fixture("pair_hello.json", pair_hello("satellite1-a1b2c3", "satellite1-dev", "satellite1"));
   Assets assets;
@@ -1698,6 +1750,7 @@ int main() {
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_diag_message();
+  test_reconnect_forever();
   test_fw_offer();
   test_sound_fetch_rules();
   test_kept_timers();

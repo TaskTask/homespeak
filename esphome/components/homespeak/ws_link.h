@@ -39,6 +39,9 @@ class WsLink {
   void close();
   // An old client is still being torn down: open() waits for it, so two TLS sessions never hold memory at once.
   static bool closing();
+  // Last resort (#166): the teardown task has been stuck past Reconnect::kReapStuckS. Its clients are given up (their
+  // memory is lost) and a new teardown task takes the next ones, so the link can be opened again.
+  static void abandon_closing();
   bool is_open() const { return this->client_ != nullptr; }
   bool connected() const;
   bool send_text(const std::string &text, uint32_t timeout_ms = 200);

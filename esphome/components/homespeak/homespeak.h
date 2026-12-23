@@ -36,6 +36,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
+#include "reconnect.h"
 #include "ws_link.h"
 
 namespace esphome::homespeak {
@@ -155,6 +156,8 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void handle_pair_event_(const WsLink::Event &e);
   void handle_device_event_(const WsLink::Event &e);
   void link_lost_(bool count_failure);
+  void link_watchdog_(double now);
+  void find_failed_();
   void save_pairing_(const std::string &token);
   void forget_token_();
   void write_stored_();
@@ -196,6 +199,9 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   Phase after_backoff_ = Phase::FIND;
   double retry_at_ = 0.0;
   int failures_ = 0;
+  double phase_since_ = 0.0;    // when phase_ last changed (the watchdogs, #166)
+  double dead_since_ = 0.0;     // CONNECTED, and the client has said down since then with no event (0: up)
+  double closing_since_ = 0.0;  // BACKOFF has waited for the last link's teardown since then (0: not waiting)
   int unauthorized_ = 0;
   bool attempted_ = false;
   std::optional<::hs_core::ServerAddress> address_;
