@@ -88,7 +88,9 @@ void Satellite::link_up(double now) {
   this->offline_ = false;
   this->links_++;
   this->alloc_pre_();
-  this->hello_();
+  this->hello_();  // carries the health: the next `diag` is a period away
+  this->next_diag_at_ = now + kDiagS;
+  this->diag_why_ = "periodic";
   this->update_mic_();
   this->report_sound_(true, now);
   this->changed_();
@@ -97,6 +99,7 @@ void Satellite::link_up(double now) {
 void Satellite::link_down(double now) {
   this->connected_ = false;
   this->offline_ = true;
+  this->next_diag_at_ = 0.0;
   if (this->media_ != MediaState::STOPPED) {
     // the stream is the server's (its relay ends with the link): a relinked device plays nothing until told
     this->io_.media_stop();
@@ -109,6 +112,26 @@ void Satellite::link_down(double now) {
   this->stop_pre_();
   this->update_mic_();
   this->changed_();
+}
+
+// The board's health as hello's `diag` (1.3) and the `diag` message's (1.10).
+static void put_diag(JsonObject diag, const DeviceDiag &d, uint32_t links) {
+  if (d.rssi.has_value())
+    diag["rssi"] = *d.rssi;
+  if (!d.bssid.empty())
+    diag["bssid"] = d.bssid;
+  if (d.channel > 0)
+    diag["channel"] = d.channel;
+  if (!d.reset.empty())
+    diag["reset"] = d.reset;
+  diag["uptime_s"] = d.uptime_s;
+  diag["heap_free"] = d.heap_free;
+  diag["heap_min"] = d.heap_min;
+  if (d.heap_largest > 0)
+    diag["heap_largest"] = d.heap_largest;
+  diag["psram_free"] = d.psram_free;
+  diag["wifi_drops"] = d.wifi_drops;
+  diag["links"] = links;
 }
 
 void Satellite::hello_() {
@@ -144,23 +167,8 @@ void Satellite::hello_() {
   // How much reply audio the device can hold, so the server may send that much ahead and ride out a Wi-Fi stall.
   caps["playout_s"] = this->mixer_.speech_capacity_s();
   DeviceDiag d;
-  if (this->io_.diag(d)) {
-    JsonObject diag = doc["diag"].to<JsonObject>();
-    if (d.rssi.has_value())
-      diag["rssi"] = *d.rssi;
-    if (!d.bssid.empty())
-      diag["bssid"] = d.bssid;
-    if (d.channel > 0)
-      diag["channel"] = d.channel;
-    if (!d.reset.empty())
-      diag["reset"] = d.reset;
-    diag["uptime_s"] = d.uptime_s;
-    diag["heap_free"] = d.heap_free;
-    diag["heap_min"] = d.heap_min;
-    diag["psram_free"] = d.psram_free;
-    diag["wifi_drops"] = d.wifi_drops;
-    diag["links"] = this->links_;
-  }
+  if (this->io_.diag(d))
+    put_diag(doc["diag"].to<JsonObject>(), d, this->links_);
   if (this->pre_ != nullptr)
     caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
   if (this->media_caps_.enabled()) {  // 1.9: the board's media player plays music (D120)
@@ -911,6 +919,8 @@ void Satellite::tick(double now) {
   }
   if (this->connected_)
     this->report_sound_(false, now);
+  if (this->connected_ && this->next_diag_at_ > 0.0 && now >= this->next_diag_at_)
+    this->report_diag_(now);
   const bool ringing = this->ringing(now);
   if (ringing != this->was_ringing_) {  // a ring that ended by itself: the LEDs, ducking and the stop word follow
     this->was_ringing_ = ringing;
@@ -964,6 +974,36 @@ void Satellite::report_sound_(bool force, double now) {
     if (this->send_(j))
       this->last_sound_report_ = j;
   }
+  const bool playing = this->mixer_.playing();
+  if (playing != this->last_playing_) {
+    this->last_playing_ = playing;
+    this->diag_soon_(playing ? "sound_started" : "sound_stopped", now);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- health
+// A `diag` (1.10) kDiagAfterS from now, unless one is due sooner; `why` says what it follows.
+void Satellite::diag_soon_(const char *why, double now) {
+  if (!this->connected_ || this->next_diag_at_ <= 0.0)
+    return;
+  if (now + kDiagAfterS < this->next_diag_at_) {
+    this->next_diag_at_ = now + kDiagAfterS;
+    this->diag_why_ = why;
+  }
+}
+
+void Satellite::report_diag_(double now) {
+  this->next_diag_at_ = now + kDiagS;
+  const std::string why = this->diag_why_;
+  this->diag_why_ = "periodic";
+  DeviceDiag d;
+  if (!this->io_.diag(d))
+    return;
+  JsonDocument m;
+  m["t"] = "diag";
+  m["why"] = why;
+  put_diag(m["diag"].to<JsonObject>(), d, this->links_);
+  this->send_(to_json(m));
 }
 
 // Downloaded sounds stay in PSRAM up to kHeldBudget: before another download, let go of the least recently played
@@ -1045,6 +1085,7 @@ void Satellite::sound_fetched(const std::string &id, std::shared_ptr<uint8_t> bl
   m["id"] = id;
   m["ok"] = ok;
   this->send_(to_json(m));
+  this->diag_soon_("sound_fetched", now);  // a download is the likeliest internal RAM low point (#166)
   if (ok && this->pending_play_ && this->pending_play_->id == id) {
     PendingPlay p = *this->pending_play_;
     this->play_sound_(p.id, p.volume, p.minutes, now);

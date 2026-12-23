@@ -544,7 +544,7 @@ static void test_satellite() {
   CHECK(sat.led_state(0) == LedState::OFFLINE);
   sat.link_up(1000);
   auto hello = io.last("hello");
-  CHECK_EQ(hello["proto"]["minor"].as<int>(), 9);
+  CHECK_EQ(hello["proto"]["minor"].as<int>(), 10);
   CHECK(hello["caps"]["preroll"].as<bool>());
   CHECK(io.mic);  // the mic runs while linked and unmuted: the pre-roll ring needs it
   CHECK(hello["board"].isNull());  // no board set: not sent
@@ -927,8 +927,10 @@ struct DiagIO : FakeIO {
     out.heap_min = 48000;
     out.psram_free = 4200000;
     out.wifi_drops = 1;
+    out.heap_largest = heap_largest;
     return true;
   }
+  uint32_t heap_largest = 0;  // 0: the board doesn't say (no heap_largest)
 };
 
 // A sound the worker already hashed and CRC-checked (#137): the loop takes its SHA-256 as given and doesn't go over
@@ -1202,12 +1204,78 @@ static void test_hello_diag() {
   CHECK_EQ(h["diag"]["uptime_s"].as<int>(), 42);
   CHECK_EQ(h["diag"]["heap_free"].as<int>(), 61000);
   CHECK_EQ(h["diag"]["heap_min"].as<int>(), 48000);
+  CHECK(h["diag"]["heap_largest"].isNull());  // the board didn't say
   CHECK_EQ(h["diag"]["psram_free"].as<int>(), 4200000);
   CHECK_EQ(h["diag"]["wifi_drops"].as<int>(), 1);
   CHECK_EQ(h["diag"]["links"].as<int>(), 1);
   sat.link_down(1010);
   sat.link_up(1020);
   CHECK_EQ(io.last("hello")["diag"]["links"].as<int>(), 2);  // a reconnect: the link came up twice since boot
+}
+
+// The `diag` message (1.10, #166): the health every kDiagS while linked, and kDiagAfterS after a sleep sound starts
+// or a download ends, so the server's log shows where internal RAM goes.
+static void test_diag_message() {
+  Assets assets;
+  {
+    FakeIO io;  // no health from the board: no diag, ever
+    Mixer mixer(16000, 4);
+    Satellite sat(io, mixer, assets);
+    sat.link_up(1000);
+    sat.tick(1000 + Satellite::kDiagS + 1);
+    CHECK_EQ(io.count("diag"), 0);
+  }
+  DiagIO io;
+  io.heap_largest = 30000;
+  Mixer mixer(16000, 4);
+  Satellite sat(io, mixer, assets);
+  sat.link_up(1000);
+  CHECK_EQ(io.last("hello")["diag"]["heap_largest"].as<int>(), 30000);
+  sat.tick(1000 + Satellite::kDiagS - 1);
+  CHECK_EQ(io.count("diag"), 0);  // the hello carried it
+  sat.tick(1000 + Satellite::kDiagS);
+  CHECK_EQ(io.count("diag"), 1);
+  auto d = io.last("diag");
+  CHECK_EQ(std::string(d["why"] | ""), std::string("periodic"));
+  CHECK_EQ(d["diag"]["heap_free"].as<int>(), 61000);
+  CHECK_EQ(d["diag"]["heap_min"].as<int>(), 48000);
+  CHECK_EQ(d["diag"]["heap_largest"].as<int>(), 30000);
+  CHECK_EQ(d["diag"]["links"].as<int>(), 1);
+  // a sleep sound starts: a diag kDiagAfterS later, once the board's audio is running
+  const double t = 1000 + Satellite::kDiagS + 10;
+  sat.handle_text(R"({"t":"sound.play","sound":"brown","volume":4})", t);
+  size_t gn = 0;
+  auto pcm = render_recipe(*recipe_for("brown"), 5.0f, 16000, gn);
+  sat.sound_generated("brown", pcm, gn, t);
+  CHECK(mixer.playing());
+  sat.tick(t + Satellite::kDiagAfterS - 1);
+  CHECK_EQ(io.count("diag"), 1);
+  sat.tick(t + Satellite::kDiagAfterS);
+  CHECK_EQ(io.count("diag"), 2);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("sound_started"));
+  // then periodic again, a whole period after that one
+  sat.tick(t + Satellite::kDiagAfterS + Satellite::kDiagS - 1);
+  CHECK_EQ(io.count("diag"), 2);
+  sat.tick(t + Satellite::kDiagAfterS + Satellite::kDiagS);
+  CHECK_EQ(io.count("diag"), 3);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("periodic"));
+  // a download that ends
+  const double f = t + 2 * Satellite::kDiagS - 100;
+  sat.sound_fetched("rain", nullptr, 0, f);
+  sat.tick(f + Satellite::kDiagAfterS);
+  CHECK_EQ(io.count("diag"), 4);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("sound_fetched"));
+  // offline: nothing is sent, and the next link starts the period again from its hello
+  sat.link_down(f + 10);
+  sat.tick(f + 10 + 2 * Satellite::kDiagS);
+  CHECK_EQ(io.count("diag"), 4);
+  const double u = f + 20 + 2 * Satellite::kDiagS;
+  sat.link_up(u);
+  sat.tick(u + Satellite::kDiagS - 1);
+  CHECK_EQ(io.count("diag"), 4);
+  sat.tick(u + Satellite::kDiagS);
+  CHECK_EQ(io.count("diag"), 5);
+  CHECK_EQ(io.last("diag")["diag"]["links"].as<int>(), 2);
 }
 
 static void test_fixtures() {
@@ -1629,6 +1697,7 @@ int main() {
   test_preroll_skips_own_voice();
   test_ring_alerts_and_doorbell();
   test_hello_diag();
+  test_diag_message();
   test_fw_offer();
   test_sound_fetch_rules();
   test_kept_timers();

@@ -152,7 +152,7 @@ def test_the_satellite1s_hello_gets_flac_48k():
     from homespeak.voice.devices.hub import parse_diag
     from homespeak.voice.media.formats import choose, parse_media_caps
     hello = json.loads((ROOT / "esphome" / "tests" / "fixtures" / "device_hello.json").read_text())
-    assert hello["proto"] == {"major": 1, "minor": 9}
+    assert hello["proto"] == {"major": 1, "minor": 10}
     caps = parse_media_caps(hello["caps"]["media"])
     f = choose(caps, parse_diag(hello["diag"]))
     assert (f.codec, f.rate, f.channels, f.bits) == ("flac", 48000, 2, 16)

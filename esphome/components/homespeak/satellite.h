@@ -78,6 +78,7 @@ struct DeviceDiag {
   uint32_t heap_min = 0;    // the least internal RAM free since boot
   uint32_t psram_free = 0;
   uint32_t wifi_drops = 0;  // Wi-Fi lost since boot
+  uint32_t heap_largest = 0;  // the largest free block of internal RAM (1.10): what one allocation can still get
 };
 
 // Music on the device (protocol 1.9, D120): what the board's media player can take, sent in hello as caps.media.
@@ -121,7 +122,7 @@ class SatelliteIO {
   virtual void media_pause() {}
   virtual void media_resume() {}
   virtual void media_stop() {}
-  // The board's health for hello; false: none (no `diag` is sent).
+  // The board's health for hello and the `diag` message (1.10); false: none (no `diag` is sent).
   virtual bool diag(DeviceDiag &out) {
     (void) out;
     return false;
@@ -158,6 +159,11 @@ class Satellite {
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
   // A music stream that hasn't started playing this long after media.play is an error (the player stays idle).
   static constexpr double kMediaStartS = 15.0;
+  // The health (`diag`, 1.10, #166) goes to the server this often while linked, and this long after a sleep sound
+  // starts or stops or a download ends (once the board's audio pipeline has started or stopped), so its log shows
+  // whether internal RAM steps down per relink, per play or per download.
+  static constexpr double kDiagS = 600.0;
+  static constexpr double kDiagAfterS = 5.0;
 
   Satellite(SatelliteIO &io, Mixer &mixer, const Assets &assets);
   ~Satellite();
@@ -258,6 +264,8 @@ class Satellite {
   bool send_(const std::string &json) { return this->io_.send_text(json); }
   void hello_();
   void report_sound_(bool force, double now);
+  void report_diag_(double now);
+  void diag_soon_(const char *why, double now);
   std::string sound_report_json_(double now);
   void apply_config_(const void *json_object);
   void set_timers_(const void *json_array, double now);
@@ -350,6 +358,9 @@ class Satellite {
   };
   std::optional<PendingPlay> pending_play_;
   std::string last_sound_report_;
+  bool last_playing_ = false;    // the last sound.state sent said a sound was playing
+  double next_diag_at_ = 0.0;    // when the next `diag` goes (0: not linked)
+  std::string diag_why_ = "periodic";
   // music (1.9)
   MediaCaps media_caps_;
   MediaState media_ = MediaState::STOPPED;
