@@ -217,3 +217,28 @@ def test_the_conversations_by_cost_and_whom():
     assert len(page["sessions"]) == 2 and page["next_offset"] == 2
     summary = turns_api.sessions_page(log, {})["sessions"]
     assert next(s for s in summary if s["id"] == "s-a")["usd"] == pytest.approx(0.03)
+
+
+async def test_a_fish_voice_that_falls_back_is_billed_as_the_voice_that_spoke(monkeypatch, toolset, ctx):
+    from homespeak.voice.speech.fish import FishTTS
+    monkeypatch.delenv("FISH_AUDIO_API_KEY", raising=False)
+    monkeypatch.delenv("FISH_AUDIO_TOKEN", raising=False)
+    monkeypatch.setattr("homespeak.voice.speech.fish.key", lambda name: "")
+    fallback = FakeTTS()
+    fallback.name = "elevenlabs/eleven_flash_v2_5"
+    fish = FishTTS("v", model="s2-pro", fallback=fallback)
+    meter = {}
+    assert [c async for c in fish.synthesize("hi", meter=meter)]
+    assert meter == {"model": "elevenlabs/eleven_flash_v2_5"}
+    # through the chain brain: the turn's meter names the fallback, not Fish
+    brain = ChainBrain("test", "S", ScriptedLLM([[text("Hello there."), DONE]]), None, fish)
+    log = TurnLog(None)
+    recorder = Recorder(rec(), log=log)
+    await brain.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=recorder, text="hi"))
+    assert recorder.rec.usage["tts"] == [{"model": "elevenlabs/eleven_flash_v2_5", "chars": len("Hello there.")}]
+
+
+def test_fish_free_model_costs_nothing():
+    p = Prices()
+    assert p.price("tts_per_1k_chars", "fish/s2.1-pro-free") == 0.0
+    assert p.price("tts_per_1k_chars", "fish/s2-pro") == 0.015

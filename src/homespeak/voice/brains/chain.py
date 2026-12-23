@@ -390,19 +390,28 @@ class ChainBrain:
                 # the hub swaps a filler for one soft cue at night: filler_start marks where it goes (D115)
                 data = {"filler": True, "filler_start": True} if filler else {}
                 carry = b""
-                await turn.emit(TurnEvent("tts_usage", tts_usage(tts, text, kw.get("language"))))
-                async for pcm in tts.synthesize(text, **kw):
-                    if turn.cancelled.is_set():
-                        return
-                    if not clock["start"] or left() <= 0:      # playing from now (the first audio, or after a gap)
-                        clock["start"], clock["samples"] = time.monotonic(), 0
-                    clock["samples"] += len(pcm) // 2
-                    pcm = carry + pcm
-                    cut = len(pcm) - len(pcm) % FRAME_BYTES
-                    carry = pcm[cut:]
-                    if cut:
-                        audio.put_nowait((pcm[:cut], data))
-                        data = {"filler": True} if filler else data   # filler_start on its first chunk only
+                meter: dict[str, str] = {}
+                if getattr(tts, "takes_meter", False):
+                    kw = {**kw, "meter": meter}         # which voice spoke (a Fish voice may fall back)
+                try:
+                    async for pcm in tts.synthesize(text, **kw):
+                        if turn.cancelled.is_set():
+                            return
+                        if not clock["start"] or left() <= 0:      # playing from now (the first audio, or a gap)
+                            clock["start"], clock["samples"] = time.monotonic(), 0
+                        clock["samples"] += len(pcm) // 2
+                        pcm = carry + pcm
+                        cut = len(pcm) - len(pcm) % FRAME_BYTES
+                        carry = pcm[cut:]
+                        if cut:
+                            audio.put_nowait((pcm[:cut], data))
+                            data = {"filler": True} if filler else data   # filler_start on its first chunk only
+                finally:                                # billed once sent, whether or not it all played
+                    try:
+                        await turn.emit(TurnEvent("tts_usage", tts_usage(tts, text, kw.get("language"),
+                                                                         meter.get("model"))))
+                    except Exception:  # noqa: BLE001 - the meter never fails the turn
+                        pass
                 if carry:
                     audio.put_nowait((carry, data))
                 if not filler and not other:

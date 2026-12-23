@@ -41,7 +41,7 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
     # US dollars per 1,000 characters sent to text to speech
     "tts_per_1k_chars": {
         "elevenlabs/eleven_flash": 0.05, "elevenlabs/eleven_turbo": 0.05, "elevenlabs/eleven": 0.10,
-        "fish/": 0.015, "fake": 0.0,
+        "fish/": 0.015, "fish/s2.1-pro-free": 0.0, "fake": 0.0,      # the free model needs no credit
     },
 }
 PARTS = ("llm", "stt", "keyterms", "tts")

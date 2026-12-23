@@ -29,9 +29,14 @@ class TTS(Protocol):
         """16 kHz mono PCM chunks for one piece of text."""
 
 
-def tts_usage(tts: object, text: str, language: str | None = None) -> dict:
-    """What one request to `tts` is billed on, for the turn's cost (turnlog/cost.py): the model it goes to (a line
-    in another language may go to another one) and its characters (previous_text and next_text aren't billed)."""
+def billed_name(tts: object, language: str | None = None) -> str:
+    """The model a request to `tts` goes to, as the cost's price list names it (turnlog/cost.py)."""
     billed = getattr(tts, "billed_model", None)
-    model = billed(language) if callable(billed) else getattr(tts, "name", "")
-    return {"model": str(model or ""), "chars": len(text or "")}
+    return str((billed(language) if callable(billed) else getattr(tts, "name", "")) or "")
+
+
+def tts_usage(tts: object, text: str, language: str | None = None, used: str | None = None) -> dict:
+    """What one request to `tts` is billed on, for the turn's cost (turnlog/cost.py): the model it goes to (a line
+    in another language may go to another one; `used`: the one it went to, when the voice said, e.g. a Fish voice
+    that fell back) and its characters (previous_text and next_text aren't billed)."""
+    return {"model": used or billed_name(tts, language), "chars": len(text or "")}
