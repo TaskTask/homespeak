@@ -922,6 +922,33 @@ struct DiagIO : FakeIO {
   }
 };
 
+// A sound the worker already hashed and CRC-checked (#137): the loop takes its SHA-256 as given and doesn't go over
+// the blob again; without that (an older caller) the CRC is checked on the loop as before.
+static void test_sound_checked_on_the_worker() {
+  Assets assets;
+  Mixer mixer(16000, 2);
+  FakeIO io;
+  Satellite sat(io, mixer, assets);
+  sat.set_fw("satellite1-test");
+  sat.link_up(1000);
+  std::vector<int16_t> tone(5000, 3000);
+  auto blob = make_nsnd(tone, 24000, "surf");
+  auto bad = std::shared_ptr<uint8_t>(new uint8_t[blob.size()], std::default_delete<uint8_t[]>());
+  std::memcpy(bad.get(), blob.data(), blob.size());
+  bad.get()[blob.size() - 1] ^= 0xFF;  // a CRC the loop would reject: proof it isn't checked again there
+  const std::string sha(64, 'c');
+  sat.sound_fetched("surf", bad, blob.size(), 1001, sha, true);
+  CHECK(io.last("sound.fetched")["ok"].as<bool>());
+  sat.link_up(1002);
+  auto hello = io.last("hello");
+  bool listed = false;
+  for (JsonVariantConst s : hello["caps"]["sounds"].as<JsonArrayConst>())
+    listed = listed || (std::string(s["id"] | "") == "surf" && std::string(s["hash"] | "") == sha.substr(0, 16));
+  CHECK(listed);
+  sat.sound_fetched("surf2", bad, blob.size(), 1003);
+  CHECK(!io.last("sound.fetched")["ok"].as<bool>());
+}
+
 // A board without PSRAM for the 48 KB ring: no pre-roll, never an abort. The mic opens at turn_start (as before 1.4).
 static void test_satellite_without_psram() {
   Assets assets;
@@ -1326,6 +1353,7 @@ int main() {
   test_mixer();
   test_satellite();
   test_satellite_without_psram();
+  test_sound_checked_on_the_worker();
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_fw_offer();
