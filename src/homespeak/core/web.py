@@ -27,7 +27,7 @@ from ..paths import config_dir, data_dir
 from ..screens.engine import screens_port
 from ..voice.auth import hash_token, parse_tokens
 from ..voice.control import control_port, read_token
-from .capabilities import resolve as resolve_caps
+from .capabilities import Seen as CapsSeen, resolve as resolve_caps
 from .firmware import FirmwareFeed, parse_fw
 from .firmware_updates import FirmwareUpdates, UpdateRefused
 from .auth import COOKIE, Sessions, client_of, set_session_cookie
@@ -163,6 +163,8 @@ class Core:
         self.store = store
         # in memory and never polling unless given one (make_core gives the real one, in data/firmware)
         self.firmware = firmware if firmware is not None else FirmwareFeed(None)
+        # what each device last said it can do (data/devices/caps.json), next to data/firmware
+        self.caps_seen = CapsSeen(self.firmware.root.parent / "devices" if self.firmware.root else None)
         self.updates = FirmwareUpdates(self.firmware.root, self.firmware, self._control_for_updates,
                                        self.voice_status, self.screens_status)
         self.secrets = secrets
@@ -852,6 +854,20 @@ class Core:
                             voice=voice, screen=display["reported"], screen_board=str(display.get("board") or ""))
         return {**row, "voice": voice, "display": display, "caps": caps}
 
+    def _with_caps(self, dev: dict[str, Any]) -> dict[str, Any]:
+        """The device's capabilities from what it says now, or (for a part that isn't connected) what it said last,
+        remembered; `caps_seen_at` is when that was, or None when it is all live."""
+        voice, display = dev["voice"], dev["display"]
+        live_voice = voice if voice.get("enabled") and voice.get("connected") and voice.get("proto") else None
+        live_screen = display.get("reported") if display.get("enabled") else None
+        rec = self.caps_seen.note(dev["id"], live_voice, live_screen or None)
+        old_voice = None if live_voice or not voice.get("enabled") else rec.get("voice")
+        old_screen = None if live_screen or not display.get("enabled") else rec.get("screen")
+        caps = resolve_caps(voice_role=bool(voice.get("enabled")), display_role=bool(display.get("enabled")),
+                            voice=live_voice or ({**old_voice, "connected": True} if old_voice else voice),
+                            screen=live_screen or old_screen or {}, screen_board=str(display.get("board") or ""))
+        return {**dev, "caps": caps, "caps_seen_at": rec.get("at") if (old_voice or old_screen) else None}
+
     async def _with_firmware(self, dev: dict[str, Any]) -> dict[str, Any]:
         """The device's firmware against the newest release for its board (core/firmware.py), read-only. A screen's
         own firmware wins (it says its board); else the voice link's. Remembered per device, so an offline device
@@ -902,7 +918,7 @@ class Core:
         b = await _json_object(req)
         row = self._device_or_404(str(b.get("device") or ""))
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
-        dev = await self._with_firmware(self._enrich_device(row, voice_st, screens_st))
+        dev = await self._with_firmware(self._with_caps(self._enrich_device(row, voice_st, screens_st)))
         try:
             job = await self.updates.approve(dev, str(b.get("version") or ""), who)
         except UpdateRefused as e:
@@ -935,7 +951,9 @@ class Core:
         """Remember what every connected device runs, whether or not anyone has the Devices page open."""
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
         for row in self.store.logical_devices():
-            self._note_firmware(self._enrich_device(row, voice_st, screens_st))
+            dev = self._enrich_device(row, voice_st, screens_st)
+            self._note_firmware(dev)
+            self._with_caps(dev)
 
     async def track_firmware(self, stop: asyncio.Event, every_s: float = 60.0) -> None:
         while not stop.is_set():
@@ -975,7 +993,7 @@ class Core:
     async def devices(self, req: web.Request) -> web.Response:
         d = self.store.devices_doc()
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
-        logical = [await self._with_firmware(self._enrich_device(r, voice_st, screens_st))
+        logical = [await self._with_firmware(self._with_caps(self._enrich_device(r, voice_st, screens_st)))
                    for r in self.store.logical_devices()]
         return web.json_response({
             "default_agent": d.get("default_agent") or "default",
@@ -993,7 +1011,7 @@ class Core:
         allow_screens = "*" in scopes or "screens" in scopes
         d = self.store.devices_doc()
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())
-        enriched = await self._with_firmware(self._enrich_device(row, voice_st, screens_st))
+        enriched = await self._with_firmware(self._with_caps(self._enrich_device(row, voice_st, screens_st)))
         if not allow_screens:
             enriched = self._strip_screen_doc(enriched)
         return web.json_response({

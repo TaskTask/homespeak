@@ -49,3 +49,29 @@ export function capsFacts(caps) {
   }
   return out;
 }
+
+const WHY = {
+  hardware: "its hardware can't do it",
+  firmware: "its firmware doesn't support it yet",
+  off: "it's switched off for this device",
+};
+
+/** Why the device can't do `name`, in words ("its firmware doesn't support it yet"). */
+export function whyNot(dev, name) {
+  return WHY[can(dev, name).why] || WHY.hardware;
+}
+
+/** A setting the device can no longer do is kept, never dropped (Ryan, Dec 23): this says so, with what happens
+ * instead and a Remove button. `what` names the setting ("Photos when idle"), `instead` what the device does. */
+export function keptNote({ h, dev, name, what, instead, onRemove }) {
+  return h("div", { class: "warn-box kept-setting", role: "note" },
+    h("p", {}, `${what} is set, but ${dev.name || dev.id || "this device"} can't use it: ${whyNot(dev, name)}`,
+      instead ? `, so it ${instead}.` : "."),
+    h("button", { type: "button", class: "btn-sm", onclick: onRemove }, "Remove"));
+}
+
+/** Shown under an option the device hasn't confirmed yet (it hasn't connected, or doesn't say). */
+export function unconfirmedNote({ h, dev, name }) {
+  if (!unconfirmed(dev, name)) return null;
+  return h("p", { class: "hint" }, "Not confirmed yet: the device hasn't said whether it can do this.");
+}
