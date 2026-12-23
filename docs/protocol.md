@@ -249,8 +249,10 @@ music and keeps the queue; the server passes the stream on to the device and the
   -75 dBm, 3 or more Wi-Fi drops, or under 24 KB of internal heap.
 - **The URL** is `http://<the host the link came in on>:<plain port>/media/<id>` while the server's plain port is
   on (an ESP32 board can't spare a second TLS session), else the link's own https origin. A client takes a media
-  URL only on the host its link came in on, path `/media/`, and follows no redirect. The id is random and one per
-  play: it stops working when the device is told to play something else or to stop, or its link goes, and only the address the device's link came from may fetch it (an id seen on the LAN is worth nothing from another address). The stream
+  URL only on the host its link came in on, path `/media/`; the server never redirects one, and a client should follow
+  no redirect (the Satellite1's ESPHome media source does follow them: on plain http that only matters to someone on
+  the LAN who could rewrite the stream anyway: plain http music isn't authenticated, so such a person could change
+  the music, and nothing else; a media URL carries no token and opens nothing). The id is random and one per play: it stops working when the device is told to play something else or to stop, or its link goes, and only the address the device's link came from may fetch it (an id seen on the LAN is worth nothing from another address). The stream
   is a plain HTTP body in the given format (chunked, no length, no seeking). A second fetch of the same id (after a
   Wi-Fi gap) takes over from the first.
 - **Music and the sleep sound replace each other**: the server stops one before it starts the other. Music ducks
