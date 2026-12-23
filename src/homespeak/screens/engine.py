@@ -158,6 +158,7 @@ class ScreenEngine:
         self._photo_swipes: dict[str, int] = {}
         self._photo_hist_gen: dict[str, int] = {}   # Photos.generation the history was made under
         self._photo_wake: dict[str, asyncio.Event] = {}
+        self._rejoining: set[str] = set()   # screens whose hello is putting their page back (_p2_hello)
         self.cards: Any = None              # cache_sync.CardSync: SD card photo sets, made in load()
 
     def now(self) -> datetime:
@@ -248,6 +249,8 @@ class ScreenEngine:
             if not (doc["enabled"] and live and live.get("online")):
                 continue
             page = str(live.get("page") or "")
+            if page == PHOTO_PAGE and self._p2_away(name):
+                continue   # its hello puts the photos back
             if page == PHOTO_PAGE and not self._photo_ok(name, doc):
                 page = "screensaver"
             if page == "screensaver" and not self._saver_on(name, doc):
@@ -801,6 +804,12 @@ class ScreenEngine:
             return None
         return saver.get("photos") or None
 
+    def _p2_away(self, name: str) -> bool:
+        """A protocol 2 screen whose link is down (a reboot, a Wi-Fi drop): it is not there to show anything, and
+        its hello puts back the page it was on. Not the same as firmware without the photo page."""
+        doc = self.docs.get(name)
+        return bool(doc and doc["enabled"] and doc["protocol"] == wire.PROTOCOL_2 and self._p2(name) is None)
+
     def _photo_capable(self, name: str) -> bool:
         """Protocol 2 firmware whose hello names the `photo` page; older firmware keeps the clock."""
         link = self._p2(name)
@@ -870,7 +879,11 @@ class ScreenEngine:
         doc = self.docs.get(name) or {}
         if page_id == PHOTO_PAGE:
             if not running:
-                self._start_photos(name, 0 if name not in self._photo_shown else self._every(doc))
+                shown = self._photo_shown.get(name)
+                # A new photo now: the first one, or after a reconnect when the photo on the page was from the
+                # screen's card (a rebooted screen can't open it before its key comes, so it is not sent again)
+                fresh = shown is None or (name in self._rejoining and not isinstance(shown[1], (bytes, bytearray)))
+                self._start_photos(name, 0 if fresh else self._every(doc))
             return
         if page_id == "screensaver":
             settings = self._photo_settings(doc)
@@ -965,6 +978,10 @@ class ScreenEngine:
                 live = self.live.get(name) or {}
                 page = live.get("page")
                 if not doc or not doc["enabled"] or not live.get("online") or page not in ("screensaver", PHOTO_PAGE):
+                    return
+                if self._p2_away(name):
+                    # The link went down (a reboot): the page stays as it is, so the hello takes the screen straight
+                    # back to the photos instead of to its pages and the idle wait again
                     return
                 if not self._saver_on(name, doc):
                     # No photos to be had (not set up, none in the albums, the source down, old firmware): the
@@ -1109,8 +1126,11 @@ class ScreenEngine:
                 out += link.screen.feed(m)
         out += link.screen.show_page(self._photo_page(name, doc))
         await link.send(out)
-        if force and name in self._photo_shown:
-            await self._photo_frame(name, self._photo_shown[name][1], wait=False)
+        shown = self._photo_shown.get(name)
+        if force and shown is not None and (name not in self._rejoining or isinstance(shown[1], (bytes, bytearray))):
+            # A card photo is not sent again: a rebooted screen gets its card key only after this (_sync_photos
+            # starts a new photo at once instead)
+            await self._photo_frame(name, shown[1], wait=False)
 
     # ---------------------------------------------------------------- protocol 2
 
@@ -1278,7 +1298,11 @@ class ScreenEngine:
         if page not in ("screensaver", PHOTO_PAGE) and not page_by_id(doc, page):
             page = startup_page(doc) or (doc["pages"][0]["id"] if doc["pages"] else "")
         if page:
-            await self.show(name, page, force=True)
+            self._rejoining.add(name)
+            try:
+                await self.show(name, page, force=True)
+            finally:
+                self._rejoining.discard(name)
         if self.cards is not None:
             await self.cards.on_hello(name, link)
 

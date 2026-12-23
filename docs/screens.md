@@ -104,6 +104,10 @@ the date taken, D77); two portraits share a landscape screen, and the overlay th
   source that is down, or firmware without the photo page: its hello caps lack `photo`), the screen stays on its
   pages, as with the screensaver off, not a bare clock (D78); after finding no photo it tries again at an idle 10
   minutes later. `GET api/screens` (the engine's status) says why in `photos.note`.
+- A screen that drops its link while on the photos (a reboot, Wi-Fi) keeps the photo page meanwhile, and its hello
+  puts the photos back at once: the last photo again if it came over Wi-Fi, else a new one (a card photo can't be
+  opened before the screen has its card key, which comes after the page). It does not go to its pages and wait the
+  idle time again.
 - A dark room still turns the backlight off (the firmware's rule). The engine does not know the room is dark: it
   keeps one frame of up to 48 KB a minute going (under 1 KB/s), and the screen decodes it behind the black.
 - The frames are cached in `data/photos-cache/` (0700, never under a web route): named by a hash of source, photo

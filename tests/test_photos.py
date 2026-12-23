@@ -555,6 +555,88 @@ async def test_a_reconnect_on_the_photo_page_sends_the_photo_again(tmp_path):
     await stop_engine(eng)
 
 
+async def _on_the_photos(eng, link):
+    await eng.show("voice_dev", "screensaver")
+    for _ in range(200):
+        if eng.live["voice_dev"]["page"] == PHOTO_PAGE and eng._photo_shown.get("voice_dev") \
+                and "frame_wait" not in eng.live["voice_dev"]:   # on the panel (acked) or given up on
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("no photo on the screen")
+
+
+async def test_a_reboot_on_the_photos_comes_straight_back_to_the_photos(tmp_path, monkeypatch):
+    """The office 7-inch, 2026-12-23: while its link was down the photo loop found "no photo page" and put the
+    screen on its pages, so after the reboot it sat on home, then the clock, for the whole idle wait (two minutes)
+    before a photo. Down, the page stays; the hello puts the photos back at once. A dark room still keeps the
+    backlight off: that is the firmware's light sensor, behind whatever page is up."""
+    import homespeak.screens.engine as engine_mod
+    monkeypatch.setattr(engine_mod, "PHOTO_CHECK_S", 0.01)
+    eng, link, _src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    await _on_the_photos(eng, link)
+    eng.p2_detach("voice_dev")                              # rebooting: no link
+    task = eng._photo_tasks["voice_dev"]
+    for _ in range(200):
+        if task.done():
+            break
+        await asyncio.sleep(0.01)
+    assert task.done()
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE      # not sent to its pages while it is away
+    await eng.reload()                                      # a config save meanwhile leaves it too
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    back = Link()
+    eng.p2_attach("voice_dev", back.send)
+    await eng.p2_message("voice_dev", hello_caps("touch+photo"))
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    assert p2.FRAME in back.kinds()                         # the photo again, not the idle wait
+    assert not eng._photo_tasks["voice_dev"].done()         # and the minute rotation runs on
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
+async def test_a_rebooted_screen_gets_a_new_photo_not_one_from_its_card_before_its_key(tmp_path):
+    """The card's photos are sealed under a key the screen holds in RAM only, sent after the page: a card photo
+    sent ahead of it can't be opened, so the hello sends a new photo over Wi-Fi straight away instead."""
+    from homespeak.screens.cache_sync import CardRef
+    eng, link, _src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    first = asyncio.create_task(ack_frames(eng, link, stop))
+    await _on_the_photos(eng, link)
+    eng._stop_photos("voice_dev")
+    eng.live["voice_dev"]["page"] = PHOTO_PAGE
+    eng._photo_shown["voice_dev"] = (eng._photo_shown.get("voice_dev", ((), b""))[0], CardRef(b"\x01" * 16))
+    eng.p2_detach("voice_dev")
+    back = Link()
+    eng.p2_attach("voice_dev", back.send)
+    acker = asyncio.create_task(ack_frames(eng, back, stop))
+    await eng.p2_message("voice_dev", hello_caps("touch+photo"))
+    assert eng.live["voice_dev"]["page"] == PHOTO_PAGE
+    await wait_for_frames(back, 1)
+    assert p2.FRAME_FROM_CACHE not in back.kinds()
+    stop.set()
+    await acker
+    await first
+    await stop_engine(eng)
+
+
+async def test_a_forced_redraw_without_a_reconnect_still_sends_the_card_photo(tmp_path):
+    from homespeak.screens.cache_sync import CardRef
+    eng, link, _src = await photo_screen(tmp_path, after=0)
+    stop = asyncio.Event()
+    acker = asyncio.create_task(ack_frames(eng, link, stop))
+    await _on_the_photos(eng, link)
+    eng._photo_shown["voice_dev"] = (eng._photo_shown["voice_dev"][0], CardRef(b"\x02" * 16))
+    link.out.clear()
+    await eng.show("voice_dev", PHOTO_PAGE, force=True)
+    assert p2.FRAME_FROM_CACHE in link.kinds()
+    stop.set()
+    await acker
+    await stop_engine(eng)
+
+
 def frames_sent(link):
     """Each photo frame sent, whole, in order."""
     out, parts = [], {}
