@@ -1553,3 +1553,77 @@ async def test_sleep_without_a_screensaver_goes_to_the_default_page(tmp_path):
     await eng.on_result("voice_dev", "event,buttonPress2,navigate.climate,button")
     await eng.on_result("voice_dev", "event,sleepReached,climate")
     assert eng.live["voice_dev"]["page"] == "lab"
+
+
+def _floors_doc(**climate):
+    """The bedroom's shape: a home page linking a hidden AC page, whose own button opens a hidden floors page."""
+    base = sample()
+    home = {**base["pages"][0], "items": [{"entity": "navigate.climate", "name": "Climate"}]}
+    ac = {"id": "climate", "type": "thermo", "title": "Bedroom AC", "hidden": True, "up_icon": "mdi:home",
+          "entity": "climate.bed", "modes": [], **climate}
+    floors = {"id": "floors", "type": "thermo", "title": "Heated Floors", "hidden": True, "entity": "climate.floor"}
+    return {**base, "pages": [home, ac, floors]}
+
+
+def test_a_thermo_page_keeps_its_nav_button_and_refuses_a_bad_one():
+    doc = validate("voice_dev", _floors_doc(nav={"entity": "navigate.floors", "icon": "mdi:heating-coil",
+                                                 "name": "Floors", "color": "red"}), strict=True)
+    assert doc["pages"][1]["nav"] == {"entity": "navigate.floors", "icon": "mdi:heating-coil", "name": "Floors"}
+    assert "nav" not in doc["pages"][2]
+    # none is the same as not set, and it survives a save and a reload
+    assert "nav" not in validate("voice_dev", _floors_doc(nav={}), strict=True)["pages"][1]
+    assert "nav" not in validate("voice_dev", _floors_doc(nav=None), strict=True)["pages"][1]
+    assert yaml.safe_load(dump_screen(doc))["pages"][1]["nav"]["entity"] == "navigate.floors"
+    for bad in ({"entity": "light.lamp"}, {"icon": "mdi:home"}, "navigate.floors", ["navigate.floors"]):
+        with pytest.raises(ScreenError, match=r"pages\[1\]\.nav"):
+            validate("voice_dev", _floors_doc(nav=bad))
+    # another page type has no nav: a save refuses it, a file on disk loads with it dropped
+    grid = _floors_doc()
+    grid["pages"][0] = {**grid["pages"][0], "nav": {"entity": "navigate.floors"}}
+    with pytest.raises(ScreenError, match=r"is a grid page, which has no nav"):
+        validate("voice_dev", grid, strict=True)
+    assert "nav" not in validate("voice_dev", grid)["pages"][0]
+
+
+def test_a_hidden_thermo_page_draws_its_nav_as_the_right_button():
+    from homespeak.screens.protocol import THERMO_FIELDS, glyph
+    doc = validate("voice_dev", _floors_doc(nav={"entity": "navigate.floors", "icon": "mdi:heating-coil"}))
+    f = upd(render(doc, "climate", lambda _e: None, WHEN).messages)
+    assert len(f) == THERMO_FIELDS
+    assert f[1:7] == ["button", "navigate.home", glyph("home"), "65535", "", ""]
+    assert f[7:13] == ["button", "navigate.floors", glyph("heating-coil"), "65535", "", ""]
+    # no icon: a right arrow
+    doc = validate("voice_dev", _floors_doc(nav={"entity": "navigate.floors"}))
+    assert upd(render(doc, "climate", lambda _e: None, WHEN).messages)[7:10] == [
+        "button", "navigate.floors", glyph("arrow-right-bold")]
+    # a target that is not a page here, or the page itself, draws nothing
+    for target in ("navigate.gone", "navigate.climate"):
+        doc = validate("voice_dev", _floors_doc(nav={"entity": target}))
+        assert upd(render(doc, "climate", lambda _e: None, WHEN).messages)[7] == "delete"
+    # a page in the swipe keeps its prev/next arrows
+    doc = _floors_doc(nav={"entity": "navigate.floors"})
+    doc["pages"][1]["hidden"] = False
+    doc = validate("voice_dev", doc)
+    f = upd(render(doc, "climate", lambda _e: None, WHEN).messages)
+    assert f[7:10] == ["button", "navigate.home", glyph("chevron-right")]
+
+
+def test_import_maps_a_hidden_thermo_cards_second_nav_button():
+    from homespeak.screens.importer import panel_to_screen
+    panel = {"cards": [{"type": "cardGrid", "title": "Home", "key": "home",
+                        "entities": [{"entity": "navigate.climate", "name": "Climate"}]}],
+             "hiddenCards": [
+                 {"type": "cardThermo", "title": "Bedroom AC", "key": "climate", "entity": "climate.ac",
+                  "navItem1": {"icon": "mdi:home"},
+                  "navItem2": {"entity": "navigate.Heated Floors", "icon": "mdi:heating-coil", "name": "Floors"}},
+                 {"type": "cardThermo", "title": "Heated Floors", "key": "Heated Floors", "entity": "climate.floor",
+                  "navItem2": {"entity": "light.lamp", "icon": "mdi:lamp"}}],
+             "defaultCard": "navigate.home"}
+    doc = panel_to_screen("voice_dev", panel, {})
+    ac, floors = doc["pages"][1], doc["pages"][2]
+    assert floors["id"] == "heated-floors"
+    assert ac["nav"] == {"entity": "navigate.heated-floors", "icon": "mdi:heating-coil", "name": "Floors"}
+    # a navItem2 that toggles an entity is not a page link: dropped
+    assert "nav" not in floors
+    # the import passes a strict save as it is
+    validate("voice_dev", doc, strict=True)

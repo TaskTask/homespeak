@@ -161,7 +161,11 @@ Limits, on purpose:
   homespeak-hardware `assets/mdi.ttf`) is sent as its private-use glyph; an unknown name is omitted so it is not
   drawn as raw text. A 4 MB board (the CrowPanel) has a subset font and draws nothing for an icon outside it.
 - A hidden page (opened from another page's `navigate.<id>` tile) gets a left button back up to the home page,
-  with `up_icon` (the add-on's `navItem1` icon, imported) or an up arrow, and no right button. A hidden dashboard
+  with `up_icon` (the add-on's `navItem1` icon, imported) or an up arrow. Its right button is empty, except on a
+  thermostat page with `nav: {entity: navigate.<id>, icon: mdi:..., name: ...}` (the add-on's `navItem2`, imported
+  when it opens a page): a button to that page, drawn as its icon (a right arrow when unset; `name` is for the
+  designer, the firmware draws nav buttons as icons). A page you swipe to keeps its prev/next arrows, and a `nav`
+  to a page that is not on the screen draws nothing (D117). A hidden dashboard
   (`data`) page also gets no page dots; homespeak-hardware draws its button as a back tile in the header (it
   draws none on the carousel's dashboard pages, which are swiped).
 - A binary sensor reads as Home Assistant shows it: Open/Closed, Detected/Clear, Wet/Dry and so on by its device

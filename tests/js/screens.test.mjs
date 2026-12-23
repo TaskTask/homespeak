@@ -214,3 +214,15 @@ test("a collapsed section's header summary, its unsaved check and the section an
   assert.deepEqual(sectionInError("pages[0].sections[3].rules[1].when: template does not compile"), { page: 0, section: 3 });
   assert.equal(sectionInError("board must be one of ..."), null);
 });
+
+test("a thermostat's button to another page is kept as it is and listed when the type changes", () => {
+  const doc = house();
+  doc.pages[2] = { ...doc.pages[2], hidden: true, nav: { entity: "navigate.lab", icon: "mdi:flask" } };
+  assertShape(doc.pages[2]);
+  const same = changePageType(doc.pages[2], "thermo", doc);
+  assert.deepEqual(same.page.nav, { entity: "navigate.lab", icon: "mdi:flask" });
+  const { page, dropped } = changePageType(doc.pages[2], "grid", doc);
+  assertShape(page);
+  assert.equal(page.nav, undefined);
+  assert.ok(dropped.includes("Button to another page: Lab"));
+});
