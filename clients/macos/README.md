@@ -50,6 +50,20 @@ on, which only works while the server keeps plain ws:// open and sends the token
    the Keychain ("Always Allow") after an update.
 4. Pair it (below), in the popover's Settings.
 
+## Updates (0.4.1)
+
+From 0.4.1 the app updates itself with [Sparkle 2](https://sparkle-project.org), as the ASB Approver app does. Once
+a day it reads the latest `macos-v*` release's `appcast.xml`, downloads a newer build, and installs it and relaunches
+as soon as nothing is going on (no turn, no ringing timer or alarm, no sleep sound). Settings shows the version and
+**Check for Updates…** to look now. 0.4.0 and older have no updater: install 0.4.1 by hand once (above).
+
+The app is ad-hoc signed, so the update's trust is its EdDSA signature: Sparkle installs a zip only when it is
+signed with the key whose public half is `SUPublicEDKey` in `Support/Info.plist`. CI signs each published zip with
+the `SPARKLE_ED_PRIVATE_KEY` repo secret (a backup is in the secret broker as `homespeak-sparkle-ed-key`); a main
+build without the secret publishes nothing. The private key is as sensitive as the release itself: whoever holds it
+can push code to every installed app. After an update macOS still asks again for the mic and the Keychain (a new
+ad-hoc signature). A build from `scripts/bundle.sh` without `BUILD_NUMBER` is `<version>-dev` and never updates.
+
 The mic stays open (the orange dot shows) while the app runs, so voice processing can keep its echo model; audio
 only goes to the server while a turn is open.
 
@@ -93,7 +107,8 @@ voice.yaml entry it says the server doesn't know voice-mac (404).
 
 CI (`.github/workflows/macos.yml`, macOS 15 runner, Xcode 16.4) runs the unit tests, builds a universal
 (arm64 + x86_64) ad-hoc-signed app with the hardened runtime and the audio-input entitlement, uploads the zip as
-an artifact and, on main, to the release `macos-v<VERSION>`. Locally on a Mac:
+an artifact and, on main, to the release `macos-v<VERSION>` with the signed `appcast.xml` that installed apps update
+from. Locally on a Mac:
 
 ```bash
 cd clients/macos
@@ -110,4 +125,5 @@ generated noise, the sound cache; TimerDisplay; Pairing: the advert, a typed-in 
 messages), `Sources/NightstandVoice` (AppDelegate: menu bar and popover; AppModel; AudioIO: the engine; Connection:
 the WebSocket; Pair: the Bonjour browser and the pair link; Hotkey; Prefs, Keychain and the hardware id;
 PopoverView), `Support`
-(Info.plist, entitlements), `scripts/bundle.sh`. Bump `VERSION` for a new release tag.
+(Info.plist, entitlements), `scripts/bundle.sh` (it embeds Sparkle.framework), `scripts/make_appcast.py` (the update feed). Bump `VERSION` for a
+new release tag; every main build of the macOS app is a new update (its CFBundleVersion is the run number).

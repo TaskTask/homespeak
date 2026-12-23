@@ -3,7 +3,9 @@
 name: macOS app
 
 # The voice-mac menu bar app (clients/macos). Built and tested on a pinned macOS runner and Xcode; on main, the
-# ad-hoc-signed .app zip is attached to the GitHub release macos-v<clients/macos/VERSION>.
+# ad-hoc-signed .app zip is attached to the GitHub release macos-v<clients/macos/VERSION>, with the Sparkle appcast
+# (appcast.xml) that installed apps update from (Updater.swift). The zip is EdDSA signed with SPARKLE_ED_PRIVATE_KEY
+# (a repo secret; its public half is SUPublicEDKey in Support/Info.plist); a main build without it publishes nothing.
 on:
   push:
     branches: [main]
@@ -31,15 +33,41 @@ jobs:
       - name: Toolchain
         run: sw_vers && xcodebuild -version && swift --version
       - name: Unit tests (protocol, audio framing, mixer, sounds, timers, satellite)
-        run: swift test
+        run: swift test --force-resolved-versions
       - name: Build the app (universal, ad-hoc signed)
         run: BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
       - id: version
         run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      # Sparkle.framework must load: a broken rpath or signature makes dyld kill the app at once. Start it for a few
+      # seconds and fail only on an early exit from dyld (anything else, like no window server, is not this check's).
+      - name: Check the app starts with Sparkle
+        run: |
+          build/NightstandVoice.app/Contents/MacOS/NightstandVoice > "$RUNNER_TEMP/launch.log" 2>&1 & PID=$!
+          sleep 5
+          if kill -0 "$PID" 2>/dev/null; then kill "$PID"; wait "$PID" || true; exit 0; fi
+          cat "$RUNNER_TEMP/launch.log"
+          ! grep -q -i "dyld\|Library not loaded" "$RUNNER_TEMP/launch.log"
+      # What installed apps update to must be signed with the key their Info.plist trusts.
+      - name: Sign the update and write the appcast (main)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test -n "$SPARKLE_ED_PRIVATE_KEY" || { echo "a release needs the SPARKLE_ED_PRIVATE_KEY secret"; exit 1; }
+          SIGN_UPDATE="$(find .build/artifacts -path '*/bin/sign_update' -type f | head -n 1)"
+          test -x "$SIGN_UPDATE" || { echo "sign_update not found in the Sparkle package"; exit 1; }
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "build/NightstandVoice-$VERSION.zip" \
+            > "$RUNNER_TEMP/signed.txt"
+          python3 scripts/make_appcast.py --version "$VERSION" --build ${{ github.run_number }} \
+            --repo "$GITHUB_REPOSITORY" < "$RUNNER_TEMP/signed.txt" > build/appcast.xml
+          cat build/appcast.xml
       - uses: actions/upload-artifact@v4
         with:
           name: NightstandVoice-${{ steps.version.outputs.version }}
-          path: clients/macos/build/NightstandVoice-${{ steps.version.outputs.version }}.zip
+          path: |
+            clients/macos/build/NightstandVoice-${{ steps.version.outputs.version }}.zip
+            clients/macos/build/appcast.xml
           if-no-files-found: error
 
   release:
@@ -52,6 +80,26 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: NightstandVoice-${{ needs.build.outputs.version }}
+      # The appcast's signature must verify over the zip with the public key inside that zip's app, or every
+      # installed app would refuse the update.
+      - name: Check the update signature against the app's key
+        env:
+          ZIP: NightstandVoice-${{ needs.build.outputs.version }}.zip
+        run: |
+          python3 - "$ZIP" appcast.xml <<'PY'
+          import base64, os, plistlib, sys, zipfile, xml.etree.ElementTree as ET
+          zip_path, feed = sys.argv[1:]
+          info = plistlib.loads(zipfile.ZipFile(zip_path).read("NightstandVoice.app/Contents/Info.plist"))
+          enc = ET.parse(feed).find("./channel/item/enclosure")
+          sig = enc.get("{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature")
+          if os.path.getsize(zip_path) != int(enc.get("length")):
+              sys.exit("the appcast's length is not the zip's")
+          der = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(info["SUPublicEDKey"])
+          open("pub.der", "wb").write(der)
+          open("sig.bin", "wb").write(base64.b64decode(sig))
+          PY
+          openssl pkeyutl -verify -pubin -keyform DER -inkey pub.der -rawin -in "$ZIP" -sigfile sig.bin
+          rm -f pub.der sig.bin
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,10 +109,16 @@ jobs:
         run: |
           notes="Nightstand Voice for macOS ${TAG#macos-v} (voice-mac), built from ${GITHUB_SHA::7} by run ${{ github.run_number }}.
           Ad-hoc signed: the first open needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
+          From 0.4.1 the app updates itself from these releases (appcast.xml); 0.4.0 and older need this zip installed once by hand.
           Setup: clients/macos/README.md."
+          # The zip before the appcast, so a feed never points at a zip it was not signed for for longer than the
+          # upload. --latest: the app's feed is releases/latest/download/appcast.xml.
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ZIP" --clobber
-            gh release edit "$TAG" --notes "$notes"
+            gh release upload "$TAG" appcast.xml --clobber
+            gh release edit "$TAG" --notes "$notes" --latest
           else
-            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "Nightstand Voice for macOS ${TAG#macos-v}" --notes "$notes"
+            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "Nightstand Voice for macOS ${TAG#macos-v}" \
+              --notes "$notes" --latest
+            gh release upload "$TAG" appcast.xml --clobber
           fi

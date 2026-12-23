@@ -34,6 +34,23 @@
 	<array>
 		<string>_homespeak._tcp</string>
 	</array>
+	<!-- Sparkle (Updater.swift): the latest macos-v release's appcast, checked daily; downloads and installs on its
+	     own; the zip must carry an EdDSA signature by the key below (the private half is the SPARKLE_ED_PRIVATE_KEY CI
+	     secret). An empty key turns updates off. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/TaskTask/homespeak/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ptb1Q1bwHyUA90w58BJboT7YiBFA4YNXYdEugHFDQHw=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- the voice server is plain ws:// and http:// on the home network -->
