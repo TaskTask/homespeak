@@ -613,3 +613,41 @@ a.int-pick:hover { border-color: var(--accent); }
 .used-by li:first-child { border-top: 0; }
 .used-by li .hint { margin: 0; }
 .hint.bad { color: var(--bad); }
+
+/* Conversations (the turn log, conversations.js): red for what failed, amber for what is odd */
+.conv-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: .4rem; }
+.conv-head h2 { margin: 0 auto 0 0; }
+.conv-head .check { display: flex; align-items: center; gap: .35rem; margin: 0; color: var(--ink); }
+.conv-head .check input { width: auto; }
+.conv-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 .8rem; align-items: end; margin-bottom: 1rem; }
+.conv-filters .actions { margin-top: .5rem; }
+.conv-table td { vertical-align: top; }
+.conv-row { cursor: pointer; }
+.conv-row:hover, .conv-row:focus { background: var(--code); outline: none; }
+.conv-row.conv-bad td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.conv-row.conv-warn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.conv-words small { display: block; }
+.tag.conv-bad { color: var(--bad); border-color: var(--bad); }
+.tag.conv-warn { color: var(--warn); border-color: var(--warn); }
+.tag.conv-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+.conv-chat { display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem; }
+.conv-turn { display: flex; flex-direction: column; gap: .5rem; padding: .8rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 8px; }
+.conv-turn.conv-bad { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 6%, transparent); }
+.conv-turn.conv-warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.conv-meta { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; font-size: .85rem; }
+.conv-meta code { margin-left: auto; }
+.conv-problems { margin: 0; padding-left: 1.2rem; font-size: .88rem; }
+.conv-problems .conv-bad { color: var(--bad); font-weight: 600; } .conv-problems .conv-warn { color: var(--warn); }
+.conv-turn .msg.conv-empty { opacity: .6; font-style: italic; }
+.conv-tool { align-self: flex-start; max-width: 100%; font-size: .88rem; }
+.conv-tool.conv-bad summary { color: var(--bad); }
+.conv-tool details, .conv-foot details { border-top: none; padding: .1rem 0; }
+.conv-json { background: var(--code); padding: .5rem; border-radius: 6px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; max-height: 22rem; white-space: pre-wrap; word-break: break-word; margin: .2rem 0 .5rem; }
+.conv-kv { font-size: .8rem; color: var(--muted); }
+.conv-partials { margin: .2rem 0; font-size: .85rem; color: var(--muted); }
+.conv-foot { font-size: .82rem; color: var(--muted); display: flex; flex-direction: column; gap: .2rem; }
+.conv-foot b { color: var(--ink); font-weight: 600; }
+.conv-bad-text, .conv-bad-text b { color: var(--bad); }
+.conv-audio { display: flex; align-items: center; gap: .5rem; }
+.conv-audio audio { height: 2rem; max-width: 100%; }
+.conv-sys { text-align: center; font-size: .82rem; color: var(--muted); margin: 0; }

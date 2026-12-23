@@ -94,6 +94,9 @@ class TimerStore:
         self.on_ring: Callable[[Timer], Awaitable[None] | None] | None = None
         # ringing timers or alarms someone stopped (not snoozed): (device, stopped); the morning brief hangs off it
         self.on_stopped: Callable[[str, list[Timer]], Awaitable[None] | None] | None = None
+        # what happened to each timer (set, rang, stopped, cancelled...), for the turn log's timer history: the rows
+        # here are deleted once a timer is over
+        self.on_history: Callable[[dict], None] | None = None
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
 
@@ -122,12 +125,24 @@ class TimerStore:
         data = json.dumps([t.public() for t in self.list(device)], sort_keys=True)
         return hashlib.sha256(data.encode()).hexdigest()[:8]
 
+    def _history(self, t: Timer, event: str, **detail) -> None:
+        if self.on_history is None:
+            return
+        try:
+            self.on_history({"at": self.now(), "kind": t.kind, "item": t.id, "device": t.device, "event": event,
+                             "name": t.name, "detail": {"label": t.label, "duration_s": t.duration_s,
+                                                        "ends_at": t.ends_at, "clock": t.clock, **detail}})
+        except Exception:  # noqa: BLE001 - the history never stops a timer
+            import logging
+            logging.getLogger(__name__).exception("timer history")
+
     async def add(self, device: str, seconds: float, label: str = "", kind: str = "timer", clock: str = "") -> Timer:
         t = Timer(self.new_id(), device, label.strip(), float(seconds), self.now() + float(seconds),
                   False, kind, clock)
         self._db.execute(f"INSERT INTO timers ({COLS}) VALUES (?,?,?,?,?,0,?,?)",
                          (t.id, t.device, t.label, t.duration_s, t.ends_at, t.kind, t.clock))
         self._db.commit()
+        self._history(t, "created")
         await self._changed(device)
         return t
 
@@ -137,18 +152,22 @@ class TimerStore:
         if t:
             self._db.execute("DELETE FROM timers WHERE id = ?", (timer_id,))
             self._db.commit()
+            self._history(t, "stopped" if t.ringing else "cancelled")
             await self._changed(t.device)
             if t.ringing:
                 await self._stopped(t.device, [t])
         return t
 
-    async def dismiss(self, device: str, ids: list[str] | None = None, snooze: bool = False) -> list[Timer]:
+    async def dismiss(self, device: str, ids: list[str] | None = None, snooze: bool = False,
+                      event: str = "") -> list[Timer]:
         """Stop ringing timers on a device (all of them, or the given ids). Returns the ones stopped. `snooze`:
-        they are coming back, so on_stopped isn't told."""
+        they are coming back, so on_stopped isn't told. `event`: what the history calls it (stopped, snoozed)."""
         gone = [t for t in self.ringing(device) if ids is None or t.id in ids]
         if gone:
             self._db.executemany("DELETE FROM timers WHERE id = ?", [(t.id,) for t in gone])
             self._db.commit()
+            for t in gone:
+                self._history(t, event or ("snoozed" if snooze else "stopped"))
             await self._changed(device)
             if not snooze:
                 await self._stopped(device, gone)
@@ -174,13 +193,15 @@ class TimerStore:
             self._db.execute("UPDATE timers SET ends_at = ends_at + ?, duration_s = duration_s + ? WHERE id = ?",
                              (seconds, seconds, timer_id))
             self._db.commit()
+            self._history(t, "extended", added_s=seconds)
             await self._changed(t.device)
             return self.get(timer_id)
         if t.ringing:
-            await self.dismiss(t.device, [t.id], snooze=True)
+            await self.dismiss(t.device, [t.id], snooze=True, event="extended")
         else:  # its time is up but the server hasn't marked it ringing yet: the device may already be ringing it
             self._db.execute("DELETE FROM timers WHERE id = ?", (t.id,))
             self._db.commit()
+            self._history(t, "extended", added_s=seconds)
         return await self.add(t.device, seconds, t.label or t.name.removesuffix(" timer"), kind="timer")
 
     async def _stopped(self, device: str, gone: list[Timer]) -> None:
@@ -208,6 +229,7 @@ class TimerStore:
         self._db.commit()
         for t in due:
             t.ringing = True
+            self._history(t, "rang")
         for dev in dict.fromkeys(t.device for t in due):
             await self._changed(dev)
         for t in due:
@@ -224,6 +246,8 @@ class TimerStore:
         if stale:
             self._db.executemany("DELETE FROM timers WHERE id = ?", [(t.id,) for t in stale])
             self._db.commit()
+            for t in stale:
+                self._history(t, "expired")      # rang its ring_max out (or ended while the server was down)
             for dev in dict.fromkeys(t.device for t in stale):
                 await self._changed(dev)
         due = [t for t in self.running() if t.ends_at <= now]

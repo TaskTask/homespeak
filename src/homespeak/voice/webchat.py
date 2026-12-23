@@ -22,7 +22,6 @@ import asyncio
 import datetime as dt
 import logging
 import time
-import uuid
 from collections import OrderedDict
 from typing import Any, AsyncIterator, Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -31,14 +30,14 @@ from .audio import EnergyVAD, wav_bytes
 from .brains.base import Turn, TurnEvent
 from .brains.chain import language_tts, take_speak_in
 from .devices.endings import ending
-from .devices.hub import SPEAKER_PROMPT_WAIT_S, DeviceConversation
+from .devices.hub import SPEAKER_PROMPT_WAIT_S, DeviceConversation, keep_conversation, resume_conversation
 from .speakers import commands
 from .speakers.commands import voice_command
 from .speakers.identity import log_entry, login_person, page_event, web_identity
 from .tools.phone import remember_reply
 from .protocol import FRAME_BYTES
 from .tools.base import DeviceContext, ToolContext, ToolSet, keep_for_history
-from .turnlog.store import Recorder, TurnRecord
+from .turnlog.store import Recorder, TurnRecord, new_turn_id
 
 log = logging.getLogger(__name__)
 
@@ -191,6 +190,8 @@ class WebChat:
         if dc is None:
             dc = self.convs[key] = DeviceConversation()
             dc.last = now
+            # a conversation a restart cut into goes on (its session and history), within its window
+            resume_conversation(self.hub.turnlog, "web|" + key, dc, CONV_KEEP_S)
             while len(self.convs) > MAX_CONVS:
                 self.convs.popitem(last=False)
         self.convs.move_to_end(key)
@@ -223,7 +224,8 @@ class WebChat:
                                                                                          self.cfg.fallback_brain)])):
                 if i and not done.get("retry"):
                     break
-                done = await self._exchange(send, dc, user, agent, conversation, brain, text, pcm, fallback=i > 0,
+                done = await self._exchange(send, dc, key, user, agent, conversation, brain, text, pcm,
+                                            fallback=i > 0,
                                             listening=listening, heard_by=heard_by, waited=waited)
                 if done.get("retry"):
                     text, pcm, listening = done["heard"], None, None    # the fallback answers what was heard
@@ -236,7 +238,8 @@ class WebChat:
             await send(done)
             return done
 
-    async def _exchange(self, send: Send, dc: DeviceConversation, user: str, agent: str, conversation: str,
+    async def _exchange(self, send: Send, dc: DeviceConversation, key: str, user: str, agent: str,
+                        conversation: str,
                         brain_name: str, text: str | None, pcm: bytes | None, fallback: bool,
                         listening: Listening | None = None, heard_by: Any = None,
                         waited: bool = False) -> dict[str, Any]:
@@ -251,8 +254,7 @@ class WebChat:
         signed_in = login_person(self.hub.services.features, user)
         dev = DeviceContext(WEB_DEVICE, "", None, agent=agent, speaker=signed_in, signed_in=signed_in,
                             identity="sign-in" if signed_in else "")
-        rec = TurnRecord(id=f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}", started_at=time.time(),
-                         device=WEB_DEVICE, room="", brain=brain_name, models=getattr(brain, "models", {}),
+        rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=dc.session, device=WEB_DEVICE, room="", brain=brain_name, models=getattr(brain, "models", {}),
                          prompt_hash=self.cfg.prompt_hash_for(agent),
                          entities_hash=self.hub.services.exposure.file.text_hash,
                          toolset_version=self.tools.version, fw="",
@@ -260,7 +262,7 @@ class WebChat:
                                "mic": pcm is not None or listening is not None,
                                **({"stream": True} if listening is not None else {}),
                                "conversation": conversation[:12], **({"fallback": True} if fallback else {})})
-        recorder = Recorder(rec)
+        recorder = Recorder(rec, log=self.hub.turnlog)     # the row is there from now on, kept up as it goes
         cancel = asyncio.Event()
         state: dict[str, Any] = {"ended": False, "text": False, "heard": text or "", "voice": None}
         endpointed = asyncio.Event()     # the STT found the end of speech: its endpointing takes over (as the hub's)
@@ -353,8 +355,10 @@ class WebChat:
                 remember_reply(dc.conv, added)           # what "send that to my phone" sends
                 dc.history.extend(keep_for_history(added, dc.conv))
             dc.last = time.monotonic()
+            keep_conversation(self.hub.turnlog, "web|" + key, WEB_DEVICE, dc)
         except asyncio.CancelledError:
             rec.error = "cancelled"                  # the page cancelled, or went away
+            rec.ended = "cancelled (page)"
             self.hub.turnlog.save(recorder.finish(), bytes(recorder.mic), b"")
             raise
         except Exception as e:  # noqa: BLE001 - told to the page; the fallback brain gets a go first
