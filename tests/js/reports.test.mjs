@@ -42,9 +42,12 @@ test("money shows a turn's fraction of a cent", () => {
 
 test("ranges, months and estimates", () => {
   const now = new Date(2026, 11, 22, 15, 0, 0);
-  assert.deepEqual(rangeOf("month", now), { since: new Date(2026, 11, 1).getTime() / 1000 });
-  assert.deepEqual(rangeOf("last-month", now), { since: new Date(2026, 10, 1).getTime() / 1000, until: new Date(2026, 11, 1).getTime() / 1000 });
+  // the server works the dates out in the house's time zone (#141, Codex on #145)
+  assert.deepEqual(rangeOf("month", now), { range: "month" });
+  assert.deepEqual(rangeOf("last-month", now), { range: "last-month" });
   assert.deepEqual(rangeOf("all", now), {});
+  assert.deepEqual(rangeOf("bogus", now), {});
+  assert.equal(rangeQuery(rangeOf("7d"), { user: "ryan" }), "range=7d&user=ryan");
   assert.equal(rangeQuery({ since: 5 }, { user: "", sort: "cost" }), "since=5&user=&sort=cost");
   assert.equal(monthText("2026-12"), "December 2026");
   assert.equal(estimateNote({}), "");
@@ -94,8 +97,8 @@ test("the Cost page shows the total, per person and part, and the conversations 
   const api = async (m, path) => { calls.push(path); return path.startsWith("api/reports/cost/sessions") ? sessions : report; };
   const nav = [];
   await mountCost({ h, api, toast: (x) => { throw new Error(x); }, main, navigate: (x) => nav.push(x) });
-  assert.match(calls[0], /^api\/reports\/cost\?since=\d+$/);          // this month by default
-  assert.match(calls[1], /^api\/reports\/cost\/sessions\?since=\d+&sort=recent&limit=50$/);
+  assert.equal(calls[0], "api/reports/cost?range=month");           // this month by default, in the house's zone
+  assert.equal(calls[1], "api/reports/cost/sessions?range=month&sort=recent&limit=50");
   const text = main.text;
   assert.match(text, /\$1\.50/);
   assert.match(text, /Not recognised/);

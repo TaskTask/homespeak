@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """What each turn cost, who it is charged to, and the Reports pages' sums (#141).
 
-A turn's paid calls are its model calls (OpenRouter reports what each one cost, `usage.cost`, in US dollars), its
+A turn's paid calls are its model calls (OpenRouter reports what each one cost, `usage.cost`, in US dollars; a web
+search's own call too, kept in `usage.calls`), its
 speech to text (ElevenLabs Scribe: by the hour of audio, plus the keyterm premium on all of it while a keyterm list
 is set, D97) and its text to speech (ElevenLabs or Fish Audio: by the character). The model's cost is what
 OpenRouter charged; speech is priced here from what the turn metered (`TurnRecord.usage`: seconds of audio sent,
@@ -15,7 +16,9 @@ the reply's length. What can't be known for them is said in the row's `cost`: `e
 `unknown` (keyterms: whether a list was set; the fillers and cues spoken; the announcements' voice).
 
 A turn is charged to the person it was taken as: on a device the voice's match (`speaker.person`), on the web page
-the person signed in there (or the voice's match), else the sign-in itself; "" when nobody is known."""
+the person signed in there (or the voice's match), else the sign-in itself; "" when nobody is known. Speech the
+page asks for outside any turn (a reply read out, a voice preview) is kept in the turn log's `speech_spend` and
+counted in the sums as no turn and no conversation."""
 from __future__ import annotations
 
 import json
@@ -130,6 +133,10 @@ def turn_cost(rec: Any, prices: Prices) -> dict[str, Any]:
             missing(llm_model)              # tokens but no price (a vendor that doesn't report one)
 
     usage = rec.usage or {}
+    for c in usage.get("calls") or []:     # what a tool's own model call cost (a web search, OpenRouter's usage.cost)
+        v = (c or {}).get("cost")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            add("llm", str(c.get("model") or c.get("tool") or "tool"), float(v))
     metered = bool(usage.get("metered"))
     stt = list(usage.get("stt") or [])
     tts = list(usage.get("tts") or [])
@@ -184,6 +191,29 @@ def zone(name: str | None) -> Any:
     return timezone.utc
 
 
+RANGES = ("month", "last-month", "7d", "30d", "year", "all")
+
+
+def range_bounds(key: str, tz: Any, now: float | None = None) -> tuple[float | None, float | None]:
+    """(since, until) of a Reports range in the house's time zone (whatever the browser's): this month, last month,
+    the last 7 or 30 days, this year, or all time (None, None). ValueError for any other."""
+    import time as _time
+    if key not in RANGES:
+        raise ValueError(f"range must be one of {', '.join(RANGES)}")
+    t = _time.time() if now is None else now
+    first = datetime.fromtimestamp(t, tz).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if key == "month":
+        return first.timestamp(), None
+    if key == "last-month":
+        prev = first.replace(year=first.year - 1, month=12) if first.month == 1 else first.replace(month=first.month - 1)
+        return prev.timestamp(), first.timestamp()
+    if key in ("7d", "30d"):
+        return t - int(key[:-1]) * 86400, None
+    if key == "year":
+        return first.replace(month=1).timestamp(), None
+    return None, None
+
+
 def month_of(t: float, tz: Any) -> str:
     return datetime.fromtimestamp(t, tz).strftime("%Y-%m")
 
@@ -201,9 +231,11 @@ class Totals:
         self.unpriced_turns = 0
 
     def add(self, session: str, cost: Mapping[str, Any]) -> None:
+        """A turn's cost; session "": speech the page asked for outside any turn (no turn, no conversation)."""
         self.usd += float(cost.get("usd") or 0)
-        self.turns += 1
-        self.sessions.add(session)
+        if session:
+            self.turns += 1
+            self.sessions.add(session)
         for k, v in (cost.get("parts") or {}).items():
             if k in self.parts:
                 self.parts[k] += float(v or 0)

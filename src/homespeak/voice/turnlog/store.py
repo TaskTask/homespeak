@@ -200,6 +200,8 @@ class Recorder:
                     c["result"] = ev.data.get("result")
                     c["ms"] = round(ev.data.get("ms", 0), 1)
                     break
+            if isinstance(ev.data.get("usage"), dict):   # a paid call the tool made (a web search's model, #141)
+                r.usage.setdefault("calls", []).append(dict(ev.data["usage"], tool=ev.data.get("name", "")))
             if ev.data.get("name") == "ha_control":
                 self.mark("first_ha_done", ev.t)
         elif k == "tool_wait":
@@ -303,6 +305,11 @@ class TurnLog:
                         "kind TEXT, item TEXT, device TEXT, event TEXT, name TEXT, detail TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS timer_events_at ON timer_events(at)")
         self.db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        # speech the page asked for outside any turn (a reply read out, a voice preview): what it was billed on
+        # ({model, chars}), priced with the turns' list when summed (#141)
+        self.db.execute("CREATE TABLE IF NOT EXISTS speech_spend (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, "
+                        "kind TEXT, user TEXT, usage TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS speech_spend_at ON speech_spend(at)")
         self.db.commit()
         self._backfill()
         self.set_prices(self.prices)
@@ -384,14 +391,49 @@ class TurnLog:
             while True:
                 chunk = cur.fetchmany(500)
                 if not chunk:
-                    return
+                    break
                 for started, session, u, cost in chunk:
                     try:
                         c = json.loads(cost) if cost else {}
                     except ValueError:
                         c = {}
                     yield float(started or 0), session or "", u, c
+            if source in ("live", "", None):        # page speech is live; an eval run has none
+                yield from self._spend_rows(since, until, user)
         return summarize(rows(), zone(tz))
+
+    def add_speech_spend(self, kind: str, usage: list[dict[str, Any]], user: str = "",
+                         at: float | None = None) -> None:
+        """Speech the page asked for outside any turn (kind speak: a reply read out; preview: the agent editor's
+        voice preview), as tts_usage entries. Summed with the turns (no turn, no conversation)."""
+        if not usage:
+            return
+        self.db.execute("INSERT INTO speech_spend (at, kind, user, usage) VALUES (?,?,?,?)",
+                        (at or time.time(), kind, user or "", json.dumps(usage)))
+        self.db.commit()
+
+    def _spend_rows(self, since: float | None, until: float | None,
+                    user: str | None) -> Iterator[tuple[float, str, str, dict[str, Any]]]:
+        conds, args = [], []
+        if since is not None:
+            conds.append("at >= ?")
+            args.append(float(since))
+        if until is not None:
+            conds.append("at < ?")
+            args.append(float(until))
+        if user is not None:
+            conds.append("COALESCE(user, '') = ?")
+            args.append(user)
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        for at, kind, u, usage in self.db.execute(
+                f"SELECT at, kind, user, usage FROM speech_spend{where} ORDER BY at, id", args).fetchall():
+            try:
+                tts = json.loads(usage or "[]")
+            except ValueError:
+                tts = []
+            rec = TurnRecord(id="", started_at=float(at or 0), device="web", brain=str(kind or "speak"),
+                             usage={"metered": True, "stt": [], "tts": tts if isinstance(tts, list) else []})
+            yield float(at or 0), "", u or "", turn_cost(rec, self.prices)
 
     def cost_sessions(self, since: float | None = None, until: float | None = None, source: str = "live",
                       user: str | None = None, sort: str = "recent", limit: int = 50,

@@ -319,6 +319,16 @@ async def test_speak_returns_the_agents_voice_as_wav(make_chat):
         await chat.speak(None, "")
 
 
+async def test_speech_the_page_asks_for_is_in_the_costs(make_chat):
+    """#141 (Codex on #145): a reply read out on the page is text to speech outside any turn, for who asked."""
+    chat = make_chat([])
+    await chat.speak(None, "Lamp is off now.", user="admin")
+    rows = list(chat.hub.turnlog._spend_rows(None, None, None))
+    assert len(rows) == 1 and rows[0][1] == "" and rows[0][2] in ("admin", "ryan")
+    assert chat.hub.turnlog.db.execute("SELECT kind, usage FROM speech_spend").fetchone()[0] == "speak"
+    assert '"chars": 16' in chat.hub.turnlog.db.execute("SELECT usage FROM speech_spend").fetchone()[0]
+
+
 # ---------------------------------------------------------------- the voice engine's page: a form, not a pop-up
 async def test_voice_page_signs_in_with_a_form_and_shares_the_session(cfg, services, monkeypatch, tmp_path,
                                                                      aiohttp_client):

@@ -222,7 +222,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
         b = await req.json()
         try:
-            wav = await chat.speak(b.get("agent") or None, str(b.get("text") or ""))
+            wav = await chat.speak(b.get("agent") or None, str(b.get("text") or ""), user=b.get("user"))
         except ChatError as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
         except Exception as e:  # noqa: BLE001
@@ -242,7 +242,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         b = await req.json()
         try:
             tts = preview_tts(b.get("tts"))
-            wav = await chat.preview(b.get("agent") or None, tts, str(b.get("text") or ""))
+            wav = await chat.preview(b.get("agent") or None, tts, str(b.get("text") or ""), user=b.get("user"))
         except (AgentError, ChatError) as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
         except Exception as e:  # noqa: BLE001 - the provider's own words (a bad voice id, no credit, no key)
@@ -670,7 +670,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
     async def cost_sessions_get(req: web.Request) -> web.Response:
         from .turnlog import api as turns_api
-        return await _turns_call(turns_api.cost_sessions_page, req)
+        tz = getattr(getattr(server, "cfg", None), "timezone", None)
+        return await _turns_call(lambda log_, q: turns_api.cost_sessions_page(log_, q, tz), req)
 
     async def conversation_get(req: web.Request) -> web.Response:
         from .turnlog import api as turns_api

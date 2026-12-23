@@ -164,8 +164,10 @@ async def run_tool_calls(turn: Turn, calls: list[dict[str, Any]], allowed: set[s
                         pass
         recs = await task
         for c, rec in zip(batch, recs):
-            await turn.emit(TurnEvent("tool_result", {"id": c["id"], "name": c["name"], "result": rec.result,
-                                                      "ms": rec.ms}))
+            data = {"id": c["id"], "name": c["name"], "result": rec.result, "ms": rec.ms}
+            if rec.usage:
+                data["usage"] = rec.usage
+            await turn.emit(TurnEvent("tool_result", data))
             done.append((c, rec))
     return done
 
