@@ -13,6 +13,18 @@ export const BOARDS = [
 ];
 const BOARD_IDS = BOARDS.map((b) => b.id);
 
+/** The board the preview draws as: the screen's own when the page has a preview for it; else (a board this page
+ * doesn't know, like the Pi screen app) the one nearest the size the screen reported (caps `screen.size`, D124),
+ * so the pages are laid out at about its size; else the Sunton 4.3". */
+export function previewBoard(board, size) {
+  if (BOARD_IDS.includes(board)) return board;
+  if (size && size.w > 0 && size.h > 0) {
+    const off = (b) => Math.abs(Math.log(b.width / size.w)) + Math.abs(Math.log(b.height / size.h));
+    return BOARDS.reduce((best, b) => (off(b) < off(best) ? b : best)).id;
+  }
+  return "sunton-4.3";
+}
+
 const HVAC_MODES = ["off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"];
 const DATA_LAYOUTS = [
   { id: "full", label: "Full" },
@@ -815,6 +827,12 @@ export function mountScreenDesigner({
   const TYPE_CAP = { doorbell: "screen.doorbell", data: "screen.data" };
   const typeShown = (type) => !TYPE_CAP[type] || capShown(capDev, TYPE_CAP[type]);
   const presetsShown = () => PAGE_PRESETS.filter((p) => typeShown(p.type));
+  // The board the preview draws as (previewBoard), and the size the screen itself said, when it differs.
+  const reportedSize = () => {
+    const e = capDev.caps && capDev.caps["screen.size"];
+    return e && e.state === "yes" && e.value ? e.value : null;
+  };
+  const drawAs = () => previewBoard(doc.board, reportedSize());
   const activeScreenId = () => (typeof getScreenId === "function" ? getScreenId() : screenId) || "preview";
   container.replaceChildren(root);
 
@@ -952,7 +970,7 @@ export function mountScreenDesigner({
     const boardMeta = root.querySelector("[data-preview-board]");
     if (!canvas || !cmdPre) return;
 
-    const boardInfo = BOARDS.find((b) => b.id === doc.board) || BOARDS[0];
+    const boardInfo = BOARDS.find((b) => b.id === drawAs()) || BOARDS[0];
     if (boardMeta) {
       boardMeta.textContent = boardInfo.label;
     }
@@ -997,7 +1015,7 @@ export function mountScreenDesigner({
     }
 
     try {
-      const screen = await getScreen(doc.board || "sunton-4.3");
+      const screen = await getScreen(drawAs());
       if (destroyed || !root.isConnected || seq !== previewSeq) return;
       screen.reset().feed(res.messages || []).draw(canvas);
       canvas.hidden = false;
@@ -2813,7 +2831,7 @@ export function mountScreenDesigner({
     const rect = canvas.getBoundingClientRect?.();
     if (!rect || !rect.width) return;
     let screen;
-    try { screen = await getScreen(doc.board || "sunton-4.3"); } catch { return; }
+    try { screen = await getScreen(drawAs()); } catch { return; }
     const x = Math.round(((e.clientX - rect.left) / rect.width) * screen.width);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * screen.height);
     if (y < screen.height * 0.15) return;   // the title bar: its arrows open the next page, not a button
@@ -2832,7 +2850,7 @@ export function mountScreenDesigner({
   }
 
   function renderPreviewPane() {
-    const boardInfo = BOARDS.find((b) => b.id === doc.board) || BOARDS[0];
+    const boardInfo = BOARDS.find((b) => b.id === drawAs()) || BOARDS[0];
     const bg = doc.background || "ha-dark";
     return h(
       "aside",
@@ -2841,7 +2859,9 @@ export function mountScreenDesigner({
         "div",
         { class: "preview-head" },
         h("strong", {}, "Preview"),
-        h("span", { class: "hint", "data-preview-board": "1" }, boardInfo.label),
+        h("span", { class: "hint", "data-preview-board": "1" }, boardInfo.label,
+          !BOARD_IDS.includes(doc.board) && reportedSize()
+            ? ` · the nearest preview to this screen's ${reportedSize().w}×${reportedSize().h}` : ""),
       ),
       h(
         "div",
