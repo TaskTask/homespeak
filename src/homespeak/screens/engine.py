@@ -948,6 +948,10 @@ class ScreenEngine:
         if pos < len(hist) - 1:
             self._photo_pos[name] = pos + 1
             return hist[pos + 1]
+        if self.cards is not None:
+            # Just linked: the card says what it holds within a second or so of the key; a photo from it beats one
+            # over Wi-Fi (no wait for firmware without the card, or once it has said)
+            await self.cards.settled(name)
         shot = self.cards.pick(name) if self.cards is not None else None
         if shot is not None:
             shot = await self.cards.describe(name, shot)
@@ -1305,6 +1309,10 @@ class ScreenEngine:
                 self._rejoining.discard(name)
         if self.cards is not None:
             await self.cards.on_hello(name, link)
+        if page == "screensaver" and self._photo_ok(name, doc):
+            # Linked onto the clock (the screens process restarted and doesn't know the screen was on the photos,
+            # or it was idle on the clock): a photo now, not after the idle wait again
+            self._start_photos(name, 0)
 
     async def _p2_frame(self, link: P2Link, messages: list[str], force: bool,
                         doc: dict[str, Any] | None = None) -> None:
