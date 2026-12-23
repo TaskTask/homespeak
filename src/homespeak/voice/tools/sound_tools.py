@@ -62,6 +62,15 @@ async def stop_sound(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 async def set_sound_volume(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if (t := web_tainted(ctx)):
         return t
+    m = getattr(ctx.services, "media", None)
+    name = ctx.device.name
+    if m is not None and m.has_media(name) and m.dev(name).active and not ctx.services.sounds.dev(name).playing:
+        # "volume 3" with music on here and no sleep sound: the music's (whichever is playing)
+        d = m.dev(name)
+        level = args.get("level")
+        r = await m.control(name, "volume", float(level) if level is not None
+                            else d.volume + int(args.get("change") or 0))
+        return {**r, "what": "music"}
     try:
         return await ctx.services.sounds.volume(ctx.device.name, args.get("level"), args.get("change"))
     except SoundError as e:

@@ -33,5 +33,11 @@ def describe_now(services, device: str, room: str, speaker: str | None = None) -
     panels = [e for e in (x.entities.values() if x else ()) if e.domain == "alarm_control_panel"]
     sec_s = f" Security alarm: {panels[0].names[0]} (the house alarm, not an alarm clock)." if panels else ""
     spk_s = f" Speaker: {speaker}." if speaker else ""
+    # this device's own music, only on a device that can play it; no titles here (outside text)
+    m = getattr(services, "media", None)
+    music_s = ""
+    if m is not None and m.has_media(device):
+        md = m.dev(device)
+        music_s = f" Music here: {md.state} at volume {md.volume}." if md.active else " Music here: none playing."
     return (f"[Now: {now.strftime('%A %B %-d %Y, %-I:%M %p')}.{home_s} Nightstand: {room}. "
-            f"Sleep sound: {sound}. Timers: {len(timers) - n_alarms}. Alarms: {n_alarms}.{ring_s}{sec_s}{spk_s}]")
+            f"Sleep sound: {sound}.{music_s} Timers: {len(timers) - n_alarms}. Alarms: {n_alarms}.{ring_s}{sec_s}{spk_s}]")
