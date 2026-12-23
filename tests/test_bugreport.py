@@ -30,7 +30,7 @@ TOKEN = "github_pat_11FAKEFAKEFAKEFAKEFAKE_notarealtokenatall0123456789"
 # ------------------------------------------------------------------ the words
 @pytest.mark.parametrize("said,desc", [
     ("report a bug", ""), ("Report a bug.", ""), ("file a bug", ""), ("file a bug report", ""), ("bug report", ""),
-    ("log an issue", ""), ("can you open a bug report", ""), ("okay, report a bug please", ""),
+    ("can you open a bug report", ""), ("report a bug with the lights", "with the lights"), ("okay, report a bug please", ""),
     ("that was wrong, report it", ""), ("That's wrong. Report it.", ""), ("report this as a bug", ""),
     ("wrong, file a bug", ""), ("that was wrong, report it as a bug: the lights", "the lights"),
     ("hey jarvis, report a bug", ""),
@@ -47,9 +47,23 @@ def test_the_words_that_file_a_bug(said, desc):
                                   "there's a bug in the kitchen", "report that to my phone", "is that a problem",
                                   "turn on the lights", "", "what's wrong with the dishwasher",
                                   "log that I took my medication", "report it", "report that I fed the cat",
-                                  "file that under work", "log it"])
+                                  "file that under work", "log it", "log an issue",
+                                  "create an issue for the dentist appointment with Dr Patel on Friday",
+                                  "raise an issue with the landlord about the broken heater",
+                                  "log an issue: Emma has a fever of 102", "send a bug report to Sarah",
+                                  "file a bug for the Henderson account", "open a bug in my work tracker"])
 def test_look_alikes_go_to_the_model(said):
     assert bug_command(said) is None
+
+
+def test_a_long_run_of_filler_is_quick():
+    import time
+    t0 = time.monotonic()
+    for n in (20, 60, 120):
+        bug_command("hey " * n + "jarvis x")
+        bug_command("so, " * n + "well um " * n)
+        bug_command("that was wrong, " * n)
+    assert time.monotonic() - t0 < 0.5
 
 
 # ------------------------------------------------------------------ redaction
@@ -145,18 +159,40 @@ def test_the_public_issue_has_no_transcript_tool_results_or_calendar_text():
     assert title.startswith("Voice: bug reported on voice-left")
 
 
-def test_a_spoken_description_is_the_title_redacted():
-    title, body = issue(desc="it called 555-123-4567 instead of playing the ocean")
+def test_a_spoken_description_stays_private_by_default():
+    title, body = issue(desc="Emma has a fever, it called Dr Patel instead of playing the ocean")
+    assert "Emma" not in title + body and "Patel" not in title + body
+    assert title.startswith("Voice: bug reported on voice-left") and "description was given" in body
+
+
+def test_a_spoken_description_is_the_title_with_transcripts_redacted():
+    title, body = issue(cfg=BugReportsConfig(transcripts="redacted"),
+                        desc="it called 555-123-4567 instead of playing the ocean")
     assert title == "Voice: It called [phone] instead of playing the ocean"
     assert "> it called [phone] instead" in body
+
+
+def test_spoken_text_cant_mention_link_or_cross_reference():
+    _, body = issue(cfg=BugReportsConfig(transcripts="redacted"),
+                    desc="ping @octocat see #1 and ![x](https://evil.example/p.png) <img src=x> | col")
+    quote = next(line for line in body.splitlines() if line.startswith("> "))
+    assert "@octocat" not in quote and "#1" not in quote and "](" not in quote and "\\<img" in quote
+    assert "@\u200boctocat" in quote and "\\|" in quote
+    _, body = issue(prior=prior_turn(heard="hi @octocat"), cfg=BugReportsConfig(transcripts="redacted"))
+    assert "@octocat" not in body
+
+
+def test_ssn_and_card_numbers_are_redacted():
+    s = redact("my SSN is 123-45-6789, card 4111 1111 1111 1111")
+    assert "6789" not in s and "4111" not in s
 
 
 def test_redacted_transcripts_when_the_house_says_so():
     _, body = issue(cfg=BugReportsConfig(transcripts="redacted"),
                     lines=[ring_line(1_766_513_701.0, "INFO", "homespeak.hub", "voice-left: lamp off", "%s: %s")])
-    assert "Heard: 'call my sister at [phone] about dinner at [address]'" in body
+    assert "Heard: call my sister at [phone] about dinner at [address]" in body
     assert "Said:" in body and "Dentist with" not in body                      # tool results never go
-    assert "`play_sound` 30 ms: error: [said]" in body and "Server log (1 lines)" in body   # its text is a result
+    assert "`play_sound` 30 ms: error\n" in body and "Server log (1 lines)" in body   # its text is a result
     assert "homespeak.hub: voice-left: lamp off" in body
 
 
@@ -164,7 +200,9 @@ def test_an_error_is_only_its_kind_by_default():
     assert error_kind("RuntimeError: couldn't reach Sam's phone") == "RuntimeError"
     assert error_kind("cancelled") == "cancelled" and error_kind("no such light: Sam's lamp") == "error"
     _, body = issue(prior=prior_turn(error="TimeoutError: calendar 'Sam private' timed out"))
-    assert "- Error: `TimeoutError`" in body and "Sam" not in body
+    assert "- Error: TimeoutError" in body and "Sam" not in body
+    _, body = issue(prior=prior_turn(error="E: " + "x" * 290 + " 555-123-4567"), cfg=BugReportsConfig(transcripts="redacted"))
+    assert "555" not in body                                    # cleaned before it is cut, not after
 
 
 def test_no_earlier_turn():
@@ -228,14 +266,15 @@ async def test_files_an_issue_with_labels_and_says_its_number(github):
     r, log, clock = reporter(github)
     log.save(prior_turn(started_at=clock["t"] - 30))
     f = await file(r, "it played the wrong sound")
+    assert f.result["title"] == github.seen[0]["title"]
     assert f.say == "Filed bug 150."
     assert f.result["ok"] and f.result["number"] == 150
     assert f.result["url"] == "https://github.com/TaskTask/homespeak/issues/150"
     assert f.result["reported_turn"] == "20261223-101500-aaaaaa"
     sent = github.seen[0]
     assert sent["path"] == "/repos/TaskTask/homespeak/issues" and sent["auth"] == f"Bearer {TOKEN}"
-    assert sent["labels"] == ["bug", "voice-assistant"] and sent["title"] == "Voice: It played the wrong sound"
-    assert "sister" not in sent["body"] and TOKEN not in sent["body"]
+    assert sent["labels"] == ["bug", "voice-assistant"] and sent["title"].startswith("Voice: bug reported on")
+    assert "sister" not in sent["body"] and TOKEN not in sent["body"] and "wrong sound" not in sent["body"]
 
 
 async def test_the_same_turn_twice_is_one_issue_and_a_loop_is_limited(github):
@@ -244,12 +283,42 @@ async def test_the_same_turn_twice_is_one_issue_and_a_loop_is_limited(github):
     assert (await file(r)).say == "Filed bug 150."
     again = await file(r)
     assert again.say == "Already filed as bug 150." and again.result["duplicate"] and len(github.seen) == 1
-    assert (await file(r, "the lights")).say == "Filed bug 151."
-    assert (await file(r, "The lights")).result.get("duplicate")                        # same words: same issue
+    assert (await file(r, "the lights")).result.get("duplicate")       # the same turn, other words: same issue
+    log.save(prior_turn(id="t-other", started_at=clock["t"] - 10))
+    assert (await file(r, "the lights")).say == "Filed bug 151."       # another turn
+    assert (await file(r, "The lights")).result.get("duplicate")       # same words: same issue
+    log.save(prior_turn(id="t-third", started_at=clock["t"] - 5))
     limited = await file(r, "something else")
     assert limited.result.get("limited") and "Too many" in limited.say and len(github.seen) == 2
     clock["t"] += 3700                                       # an hour on: allowed again, and no longer a duplicate
     assert (await file(r)).say == "Filed bug 152."
+
+
+async def test_a_report_cut_short_still_counts_and_files_once(github):
+    r, log, clock = reporter(github, cfg=BugReportsConfig(per_hour=1))
+    log.save(prior_turn(started_at=clock["t"] - 30))
+    t = asyncio.ensure_future(file(r))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    t.cancel()                                     # a barge-in while GitHub is answering
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    for _ in range(50):
+        if github.seen and r.filed and r.filed[-1]["state"] != "pending":
+            break
+        await asyncio.sleep(0.02)
+    assert len(github.seen) == 1 and r.filed[-1]["state"] == "filed"       # the call went on to the end
+    again = await file(r)
+    assert again.say == "Already filed as bug 150." and len(github.seen) == 1
+
+
+async def test_failed_attempts_count_toward_the_limit(github):
+    github.state["status"] = 500
+    r, log, clock = reporter(github, cfg=BugReportsConfig(per_hour=2))
+    for i in range(3):
+        log.save(prior_turn(id=f"t{i}", started_at=clock["t"] - 30 + i))
+        f = await file(r, f"try {i}")
+    assert f.result.get("limited") and len(github.seen) == 2
 
 
 async def test_a_burst_at_once_files_one(github):
@@ -330,7 +399,8 @@ async def test_report_a_bug_after_a_turn_files_it_and_says_the_number(make_hub, 
     assert call["result"]["reported_turn"] == first.id and call["result"]["url"].endswith("/issues/150")
     assert "speaking" in link.types() and link.audio          # said aloud
     sent = github.seen[0]
-    assert sent["title"] == "Voice: It played rain, not the ocean" and f"`{first.id}`" in sent["body"]
+    assert sent["title"].startswith("Voice: bug reported on voice-left") and f"`{first.id}`" in sent["body"]
+    assert "rain, not the ocean" not in sent["body"]            # the description stays private by default
     assert "`play_sound`" in sent["body"] and "play the ocean sound" not in sent["body"]
     assert sat.turn is None                                   # the conversation ends with it
 
@@ -357,3 +427,30 @@ def test_log_lines_lose_what_was_said_anywhere():
     assert "Elm" not in public_line("got Dr. Who at 12 Elm Street", texts, [])
     assert public_line("search 'two words' and \"other words here\" or 'sam'", [], []) \
         == "search '[text]' and \"[text]\" or '[text]'"
+
+
+def test_another_librarys_preformatted_line_is_withheld():
+    ring = logring.LogRing(10)
+    lg = logging.getLogger("aiohttp.access")
+    lg.addHandler(ring)
+    try:
+        lg.warning('10.0.0.5 "GET /api/turns?q=pick+up+Sarah HTTP/1.1" 200')
+        logging.getLogger("homespeak.x").addHandler(ring)
+        logging.getLogger("homespeak.x").warning("%s: lamp %s", "voice-left", "off")
+    finally:
+        lg.removeHandler(ring)
+        logging.getLogger("homespeak.x").removeHandler(ring)
+    (_, _, _, msg, template), (_, _, _, _, ours) = ring.between(0, 1e12)
+    assert "Sarah" in msg and template == "(message withheld)" and ours == "%s: lamp %s"
+
+
+async def test_with_bug_reports_off_the_words_go_to_the_model(make_hub, github):
+    hub = make_hub([[text("OK."), DONE]], ["report a bug"])
+    hub.bugs, _, _ = reporter(github, cfg=BugReportsConfig(enabled=False), log=hub.turnlog)
+    sat, _ = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    assert len(hub.llm.requests) == 1 and not github.seen
+    await hub.cancel_turn(sat)

@@ -479,6 +479,11 @@ class TlsConfig:
         return self.port is not None
 
 
+def _bug_reports_default() -> Any:
+    from .bugreport.report import BugReportsConfig      # bugreport/report.py, `bug_reports:` in voice.yaml
+    return BugReportsConfig()
+
+
 @dataclass
 class Config:
     path: Path
@@ -504,7 +509,7 @@ class Config:
     agents: Agents = field(default_factory=lambda: Agents(DEFAULT_AGENT, {DEFAULT_AGENT: Agent()}))
     raw: dict[str, Any] = field(default_factory=dict)
     screen_areas: dict[str, str] = field(default_factory=dict)  # display screen id -> its area (display-only ones too)
-    bug_reports: Any = None           # bugreport/report.py BugReportsConfig (`bug_reports:`, #160)
+    bug_reports: Any = field(default_factory=lambda: _bug_reports_default())   # `bug_reports:` (#160)
 
     def agent(self, name: str | None = None) -> Agent:
         return self.agents.agents[name or self.agents.default]

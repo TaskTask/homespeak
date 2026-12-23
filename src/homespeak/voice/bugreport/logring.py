@@ -28,7 +28,9 @@ class LogRing(logging.Handler):
                 msg += f" [{type(e).__name__}: {e}]"
         except Exception:  # noqa: BLE001 - a bad format string must not break logging
             msg = str(record.msg)
-        template = str(record.msg)
+        # our own log calls use constant format strings; another library's message may be formatted already (an
+        # access log line with a URL), so without arguments it is withheld
+        template = str(record.msg) if (record.name.startswith("homespeak") or record.args) else "(message withheld)"
         if record.exc_info and record.exc_info[1] is not None:
             template += f" [{type(record.exc_info[1]).__name__}]"
         with self._lock2:

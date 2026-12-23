@@ -310,24 +310,32 @@ bug_reports:               # all optional; these are the defaults (false turns i
   labels: [bug, voice-assistant]
   transcripts: private     # private: no words heard or said in the issue; redacted: put them in, cleaned
   log_lines: 80            # server log lines around the turn, at most (0: none)
-  per_hour: 4              # issues at most, so a stuck loop can't spam
+  per_hour: 4              # attempts at most, so a stuck loop can't spam
   per_day: 12
   dedupe_minutes: 5        # the same turn or description again within this gives back the issue already filed
 ```
 
-- **What the issue has:** the description (cleaned; the title, else a summary from the turn's status and tools), the
-  device and its board, the room, firmware, the server build (the image's `sha-` tag), the time in the house's zone and
-  UTC, the reported turn's id, status, errors, tool names with how long each took and whether it worked, timings,
-  cost, and the server's log lines from 30 s before that turn to the report. It is labelled and says it was filed by
-  voice. Never audio.
-- **What it never has:** with `transcripts: private` (the default) no words heard or said, no tool arguments or
-  results (calendar events, search results, messages), no error text (only its kind, `TimeoutError`; a tool's error
-  only as "error"), and each log line only as its format string without the values (`%s: heard %r`). Secrets (tokens, keys, passwords,
-  the values of the process's secret variables) and private details (email addresses, phone numbers, street
-  addresses, IP and MAC addresses, coordinates, URL queries) are stripped from everything that goes, and so are any
-  text from the turns of that time (on any device: announcements and reminders are logged as said) and anything
-  quoted. `redacted` adds what was heard and said, error text and whole log lines, cleaned the same way; tool
-  arguments and results still never go.
+- **The words:** the word "bug" itself (report, file, log, open, submit, raise, create or send a bug or a bug
+  report), or "report it" after a complaint ("that was wrong, report it") or with "as a bug". "Create an issue for
+  ...", "log that I took my pills", "send a bug report to Sarah" and "file a bug for the Henderson account" go to
+  the model. With `bug_reports: false` all of them go to the model.
+- **What the issue has:** a title from the turn's status and tools, the device and its board, the room, firmware,
+  the server build (the image's `sha-` tag), the time in the house's zone and UTC, the reported turn's id, status,
+  the kind of error, tool names with how long each took and whether it worked, timings, cost, and the server's log
+  calls from 30 s before that turn to the report. It is labelled and says it was filed by voice. Never audio.
+- **What it never has:** with `transcripts: private` (the default) no words heard or said (the spoken description
+  included: it stays with the report turn), no tool arguments or results (calendar events, search results,
+  messages), no error text (only its kind, `TimeoutError`; a tool's error only as "error", in either mode), and
+  each log line only as its format string without the values (`%s: heard %r`; another library's line without
+  values is withheld). Secrets (tokens, keys, passwords, the values of the process's secret variables) and private
+  details (email addresses, phone, social security and card numbers, street addresses, IP and MAC addresses,
+  coordinates, URL queries) are stripped from everything that goes, and so is any text from the turns of that time
+  (on any device: announcements and reminders are logged as said) and anything quoted. `redacted` adds the
+  description (as the title), what was heard and said, the error text and whole log lines, cleaned the same way;
+  tool arguments and results still never go. Anything spoken is made inert markdown: no @mentions, #references,
+  links, images or HTML.
+- **Limits:** at most `per_hour` and `per_day` attempts; a failed one counts, and one cut short by a barge-in still
+  finishes and counts. The same turn or description within `dedupe_minutes` answers "Already filed as bug N."
 - **The full detail** stays in the turn log: the report turn's `report_bug` result has the issue link, the reported
   turn's id and the log lines (secrets stripped only). The Conversations page (signed in only) shows "Filed bug #150
   about turn ..." on that turn, linked to the issue.

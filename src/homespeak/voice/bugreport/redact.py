@@ -42,6 +42,9 @@ _STREET = re.compile(
     r"(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|way|court|ct|boulevard|blvd|place|pl|circle|cir|"
     r"terrace|ter|highway|hwy|parkway|pkwy|loop|trail|trl)\b\.?(?:\s+(?:apt|unit|suite|ste|#)\s*\w+)?")
 
+_SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
+
 SECRET = "[secret]"
 
 
@@ -73,6 +76,8 @@ def redact(text: str, known: list[str] | None = None) -> str:
     s = strip_secrets(text, known)
     s = _URL_QUERY.sub(lambda m: m.group(1) + "?[query]", s)
     s = _EMAIL.sub("[email]", s)
+    s = _SSN.sub("[number]", s)
+    s = _CARD.sub("[number]", s)
     s = _MAC.sub("[mac]", s)
     s = _IPV6.sub("[ip]", s)
     s = _IPV4.sub("[ip]", s)

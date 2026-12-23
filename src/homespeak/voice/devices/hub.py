@@ -1498,7 +1498,8 @@ class Hub:
                 if enroll is not None and (ends or time.monotonic() - enroll.started > voice_id.ENROLL_IDLE_S):
                     dc.conv.enroll = enroll = None          # "never mind" ends it; nothing was kept
                 cmd = voice_id.voice_command(text) if sp is not None and text and enroll is None else None
-                bug = bug_command(text) if self.bugs is not None and text and enroll is None else None
+                bug = (bug_command(text) if self.bugs is not None and self.bugs.enabled() and text and enroll is None
+                       else None)
                 if acks:
                     cancel.set()
                     at.closing = True
