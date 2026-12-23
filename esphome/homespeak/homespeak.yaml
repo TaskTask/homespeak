@@ -84,8 +84,12 @@ homespeak:
   mic_gain: 4
   speaker: homespeak_resampling_speaker
   wake_words: [hey_jarvis, okay_nabu]
-  # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch.
-  muted: !lambda return id(satellite1_id).microphone_mute().effectively_muted(millis());
+  # The hardware mute button (it cuts the mics' power) or the "Mute Microphones" switch. Not effectively_muted():
+  # that is also true while the XMOS reading is over 100 ms old (UNKNOWN), so a busy loop (a wake) read as a mute
+  # and the server ended the turn. The FutureProofHomes driver still zeroes the mics while the reading is UNKNOWN.
+  muted: !lambda |-
+    const auto &m = id(satellite1_id).microphone_mute();
+    return m.software_muted() || m.hardware_state(millis()) == satellite1::HardwareMute::ON;
   on_state_change:
     - lambda: |-
         // The stop word stops a ringing timer, or a reply, without the wake word.

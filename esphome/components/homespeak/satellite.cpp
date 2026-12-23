@@ -212,8 +212,14 @@ void Satellite::handle_text(std::string_view json, double now) {
   } else if (t == "turn_start") {
     this->turn_ = static_cast<uint8_t>(doc["turn"].as<int>() & 0xFF);
     this->alert_turn_ = doc["alert"].as<bool>();
-    this->mic_seq_ = 0;
-    this->framer_.reset();
+    if (this->pre_backlog_ > 0) {
+      // what is left of the pre-roll still goes first, as turn 0, at pump_pre's pace (and the audio queued behind
+      // it); the turn's own numbering starts once it is out
+      this->renumber_pending_ = true;
+    } else {
+      this->mic_seq_ = 0;
+      this->framer_.reset();
+    }
     this->waking_until_ = 0.0;
     this->chimed_ = false;
     this->pre_streaming_ = false;  // from here the frames carry the turn's number
@@ -486,6 +492,20 @@ void Satellite::handle_audio(const uint8_t *data, size_t len) {
 void Satellite::mic(const int16_t *pcm, size_t n) {
   if (this->mute_ || !this->connected_)
     return;
+  if (this->pre_backlog_ > 0) {
+    // a pre-roll is still going out (pump_pre): this audio queues behind it in the ring, so the order holds
+    for (size_t i = 0; i < n; i++) {
+      this->pre_[this->pre_head_] = pcm[i];
+      this->pre_head_ = (this->pre_head_ + 1) % kPreSamples;
+    }
+    if (this->pre_backlog_ + n > kPreSamples) {  // a stalled link: the oldest unsent audio is dropped
+      this->pre_tail_ = this->pre_head_;
+      this->pre_backlog_ = kPreSamples;
+    } else {
+      this->pre_backlog_ += n;
+    }
+    return;
+  }
   if (!this->turn_ && !this->pre_streaming_) {
     // idle: keep the last kPreSamples for the next wake (nothing, without the ring)
     if (this->pre_ == nullptr)
@@ -497,13 +517,38 @@ void Satellite::mic(const int16_t *pcm, size_t n) {
     this->pre_len_ = std::min(kPreSamples, this->pre_len_ + n);
     return;
   }
-  const uint8_t turn = this->turn_ ? *this->turn_ : 0;  // 0: a wake's audio before the turn is decided
+  this->send_mic_(pcm, n, this->turn_ ? *this->turn_ : 0);  // 0: a wake's audio before the turn is decided
+}
+
+void Satellite::send_mic_(const int16_t *pcm, size_t n, uint8_t turn) {
   this->framer_.push(pcm, n, [this, turn](const int16_t *frame) {
     uint8_t buf[kMicFrameBytes];
     this->mic_seq_ = static_cast<uint16_t>(this->mic_seq_ + 1);
     pack_mic_frame(turn, this->mic_seq_, frame, buf);
     this->io_.send_binary(buf, sizeof(buf));
   });
+}
+
+void Satellite::pump_pre() {
+  this->drain_pre_(kPumpSamples);
+}
+
+void Satellite::drain_pre_(size_t most) {
+  while (this->pre_backlog_ > 0 && most > 0) {
+    // straight from the ring (no copy, so nothing to allocate here)
+    const size_t k = std::min({this->pre_backlog_, kPreSamples - this->pre_tail_, most});
+    const size_t at = this->pre_tail_;
+    this->pre_tail_ = (this->pre_tail_ + k) % kPreSamples;
+    this->pre_backlog_ -= k;
+    most -= k;
+    this->send_mic_(this->pre_ + at, k, 0);  // the wake's audio, and what queued behind it: turn 0
+  }
+  if (this->pre_backlog_ == 0 && this->renumber_pending_) {
+    // the pre-roll is out and turn_start came meanwhile: from here the frames carry the turn's number
+    this->renumber_pending_ = false;
+    this->mic_seq_ = 0;
+    this->framer_.reset();
+  }
 }
 
 // The mic runs whenever it could be needed: the link is up and the device isn't muted (the ring needs it idle).
@@ -513,6 +558,11 @@ void Satellite::update_mic_() {
 }
 
 void Satellite::stop_pre_() {
+  this->pre_backlog_ = 0;
+  if (this->renumber_pending_) {
+    this->renumber_pending_ = false;
+    this->mic_seq_ = 0;
+  }
   this->pre_streaming_ = false;
   this->pre_len_ = 0;
   this->framer_.reset();
@@ -592,14 +642,10 @@ void Satellite::wake(std::string_view word, double now) {
     this->pre_streaming_ = true;
     this->mic_seq_ = 0;
     this->framer_.reset();
-    // straight from the ring, in its two pieces (no copy, so nothing to allocate here)
-    const size_t start = (this->pre_head_ + kPreSamples - pre) % kPreSamples;
-    const size_t first = std::min(pre, kPreSamples - start);
+    // sent from the ring by pump_pre, a piece each loop, not here: a wake must not hold the main loop
+    this->pre_tail_ = (this->pre_head_ + kPreSamples - pre) % kPreSamples;
+    this->pre_backlog_ = pre;
     this->pre_len_ = 0;
-    if (first > 0)
-      this->mic(this->pre_ + start, first);
-    if (pre > first)
-      this->mic(this->pre_, pre - first);
   }
   this->waking_until_ = now + kWakingS;
   if (!this->chimed_ && score >= this->config_.min_wake_score) {
