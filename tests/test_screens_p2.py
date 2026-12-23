@@ -650,3 +650,19 @@ async def test_a_split_home_of_more_than_6_items_goes_as_a_grid_to_layout_firmwa
     assert layout[3] == p2.GRID and len(layout[6]) == 8
     _eng, _bus, old = await linked(tmp_path / "old", doc=doc, caps="cardData+touch+photo")
     assert [m for m in old.msgs() if m[0] == p2.LAYOUT][-1][3] == p2.GRID2
+
+
+async def test_a_thermo_pages_nav_button_goes_out_on_protocol_2_and_opens_its_page(tmp_path):
+    from test_screens import _floors_doc
+    doc = _floors_doc(nav={"entity": "navigate.floors", "icon": "mdi:heating-coil"})
+    doc["protocol"] = "2"
+    eng, bus, link = await linked(tmp_path, doc=doc)
+    await eng.show("voice_dev", "climate")
+    layout = [m for m in link.msgs() if m[0] == p2.LAYOUT][-1]
+    assert layout[3] == p2.THERMO
+    up, right = layout[5]
+    assert up and right
+    scr = eng.p2links["voice_dev"].screen
+    assert scr.ents[right[0]] == ("navigate.floors", "nav")
+    await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, right[0], "button"]))
+    assert eng.live["voice_dev"]["page"] == "floors"

@@ -35,7 +35,7 @@ SECTION_TYPES = ("stats", "status", "gauge", "trend", "alerts")
 PAGE_FIELDS = {
     "grid": ("items",),
     "entities": ("items",),
-    "thermo": ("entity", "modes"),
+    "thermo": ("entity", "modes", "nav"),
     "doorbell": ("doorbell", "camera", "timeout", "popup", "quiet_start", "quiet_end"),
     "data": ("layout", "sections"),
 }
@@ -186,6 +186,23 @@ def _item(raw: Any, where: str) -> dict[str, Any]:
     return item
 
 
+def _nav(raw: Any, where: str) -> dict[str, Any] | None:
+    """A thermostat page's own button to another page, as a grid tile links one: `entity: navigate.<page id>`, with
+    an optional icon and name. The screen draws it as the right-hand button of a hidden page (the add-on's navItem2)."""
+    if raw in (None, "", {}):
+        return None
+    if not isinstance(raw, dict):
+        raise ScreenError(f"{where} must be a mapping with entity: navigate.<page id>")
+    entity = str(raw.get("entity") or "").strip()
+    if not NAV_ENTITY.match(entity):
+        raise ScreenError(f"{where}.entity must be navigate.<page id>, not {entity!r}")
+    nav: dict[str, Any] = {"entity": entity}
+    for key in ("name", "icon"):
+        if raw.get(key) not in (None, ""):
+            nav[key] = str(raw[key]).strip()
+    return nav
+
+
 def _number(value: Any, what: str) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ScreenError(f"{what} must be a number, not {value!r}")
@@ -261,6 +278,9 @@ def _page(raw: Any, where: str, strict: bool = False) -> dict[str, Any]:
             raise ScreenError(f"{where}.modes must be a list of mode names")
         # YAML 1.1 reads a bare `off` as false: that is the mode off
         page["modes"] = ["off" if m is False else str(m) for m in (raw_modes or [])]
+        nav = _nav(raw.get("nav"), f"{where}.nav")
+        if nav:
+            page["nav"] = nav
     elif kind == "doorbell":
         page["doorbell"] = _entity(raw.get("doorbell"), f"{where}.doorbell")
         page["camera"] = _entity(raw.get("camera"), f"{where}.camera")

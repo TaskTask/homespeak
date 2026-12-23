@@ -221,7 +221,7 @@ function createBlankSection(type) {
 export const PAGE_TYPE_FIELDS = {
   grid: ["items"],
   entities: ["items"],
-  thermo: ["entity", "modes"],
+  thermo: ["entity", "modes", "nav"],
   doorbell: ["doorbell", "camera", "timeout", "popup", "quiet_start", "quiet_end"],
   data: ["layout", "sections"],
 };
@@ -255,6 +255,9 @@ function pageEntities(pg) {
   }
   return out;
 }
+
+// A page's own `nav` button opens `id` only where the screen draws it: on a hidden page (a swiped one shows arrows).
+const navOpens = (p, id) => !!p.hidden && p.nav?.entity === `navigate.${id}`;
 
 const rowLabel = (row) => (row.name ? `${row.name} (${row.entity})` : row.entity);
 
@@ -317,7 +320,7 @@ export function changePageType(pg, newType, doc = {}) {
         : "Default page: the display has no default page afterwards (a doorbell page never is)");
     }
     const links = (doc.pages || []).filter((p) => p.id !== pg.id
-      && (p.items || []).some((it) => it.entity === `navigate.${pg.id}`)).length;
+      && ((p.items || []).some((it) => it.entity === `navigate.${pg.id}`) || navOpens(p, pg.id))).length;
     if (links) notes.push(`${links} page${links === 1 ? "" : "s"} link${links === 1 ? "s" : ""} here; a doorbell page normally only opens when the bell rings.`);
   } else if (newType === "data") {
     // Numbers go to a stats section; anything else whose state reads well (lights, switches, binary sensors,
@@ -358,6 +361,11 @@ export function changePageType(pg, newType, doc = {}) {
     if ((pg.items || []).some((it) => it.action === "mute")) dropped.push("The microphone mute tile action");
   }
   if (pg.type === "thermo" && (pg.modes || []).length) dropped.push(`HVAC modes: ${pg.modes.join(", ")}`);
+  if (pg.type === "thermo" && pg.nav?.entity) {
+    const target = String(pg.nav.entity).slice("navigate.".length);
+    const tp = (doc.pages || []).find((p) => p.id === target);
+    dropped.push(`Button to another page: ${tp ? tp.title || tp.id : target}`);
+  }
   if (pg.type === "doorbell") {
     const q = pg.popup === "quietHours" ? ` (quiet ${pg.quiet_start}–${pg.quiet_end})` : "";
     dropped.push(`Doorbell popup settings: ${pg.popup || "always"}${q}, ${pg.timeout ?? 30} s timeout`);
@@ -1396,6 +1404,7 @@ export function mountScreenDesigner({
         )),
       ),
       h("p", { class: "hint" }, "Only the modes your thermostat supports are worth ticking."),
+      renderThermoNav(pg),
       h(
         "details",
         { class: "advanced-box", open: customModes.length > 0 },
@@ -1412,6 +1421,50 @@ export function mountScreenDesigner({
           },
         }),
       ),
+    );
+  }
+
+  // A thermostat page's own button to another page (`nav`), the right-hand button of a hidden page.
+  function renderThermoNav(pg) {
+    const targets = (doc.pages || []).filter((p) => p.id !== pg.id && p.type !== "doorbell");
+    const current = String(pg.nav?.entity || "").startsWith("navigate.") ? pg.nav.entity.slice(9) : "";
+    const known = targets.some((p) => p.id === current);
+    return h(
+      "div",
+      {},
+      h("label", { for: "thermo-nav-page" }, "Button to another page"),
+      h("select", {
+        id: "thermo-nav-page",
+        onchange: (e) => {
+          if (e.target.value) pg.nav = { ...(pg.nav || {}), entity: `navigate.${e.target.value}` };
+          else delete pg.nav;
+          notifyDirty();
+          draw();
+        },
+      },
+      h("option", { value: "", selected: !current }, "None"),
+      ...(current && !known ? [h("option", { value: current, selected: true }, `${current} (not a page here)`)] : []),
+      ...targets.map((p) => h("option", { value: p.id, selected: p.id === current },
+        `${titleOf(p)}${p.hidden ? " (opened from a button)" : ""}`))),
+      current
+        ? [
+            h("label", { for: "thermo-nav-icon" }, "Its icon"),
+            h("input", {
+              id: "thermo-nav-icon",
+              class: "field-narrow",
+              value: pg.nav.icon || "",
+              placeholder: "Automatic (mdi:arrow-right-bold)",
+              oninput: (e) => {
+                if (e.target.value.trim()) pg.nav.icon = e.target.value.trim();
+                else delete pg.nav.icon;
+                notifyDirty();
+              },
+            }),
+          ]
+        : null,
+      h("p", { class: "hint" }, pg.hidden
+        ? "Shown at the top right of the page."
+        : "Not shown while this page is in the swipe (it shows its arrows there): set How you get here to From a button only."),
     );
   }
 
@@ -2236,7 +2289,8 @@ export function mountScreenDesigner({
 
   // The pages whose buttons open `id` (a hidden page is only reached that way).
   function openersOf(id) {
-    return (doc.pages || []).filter((p) => p.id !== id && (p.items || []).some((it) => it.entity === `navigate.${id}`));
+    return (doc.pages || []).filter((p) => p.id !== id
+      && ((p.items || []).some((it) => it.entity === `navigate.${id}`) || navOpens(p, id)));
   }
 
   // The page a tap on the clock (or a hidden page's back arrow) goes to: the default, else the first in the swipe order.

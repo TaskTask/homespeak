@@ -118,6 +118,14 @@ def _page(card: dict[str, Any], index: int, hidden: bool, used: set[str]) -> tup
         page["entity"] = str(card["entity"])
         if card.get("supported_modes"):
             page["modes"] = [str(m) for m in card["supported_modes"]]
+        # The add-on draws a hidden card's navItem2 as its right-hand button; Homespeak keeps one on a thermostat
+        # page as `nav` (a link to another page only: a navItem2 that toggles an entity has no place here).
+        nav = card.get("navItem2")
+        if hidden and isinstance(nav, dict) and str(nav.get("entity") or "").startswith("navigate."):
+            page["nav"] = {"entity": str(nav["entity"]).strip()}
+            for key in ("name", "icon"):
+                if nav.get(key):
+                    page["nav"][key] = str(nav[key])
     elif kind == "doorbell":
         for key, dest in (("doorbell", "doorbell"), ("camera", "camera")):
             if not card.get(key):
@@ -161,7 +169,7 @@ def panel_to_screen(name: str, panel: dict[str, Any], device: dict[str, Any] | N
                 key_map.setdefault(_slug(raw_key, ""), page["id"])
             idx += 1
     for page in pages:
-        for item in page.get("items") or []:
+        for item in [*(page.get("items") or []), *([page["nav"]] if page.get("nav") else [])]:
             ent = item.get("entity") or ""
             if ent.startswith("navigate."):
                 raw_target = ent.split(".", 1)[1]

@@ -240,14 +240,28 @@ def _shutter_value(state: dict[str, Any] | None) -> str:
                      _cover_flag(features, 1), _cover_flag(features, 8), _cover_flag(features, 2)])
 
 
+def _own_nav(doc: dict[str, Any], page: dict[str, Any]) -> list[str]:
+    """A page's `nav` button, or a blank one when it has none or its target is not a page of this screen."""
+    nav = page.get("nav") or {}
+    entity = str(nav.get("entity") or "")
+    target = entity.split(".", 1)[1] if entity.startswith("navigate.") else ""
+    if not target or target == page["id"] or not page_by_id(doc, target):
+        return wire.blank_nav()
+    icon = wire.glyph(nav.get("icon") or "arrow-right-bold") or wire.glyph("arrow-right-bold")
+    return wire.nav_button(entity, icon)
+
+
 def _nav_pair(doc: dict[str, Any], page: dict[str, Any]) -> list[str]:
     if page.get("hidden"):
-        # A hidden page is opened from another one: its left button goes back up to the home page.
+        # A hidden page is opened from another one: its left button goes back up to the home page, and its right
+        # one is the page's own `nav` button when it has one (a thermostat page; the add-on's navItem2).
         home = wake_page(doc)
         if not home or home == page["id"]:
-            return wire.blank_nav() + wire.blank_nav()
-        icon = wire.glyph(page.get("up_icon") or "arrow-up-bold") or wire.glyph("arrow-up-bold")
-        return wire.nav_button(f"navigate.{home}", icon) + wire.blank_nav()
+            up = wire.blank_nav()
+        else:
+            icon = wire.glyph(page.get("up_icon") or "arrow-up-bold") or wire.glyph("arrow-up-bold")
+            up = wire.nav_button(f"navigate.{home}", icon)
+        return up + _own_nav(doc, page)
     pages = carousel(doc)
     ids = [p["id"] for p in pages]
     if page["id"] not in ids or len(ids) < 2:
