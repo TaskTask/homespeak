@@ -3,9 +3,16 @@
 name: macOS app
 
 # The voice-mac menu bar app (clients/macos). Built and tested on a pinned macOS runner and Xcode; on main, the
-# ad-hoc-signed .app zip is attached to the GitHub release macos-v<clients/macos/VERSION>, with the Sparkle appcast
+# Developer ID signed, notarized and stapled .app zip is attached to the GitHub release macos-v<clients/macos/VERSION>, with the Sparkle appcast
 # (appcast.xml) that installed apps update from (Updater.swift). The zip is EdDSA signed with SPARKLE_ED_PRIVATE_KEY
 # (a repo secret; its public half is SUPublicEDKey in Support/Info.plist); a main build without it publishes nothing.
+#
+# Signing, as the ASB Approver app's workflow does it: with MACOS_SIGNING_CERT (a base64 .p12 holding a "Developer ID
+# Application" identity) and MACOS_SIGNING_CERT_PASSWORD the app is signed with Developer ID and the hardened runtime;
+# with MACOS_NOTARY_KEY (a base64 App Store Connect API key .p8), MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER as well it
+# is notarized and stapled. Pull requests without them build ad hoc; a main build without them fails and publishes
+# nothing (never an ad-hoc release: installed apps would lose their mic and Keychain grants on every update).
+# Secrets cannot appear in `if:`, so the job env carries whether they are set (not their values).
 on:
   push:
     branches: [main]
@@ -25,31 +32,99 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      HAS_SIGNING: ${{ secrets.MACOS_SIGNING_CERT != '' && secrets.MACOS_SIGNING_CERT_PASSWORD != '' }}
+      HAS_NOTARY: ${{ secrets.MACOS_SIGNING_CERT != '' && secrets.MACOS_SIGNING_CERT_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER != '' }}
+      RELEASE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      APP: build/NightstandVoice.app
     defaults:
       run:
         working-directory: clients/macos
     steps:
       - uses: actions/checkout@v4
+      - name: A release needs Developer ID signing and notarization
+        if: env.RELEASE == 'true'
+        run: |
+          test "$HAS_NOTARY" = true || { echo "a main build is a release: set MACOS_SIGNING_CERT, MACOS_SIGNING_CERT_PASSWORD, MACOS_NOTARY_KEY, MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER (clients/macos/README.md, Signing)"; exit 1; }
       - name: Toolchain
         run: sw_vers && xcodebuild -version && swift --version
       - name: Unit tests (protocol, audio framing, mixer, sounds, timers, satellite)
         run: swift test --force-resolved-versions
-      - name: Build the app (universal, ad-hoc signed)
-        run: BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
       - id: version
         run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Import the Developer ID certificate into a temporary keychain
+        if: env.HAS_SIGNING == 'true'
+        env:
+          MACOS_SIGNING_CERT: ${{ secrets.MACOS_SIGNING_CERT }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/nightstand-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$MACOS_SIGNING_CERT" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$MACOS_SIGNING_CERT_PASSWORD" \
+            -f pkcs12 -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ {print $2; exit}')"
+          test -n "$IDENTITY" || { echo "no Developer ID Application identity in MACOS_SIGNING_CERT"; exit 1; }
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "$IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Build the app (universal; Developer ID signed when the secrets are set, else ad hoc)
+        run: SIGN_KEYCHAIN="${KEYCHAIN:-}" BUILD_NUMBER=${{ github.run_number }} scripts/bundle.sh
+      - name: Check the signature is Developer ID (signed builds)
+        if: env.HAS_SIGNING == 'true'
+        run: |
+          codesign -dv --verbose=2 "$APP" 2>&1 | tee "$RUNNER_TEMP/sig.txt"
+          grep -q '^Authority=Developer ID Application' "$RUNNER_TEMP/sig.txt"
+          grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' "$RUNNER_TEMP/sig.txt"
+          grep -q '^Identifier=com.ryangregg.nightstand-voice$' "$RUNNER_TEMP/sig.txt"
+      # notarytool can exit 0 with status "Invalid": decide on the reported status. The stapled app is zipped again,
+      # so the zip that is released (and Sparkle-signed below) opens without a network check.
+      - name: Notarize and staple
+        if: env.HAS_NOTARY == 'true'
+        env:
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          KEY="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$MACOS_NOTARY_KEY" | base64 --decode > "$KEY"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$KEY" --key-id "$MACOS_NOTARY_KEY_ID" \
+            --issuer "$MACOS_NOTARY_ISSUER" --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json" || true
+          cat "$RUNNER_TEMP/notary.json"
+          STATUS="$(jq -r '.status // empty' "$RUNNER_TEMP/notary.json" || true)"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(jq -r '.id // empty' "$RUNNER_TEMP/notary.json" || true)"
+            if [ -n "$ID" ]; then
+              xcrun notarytool log "$ID" --key "$KEY" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER" || true
+            fi
+            echo "notarization status: ${STATUS:-none}"
+            exit 1
+          fi
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          rm -f "build/NightstandVoice-$VERSION.zip"
+          ditto -c -k --keepParent "$APP" "build/NightstandVoice-$VERSION.zip"
       # Sparkle.framework must load: a broken rpath or signature makes dyld kill the app at once. Start it for a few
       # seconds and fail only on an early exit from dyld (anything else, like no window server, is not this check's).
       - name: Check the app starts with Sparkle
         run: |
-          build/NightstandVoice.app/Contents/MacOS/NightstandVoice > "$RUNNER_TEMP/launch.log" 2>&1 & PID=$!
+          "$APP/Contents/MacOS/NightstandVoice" > "$RUNNER_TEMP/launch.log" 2>&1 & PID=$!
           sleep 5
           if kill -0 "$PID" 2>/dev/null; then kill "$PID"; wait "$PID" || true; exit 0; fi
           cat "$RUNNER_TEMP/launch.log"
           ! grep -q -i "dyld\|Library not loaded" "$RUNNER_TEMP/launch.log"
       # What installed apps update to must be signed with the key their Info.plist trusts.
       - name: Sign the update and write the appcast (main)
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: env.RELEASE == 'true'
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -69,6 +144,9 @@ jobs:
             clients/macos/build/NightstandVoice-${{ steps.version.outputs.version }}.zip
             clients/macos/build/appcast.xml
           if-no-files-found: error
+      - name: Remove the temporary keychain
+        if: always() && env.KEYCHAIN != ''
+        run: security delete-keychain "$KEYCHAIN" || true
 
   release:
     needs: build
@@ -108,7 +186,7 @@ jobs:
           ZIP: NightstandVoice-${{ needs.build.outputs.version }}.zip
         run: |
           notes="Nightstand Voice for macOS ${TAG#macos-v} (voice-mac), built from ${GITHUB_SHA::7} by run ${{ github.run_number }}.
-          Ad-hoc signed: the first open needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
+          Developer ID signed and notarized: it opens like any downloaded app.
           From 0.4.1 the app updates itself from these releases (appcast.xml); 0.4.0 and older need this zip installed once by hand.
           Setup: clients/macos/README.md."
           # The zip before the appcast, so a feed never points at a zip it was not signed for for longer than the

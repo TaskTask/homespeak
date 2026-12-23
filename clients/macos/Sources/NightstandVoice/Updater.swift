@@ -6,7 +6,8 @@ import Sparkle
 /// Automatic updates from the macos-v* GitHub releases (Sparkle 2), as the ASB Approver app does it.
 ///
 /// Sparkle installs an update only when its zip is signed with the EdDSA key matching `SUPublicEDKey` (Info.plist).
-/// The app is ad-hoc signed, so that signature is what Sparkle trusts; the release workflow signs every published zip
+/// Releases are also Developer ID signed and notarized (Sparkle accepts the move from ad hoc because the EdDSA signature
+/// still matches); the release workflow EdDSA-signs every published zip
 /// and writes the appcast the app reads at `SUFeedURL` (the latest release's appcast.xml). The updater runs only in a
 /// release build: one with a public key and a version that is not "-dev" (scripts/bundle.sh without BUILD_NUMBER).
 /// Checks are daily and downloads automatic (Info.plist); a downloaded update is installed and the app relaunched as
