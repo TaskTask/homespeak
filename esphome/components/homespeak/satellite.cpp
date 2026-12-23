@@ -903,16 +903,17 @@ void Satellite::play_sound_(const std::string &id, std::optional<int> volume, st
   this->report_sound_(true, now);
 }
 
-void Satellite::sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now) {
+void Satellite::sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now,
+                              const std::string &sha256, bool checked) {
   bool ok = false;
   if (blob && valid_sound_id(id)) {
-    auto h = parse_nsnd(blob.get(), len, true);
+    auto h = parse_nsnd(blob.get(), len, !checked);
     if (h) {
       Held held;
       held.blob = blob;
       held.len = len;
       held.header = *h;
-      held.hash = sha256_hex(blob.get(), len).substr(0, 16);
+      held.hash = (sha256.size() == 64 ? sha256 : sha256_hex(blob.get(), len)).substr(0, 16);
       held.used = now;
       this->held_[id] = held;
       ok = true;

@@ -89,6 +89,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fw"
           cp "$BUILD/firmware.factory.bin" "$BUILD/firmware.ota.bin" "$RUNNER_TEMP/fw/"
           ls -l "$RUNNER_TEMP/fw"
+          # The ELF, to decode a crash's backtrace (addr2line -pfiaC -e firmware.elf ...); never flashed (#137)
+          mkdir -p "$RUNNER_TEMP/elf"
+          cp "$BUILD/firmware.elf" "$RUNNER_TEMP/elf/"
           # The image the release feed offers (tools/firmware/release.py reads the sidecar).
           mkdir -p "$RUNNER_TEMP/release"
           cp "$BUILD/firmware.ota.bin" "$RUNNER_TEMP/release/$BOARD-std.bin"
@@ -101,6 +104,11 @@ jobs:
         with:
           name: ${{ matrix.board }}-homespeak-firmware
           path: ${{ runner.temp }}/fw/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.board }}-firmware-elf
+          path: ${{ runner.temp }}/elf/
           if-no-files-found: error
       # The release job's manifest with a throwaway key, so every run shows it would work; the real key is only
       # used by the release job, on main.

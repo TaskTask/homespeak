@@ -242,6 +242,17 @@ binary_sensor:
                 - memory_flasher.request_factory_reset_reboot:
 
 script:
+  # Bluetooth (Improv) for a Wi-Fi that has stayed down for a minute; a reconnect before then stops it (wifi:).
+  - id: ble_after_wifi_lost
+    mode: restart
+    then:
+      - delay: 60s
+      - if:
+          condition:
+            not:
+              wifi.connected:
+          then:
+            - ble.enable:
   - id: !extend check_if_timers_active
     then:
       - lambda: id(is_timer_active) = id(hs).timer_active();
@@ -362,7 +373,9 @@ script:
           effect: "Twinkle"
 
 # Wi-Fi over Bluetooth (Improv; hold the Action button to authorise), as FutureProofHomes' own build. Bluetooth is
-# switched off once Wi-Fi is up, to leave the memory to TLS.
+# switched off once Wi-Fi is up, to leave the memory to TLS. It comes on only after Wi-Fi has been down for a minute
+# (ble_after_wifi_lost): a roam or a short drop reconnects in seconds, and Bluetooth on then held about 45 kB of
+# internal RAM through the TLS handshake, which then failed (esp-aes: Failed to allocate memory, #137).
 improv_ble:
   authorizer: btn_action
   on_start:
@@ -382,8 +395,9 @@ improv_ble:
 wifi:
   power_save_mode: none
   on_disconnect:
-    - ble.enable:
+    - script.execute: ble_after_wifi_lost
   on_connect:
+    - script.stop: ble_after_wifi_lost
     - delay: 5s  # time for Improv's result to reach the phone
     - ble.disable:
 

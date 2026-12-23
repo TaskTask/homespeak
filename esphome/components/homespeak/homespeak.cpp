@@ -230,7 +230,9 @@ void HomespeakComponent::loop() {
         this->next_step_();
         break;
       case Phase::BACKOFF:
-        if (now >= this->retry_at_) {
+        if (now >= this->retry_at_ && WsLink::closing()) {
+          this->retry_at_ = now + 0.25;  // the last link is still being torn down: one TLS session at a time
+        } else if (now >= this->retry_at_) {
           if (this->after_backoff_ == Phase::FIND)
             this->start_find_();
           else
@@ -256,9 +258,12 @@ void HomespeakComponent::loop() {
   }
 
   // Mic audio to the satellite: it keeps the pre-roll while idle and sends frames from a wake and in a turn (#82).
+  // At most kMicChunksPerLoop pieces (320 ms of audio) and about 30 ms a pass: a slow link sends less each pass and
+  // the board's ring holds the rest (or drops its oldest), never holding the loop (#137).
   {
     int16_t buf[640];
-    for (;;) {
+    const uint32_t started = millis();
+    for (int chunk = 0; chunk < kMicChunksPerLoop && millis() - started < 30; chunk++) {
       size_t n = 0;
       {
         std::lock_guard<std::mutex> g(this->mic_lock_);
@@ -793,7 +798,7 @@ void HomespeakComponent::handle_result_(Result &r) {
       }
       break;
     case Job::FETCH:
-      this->sat_.sound_fetched(r.id, r.ok ? r.blob : nullptr, r.ok ? r.len : 0, now);
+      this->sat_.sound_fetched(r.id, r.ok ? r.blob : nullptr, r.ok ? r.len : 0, now, r.sha256, r.ok);
       break;
     case Job::GENERATE:
       this->sat_.sound_generated(r.id, r.pcm, r.len, now);
@@ -891,10 +896,11 @@ HomespeakComponent::Result HomespeakComponent::run_job_(const Job &j) {
           }
           if (blob && got == static_cast<size_t>(len)) {
             const std::string h = ::hs_core::sha256_hex(blob.get(), got);
-            if (::hs_core::sound_hash_ok(j.hash, h)) {
-              r.ok = true;
+            if (::hs_core::sound_hash_ok(j.hash, h) && ::hs_core::parse_nsnd(blob.get(), got, true)) {
+              r.ok = true;  // the hash and the CRC are checked here, on the worker, not on the loop (#137)
               r.blob = blob;
               r.len = got;
+              r.sha256 = h;
             } else {
               ESP_LOGW(TAG, "%s doesn't match its hash", j.id.c_str());
             }

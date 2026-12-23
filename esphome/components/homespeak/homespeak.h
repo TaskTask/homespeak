@@ -42,6 +42,7 @@ using LedTimer = ::hs_core::LedTimer;
 
 class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
  public:
+  static constexpr int kMicChunksPerLoop = 8;  // 640 samples each: 320 ms of mic audio per loop pass at most
   HomespeakComponent();
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
   void setup() override;
@@ -121,6 +122,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
     std::shared_ptr<uint8_t> blob;
     size_t len = 0;
     std::shared_ptr<int16_t> pcm;
+    std::string sha256;  // FETCH: the blob's SHA-256 (64 hex), and its CRC checked, both on the worker
     std::string error;  // FIRMWARE: why it failed
   };
 

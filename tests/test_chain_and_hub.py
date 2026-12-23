@@ -1545,6 +1545,31 @@ async def test_wake_check_waits_for_the_whole_preroll(cfg, services, toolset, tm
     assert len(llm.requests) == 1
 
 
+async def test_wake_check_resolves_when_the_preroll_ends_after_the_exchange_starts(cfg, services, toolset, tmp_path):
+    """#137: the device paces its pre-roll out, so the words after the wake word open the exchange before the
+    last pre-roll frames come. The check still runs once they are in, and its verdict is logged, not "late"."""
+    cfg.turns.wake_verify = "log"
+    services.wake_check = FakeWakeCheck(True)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(46):                            # the wake word, then 11 frames of speech past the cut
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.08)
+    assert sat.turn is not None and sat.turn.verify is None    # the exchange started and took the verdict's wait
+    assert services.wake_check.calls == []
+    for i in range(46, 50):                        # the rest of the pre-roll, still as turn 0
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.02)
+    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert log_.recent(5)[0].wake["verify"] == {"engine": "fake", "passed": True, "ms": 1.0, "mode": "log"}
+
+
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
     cfg.turns.wake_verify = "enforce"
     services.wake_check = FakeWakeCheck(False)
@@ -1591,6 +1616,13 @@ async def _wake_with(hub, sat, frames, score):
         hub.satellite_audio(sat, 0, f)
 
 
+async def _arbitrated(hub):
+    """Until the arbitration window that is open now has decided (and opened the winner's turn): no fixed sleep,
+    which a busy CI runner can outlast (the flaky SNR tie test on 14d196a)."""
+    assert hub._arbiter is not None
+    await asyncio.wait_for(asyncio.shield(hub._arbiter), 3)
+
+
 async def test_nearest_device_wins_by_speech_over_noise(hub_factory):
     hub = hub_factory([])
     left, ll = await connect(hub, "voice-left")
@@ -1607,20 +1639,21 @@ async def test_nearest_device_wins_by_speech_over_noise(hub_factory):
 async def test_snr_tie_goes_to_the_room_used_last_and_bias_counts(hub_factory):
     hub = hub_factory([])
     hub.cfg.turns.late_wake_ms = 0
+    hub.cfg.turns.arbitration_ms = 200        # both wakes are well inside one window, however slow the runner
     left, ll = await connect(hub, "voice-left")
     right, rl = await connect(hub, "voice-right")
     hub.cfg.device("voice-right").room = "office"
     hub.last_room = "office"
     await _wake_with(hub, left, preroll(200, 8000), 0.99)         # 32 dB
     await _wake_with(hub, right, preroll(200, 6500), 0.5)         # 30.2 dB: within 3 dB, and the room used last
-    await asyncio.sleep(0.06)
+    await _arbitrated(hub)
     assert right.turn is not None and left.turn is None
     await hub.cancel_turn(right)
     hub.last_room = None
     hub.cfg.device("voice-right").wake_bias_db = -10.0            # a hot mic: allowed for
     await _wake_with(hub, left, preroll(200, 4000), 0.5)          # 26 dB
     await _wake_with(hub, right, preroll(200, 8000), 0.99)        # 32 - 10 = 22 dB
-    await asyncio.sleep(0.06)
+    await _arbitrated(hub)
     assert left.turn is not None and right.turn is None
     await hub.cancel_turn(left)
 

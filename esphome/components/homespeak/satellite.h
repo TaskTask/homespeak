@@ -179,7 +179,10 @@ class Satellite {
   void set_offline(bool offline) { this->offline_ = offline; }
 
   // ---- sounds the board finished
-  void sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now);
+  // `sha256` (64 hex) and `checked`: the worker already hashed the blob and checked its CRC, so the loop doesn't
+  // go over megabytes again (#137). Without them (tests, an older caller) both are done here.
+  void sound_fetched(const std::string &id, std::shared_ptr<uint8_t> blob, size_t len, double now,
+                     const std::string &sha256 = "", bool checked = false);
   void sound_generated(const std::string &id, std::shared_ptr<int16_t> pcm, size_t n, double now);
 
   // Times the link came up since boot (sent in hello's diag: 1 on the first link).

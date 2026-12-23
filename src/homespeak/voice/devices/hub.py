@@ -248,6 +248,9 @@ class ActiveTurn:
     verify_word: str = ""        # the wake word to check once the whole pre-roll is in ("" for no check)
     verify_pcm: bytearray = field(default_factory=bytearray)  # the pre-roll, for the check
     verify: asyncio.Future | None = None   # the wake check's verdict on the pre-roll (#81), while it runs
+    # the same future, kept for _start_check: _false_wake takes `verify` when the exchange starts, which can be
+    # before the last pre-roll frame comes (a paced upload, #137), and the check must still resolve it then
+    verify_target: asyncio.Future | None = None
     false_wake: bool = False     # the wake check rejected it (turns.wake_verify: enforce): the turn ends quietly
     missed: bool = False         # its first exchange heard words but got no reply: the cue plays after it (#70)
 
@@ -808,7 +811,7 @@ class Hub:
 
     def _start_check(self, at: ActiveTurn) -> None:
         """The whole pre-roll is in: check the wake word on a worker thread, while the turn already goes on."""
-        target, wc = at.verify, self.services.wake_check
+        target, wc = at.verify_target, self.services.wake_check
         pcm, at.verify_pcm, word, at.verify_word = bytes(at.verify_pcm), bytearray(), at.verify_word, ""
         if target is None or target.done() or wc is None:
             return
@@ -1024,7 +1027,7 @@ class Hub:
             if wc is not None and self.cfg.turns.wake_verify != "off" and at.pre_total and word != "push_to_talk":
                 # the second check runs once the whole pre-roll is in (_preroll_frame), on a worker thread
                 at.verify_word = word
-                at.verify = asyncio.get_running_loop().create_future()
+                at.verify = at.verify_target = asyncio.get_running_loop().create_future()
             for f in pending:
                 self._preroll_frame(at, f)
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
