@@ -362,3 +362,78 @@ async def test_an_encoded_slash_doesnt_get_a_scoped_token_in(core_api):
     r = await api.post("/api/devices/a%2Fb/say", json={"text": "hi"},
                        headers={"Authorization": f"Bearer {tokens['agents']}"})
     assert r.status == 403 and calls == []
+
+
+# ------------------------------------------------------------------ the review of #198
+async def test_a_typed_phrase_the_server_handles_never_reaches_a_brain(cfg, services, toolset):
+    """A typed "stop" is the server's before any brain runs: a brain that would fail first (a realtime connect
+    failure) and its fallback never see it."""
+    cfg.fallback_brain = "other"
+    asked = []
+
+    class Never(ChainBrain):
+        async def run_turn(self, turn):
+            asked.append(self.name)
+            raise RuntimeError("connect failed")
+
+    brains = {"test": Never("test", "S", ScriptedLLM([]), None, None),
+              "other": Never("other", "S", ScriptedLLM([]), None, None)}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    await connect(hub)
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "stop"), 5)
+    assert asked == [] and out["heard"] == "stop" and out["tools"]
+
+
+async def test_no_thinking_after_the_turn_ended_while_it_opened(cfg, services, toolset):
+    brain = SlowBrain("test", "S", ScriptedLLM([[text("Hi."), DONE]]), None, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    real = sat.send
+
+    async def send(m):
+        ok = await real(m)
+        if '"turn_start"' in m:
+            await hub.satellite_message(sat, {"t": "mute", "state": True})
+        return ok
+    sat.send = send
+    link.text.clear()
+    with pytest.raises(TextTurnRefused):
+        await hub.text_turn("voice-left", "hello")
+    t = link.types()
+    assert "thinking" not in t[t.index("turn_start"):]
+
+
+async def test_a_typed_turn_waits_while_a_wake_is_arbitrated(hub_factory):
+    hub = hub_factory([[text("Hi."), DONE]])
+    await connect(hub)
+    hub._arbiter = asyncio.get_running_loop().create_future()      # running
+    with pytest.raises(TextTurnRefused) as e:
+        await hub.text_turn("voice-left", "hello")
+    assert e.value.code == "busy"
+    hub._arbiter.cancel()
+
+
+async def test_updating_counts_an_offer_on_its_way_and_not_an_abandoned_one():
+    from homespeak.voice.firmware import OFFER_TTL_S, FirmwareRelay, Offer
+    now = {"t": 1000.0}
+    relay = FirmwareRelay(send=None, clock=lambda: now["t"])
+    relay.sending.add(("voice", "voice-left"))
+    assert relay.updating("voice-left")
+    relay.sending.clear()
+    relay.offers["o"] = Offer(id="o", kind="voice", device="voice-left", path=Path("x"), size=1, sha256="",
+                              version="v", created=now["t"])
+    assert relay.updating("voice-left") and not relay.updating("voice-right")
+    now["t"] += OFFER_TTL_S + 1
+    assert not relay.updating("voice-left")                  # abandoned: it doesn't block typed commands
+
+
+def test_only_the_say_path_is_held_to_a_whole_api_token():
+    from types import SimpleNamespace
+    from homespeak.core.web import is_device_say
+
+    def req(path, raw=None):
+        return SimpleNamespace(path=path, raw_path=raw or path)
+    assert is_device_say(req("/api/devices/voice-left/say"))
+    assert is_device_say(req("/api/devices/a/b/say", "/api/devices/a%2Fb/say"))
+    assert not is_device_say(req("/api/devices/say"))          # a device called "say"
+    assert not is_device_say(req("/api/devices/voice-left/agent"))

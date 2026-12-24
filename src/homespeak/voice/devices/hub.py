@@ -1211,6 +1211,8 @@ class Hub:
             # turn_start are not heard (only the listening phase queues them), and no follow-up window opens
             at.phase = "thinking"
             sent = await sat.send(msg("turn_start", turn=at.number))
+            if at.cancelled.is_set() or sat.turn is not at:
+                return None      # muted, gone or taken over while turn_start was sent: its turn_end went out
             sent = sent and await sat.send(msg("thinking"))
             if not sent and sat.turn is at:
                 await self._end_turn(sat, "error", notify=False, why="the device didn't take turn_start")
@@ -1254,7 +1256,8 @@ class Hub:
             raise TextTurnRefused("offline", f"{name} is not connected")
         if sat.muted:
             raise TextTurnRefused("muted", f"{name} is muted")
-        if sat.turn is not None or sat.pending is not None or name in self._wakes:
+        arbitrating = self._arbiter is not None and not self._arbiter.done()
+        if sat.turn is not None or sat.pending is not None or name in self._wakes or arbitrating:
             raise TextTurnRefused("busy", f"{name} is in a conversation")     # or a wake is being arbitrated
         if self.firmware is not None and self.firmware.updating(name, self.display_screen_for(name)):
             raise TextTurnRefused("updating", f"{name} is taking a firmware update")
@@ -1687,6 +1690,7 @@ class Hub:
         heard_pcm = bytearray()          # what the STT heard (the pre-roll too): who is talking, enrollment
         voice_act: dict[str, Any] = {}   # "learn my voice", an enrollment phrase, "who am I?" (speakers/commands.py)
         sp = self.services.speakers
+        heard_once = {"done": False}     # a typed turn's words are taken once, by the hub, before the brain runs
 
         async def tee(it):
             async for f in it:
@@ -1698,6 +1702,10 @@ class Hub:
             ev = self._played(sat.name, ev)
             if ev is None:
                 return                          # a filler that plays as nothing at night: not logged either
+            if typed is not None and ev.kind == "heard_final":
+                if heard_once["done"]:
+                    return                      # the hub took the typed words before the brain started (below)
+                heard_once["done"] = True
             recorder.event(ev)
             k = ev.kind
             if k == "end_of_speech":
@@ -1894,7 +1902,11 @@ class Hub:
         watcher = asyncio.create_task(watch())
         verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
         try:
-            added = await brain.run_turn(turn)
+            if typed is not None:
+                # the server's own phrases ("stop", "never mind", a ring's "OK", an alert's "got it") are handled
+                # before any brain is asked, so neither the model nor a fallback ever sees them (D134)
+                await emit(TurnEvent("heard_final", {"text": typed}))
+            added = [] if typed is not None and cancel.is_set() else await brain.run_turn(turn)
             if voice_act.get("kind") == "bug":
                 await self._report_bug(at, voice_act, recorder, speak_clock, spoke)
             elif voice_act:
@@ -2104,7 +2116,9 @@ class Hub:
         if tts is not None:
             spoke["any"] = spoke["answer"] = True
             at.phase = "speaking"
-            clock["start"] = time.monotonic()
+            now = time.monotonic()
+            if clock["start"] + clock["samples"] / 16000 <= now:
+                clock["start"], clock["samples"] = now, 0      # what played before (a cue) is over: pace from now
             await sat.send(msg("speaking"))
             await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
         await self.to_screen(sat.name, "reply", text=say, final=True)
@@ -2258,8 +2272,8 @@ class Hub:
             self.turnlog.save(recorder.finish(), b"", bytes(recorder.spk))
         # the answer plays out on the device before the turn goes on (or ends: a typed one's turn_end would cut it)
         left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
-        if left > 0 and not at.cancelled.is_set():
-            await asyncio.sleep(left)
+        if left > 0 and not at.cancelled.is_set() and not at.exchange_cancel.is_set():
+            await asyncio.sleep(left)    # not after a barge-in: the exchange sends stop_playback at once
 
     async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
         """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""
