@@ -42,6 +42,16 @@ def test_expiry_and_targets():
     assert ev(to="bedroom").to == ["bedroom"]
 
 
+def test_a_banner_is_info_for_15_s_with_no_got_it():
+    b = ev(show="banner")
+    assert (b.show, b.show_s, b.severity, b.ack, b.expires_at) == ("banner", 15, "info", "optional", NOW + 15)
+    n = b.notice()
+    assert n["show"] == "banner" and n["show_s"] == 15 and n["expires_at"] == NOW + 15
+    assert ev(show="banner", show_s=40, severity="normal").expires_at == NOW + 40
+    # a card's notice is as before (no new fields)
+    assert "show" not in ev().notice() and ev().show == "card"
+
+
 @pytest.mark.parametrize("body,why", [
     ({"title": ""}, "title is required"),
     ({"severity": "loud"}, "severity"),
@@ -53,6 +63,13 @@ def test_expiry_and_targets():
     ({"expires_s": 60, "expires_at": NOW + 60}, "not both"),
     ({"to": {"phones": ["x"]}}, "unknown"),
     ({"ack": "maybe"}, "ack"),
+    ({"show": "popup"}, "show must be"),
+    ({"show": "banner", "severity": "urgent"}, "urgent alert can't be a banner"),
+    ({"show": "banner", "ack": "required"}, "no Got it"),
+    ({"show": "banner", "expires_s": 60}, "give show_s"),
+    ({"show": "banner", "show_s": 2}, "show_s must be 5 to 60"),
+    ({"show": "banner", "show_s": 61}, "show_s must be 5 to 60"),
+    ({"show_s": 15}, "show_s is for show: banner"),
 ])
 def test_bad_payloads_say_what_is_wrong(body, why):
     with pytest.raises(EventError, match=why):
@@ -487,3 +504,19 @@ async def test_doorbell_skips_devices_without_caps_notices(hub):
     h = hub()
     _, link = await connect(h, "voice-left")
     assert await h.doorbell([]) == [] and {"t": "doorbell"} not in link.text
+
+
+async def test_a_banner_reaches_its_screen_and_goes_by_itself(tmp_path):
+    t = {"now": NOW}
+    store = EventStore(tmp_path / "events.jsonl", now=lambda: t["now"])
+    b = parse_event({"title": "Steller's Jay", "show": "banner", "to": {"screens": ["pi-60fbc6"]}}, "api:ha", NOW)
+    await store.add(b)
+    t["now"] += 14
+    assert await store.expire() == []
+    t["now"] += 2
+    assert [e.id for e in await store.expire()] == [b.id] and store.active() == []
+    # after a restart it isn't put back (it has gone), and the history keeps it as a banner
+    again = EventStore(tmp_path / "events.jsonl", now=lambda: t["now"])
+    assert again.active() == []
+    rec = {r["id"]: r for r in again.history()}[b.id]
+    assert rec["show"] == "banner" and rec["closed"] == "expired"
