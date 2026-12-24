@@ -10,7 +10,11 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
 - `POST /api/events` on core (a token of scope `events`, or a signed-in person) with `kind: alert`, `severity`,
   `title`, `text`, `icon`, `category`, `source_label`, `expires_at` (ISO 8601 with its offset, or epoch s) or
   `expires_s` (default 4 hours, at most 7 days), `ack` (`required` by default for urgent), `to: {screens: "all" |
-  [device IDs or areas]}` and `dedupe`. It answers `202 {"id", "delivered", "queued", "failed"}`: the linked
+  [device IDs or areas]}`, `dedupe`, and `show`/`show_s`. `show: banner` (#185, protocol 1.12) is a banner: a strip
+  over whatever page is up for `show_s` seconds (5 to 60, default 15), dismissed by a tap, with no Got it and nothing
+  left after. It is info unless `severity: normal` is given (never urgent), expires after `show_s` (so no
+  `expires_at` or `expires_s`), and "got it" said to a voice device never takes it; a screen whose firmware doesn't
+  know banners shows the info chip until it goes. It answers `202 {"id", "delivered", "queued", "failed"}`: the linked
   screens that took it, the known screens offline now (they get it when they link, while it is up), and linked ones
   that didn't take it within 2 s (they get it when they relink). A bad payload is a 422 that says what is wrong.
 - `POST /api/events/<id>/ack` is Got it from a screen Homespeak doesn't draw (the NSPanels once they move over to Homespeak, #97).
@@ -28,7 +32,8 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
 - Not yet: the rules below (every alert goes where its `to` says), quiet hours for alerts (the night rules), sounds,
   1.0 screens (the picture pop-up path), voice devices without a screen, the doorbell as an event of its own.
 
-From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`):
+From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`; a banner, such as the
+office frame's BirdNET line, adds `"show": "banner", "show_s": 15, "to": {"screens": ["pi-60fbc6"]}`):
 
 ```yaml
 rest_command:

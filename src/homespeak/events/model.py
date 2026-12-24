@@ -16,6 +16,9 @@ TITLE_MAX = 120          # the screen shows about 60; a longer one is cut with "
 TEXT_MAX = 600
 LABEL_MAX = 48
 DEFAULT_EXPIRES_S = 4 * 3600
+SHOWS = ("card", "banner")
+BANNER_S = (5, 60)       # a banner's time on the screen, seconds
+DEFAULT_BANNER_S = 15
 MAX_EXPIRES_S = 7 * 24 * 3600
 _ICON = re.compile(r"mdi:[a-z0-9-]{1,48}")
 _WORD = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -43,12 +46,20 @@ class Event:
     dedupe: str = ""
     acked_by: str = ""     # who acknowledged it (a screen's device ID, or a voice device)
     closed: str = ""       # why it went: acked, expired, deleted, replaced
+    show: str = "card"     # "banner": a strip over the page for show_s, no Got it, gone after (#185)
+    show_s: int = 0        # a banner's seconds on the screen (it expires then)
 
     def notice(self) -> dict[str, Any]:
         """The screen link's `notice` fields (docs/protocol.md, protocol 1.5)."""
-        return {"id": self.id, "kind": self.kind, "severity": self.severity, "title": self.title, "text": self.text,
-                "icon": self.icon, "category": self.category, "source": self.source, "expires_at": self.expires_at,
-                "ack": self.ack}
+        out = {"id": self.id, "kind": self.kind, "severity": self.severity, "title": self.title, "text": self.text,
+               "icon": self.icon, "category": self.category, "source": self.source, "expires_at": self.expires_at,
+               "ack": self.ack}
+        if self.show == "banner":
+            # Protocol 1.12: a screen that knows banners draws a strip for show_s; an older one shows the info chip,
+            # which goes with the banner's expiry.
+            out["show"] = "banner"
+            out["show_s"] = self.show_s
+        return out
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -148,6 +159,25 @@ def parse_event(body: Any, via: str, now: float) -> Event:
     category = body.get("category") or ""
     if category and (not isinstance(category, str) or not _WORD.fullmatch(category.lower())):
         raise EventError("category is one word (letters, digits, - and _)")
+    show = body.get("show") or "card"
+    if show not in SHOWS:
+        raise EventError(f"show must be one of {', '.join(SHOWS)}")
+    show_s = 0
+    if show == "banner":
+        if severity == "urgent":
+            raise EventError("an urgent alert can't be a banner: it stays until Got it")
+        if body.get("ack") == "required":
+            raise EventError("a banner has no Got it: ack can't be required")
+        if body.get("expires_at") is not None or body.get("expires_s") is not None:
+            raise EventError("a banner goes after show_s: give show_s, not expires_at or expires_s")
+        v = body.get("show_s", DEFAULT_BANNER_S)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not BANNER_S[0] <= v <= BANNER_S[1]:
+            raise EventError(f"show_s must be {BANNER_S[0]} to {BANNER_S[1]} seconds")
+        show_s = int(v)
+        if "severity" not in body:
+            severity = "info"
+    elif body.get("show_s") is not None:
+        raise EventError("show_s is for show: banner")
     ack = body.get("ack") or ("required" if severity == "urgent" else "optional")
     if ack not in ("required", "optional"):
         raise EventError("ack must be required or optional")
@@ -158,5 +188,6 @@ def parse_event(body: Any, via: str, now: float) -> Event:
     return Event(id=uuid.uuid4().hex[:16], kind=kind, severity=severity,
                  title=_text(body.get("title"), "title", TITLE_MAX, required=True),
                  text=_text(body.get("text"), "text", TEXT_MAX), icon=icon, category=category.lower(),
-                 source=source_line(label, via), created_at=now, expires_at=_expiry(body, now), ack=ack,
-                 to=_targets(body.get("to")), dedupe=dedupe)
+                  source=source_line(label, via), created_at=now,
+                 expires_at=now + show_s if show == "banner" else _expiry(body, now), ack=ack,
+                 to=_targets(body.get("to")), dedupe=dedupe, show=show, show_s=show_s)
