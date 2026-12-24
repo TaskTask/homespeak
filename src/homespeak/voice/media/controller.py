@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .backend import BackendError, MusicBackend
-from .formats import Format, MediaCaps, choose, parse_media_caps
+from .formats import FORMATS, Format, MediaCaps, choose, parse_media_caps
 from .relay import MediaRelay
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ class MediaController:
         d = self.dev(name)
         d.online = True
         d.caps = parse_media_caps(media)
-        d.fmt = choose(d.caps, diag) if d.caps else None
+        d.fmt = choose(d.caps, diag, getattr(self.backend, "codecs", FORMATS)) if d.caps else None
         d.label, d.room = label or name, room
         d.state, d.error = "stopped", ""      # a device that just linked plays nothing (a restart stops the music)
         self.relay.cancel(name)
@@ -177,13 +177,15 @@ class MediaController:
             log.info("%s: music %s for a player that is offline; ignored", name, c)
             return
         if c == "play":
-            url = cmd.get("url")
+            # the stream: an upstream URL, or (Sendspin) a source that yields the bytes as Music Assistant pushes them
+            src = cmd.get("source") if callable(cmd.get("source")) else cmd.get("url")
             base = self.bases.get(name)
-            if not isinstance(url, str) or not url.startswith(("http://", "https://")) or not base:
+            if not (callable(src) or isinstance(src, str) and src.startswith(("http://", "https://"))) or not base:
                 log.warning("%s: music play without a usable stream (%s)", name, "no base" if not base else "url")
                 return
             await self.stop_sleep_sound(name)          # music replaces the sleep sound
-            sid = self.relay.open(name, url, d.fmt.content_type, self.remotes.get(name, ""))
+            ctype = cmd.get("content_type") if isinstance(cmd.get("content_type"), str) else d.fmt.content_type
+            sid = self.relay.open(name, src, ctype, self.remotes.get(name, ""))
             d.title, d.artist, d.album = _text(cmd.get("title")), _text(cmd.get("artist")), _text(cmd.get("album"))
             d.state, d.error, d.since = "buffering", "", self.now()
             await self._send(name, {"t": "media.play", "url": f"{base}/media/{sid}", **d.fmt.as_msg(),
@@ -330,4 +332,9 @@ class MediaController:
         return out
 
     async def close(self) -> None:
+        if self.backend is not None and hasattr(self.backend, "close"):
+            try:
+                await self.backend.close()
+            except Exception as e:  # noqa: BLE001 - shutting down anyway
+                log.info("music backend close: %s", e)
         await self.relay.close()

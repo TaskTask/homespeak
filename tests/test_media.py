@@ -325,12 +325,14 @@ async def test_the_relay_route_is_open_and_media_base_follows_the_link():
     from homespeak.voice.app import media_base
 
     def req(secure, host):
-        return SimpleNamespace(secure=secure, host=host, url=SimpleNamespace(host=host.rsplit(":", 1)[0]))
+        return SimpleNamespace(secure=secure, host=host, url=SimpleNamespace(host=host.rsplit(":", 1)[0].strip("[]")))
     plain = SimpleNamespace(tls=SimpleNamespace(plain=True), public_url="http://hs.lan:18765", listen_port=8765)
     assert media_base(req(False, "hs.lan:8765"), plain) == "http://hs.lan:8765"
     assert media_base(req(True, "hs.lan:8766"), plain) == "http://hs.lan:18765"       # off a second TLS session
-    tls_only = SimpleNamespace(tls=SimpleNamespace(plain=False), public_url="", listen_port=8765)
-    assert media_base(req(True, "hs.lan:8766"), tls_only) == "https://hs.lan:8766"
+    # ws:// off (production): the plain port still serves /sounds and /media, so music stays off TLS
+    ws_off = SimpleNamespace(tls=SimpleNamespace(plain=False), public_url="", listen_port=8765)
+    assert media_base(req(True, "hs.lan:8766"), ws_off) == "http://hs.lan:8765"
+    assert media_base(req(True, "[fd00::5]:8766"), ws_off) == "http://[fd00::5]:8765"
 
 
 # ------------------------------------------------------------------ the tools on a device, and the stop rules

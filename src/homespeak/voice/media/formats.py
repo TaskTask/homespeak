@@ -92,9 +92,13 @@ def _rate(caps: MediaCaps) -> int:
     return 48000 if 48000 in caps.rates else 44100 if 44100 in caps.rates else max(caps.rates)
 
 
-def choose(caps: MediaCaps, diag: dict[str, Any] | None = None) -> Format | None:
+def choose(caps: MediaCaps, diag: dict[str, Any] | None = None, codecs: tuple[str, ...] = FORMATS) -> Format | None:
     """The format for this device: FLAC 16-bit 48 kHz when it can carry it, MP3 320 on a weak link or a short board,
-    else the first lossy or lossless one it lists. None if it lists nothing the server can send."""
+    else the first lossy or lossless one it lists. `codecs`: what the music source can make (Music Assistant's
+    Sendspin makes FLAC and PCM, so no MP3: a weak link then gets FLAC too, the lightest it has). None if the device
+    lists nothing the server can send."""
+    caps = MediaCaps(tuple(f for f in caps.formats if f in codecs), caps.rates, caps.channels, caps.buffer_s,
+                     caps.max_kbps)
     why = weak(caps, diag)
     rate = _rate(caps)
     if "flac" in caps.formats and not why:

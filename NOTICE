@@ -124,6 +124,13 @@ or later; its source is available from that repository and from PyPI.
 
 ---
 
+Homespeak uses aiosendspin (https://github.com/Sendspin/aiosendspin, Apache License 2.0) to be a Music Assistant
+player, as an unmodified dependency installed from PyPI, with its own dependencies: cpace and mashumaro (Apache
+License 2.0), noiseprotocol (MIT), and orjson (Apache License 2.0 or MIT; its bundled Rust parts include code under
+the Mozilla Public License 2.0, whose source is available from https://github.com/ijl/orjson).
+
+---
+
 The Satellite1 firmware (esphome/):
 - It is built with ESPHome (https://github.com/esphome/esphome) and FutureProofHomes' Satellite1-ESPHome
   (https://github.com/FutureProofHomes/Satellite1-ESPHome), both under the ESPHome License: their Python under the

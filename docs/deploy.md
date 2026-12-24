@@ -32,6 +32,8 @@ ADMIN_PASSWORD=<secret>              # the web page's login (user admin)
 API_TOKENS=<name=sha256,...>         # optional: hashes of agents' API tokens (docs/config.md, decision D25)
 FISH_AUDIO_API_KEY=<secret>          # optional: Fish Audio voices
 TOMTOM_API_KEY=<secret>              # optional: travel times and route maps (decision D34)
+MUSIC_ASSISTANT_URL=http://<host>:8095   # optional: music on Homespeak's own devices (decision D131)
+MUSIC_ASSISTANT_TOKEN=<secret>       # a long-lived token from Music Assistant's settings (with MUSIC_ASSISTANT_URL)
 FASTMAIL_CALDAV_USERNAME=<secret>    # optional: the calendar, over CalDAV
 FASTMAIL_CALDAV_PASSWORD=<secret>
 VOICE_PUBLIC_URL=http://<host>:8765  # how devices reach the plain port, for sound downloads

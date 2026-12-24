@@ -1027,9 +1027,11 @@ async def build(cfg: Config) -> Server:
     from ..events import EventStore
     services.events = EventStore(cfg.data_dir / "events.jsonl")
     from .media.controller import MediaController
-    # music on Homespeak's own devices: each device's player and the stream relay. No Music Assistant
-    # backend yet (its login comes with the spike): device music says so, and HA's speakers play as before.
-    services.media = MediaController(send=None, sounds=sounds)     # hub wires send
+    # music on Homespeak's own devices: each device's player and the stream relay, with Music Assistant behind
+    # them when MUSIC_ASSISTANT_URL and MUSIC_ASSISTANT_TOKEN are set (else device music says it isn't set up,
+    # and HA's speakers play as before)
+    services.media = MediaController(send=None, sounds=sounds,     # hub wires send
+                                     backend=music_assistant_from_env(cfg.data_dir))
     from .screen_relay import show_picture
     from .travel import make_provider
     services.travel = make_provider(cfg.features.travel)
@@ -1099,12 +1101,31 @@ async def build(cfg: Config) -> Server:
     return srv
 
 
+def music_assistant_from_env(data_dir: Path, env: Any = None) -> Any:
+    """Music Assistant for device music, from MUSIC_ASSISTANT_URL (http://<host>:8095) and MUSIC_ASSISTANT_TOKEN (a
+    long-lived token made in Music Assistant's settings); MUSIC_ASSISTANT_SENDSPIN overrides its Sendspin URL
+    (ws://<host>:8927/sendspin). None when either of the two is missing."""
+    env = os.environ if env is None else env
+    url, token = env.get("MUSIC_ASSISTANT_URL", "").strip(), env.get("MUSIC_ASSISTANT_TOKEN", "").strip()
+    if not url and not token:
+        return None
+    if not url or not token or not url.startswith(("http://", "https://")):
+        log.warning("Music Assistant: set both MUSIC_ASSISTANT_URL (http://<host>:8095) and MUSIC_ASSISTANT_TOKEN;"
+                    " device music is off")
+        return None
+    from .media.music_assistant import MusicAssistant
+    log.info("Music Assistant at %s: device music on", url)
+    return MusicAssistant(url, token, data_dir / "music_assistant",
+                          sendspin=env.get("MUSIC_ASSISTANT_SENDSPIN", "").strip() or None)
+
+
 def media_base(req: web.Request, cfg: Config) -> str:
     """Where a device fetches its music from (protocol 1.9): the host its link came in on, over plain http on the
-    plain port when that is on (an ESP32 board can't spare a second TLS session), else its own https origin."""
+    plain port (an ESP32 board can't spare a second TLS session). The plain port is always there, as for /sounds:
+    `tls.plain: false` turns off only ws:// on it. A link on the plain port fetches from its own origin."""
     from urllib.parse import urlsplit
     host = req.url.host or req.host.split(":")[0]
-    if req.secure and cfg.tls.plain:
+    if req.secure:
         h = f"[{host}]" if ":" in host else host
         # the plain port as the devices see it: public_url's (compose may map it), else the one listened on
         port = urlsplit(cfg.public_url).port if cfg.public_url else None
@@ -1242,6 +1263,8 @@ async def serve(cfg: Config, stop: asyncio.Event | None = None, reload_from=None
     finally:
         if srv.mdns is not None:
             await srv.mdns.stop()
+        if srv.services.media is not None:
+            await srv.services.media.close()      # the Music Assistant players say goodbye
         if control is not None:
             await control.cleanup()
         await runner.cleanup()

@@ -259,18 +259,22 @@ a feature it doesn't say it has (music, alerts on the ring) it hasn't, since its
 
 (1.9, D120, [the plan](plans/2026-12-22-music-on-every-device.md).) Homespeak is the only controller: one Music
 Assistant player for each device that says `caps.media`, registered while its link is up. Music Assistant finds the
-music and keeps the queue; the server passes the stream on to the device and the device's state back.
+music and keeps the queue; the server passes the stream on to the device and the device's state back. With Music
+Assistant 2.10 the player is a Sendspin client in the server (D131): Music Assistant pushes it FLAC frames, and the
+server serves them to the device as one FLAC stream. Nothing of that reaches the device: it sees `media.*` and a URL.
 
 - **`caps.media`** in hello: `{formats[], rates[], channels, buffer_s, max_kbps?}`. `formats` from `flac`, `mp3`,
   `aac`, `wav`, in the device's order of preference; `rates` in Hz; `channels` 1 or 2 (what its speaker has);
   `buffer_s` how many seconds of music it can hold; `max_kbps` an optional limit for a weak link. A device that
   can't play music sends no `media`.
-- **The format** is the server's pick, per device: FLAC, 16-bit, 48 kHz (when the device lists 48 kHz) while the
-  link and the board can carry it, and MP3 at 320 kbit/s on a weak link or a short board: `max_kbps` below what
+- **The format** is the server's pick, per device, from what the music source can make: FLAC, 16-bit, 48 kHz (when
+  the device lists 48 kHz) while the link and the board can carry it, and MP3 at 320 kbit/s on a weak link or a
+  short board (Music Assistant's Sendspin makes FLAC and PCM only, so with it a weak link gets FLAC too): `max_kbps` below what
   FLAC needs (1100 kbit/s, half for mono), `buffer_s` under 4, or the hello's `diag` showing a signal under
   -75 dBm, 3 or more Wi-Fi drops, or under 24 KB of internal heap.
-- **The URL** is `http://<the host the link came in on>:<plain port>/media/<id>` while the server's plain port is
-  on (an ESP32 board can't spare a second TLS session), else the link's own https origin. A client takes a media
+- **The URL** is `http://<the host the link came in on>:<plain port>/media/<id>` (an ESP32 board can't spare a
+  second TLS session). The plain port serves `/media/` as it serves `/sounds/`, with or without `ws://` on it
+  (`tls.plain`). A client takes a media
   URL only on the host its link came in on, path `/media/`; the server never redirects one, and a client should follow
   no redirect (the Satellite1's ESPHome media source does follow them: on plain http that only matters to someone on
   the LAN who could rewrite the stream anyway: plain http music isn't authenticated, so such a person could change
