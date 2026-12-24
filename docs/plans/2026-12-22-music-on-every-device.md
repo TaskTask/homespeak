@@ -27,11 +27,10 @@ speaker, and the hub's bare "stop" and the evals share one path (`tools/music.py
 
 ## Left
 
-1. **The Music Assistant client** behind `backend.MusicBackend`, with the Music Assistant login. The house's Music
-   Assistant decides how Homespeak becomes its player: its Sendspin player API (an outside client over its
-   websocket) is the likely one; a UPnP renderer needs multicast from the container, which the bridged network
-   doesn't give. Until it is set up, music asked for on a device plays on its room's Home Assistant speaker as
-   before.
+1. ~~**The Music Assistant client**~~ built Dec 23 2026 (`media/music_assistant.py`, D131): each device a Sendspin
+   player (aiosendspin 11, as Music Assistant 2.10 runs), the queue over Music Assistant's HTTP API, checked live
+   against the house's Music Assistant with a stand-in device. It needs `MUSIC_ASSISTANT_URL` and
+   `MUSIC_ASSISTANT_TOKEN` in the deploy.
 2. **Satellite1:** the firmware is built (Dec 23: `caps.media`, `media.*` on the board's HTTP media player, the
    music's volume as its own mixer input's level, the 20 dB duck on top, a 1 MB stream buffer in PSRAM). Left: the
    update to the dev kit, then a test in the room: wake over music, ducking, Wi-Fi, an hour of play, and `diag`'s

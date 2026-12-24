@@ -19,6 +19,8 @@ services:
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}     # [secret] STT and the default voice
       FISH_AUDIO_API_KEY: ${FISH_AUDIO_API_KEY:-}   # [secret] Fish Audio voices (Rocky)
       TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}           # [secret] travel times and route maps (TomTom)
+      MUSIC_ASSISTANT_URL: ${MUSIC_ASSISTANT_URL:-}     # http://<music assistant>:8095: music on Homespeak's devices
+      MUSIC_ASSISTANT_TOKEN: ${MUSIC_ASSISTANT_TOKEN:-} # [secret] a Music Assistant long-lived token
       DEVICE_TOKENS: ${DEVICE_TOKENS}               # [secret] name=sha256,... (voice-server token NAME)
       API_TOKENS: ${API_TOKENS:-}                   # name=sha256,... of agent API tokens (homespeak api-token NAME)
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}             # [secret] the web page and the voice engine's page (user admin)

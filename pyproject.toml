@@ -22,6 +22,7 @@ dependencies = [
   "zeroconf>=0.140",        # the _homespeak._tcp mDNS advert (voice/mdns.py); LGPL-2.1+, used unmodified
   "jinja2>=3.1",            # data-page templates, sandboxed (screens/templates.py); BSD-3-Clause
   "ruamel.yaml>=0.18",      # entities.yaml edited from the Voice access page with its comments kept (MIT)
+  "aiosendspin>=11.0,<12",  # device music: each device a Music Assistant player over Sendspin (Apache-2.0; MA 2.10 runs 11.0)
 ]
 
 [project.urls]
