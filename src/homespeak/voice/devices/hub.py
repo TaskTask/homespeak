@@ -1209,15 +1209,20 @@ class Hub:
         at = await self.start_turn(sat, wake={"typed": True, **({"by": by[:64]} if by else {})}, text=text)
         if at is None:
             raise TextTurnRefused("busy", f"{name} is in a conversation")
-        log.info("%s: typed command%s: %r", name, f" from {by}" if by else "", text[:120])
+        log.info("%s: typed command%s (%d characters), turn %d", name, f" from {by}" if by else "", len(text),
+                 at.number)       # the words are in the turn log, under its own access and retention
         if at.task is not None:
             await asyncio.wait({at.task})      # a caller that goes away doesn't cut the device's turn short
         rec = at.recorder.rec if at.recorder is not None else None
         out: dict[str, Any] = {"ok": rec is not None and not rec.error, "device": name,
                                "ended": at.end_reason or "", "ms": round((time.monotonic() - t0) * 1000)}
         if rec is not None:
+            # what was said aloud in the room and which tools ran, never their results: a whole-API token can't
+            # read the turn log (D126), so it gets no more of a tool's answer than the room heard
             out.update(turn=rec.id, heard=rec.heard, reply=rec.reply, error=rec.error,
-                       tools=[{"name": c.get("name"), "args": c.get("args", {}), "result": c.get("result")}
+                       tools=[{"name": c.get("name"),
+                               "ok": not (isinstance(c.get("result"), dict) and (c["result"].get("ok") is False
+                                                                                 or c["result"].get("error")))}
                               for c in rec.tool_calls])
         return out
 
@@ -1817,7 +1822,8 @@ class Hub:
                     tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=None if typed is not None else tee(self._audio_iter(
                         at, q, endpointed, words if getattr(brain, "partials", False) else None, follow_up_end)),
-                    text=typed, history=list(dc.history), context=self._context(sat),
+                    # a typed turn starts from no history: the token gets nothing of what was said there before
+                    text=typed, history=[] if typed is not None else list(dc.history), context=self._context(sat),
                     cancelled=cancel,
                     clean_text=None if typed is not None else (lambda t: strip_wake(t, sat.wake_words or None)),
                     cue_pcm=self._night_cue(sat.name))

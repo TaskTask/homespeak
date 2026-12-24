@@ -492,7 +492,8 @@ Two ways in, same API:
   (`POST /api/firmware/update`, D133) when the device has Updates from Homespeak on, but not change that setting,
   stop an update or check the feed. It can also send a typed command into a device's voice session, as if said
   there, with the reply spoken on the device: `POST /api/devices/<id>/say {"text": "play white noise"}` (D134).
-  It answers when the turn is over with what was `heard`, the `reply`, the `tools` called and `ms`; 409 when the
+  It answers when the turn is over with what was `heard`, the `reply`, the `tools` called (name and `ok`, never
+  their results) and `ms`; it starts from no history and nobody is identified by voice. 409 when the
   device is not connected, is muted or is in a conversation. A scoped token can't, `agents` included. `--scope events` is
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".

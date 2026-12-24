@@ -1,3 +1,5 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
 """A typed command into a device's voice session (D134): Hub.text_turn, the voice engine's /devices/{name}/say and
 core's POST /api/devices/{name}/say, which only a person on the page or a whole-API token may use."""
 from __future__ import annotations
@@ -26,7 +28,7 @@ async def test_a_typed_command_runs_on_the_device_and_its_reply_plays_there(hub_
     link.text.clear()
     out = await asyncio.wait_for(hub.text_turn("voice-left", "turn off my lamp", by="api:ci"), 5)
     assert out["ok"] and out["heard"] == "turn off my lamp" and out["reply"] == "Done."
-    assert out["ended"] == "done" and out["tools"][0]["name"] == "ha_control"
+    assert out["ended"] == "done" and out["tools"] == [{"name": "ha_control", "ok": True}]
     assert services.ha.state("light.lamp_left")["state"] == "off"
     t = link.types()
     assert t[:2] == ["turn_start", "thinking"] and "listening" not in t and "reply_end" not in t
@@ -42,7 +44,7 @@ async def test_a_typed_command_is_never_taken_as_a_known_voice(cfg, services, to
 
     class Peek(ChainBrain):
         async def run_turn(self, turn):
-            seen["text"], seen["audio"] = turn.text, turn.audio_in
+            seen["text"], seen["audio"], seen["history"] = turn.text, turn.audio_in, turn.history
             out = await super().run_turn(turn)
             seen["context"] = turn.context        # the Speaker: line goes in at heard_final
             return out
@@ -50,9 +52,11 @@ async def test_a_typed_command_is_never_taken_as_a_known_voice(cfg, services, to
     brain = Peek("test", "S", ScriptedLLM([[text("Hi."), DONE]]), FakeSTT("x"), FakeTTS())
     hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
     await connect(hub)
+    hub._conversation("voice-left").history.append({"role": "user", "text": "my code is 1234"})
     await asyncio.wait_for(hub.text_turn("voice-left", "hello"), 5)
     assert seen["text"] == "hello" and seen["audio"] is None
     assert TYPED_UNCHECKED in seen["context"]
+    assert seen["history"] == []                    # nothing said there before reaches a typed turn
 
 
 async def test_a_text_only_answer_is_spoken_by_the_server(cfg, services, toolset):
