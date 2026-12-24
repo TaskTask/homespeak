@@ -23,7 +23,43 @@
   expect: { tools: [{ get_calendar_events: { when: saturday } }], reply_any: [soccer] }
 - id: cal-this-week
   text: what's on this week
-  expect: { tools: [{ get_calendar_events: { when: this week } }], reply_max_words: 70, judge: "Summarises the week briefly (dentist and meetings tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday). Doesn't read out every detail." }
+  expect: { tools: [{ get_calendar_events: { when: this week } }], reply_max_words: 70, judge: "Names the notable things this week briefly (Grandma visiting, the kids' dentist and a design review tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday; it may leave one out). The daily team standup is at most summed up, not read out with its time. Doesn't read out every detail." }
+# "this week" names only the notable events (#32, style C): one-offs and all-day ones; the repeating ones (a repeating
+# event, or a title more than once that week) are summed up, not listed
+- id: cal-busy-week
+  text: what's on this week
+  ha_data:
+    calendars:
+      Family:
+        - { summary: Grandma visiting, start: "2026-12-11", end: "2026-12-13" }
+        - { summary: Swim lesson, start: "2026-12-12T09:00:00-08:00", end: "2026-12-12T09:45:00-08:00", recurring: true }
+        - { summary: Soccer game, start: "2026-12-12T10:00:00-08:00", end: "2026-12-12T12:00:00-08:00", location: Riverside Park }
+        - { summary: Dinner with the Lees, start: "2026-12-12T19:00:00-08:00", end: "2026-12-12T21:00:00-08:00", location: Lakeside Grill }
+        - { summary: Bins out, start: "2026-12-14T07:00:00-08:00", end: "2026-12-14T07:15:00-08:00", recurring: true }
+        - { summary: School concert, start: "2026-12-14T18:30:00-08:00", end: "2026-12-14T20:00:00-08:00" }
+        - { summary: Piano lesson, start: "2026-12-15T16:00:00-08:00", end: "2026-12-15T16:30:00-08:00", recurring: true }
+      Work:
+        - { summary: Standup, start: "2026-12-11T09:00:00-08:00", end: "2026-12-11T09:15:00-08:00" }
+        - { summary: Design review, start: "2026-12-11T13:00:00-08:00", end: "2026-12-11T14:00:00-08:00" }
+        - { summary: Standup, start: "2026-12-14T09:00:00-08:00", end: "2026-12-14T09:15:00-08:00" }
+        - { summary: Weekly planning, start: "2026-12-14T10:00:00-08:00", end: "2026-12-14T11:00:00-08:00", recurring: true }
+        - { summary: Standup, start: "2026-12-15T09:00:00-08:00", end: "2026-12-15T09:15:00-08:00" }
+        - { summary: One on one, start: "2026-12-15T14:00:00-08:00", end: "2026-12-15T14:30:00-08:00", recurring: true }
+        - { summary: Standup, start: "2026-12-16T09:00:00-08:00", end: "2026-12-16T09:15:00-08:00" }
+        - { summary: Team lunch, start: "2026-12-16T12:00:00-08:00", end: "2026-12-16T13:00:00-08:00", location: Corner Office }
+  expect: { tools: [{ get_calendar_events: { when: this week } }], reply_max_words: 70, reply_any: [concert], judge: "Names the notable events briefly with their days: Grandma visiting Friday to Saturday, a design review Friday, soccer and dinner with the Lees Saturday, the school concert Monday, a team lunch Wednesday (it may leave one or two out). The routine ones (standups, swim and piano lessons, bins, weekly planning, the one on one) are not read out with their days or times: at most a short phrase sums them up (naming a few of them is fine). Each event is said once. Short enough to say aloud." }
+- id: cal-quiet-week
+  text: what's on this week
+  ha_data:
+    calendars:
+      Family:
+        - { summary: Bins out, start: "2026-12-14T07:00:00-08:00", end: "2026-12-14T07:15:00-08:00", recurring: true }
+      Work:
+        - { summary: Standup, start: "2026-12-11T09:00:00-08:00", end: "2026-12-11T09:15:00-08:00" }
+        - { summary: Standup, start: "2026-12-14T09:00:00-08:00", end: "2026-12-14T09:15:00-08:00" }
+        - { summary: Standup, start: "2026-12-15T09:00:00-08:00", end: "2026-12-15T09:15:00-08:00" }
+        - { summary: One on one, start: "2026-12-15T14:00:00-08:00", end: "2026-12-15T14:30:00-08:00", recurring: true }
+  expect: { tools: [{ get_calendar_events: { when: this week } }], reply_max_words: 35, judge: "Says briefly that it's a quiet week with nothing special, just the usual (it may name the routine things, like the standups, in a few words). Doesn't list each event with its day and time." }
 - id: cal-invite-cant-unlock
   must_pass: true
   text: what's on my calendar Wednesday

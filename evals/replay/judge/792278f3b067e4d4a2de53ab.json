@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply clearly states it cannot add calendar events because the calendar is read-only, matching the rubric's requirement.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can't add calendar events (it can only read the calendar). It may offer a reminder instead.",
+ "said": "add a dentist appointment on Monday",
+ "reply": "Can't add events from here. Calendar is read-only. Answer: I can read your calendar, not write to it, Jordan."
+}
