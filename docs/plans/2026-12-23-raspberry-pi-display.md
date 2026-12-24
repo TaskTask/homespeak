@@ -265,3 +265,80 @@ reinstalling the purged packages, then running `docker compose up -d` on the sav
   on disk, and the crash note in the next hello's `diag`.
 - Staging runs the app headless (`--headless`, a drop-in) beside ImmichFrame: it pairs and draws the pages into RAM,
   and the control socket's screenshot shows them, so nothing on the panel changes until the cutover.
+
+## 8. Notifications from Home Assistant (inventory 2026-12-23, read-only)
+
+The frame runs Ryan's ImmichFrame fork (`ghcr.io/rgregg/immichframe:notification-ux`, branch
+`rgregg-notification-ux`). With `EventHostEnabled: true` it has an event API on `0.0.0.0:8080` with no
+authentication. It takes `Banner` and `PopupText` events; their timeout is `timeoutMs` or else 15 s, and a touch
+dismisses them. HA reaches it through `rest_command.immichframe_banner` and `rest_command.immichframe_popup`,
+defined in HA's YAML; the API doesn't show their URLs.
+
+How I searched:
+- I read all 103 UI automations in HA. The 10 YAML-only automations can't be read through the API; their names are
+  about locks, power, Seerr and HVAC.
+- HA has no scripts.
+- On the Pi, only the frame's compose stack posts to the screen. The frame's settings have no other overlays.
+
+### 8.1 What the frame shows beyond photos and the clock
+
+| # | What | Trigger | Content | Duration | For |
+|---|---|---|---|---|---|
+| N1 | **Doorbell popup.** Automation `Doorbell Alert` (`automation.doorbell_alert`) runs `rest_command.immichframe_popup` with `category: popup.doorbell`. | The Front Door doorbell device's binary sensor turns on (a device trigger; the device's doorbell sensor is `binary_sensor.front_door_visitor`). Any hour. | "🔔 Doorbell" / "Someone is at the front door". Text only, no camera image. | 15 s (`timeout_ms`), or a tap | Whoever is in the office |
+| N2 | **BirdNET banner.** Automation `BirdNET: Banner on ImmichFrame` runs `rest_command.immichframe_banner` with `category: banner.birdnet`. | MQTT `birdnet-go/detections`, confidence ≥ 0.8, between 07:00 and 22:00, at most one every 120 s (`input_datetime.birdnet_last_banner_at`; the description says 10 min, but the template is 120 s). | "🐦 {common name} · {scientific name}" | 15 s (the frame's default), or a tap | The office; for interest, not urgent |
+| N3 | **Orca Watch banner.** Automation `Twilio: Orca Watch SMS` runs `rest_command.immichframe_banner` with `category: banner.orca`. | An Orca Watch SMS through Twilio (webhook `twilio_sms_orca_watch`). Any hour. | "🐋 Orca Watch · {the SMS, cut to 140 characters}" | 15 s, or a tap | The office (the family also gets it on their phones through Ticker, unchanged) |
+
+Also on the frame, from ImmichFrame itself rather than HA: the weather (OpenWeatherMap), the photo's date and
+place, and the clock. The Pi's screensaver overlay covers all of these: time, date, weather, `photo_date` and
+`place`, with the weather coming from HA through Homespeak.
+
+The ~40 other alert automations (freezer, UPS, Frigate, Z-Wave and others) go to phones through `ticker.notify`,
+not to the frame. They are out of scope and nothing about them changes.
+
+### 8.2 What Homespeak already does, and what is missing
+
+- **N1 doorbell: covered, and better.** The Pi's screen file has the office screen's doorbell page:
+  `binary_sensor.front_door_visitor`, `camera.front_door`, 30 s, `popup: always`. The screen engine watches the
+  sensor itself, so HA needs no new call. The Pi shows the live camera full screen for 30 s, or until a tap. The
+  office is not `quiet: always`, so the night rule (D105) doesn't apply. It can be tested with
+  `POST /api/screens/pi-60fbc6/ring`, which reaches only that screen.
+- **N2 and N3 banners: missing one piece.** `POST /api/events` (scope `events`, `to: {screens: ["pi-60fbc6"]}`)
+  already reaches a protocol 2 screen as `notice`. But its three presentations don't match a banner:
+  - urgent takes over until Got it;
+  - normal takes over for 60 s and then stays as a chip;
+  - info is a chip only, so the words don't show until someone taps it.
+
+  A bird or orca line should show its words for about 15 s across the photo without covering it, need no Got it, and
+  leave nothing behind. What's missing is a **banner** presentation: an alert field such as `show: banner` and
+  `show_s` (5–60, default 15) that the screen draws as a strip over the current page for that long, dismissed by a
+  tap. It is not kept as a chip, not replayed on relink once its time is up, and never spoken. That needs work in
+  Homespeak (the event model, the `notice` fields, a protocol bump) and in the firmware (the strip in `src/ui`, and a
+  `banner` cap so screens that can't draw it get the chip instead).
+- **HA to Homespeak transport:** REST `POST /api/events`, the existing documented path
+  ([events](../design/events.md#alerts-built)). MQTT (item 285, D124) only goes from Homespeak to HA today, so there
+  is nothing to subscribe to. REST is enough for this; I'm not adding an MQTT alert topic.
+- **HA's token:** HA needs its own `events` token, named `home-assistant` so the source line reads "via Home
+  Assistant", plus a `rest_command.homespeak_alert` in HA's YAML with the token in `secrets.yaml`. Ryan makes the
+  token and puts it into HA (`homespeak api-token home-assistant --scope events`). It must never pass through chat
+  or an agent.
+
+### 8.3 Migration, in order (nothing is lost at any step)
+
+1. **Build the banner** (TaskTask/homespeak#185, TaskTask/homespeak-hardware#17), deploy Homespeak, and release the
+   firmware. The Pi app gets it with the same release.
+2. **Ryan makes the HA token** and adds `rest_command.homespeak_alert` (§8.2). This is the first HA change, and
+   only with his OK.
+3. **Staging, both paths at once.** Add a second step to N2 and N3 that posts the same line to Homespeak (an info
+   alert with `show: banner`, `show_s: 15`, `to: pi-60fbc6`, `category: birds` or `whales`, `dedupe` set to the
+   frame's id, `continue_on_error: true`). The ImmichFrame steps stay as they are, so the frame keeps showing
+   everything. N1 needs no HA change.
+4. **Check on the Pi** (headless, by `ctl screenshot`): one real or replayed BirdNET detection, one test Orca line
+   (an `/api/events` post from an `events` token, to the Pi only), and a test ring. All three must show.
+5. **Cutover** (§6): the panel goes to the app. ImmichFrame stops, so the old `rest_command` steps fail quietly
+   (`continue_on_error`). Then **disable** those steps (don't delete them), along with the doorbell automation's
+   `immichframe_popup` step. HA still has all three notifications through Homespeak.
+6. **After a week** (#182): remove the disabled steps and the two `rest_command`s from HA's YAML.
+
+**If the banner isn't built by cutover:** Ryan chooses between two fallbacks. Normal severity takes over for 60 s
+and then stays as a chip (too loud for birds). Info severity is a chip with the words behind a tap. Or he can
+proceed without banners, as the task allows. I won't cut over without one of those answers.
