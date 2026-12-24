@@ -116,9 +116,14 @@ broker.
 3. Check: the log says `screen MQTT ... Home Assistant discovery`, and HA's MQTT integration lists a device per
    Homespeak device. Each entity is unavailable while Homespeak is down (`homespeak/status` is its last will);
    Connected says off while the device is unlinked.
-4. A screen on protocol 2 keeps its old entity IDs (`sensor.<panel>_firmware`, `sensor.<panel>_last_reset`), and
-   their history, once its old discovery is cleared. If its firmware still connects to the broker itself (an MQTT
-   login in its setup portal), it publishes that discovery again: clear its MQTT settings first.
+4. A screen on protocol 2 that was a panel on protocol 1.0 takes over that panel's old entities, with their history
+   and entity IDs, once its file names the panel (D127): `PUT api/screens/<name>/settings`
+   `{"settings": {"ha_legacy_panel": "<panel>"}}`, the panel's MQTT name as HA has it (`nightstand_dev` for
+   `sensor.nightstand_dev_firmware`). The publisher sends `{"migrate_discovery": true}` to the old
+   `homeassistant/sensor/<panel>_<what>/config` topics it takes over, waits, publishes the device, and after 30 s
+   clears those topics; HA logs the migration. Firmware moves now, Illuminance and Backlight with #163; Last restart
+   and Firmware update stay as they were. If its firmware still connects to the broker itself (an MQTT login in its
+   setup portal), it publishes that discovery again: clear its MQTT settings first.
 
 Light and backlight readings need the protocol 2 `sensor` message in firmware (#163).
 

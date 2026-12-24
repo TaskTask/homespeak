@@ -15,9 +15,17 @@ holds the one MQTT client (the login `home-mqtt-homespeak`) and publishes, for e
   when Homespeak is gone rather than an old value. Connected reads only this one, so it says "off", not unavailable.
 
 On every connect, and whenever Home Assistant says `online` on `homeassistant/status` (its birth message), the whole
-set is published again. Before that, the retained discovery that protocol 1.0 firmware published for itself
-(`homeassistant/sensor/<panel>_<what>/config`) is cleared for every screen on protocol 2. That removes the old
-entities, so the new ones take the same entity IDs (`default_entity_id`) and their history carries on.
+set is published again.
+
+**The panels' old entities (D127).** Protocol 1.0 firmware published its own single-component discovery under its
+panel name (`homeassistant/sensor/<panel>_<what>/config`, unique IDs `<panel>_firmware`, `_last_reset`, `_lux`,
+`_brightness`, `_ota`; HA named them `sensor.<panel>_firmware`, `_last_restart`, `_illuminance`, `_backlight`,
+`_firmware_update`). A protocol 2 screen whose file names that panel (`ha_legacy_panel:`) gets those entities, with
+their history, under its new device, by HA's discovery migration: `{"migrate_discovery": true}` on the old topic
+(HA unloads the entity and keeps its registry entry), then the device discovery with the same unique ID, then an
+empty payload on the old topic (which, after a migration, removes nothing). Only the entities this process has a
+value for are taken over (Firmware now; Illuminance and Backlight with #163); the rest stay as they were. The
+device's own entity of that kind is removed (a `{"p": ...}` stub), so there is no duplicate.
 
 Light and backlight readings come with the protocol 2 `sensor` message, which firmware doesn't send yet (#163).
 Nothing here changes a device or reads a command: this is state out only.
@@ -38,8 +46,17 @@ HA_STATUS_TOPIC = "homeassistant/status"
 OFFLINE_GRACE_S = 20.0       # a link down this long is offline in HA; a quicker reconnect isn't
 CLEAR_SETTLE_S = 5.0         # after clearing old discovery, before the new: HA removes the old entities first
 POLL_S = 10.0                # how often the devices' state is read (the voice engine's /status, the screen engine)
-# The entities protocol 1.0 firmware published for itself (homespeak-hardware board/net.cpp), by panel name.
-LEGACY_SUFFIXES = ("firmware", "last_reset", "ota", "lux", "brightness")
+MIGRATE_SETTLE_S = 30.0      # after the new discovery, before clearing the old topics: HA finishes the migration
+MIGRATE = json.dumps({"migrate_discovery": True})
+# The entities protocol 1.0 firmware published for itself (homespeak-hardware board/net.cpp), by our component key:
+# (its unique ID and discovery topic suffix after `<panel>_`, the entity ID suffix HA gave it from its name).
+LEGACY = {
+    "firmware": ("firmware", "firmware"),
+    "last_restart": ("last_reset", "last_restart"),
+    "illuminance": ("lux", "illuminance"),          # #163
+    "backlight": ("brightness", "backlight"),       # #163
+    "firmware_update": ("ota", "firmware_update"),
+}
 
 _SLUG = re.compile(r"[^a-z0-9_]+")
 
@@ -63,17 +80,18 @@ class Device:
     rssi: int | None = None
     reset: str = ""
     page: str = ""
-    panel: str = ""              # a screen's MQTT panel name, whose 1.0 entity IDs are kept
-    p2: bool = False             # a screen whose file asks for protocol 2 (its old discovery is cleared)
+    panel: str = ""              # a screen's old panel name (`ha_legacy_panel:`), whose 1.0 entities it takes over
+    p2: bool = False             # a screen whose file asks for protocol 2
 
     @property
     def id(self) -> str:
         return slug(self.name)
 
     @property
-    def entity_base(self) -> str:
-        """The entity ID stem: the panel's, as protocol 1.0 firmware named them, else the device's."""
-        return slug(self.panel) if self.panel else self.id
+    def legacy(self) -> str:
+        """The panel whose old entities this device takes over: only a protocol 2 screen (on 1.0 the firmware
+        still publishes its own)."""
+        return self.panel if self.screen and self.p2 else ""
 
 
 def devices_from(voice: dict[str, Any] | None, screens: dict[str, Any] | None) -> list[Device]:
@@ -101,7 +119,7 @@ def devices_from(voice: dict[str, Any] | None, screens: dict[str, Any] | None) -
         dev = out.get(name) or Device(name=name)
         dev.screen = True
         dev.p2 = p2
-        dev.panel = str(s.get("topic") or "")
+        dev.panel = str(s.get("ha_legacy_panel") or "")
         dev.page = str(s.get("page") or "")
         dev.connected = dev.connected or up
         dev.fw = dev.fw or str(s.get("firmware") or "")
@@ -111,17 +129,18 @@ def devices_from(voice: dict[str, Any] | None, screens: dict[str, Any] | None) -
 
 
 def legacy_topics(devices: list[Device]) -> list[str]:
-    """The retained 1.0 discovery topics to clear: every screen on protocol 2, by its panel name."""
+    """The old single-component discovery topics the devices take over: those of the components they publish."""
     out = []
     for d in devices:
-        if d.screen and d.p2 and d.panel:
-            out += [f"homeassistant/sensor/{d.panel}_{s}/config" for s in LEGACY_SUFFIXES]
+        if d.legacy:
+            cmps = _components(d)
+            out += [f"homeassistant/sensor/{d.legacy}_{LEGACY[k][0]}/config" for k in cmps if k in LEGACY]
     return out
 
 
-def discovery(d: Device) -> tuple[str, dict[str, Any]]:
-    """The device-based discovery topic and payload for `d`."""
-    base, uid = d.entity_base, f"homespeak_{d.id}"
+def _components(d: Device) -> dict[str, Any]:
+    """The device's components by our key, before any old entity is taken over."""
+    base, uid = d.id, f"homespeak_{d.id}"
     state = f"{ROOT}/{d.id}/state"
     avail = [{"topic": STATUS_TOPIC}, {"topic": f"{ROOT}/{d.id}/availability"}]
 
@@ -150,6 +169,21 @@ def discovery(d: Device) -> tuple[str, dict[str, Any]]:
     if d.screen:
         cmps["page"] = entity("sensor", "page", "Page", "{{ value_json.page }}", f"sensor.{base}_page",
                               icon="mdi:page-layout-body")
+    return cmps
+
+
+def discovery(d: Device) -> tuple[str, dict[str, Any]]:
+    """The device-based discovery topic and payload for `d`. A component with an old panel entity (`d.legacy`)
+    goes under the old object ID with the old unique ID and entity ID, and its own key stays as a removal stub."""
+    uid = f"homespeak_{d.id}"
+    cmps = _components(d)
+    if d.legacy:
+        for key in [k for k in cmps if k in LEGACY]:
+            old_uid, old_entity = LEGACY[key]
+            c = cmps[key]
+            cmps[f"{d.legacy}_{old_uid}"] = {**c, "unique_id": f"{d.legacy}_{old_uid}",
+                                             "default_entity_id": f"{c['p']}.{d.legacy}_{old_entity}"}
+            cmps[key] = {"p": c["p"]}        # removes the device's own entity of that kind (a duplicate)
     dev: dict[str, Any] = {"ids": [uid], "name": d.name, "mf": "Homespeak",
                            "mdl": d.board or ("screen" if d.screen else "voice device")}
     if d.fw:
@@ -174,7 +208,7 @@ class HAPublisher:
     _known: dict[str, Device] = field(default_factory=dict)
     _sent: dict[str, str] = field(default_factory=dict)       # topic -> payload last published (retained)
     _down_since: dict[str, float] = field(default_factory=dict)
-    _cleared: bool = False
+    _migrated: set[str] = field(default_factory=set)            # old topics taken over by this process
 
     def voice_devices(self) -> list[str]:
         """The voice devices seen so far (to mark them unlinked while the voice engine doesn't answer)."""
@@ -211,16 +245,9 @@ class HAPublisher:
         return was_up and self.mono() - since < OFFLINE_GRACE_S
 
     async def connected(self, devices: list[Device]) -> None:
-        """The client (re)connected: Homespeak online, the old 1.0 discovery cleared, then everything again."""
+        """The client (re)connected: Homespeak online, then everything again."""
         self._sent.clear()
         await self.publish(STATUS_TOPIC, "online", True)
-        old = legacy_topics(devices)
-        if old:
-            for topic in old:
-                await self.publish(topic, "", True)
-            if self.sleep is not None and not self._cleared:
-                await self.sleep(CLEAR_SETTLE_S)
-            self._cleared = True
         await self.update(devices)
 
     async def ha_online(self, devices: list[Device]) -> None:
@@ -229,7 +256,22 @@ class HAPublisher:
         await self.update(devices)
 
     async def update(self, devices: list[Device]) -> None:
-        for d in self._merge(devices):
+        devices = self._merge(devices)
+        old = [t for t in legacy_topics(devices) if t not in self._migrated]
+        for topic in old:            # HA unloads the old entity and keeps it for the device discovery below
+            await self.publish(topic, MIGRATE, True)
+        if old and self.sleep is not None:
+            await self.sleep(CLEAR_SETTLE_S)
+        await self._publish_devices(devices)
+        if old:
+            if self.sleep is not None:
+                await self.sleep(MIGRATE_SETTLE_S)
+            for topic in old:        # the retained old discovery gone; the migrated entity stays
+                await self.publish(topic, "", True)
+            self._migrated.update(old)
+
+    async def _publish_devices(self, devices: list[Device]) -> None:
+        for d in devices:
             topic, payload = discovery(d)
             await self._put(topic, json.dumps(payload, sort_keys=True, separators=(",", ":")))
             up = self._available(d)     # with the grace period, so Connected doesn't flap on a reconnect either

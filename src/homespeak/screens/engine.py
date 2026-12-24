@@ -223,6 +223,7 @@ class ScreenEngine:
         for name, doc in self.docs.items():
             live = self.live.get(name) or {}
             out.append({"name": name, "enabled": doc["enabled"], "topic": doc["topic"], "online": bool(live.get("online")),
+                        "ha_legacy_panel": doc.get("ha_legacy_panel", ""),
                         "page": live.get("page") or "", "firmware": (live.get("announcement") or {}).get("firmware", ""),
                         "board": (live.get("announcement") or {}).get("board") or doc.get("board") or "",
                         # what the screen itself said it is (its hello), for the device page's Screen model
