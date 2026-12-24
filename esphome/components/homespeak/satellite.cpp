@@ -852,11 +852,12 @@ const char *media_state_name(MediaState s) {
 }
 
 void Satellite::media_state(MediaState s, double now, const std::string &error) {
-  (void) now;
   if (!this->media_caps_.enabled())
     return;
-  // the board's player says IDLE while a new stream opens: still buffering until it plays or fails
-  if (s == MediaState::STOPPED && this->media_ == MediaState::BUFFERING && error.empty())
+  // the board's player says IDLE while a new stream opens: still buffering until it plays or fails. On a skip it
+  // can say PLAYING (the old stream) and then IDLE (the old one closing) just after the media.play: not a stop.
+  if (s == MediaState::STOPPED && error.empty() &&
+      (this->media_ == MediaState::BUFFERING || now - this->media_since_ < kMediaSwitchS))
     return;
   if (s != this->media_)
     this->changed_();  // the music input's level follows (media_duck_db)

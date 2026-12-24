@@ -368,7 +368,8 @@ async def test_play_on_another_device_by_name_or_room(toolset, mctx, media, medi
     next_turn(mctx)
     await media.device_offline("office-satellite1")
     r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="office satellite")
-    assert "error" in r and media_dev.types("office-satellite1") == ["media.play"] * 2
+    # the second play replaced the first: stop, then play (a skip, for the Satellite1's player)
+    assert "error" in r and media_dev.types("office-satellite1") == ["media.play", "media.stop", "media.play"]
 
 
 async def test_stop_the_music_acts_only_here(toolset, mctx, media, media_dev, services):

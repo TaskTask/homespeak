@@ -252,7 +252,10 @@ async def test_an_end_then_a_start_is_a_skip(rig):
     await settle(0.1)
     plays = [m for m in rig.dev.sent if m["t"] == "media.play"]
     assert len(plays) == 2 and plays[1]["url"] != first     # a fresh id: the device drops what it held
-    assert "media.stop" not in rig.dev.types() and "media.pause" not in rig.dev.types()
+    # the old stream is stopped just before the new one: the Satellite1 needs to see its player change state
+    # (Dec 24 2026, the skip on the dev kit stayed "buffering" until its start timeout without it)
+    assert rig.dev.types()[-2:] == ["media.stop", "media.play"]
+    assert rig.dev.types().count("media.stop") == 1 and "media.pause" not in rig.dev.types()
     assert "player_queues/get" not in rig.api.commands()
 
 
