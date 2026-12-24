@@ -6,6 +6,7 @@ aiohttp app (its /api) and a fake Sendspin client; the live check against Music 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import struct
 from types import SimpleNamespace
@@ -252,11 +253,47 @@ async def test_an_end_then_a_start_is_a_skip(rig):
     await settle(0.1)
     plays = [m for m in rig.dev.sent if m["t"] == "media.play"]
     assert len(plays) == 2 and plays[1]["url"] != first     # a fresh id: the device drops what it held
-    # the old stream is stopped just before the new one: the Satellite1 needs to see its player change state
-    # (Dec 24 2026, the skip on the dev kit stayed "buffering" until its start timeout without it)
-    assert rig.dev.types()[-2:] == ["media.stop", "media.play"]
-    assert rig.dev.types().count("media.stop") == 1 and "media.pause" not in rig.dev.types()
+    # no media.stop before the new play: ESPHome's player counts a stop just before it as a track that finished
+    # and moves its playlist past the new URL (the Satellite1, Dec 24 2026: "the stream didn't start")
+    assert rig.dev.types()[-2:] == ["media.play", "media.play"]
+    assert "media.stop" not in rig.dev.types() and "media.pause" not in rig.dev.types()
     assert "player_queues/get" not in rig.api.commands()
+
+
+@pytest.mark.parametrize("how", ["clear", "end_start"])
+async def test_on_a_skip_the_old_stream_goes_on_a_moment(rig, aiohttp_client, how):
+    # the device's player stops the old stream itself on the new URL; cut under it, the old track has finished
+    # and ESPHome's player skips past the new one. Music Assistant 2.10.16 skips with a stream/clear (seen live).
+    rig.ma.switch_linger = rig.mc.switch_linger = 0.3
+    app = web.Application()
+    app.router.add_get("/media/{mid}", rig.mc.relay.handle)
+    http = await aiohttp_client(app)
+    c = rig.client
+    c.start(); c.chunk(b"old1")
+    await settle()
+    sid = rig.dev.sent[-1]["url"].rsplit("/", 1)[1]
+    r = await http.get(f"/media/{sid}")
+    assert await r.content.readexactly(len(FLAC_HEADER) + 4) == FLAC_HEADER + b"old1"
+    if how == "clear":
+        c.chunk(b"old2")
+        await settle()
+        c.fire("stream_clear", ["player"])
+    else:
+        c.chunk(b"old2")
+        await settle()
+        c.fire("stream_end", ["player"])
+        c.start()
+    c.chunk(b"new1")
+    await settle(0.05)
+    assert rig.dev.types()[-1] == "media.play" and "media.stop" not in rig.dev.types()
+    assert rig.dev.sent[-1]["url"].rsplit("/", 1)[1] != sid
+    assert await r.content.readexactly(4) == b"old2"         # still open just after the new play
+    assert not r.content.at_eof()
+    t0 = asyncio.get_running_loop().time()
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(r.content.read(), 2)          # then it ends
+    assert 0.15 < asyncio.get_running_loop().time() - t0 < 1.5
+    assert (await http.get(f"/media/{sid}")).status == 404   # and its id stopped working at once
 
 
 async def test_a_pause_homespeak_asked_for_stays_a_pause(rig):
