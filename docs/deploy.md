@@ -127,6 +127,33 @@ broker.
 
 Light and backlight readings need the protocol 2 `sensor` message in firmware (#163).
 
+### Banners from Home Assistant by MQTT (#189, D130)
+
+With `HA_MQTT=on` the same client also subscribes to `homespeak/alert` (inside the `homespeak/#` it may already
+read). Home Assistant publishes a banner there with `mqtt.publish` (its own login may write `#`): no API token and no
+rest_command. The payload is one JSON object with the fields of a `POST /api/events` banner, and is always a banner:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: homespeak/alert
+  qos: 1
+  retain: false
+  payload: >-
+    {{ {"title": species ~ " · " ~ sci, "icon": "mdi:bird", "category": "birds",
+        "source_label": "BirdNET", "dedupe": "birdnet-" ~ code,
+        "to": {"screens": ["pi-60fbc6"]}} | to_json }}
+```
+
+Fields: `title` (required), `text`, `icon` (`mdi:...`), `category` (one word), `source_label`, `dedupe`, `show_s` (5
+to 60, default 15), `severity` (`info` default, or `normal`; never urgent), `to: {screens: [device IDs or areas]}`.
+They go through the voice engine's `parse_event` exactly as from the API, so dedupe, the strip's time and the history
+are the same; the source line says "BirdNET, via Home Assistant (MQTT)". A message without `to` goes to the screens
+in `MQTT_ALERT_TO` (comma separated) or is dropped: it never goes to every screen. Dropped with a log line (`MQTT
+alert on homespeak/alert dropped: ...`), never answered: a retained message (so a banner can't come back on a
+reconnect), one over 4096 bytes, not a JSON object, an unknown field, a field `parse_event` refuses, or more than 30
+in a minute. Use `to_json` for the payload so a quote in a species name can't break the JSON.
+
 ## Behind a reverse proxy
 
 The web page and the agent API can also be served by a LAN reverse proxy with a valid certificate (for example

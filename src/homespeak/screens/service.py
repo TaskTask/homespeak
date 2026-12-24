@@ -15,13 +15,14 @@ import asyncio
 import json
 import logging
 import os
+import time
 from typing import Any
 
 import aiohttp
 from aiohttp import web
 
 from ..voice.control import control_port, read_token
-from . import ha_mqtt
+from . import ha_mqtt, mqtt_alerts
 from .engine import CREDENTIALS, ScreenEngine, ha_mqtt_enabled, mqtt_configured, screens_mqtt_enabled, screens_port
 from .model import ScreenError
 from .render import render
@@ -90,6 +91,7 @@ class Control:
         self._token = token
         self._ha_lock = asyncio.Lock()
         self.ha_publisher: ha_mqtt.HAPublisher | None = None
+        self._alert_rate = mqtt_alerts.RateLimit()   # banners by MQTT (#189)
 
     def _expected(self) -> str:
         return self._token if self._token is not None else read_token()
@@ -349,9 +351,12 @@ class Control:
                             publisher = self.ha_publisher = ha_mqtt.HAPublisher(publish, sleep=asyncio.sleep)
                         publisher.publish = publish
                         await client.subscribe(ha_mqtt.HA_STATUS_TOPIC)
+                        await client.subscribe(mqtt_alerts.TOPIC, qos=1)   # banners from HA (#189)
                         feeder = asyncio.create_task(self._ha_publish_loop(publisher), name="screens-ha-mqtt")
                     async for message in client.messages:
-                        if ha and str(message.topic) == ha_mqtt.HA_STATUS_TOPIC:
+                        if ha and str(message.topic) == mqtt_alerts.TOPIC:
+                            await self._on_mqtt_alert(message.payload, bool(getattr(message, "retain", False)))
+                        elif ha and str(message.topic) == ha_mqtt.HA_STATUS_TOPIC:
                             if _text(message.payload).strip() == "online" and publisher is not None:
                                 log.info("Home Assistant came online: publishing the devices again")
                                 async with self._ha_lock:
@@ -372,6 +377,32 @@ class Control:
             finally:
                 if feeder is not None:
                     feeder.cancel()
+
+    async def _on_mqtt_alert(self, payload: Any, retain: bool) -> None:
+        """A banner Home Assistant published on `homespeak/alert` (#189): checked here for shape and size, then given
+        to the voice engine like `POST /api/events` (which checks every field). Bad ones are logged and dropped."""
+        if not self._alert_rate.allow(time.monotonic()):
+            log.warning("MQTT alert dropped: more than %d a minute", mqtt_alerts.RATE_MAX)
+            return
+        try:
+            body = mqtt_alerts.parse(payload if isinstance(payload, (bytes, bytearray, str)) else b"", retain)
+        except mqtt_alerts.Refused as e:
+            log.warning("MQTT alert on %s dropped: %s", mqtt_alerts.TOPIC, e)
+            return
+        url = f"http://127.0.0.1:{control_port()}/events"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.post(url, json={"via": mqtt_alerts.VIA, "event": body},
+                                        headers={"Authorization": f"Bearer {read_token()}"}) as resp:
+                    data = await resp.json(content_type=None)
+                    if resp.status >= 300:
+                        log.warning("MQTT alert refused (%s): %s", resp.status,
+                                    (data or {}).get("error") if isinstance(data, dict) else data)
+                        return
+                    log.info("MQTT alert %s: delivered to %s", (data or {}).get("id"),
+                             ", ".join((data or {}).get("delivered") or []) or "no screen")
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+            log.warning("MQTT alert: the voice engine didn't take it: %s", e)
 
     async def _voice_status(self) -> dict[str, Any] | None:
         """The voice engine's GET /status (who is linked, their hello's firmware and diag); None if it is down."""
