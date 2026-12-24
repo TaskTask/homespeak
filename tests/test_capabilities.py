@@ -338,3 +338,19 @@ def test_odd_numbers_in_a_hello_are_not_believed_and_never_break_the_page():
         assert Core._enrich_device(row, st, None)["caps"] == {}
     finally:
         webmod.resolve_caps = real
+
+
+def test_the_raspberry_pi_screen_app_says_what_it_can_do():
+    # Its protocol 2 hello (homespeak-hardware src/linux): the real size, its own board, and the caps names from its
+    # first build; no backlight-pwm (the panel's own dial) and no lux (no light sensor).
+    pi = {"via": "2", "caps": ["cardData", "touch", "doorbell", "photo", "cache", "layout", "swipe", "ota"],
+          "size": "1024x600", "board": "rpi-hdmi-1024x600"}
+    caps = resolve(voice_role=False, display_role=True, screen=pi)
+    assert caps["screen.size"]["value"] == {"w": 1024, "h": 600} and caps["screen.size"]["source"] == "declared"
+    assert caps["screen.swipe"]["state"] == "yes" and caps["ota"]["state"] == "yes"
+    assert caps["screen.photo"]["state"] == "yes" and caps["screen.cache"]["state"] == "yes"
+    assert caps["screen.backlight"]["state"] == "no" and caps["screen.backlight"]["why"] == "hardware"
+    assert caps["sensor.light"]["state"] == "no"
+    # Before it ever connects, its board in the screen file says the same.
+    caps = resolve(voice_role=False, display_role=True, screen_board="rpi-hdmi-1024x600")
+    assert caps["screen.size"]["value"] == {"w": 1024, "h": 600} and caps["screen.icons"]["value"] == "full"

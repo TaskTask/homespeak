@@ -1628,7 +1628,8 @@ def _rang(page: dict[str, Any], previous: str | None, current: str | None, now: 
 
 
 MAX_FRAME_BYTES = 60 * 1024
-_BOARD_SIZE = {"waveshare-7b": (1024, 600), "sunton-4.3": (800, 480), "crowpanel-7": (800, 480)}
+_BOARD_SIZE = {"waveshare-7b": (1024, 600), "sunton-4.3": (800, 480), "crowpanel-7": (800, 480),
+               "rpi-hdmi-1024x600": (1024, 600)}
 
 
 def _is_progressive_jpeg(data: bytes) -> bool:

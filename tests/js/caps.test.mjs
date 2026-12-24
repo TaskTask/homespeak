@@ -74,4 +74,5 @@ test("the preview draws a board it knows, else the one nearest the size the scre
   assert.equal(previewBoard("", { w: 1024, h: 600 }), "waveshare-7b");            // a file without a board
   assert.equal(previewBoard("", null), "sunton-4.3");
   assert.equal(previewBoard("rpi", { w: 0, h: 0 }), "sunton-4.3");
+  assert.equal(previewBoard("rpi-hdmi-1024x600", null), "rpi-hdmi-1024x600");   // the Pi screen app's own preview
 });

@@ -10,6 +10,7 @@ export const BOARDS = [
   { id: "sunton-4.3", label: 'Sunton 4.3" (800×480)', width: 800, height: 480 },
   { id: "crowpanel-7", label: 'Elecrow CrowPanel 7.0" (800×480)', width: 800, height: 480 },
   { id: "waveshare-7b", label: 'Waveshare 7B (1024×600)', width: 1024, height: 600 },
+  { id: "rpi-hdmi-1024x600", label: 'Raspberry Pi screen (1024×600)', width: 1024, height: 600 },
 ];
 const BOARD_IDS = BOARDS.map((b) => b.id);
 

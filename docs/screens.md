@@ -23,6 +23,20 @@ To refresh it after a firmware look change: in homespeak-hardware, `tools/web/bu
 theme (the theme came in homespeak-hardware `b6f7bce`; a build older than that fails it). The page loads that preview with `script-src 'self' 'wasm-unsafe-eval'`. If the
 drawing cannot start, the same command list is shown as text.
 
+## The Raspberry Pi screen
+
+A Raspberry Pi on a 1024x600 HDMI touch panel runs the screen firmware's own UI and protocol code as a Linux program
+(homespeak-hardware `src/linux`, its `docs/linux.md`; item 279, #177, D128). To Homespeak it is one more screen:
+board `rpi-hdmi-1024x600` (a screen file may name it; the page editor previews it at its size), the 7B's geometry,
+paired like any screen (`pi-` and the last 6 hex of its MAC, approved on the Devices page with the code and the short
+pin), protocol 2 only on its own pinned wss link, and updated through `fw.offer` like the boards: its release image
+is the program itself, under its own board in the hardware repo's signed manifest. Its protocol 2 hello says its real
+size and the caps names `touch`, `doorbell`, `photo`, `cache` (the photo cache is a folder on the Pi's disk),
+`layout`, `swipe` and `ota`; no `backlight-pwm` (the panel's brightness is its own dial) and no `lux` (no light
+sensor), so the display is always on: the sleep timeout moves it to the clock or the photos, never off. Photo frames
+get the 7B's 56 KB budget. It serves nothing on the network: its control socket (status with the pairing code,
+screenshot, tap) is local, used over SSH.
+
 ## What a screen file holds
 
 `screens/<name>.yaml`, checked by `homespeak check` and by every save. `enabled: false` means the engine
@@ -91,7 +105,7 @@ engine picks a photo, makes its frame and shows the photo page (protocol 2 type 
 minute. Frames are made on the server for the board: filled and cropped around the centre (a portrait whole, on a
 blurred, darkened copy of itself, or beside a second portrait, each cropped to half the screen, D76), a soft dark band baked into the bottom 120 px, a baseline JPEG searched from
 quality 80 down (and smoothed a little for a very busy picture) to the board's budget: 48 KB on the 800x480 boards,
-56 KB on the 7B (it was 20 and 30 KB, which left every photo blurry, 2026-12-20). The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
+56 KB on the 7B and the Raspberry Pi screen (it was 20 and 30 KB, which left every photo blurry, 2026-12-20). The next frame is sent only after the screen acks the last one (`frameAck`, once it is on the
 panel), and the photo's date (the day it was taken, "Dec 12 2026", from its EXIF date; none without one) and place follow the ack, so the text changes with the picture. Photos are drawn from
 Immich at random without repeats (50 at a time, "any of" the chosen albums, one query per album weighted by its
 size), up to 3 in 4 of each batch from around today's date in earlier years (`season_days` in `photos.yaml`, by

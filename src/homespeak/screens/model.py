@@ -403,8 +403,8 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     if not isinstance(saver, dict):
         raise ScreenError("screensaver must be a mapping")
     board = str(doc.get("board") or "")
-    if board and board not in ("sunton-4.3", "crowpanel-7", "waveshare-7b"):
-        raise ScreenError("board must be sunton-4.3, crowpanel-7 or waveshare-7b")
+    if board and board not in BOARDS:
+        raise ScreenError("board must be one of " + ", ".join(BOARDS))
     if strict:
         _check_templates(pages)
         if board in SUBSET_BOARDS:
@@ -458,6 +458,10 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
         out["ha_legacy_panel"] = legacy
     return out
 
+
+# The boards a screen file may name: the ESP32 screens, and the Raspberry Pi screen app (homespeak-hardware src/linux,
+# item 279), a Pi on a 1024x600 HDMI touch panel.
+BOARDS = ("sunton-4.3", "crowpanel-7", "waveshare-7b", "rpi-hdmi-1024x600")
 
 # A board whose firmware embeds a subset of the icon font (4 MB flash): it draws nothing for any other icon.
 SUBSET_BOARDS = {"crowpanel-7": "the CrowPanel 7.0"}

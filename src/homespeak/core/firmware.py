@@ -35,7 +35,8 @@ log = logging.getLogger(__name__)
 RELEASE_KEY = "kqRKiBMxXEjGFAt0MQU/hrrvJYFEv8IgKfnEjv2IaUU="
 # Where releases come from, and the boards each may publish images for.
 SOURCES: dict[str, frozenset[str]] = {
-    "TaskTask/homespeak-hardware": frozenset({"sunton-4.3", "crowpanel-7", "waveshare-7b"}),
+    # rpi-hdmi-1024x600: the Raspberry Pi screen app (src/linux), whose image is the program itself.
+    "TaskTask/homespeak-hardware": frozenset({"sunton-4.3", "crowpanel-7", "waveshare-7b", "rpi-hdmi-1024x600"}),
     "TaskTask/homespeak": frozenset({"satellite1", "voice-pe", "voice-pe-8mb"}),
 }
 # Boards running the homespeak ESPHome component, whose `fw` is `<board>-<version>` (homespeak.cpp adds the board).
