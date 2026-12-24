@@ -259,10 +259,24 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         except ValueError:
             return web.json_response({"ok": False, "error": "body must be JSON"}, status=400)
         hub = server.hub
+        reach = (b or {}).get("reach")
+        if reach not in (None, "banner_now"):
+            return web.json_response({"ok": False, "error": "reach must be banner_now"}, status=422)
         try:
             ev = parse_event((b or {}).get("event"), str((b or {}).get("via") or ""), server.services.now())
         except EventError as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
+        skipped: dict[str, list[str]] = {}
+        if reach == "banner_now":
+            # a banner for every screen (MQTT `to: all`, D135; core's /api/events never sets reach): only the screens
+            # named that are linked now and draw banners, and only those, so one linking later doesn't get it
+            if ev.show != "banner" or not ev.to:
+                return web.json_response({"ok": False, "error": "reach banner_now is for a banner to named screens"},
+                                         status=422)
+            ev.to, skipped = hub.banner_now(ev.to)
+            if not ev.to:
+                return web.json_response({"ok": True, "id": None, "delivered": [], "queued": [], "failed": [],
+                                          "skipped": skipped}, status=202)
         targets = [n for n in hub.known_screens() if hub.event_for_screen(ev, n)]
         _, shown = await hub.events.put(ev)
         shown = shown or {}
@@ -270,7 +284,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         # link, while it is up); failed: linked but didn't take it in time (they get it when they relink)
         return web.json_response({"ok": True, "id": ev.id, "delivered": shown.get("delivered", []),
                                   "queued": [n for n in targets if n not in hub.displays()],
-                                  "failed": shown.get("failed", [])}, status=202)
+                                  "failed": shown.get("failed", []), **({"skipped": skipped} if reach else {})},
+                                 status=202)
 
     async def doorbell_post(req: web.Request) -> web.Response:
         """{"skip": [voice device names]}: the screen engine says the doorbell rang; the voice devices' rings show

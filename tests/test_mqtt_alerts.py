@@ -62,8 +62,6 @@ def test_odd_show_s_text_is_left_for_parse_event_to_refuse():
     (json.dumps({**BIRD, "expires_s": 60, "token": "x"}).encode(), False, "unknown field expires_s, token"),
     (b"\xff\xfe", False, "not JSON"),
     (b"[" * 4000, False, "not JSON"),   # nested deeper than json can go
-    (json.dumps({**BIRD, "to": "all"}).encode(), False, 'to "all"'),
-    (json.dumps({**BIRD, "to": {"screens": "all"}}).encode(), False, 'to "all"'),
 ])
 def test_bad_messages_are_refused_with_a_reason(payload, retain, why):
     with pytest.raises(Refused, match=why):

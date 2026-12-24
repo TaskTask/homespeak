@@ -1334,6 +1334,15 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       ),
       help("With nobody touching it, the screen dims and shows the clock (or its first page)."),
       renderLayoutChoice(sdoc),
+      h("div", { class: "adv-switch" },
+        toggleSwitch({
+          h,
+          id: "disp-all-alerts",
+          checked: sdoc.all_alerts !== false,
+          label: "Show banners sent to every screen",
+          onchange: (e) => { if (e.target.checked) delete sdoc.all_alerts; else sdoc.all_alerts = false; markDirty(); },
+        }),
+        help("Home Assistant can send a banner (a bird, a whale) to every screen. Off: this screen skips those; a banner that names it still shows. A dark room never lights up for one.")),
       advanced,
       renderPagesTeaser(sdoc),
     );

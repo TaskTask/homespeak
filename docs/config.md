@@ -560,7 +560,7 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `POST api/screens/<name>/validate` `{doc}` | the same checks, nothing written: 200 `{ok}` or 422 `{error}` |
 | `GET` / `PUT api/screens/<name>/pages` `{pages}` | the pages. PUT accepts `dry_run`. A save reloads the screen engine, not the voice engine |
 | `POST api/screens/<name>/pages/validate` `{pages}` | check a new page list, nothing written |
-| `PUT api/screens/<name>/settings` `{settings}` | brightness, sleep, paired voice, protocol, enabled, `ha_legacy_panel` (D127). `dry_run` works here too |
+| `PUT api/screens/<name>/settings` `{settings}` | brightness, sleep, paired voice, protocol, enabled, `ha_legacy_panel` (D127), `all_alerts` (D135). `dry_run` works here too |
 | `POST api/screens/<name>/preview` `{page, doc?}` | the protocol 1.0 commands for a page, including a draft. Nothing is published |
 | `POST api/screens/<name>/show` `{page}` | ask the screen engine to show that page (422 while the screen is disabled) |
 | `POST api/screens/<name>/ring` | show the doorbell page even during quiet hours (a test ring) |
@@ -624,7 +624,8 @@ the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secre
 own (D124): `HA_MQTT=on` in the environment publishes the devices to Home Assistant by MQTT discovery
 ([deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)) and takes banners Home Assistant publishes on
 `homespeak/alert` ([deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130), #189; `MQTT_ALERT_TO`,
-optional, is where one without `to` goes), `SCREENS_MQTT=on` drives protocol 1.0 screens.
+optional, is where one without `to` goes: device IDs or areas, comma separated, or `all` for every screen that can
+show it, D135), `SCREENS_MQTT=on` drives protocol 1.0 screens.
 Leave the screen values unset until they are approved: the screen process does not connect without them, and it never uses
 `HA_TOKEN` or another client's MQTT login. The supervisor gives each process the store's values where the
 environment has none, so a secret set on the page applies when that process next starts.

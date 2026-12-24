@@ -1323,7 +1323,8 @@ class Store:
                              dry_run: bool = False) -> dict[str, Any]:
         allowed = {"enabled", "topic", "locale", "time_zone", "time_format", "date_format", "sleep_timeout",
                    "sleep_brightness", "screen_brightness", "background", "default_page", "board", "host",
-                   "paired_voice", "protocol", "screensaver", "density", "home_layout", "ha_legacy_panel"}
+                   "paired_voice", "protocol", "screensaver", "density", "home_layout", "ha_legacy_panel",
+                   "all_alerts"}
         unknown = sorted(set(settings) - allowed)
         if unknown:
             raise StoreError(f"unknown setting {unknown[0]}")

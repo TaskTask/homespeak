@@ -133,6 +133,46 @@ def board_from_fw(fw: str) -> str:
     return ""
 
 
+# homespeak-hardware build 38 (17d59a4, its #18): the first screen firmware that draws banners (`show: banner`, 1.12)
+# though its hello still says protocol 1.1. Hub.draws_banners asks release_build (D135).
+BANNER_BUILD = 38
+SCREEN_SOURCE = "TaskTask/homespeak-hardware"
+_feed_cache: dict[str, Any] = {"key": None, "releases": {}}
+
+
+def release_build(fw: str, path: Path | None = None, source: str = SCREEN_SOURCE) -> int | None:
+    """The CI build of the release a device's `fw` is, from the feed core keeps (data/firmware/feed.json, its
+    manifests checked when core loaded or fetched them); None for a local or test build, or one not in the feed.
+    Read again only when the file changes, so the voice engine can ask for every banner."""
+    run = parse_fw(fw)
+    if not run.release:
+        return None
+    if path is None:
+        from ..paths import data_dir
+        path = data_dir() / "firmware" / "feed.json"
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if _feed_cache["key"] != key:
+            doc = json.loads(path.read_text())
+            _feed_cache.update(key=key, releases=(doc.get("releases") or {}) if isinstance(doc, dict) else {})
+    except (OSError, ValueError) as e:
+        if not isinstance(e, FileNotFoundError):
+            log.info("firmware: %s unreadable for a build lookup: %s", path, e)
+        return None
+    best: int | None = None
+    rels = _feed_cache["releases"].get(source)
+    for rel in (rels.values() if isinstance(rels, dict) else []):
+        m = rel.get("manifest") if isinstance(rel, dict) else None
+        if not isinstance(m, dict) or not isinstance(m.get("build"), int):
+            continue
+        images = m.get("images") if isinstance(m.get("images"), list) else []
+        if any(isinstance(im, dict) and im.get("version") == fw for im in images) \
+                or str(m.get("commit") or "").startswith(run.commit):
+            best = max(best or 0, m["build"])
+    return best
+
+
 class FirmwareFeed:
     """The verified manifests, polled from GitHub, and each device's last-seen firmware. `root` None keeps
     everything in memory and never polls (tests, and a Core made without make_core)."""
