@@ -15,10 +15,11 @@ separated, or `all`), or is ignored: it never goes to every screen by default, b
 up for a bird. At most RATE_MAX messages a minute are taken. Bad ones are dropped with a log line and never answered.
 
 Every screen (D135): `"to": {"screens": "all"}` (or `"to": "all"`, or `MQTT_ALERT_TO=all`) is asked for by name, never
-assumed. It reaches only the screens that can show it now: enabled in their screen file, not opted out
-(`all_alerts: false`), not a quiet screen (`quiet: always`) at night, linked now, and drawing banners (firmware build 38
-or later, or a hello that says protocol 1.12 or `caps.banner`). The rest are skipped and counted in one log line. A
-screen whose room is dark gets it and draws nothing (the firmware's rule: a banner never lights a dark room).
+assumed. It reaches only the screens that can show it now: enabled in their screen file, not a quiet screen
+(`quiet: always`) at night, out of their alert quiet hours (`alert_quiet`, which hold for a banner that names the
+screen too), linked now, and drawing banners (firmware build 38 or later, or a hello that says protocol 1.12 or
+`caps.banner`). The rest are skipped and counted in one log line. A screen whose room is dark gets it and draws
+nothing (the firmware's rule: a banner never lights a dark room).
 """
 from __future__ import annotations
 
@@ -96,7 +97,7 @@ def is_all(body: dict[str, Any]) -> bool:
 
 
 def summary(delivered: list[str], skipped: dict[str, list[str]]) -> str:
-    """The log line's counts: "delivered to 2 (office, pi-60fbc6); skipped 3 (offline: kitchen; opted out: ...)"."""
+    """The log line's counts: "delivered to 2 (office, pi-60fbc6); skipped 3 (offline: kitchen; quiet hours: ...)"."""
     out = f"delivered to {len(delivered)}" + (f" ({', '.join(delivered)})" if delivered else "")
     n = sum(len(v) for v in skipped.values())
     if n:

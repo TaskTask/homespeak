@@ -560,7 +560,7 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `POST api/screens/<name>/validate` `{doc}` | the same checks, nothing written: 200 `{ok}` or 422 `{error}` |
 | `GET` / `PUT api/screens/<name>/pages` `{pages}` | the pages. PUT accepts `dry_run`. A save reloads the screen engine, not the voice engine |
 | `POST api/screens/<name>/pages/validate` `{pages}` | check a new page list, nothing written |
-| `PUT api/screens/<name>/settings` `{settings}` | brightness, sleep, paired voice, protocol, enabled, `ha_legacy_panel` (D127), `all_alerts` (D135). `dry_run` works here too |
+| `PUT api/screens/<name>/settings` `{settings}` | brightness, sleep, paired voice, protocol, enabled, `ha_legacy_panel` (D127), `alert_quiet` (D136). `dry_run` works here too |
 | `POST api/screens/<name>/preview` `{page, doc?}` | the protocol 1.0 commands for a page, including a draft. Nothing is published |
 | `POST api/screens/<name>/show` `{page}` | ask the screen engine to show that page (422 while the screen is disabled) |
 | `POST api/screens/<name>/ring` | show the doorbell page even during quiet hours (a test ring) |

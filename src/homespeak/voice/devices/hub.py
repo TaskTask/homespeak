@@ -10,6 +10,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ...core.capabilities import resolve as resolve_caps
@@ -357,6 +358,7 @@ class Hub:
         self.barge_in = barge_in
         self.satellites: dict[str, Satellite] = {}
         self.screens: dict[str, Screen] = {}
+        self.quiet_root: Path | None = None   # where screens/<name>.yaml are (alert quiet hours); None: config_dir()
         self._rings_lock = asyncio.Lock()
         self._rings_sent: dict[str, list[dict[str, Any]]] = {}  # screen -> the last `rings` list it was sent
         self._screen_mute: dict[str, bool] = {}   # satellite -> muted from its screen (survives a reconnect)
@@ -439,15 +441,29 @@ class Hub:
         build = release_build(str(getattr(link, "fw", "") or ""))
         return build is not None and build >= BANNER_BUILD
 
+    def banner_quiet(self, name: str) -> bool:
+        """Is this screen in its alert quiet hours now (`alert_quiet` in its screen file, the house's time zone,
+        D135)? Then no banner is shown on it, whoever it was sent to."""
+        from ...events.quiet import quiet_now, window_for
+        from ...paths import config_dir
+        return quiet_now(window_for(self.quiet_root or config_dir(), name), self.services.now(), self.cfg.timezone)
+
+    def shows(self, ev: Event, name: str) -> bool:
+        """Does this event go to this display now: its `to`, and for a banner not in the screen's quiet hours."""
+        return self.event_for_screen(ev, name) and not (ev.show == "banner" and self.banner_quiet(name))
+
     def banner_now(self, names: list[str]) -> tuple[list[str], dict[str, list[str]]]:
-        """Of these screens, the ones a banner for every screen goes to (D135): linked now and drawing banners. Returns
-        those and the rest by why (`offline`, `no banner`): they don't get it later either."""
+        """Of these screens, the ones a banner for every screen goes to (D135): out of their alert quiet hours, linked
+        now and drawing banners. Returns those and the rest by why (`quiet hours`, `offline`, `no banner`): they
+        don't get it later either."""
         shown = self.displays()
         keep: list[str] = []
-        skipped: dict[str, list[str]] = {"offline": [], "no banner": []}
+        skipped: dict[str, list[str]] = {"quiet hours": [], "offline": [], "no banner": []}
         for n in names:
             link = shown.get(n)
-            if link is None:
+            if self.banner_quiet(n):
+                skipped["quiet hours"].append(n)
+            elif link is None:
                 skipped["offline"].append(n)
             elif not self.draws_banners(link):
                 skipped["no banner"].append(n)
@@ -506,7 +522,7 @@ class Hub:
         async with self.events.lock:
             link.notices_shown.clear()
             for ev in self.events.active():
-                if self.event_for_screen(ev, name) and not await self._show_notice(link, ev):
+                if self.shows(ev, name) and not await self._show_notice(link, ev):
                     return   # stalled: it gets them all when it links again
 
     def known_screens(self) -> list[str]:
@@ -519,7 +535,7 @@ class Hub:
         if replaced is not None:
             await self._events_closed([replaced])
         # to every display at once, so stalled ones cost 2 s in all, not 2 s each (core gives the call 10 s)
-        to = [(name, link) for name, link in self.displays().items() if self.event_for_screen(ev, name)]
+        to = [(name, link) for name, link in self.displays().items() if self.shows(ev, name)]
         took = await asyncio.gather(*(self._show_notice(link, ev) for _, link in to))
         sent = [name for (name, _), ok in zip(to, took) if ok]
         failed = [name for (name, _), ok in zip(to, took) if not ok]

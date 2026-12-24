@@ -1334,20 +1334,33 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       ),
       help("With nobody touching it, the screen dims and shows the clock (or its first page)."),
       renderLayoutChoice(sdoc),
-      h("div", { class: "adv-switch" },
-        toggleSwitch({
-          h,
-          id: "disp-all-alerts",
-          checked: sdoc.all_alerts !== false,
-          label: "Show banners sent to every screen",
-          onchange: (e) => { if (e.target.checked) delete sdoc.all_alerts; else sdoc.all_alerts = false; markDirty(); },
-        }),
-        help("Home Assistant can send a banner (a bird, a whale) to every screen. Off: this screen skips those; a banner that names it still shows. A dark room never lights up for one.")),
+      renderAlertQuiet(sdoc),
       advanced,
       renderPagesTeaser(sdoc),
     );
 
     return { section, mountDesigner: null };
+  }
+
+  // Alert quiet hours (`alert_quiet`, D135): no banner on this screen between these times, house time, whoever sent
+  // it (every screen, or this one by name). Both empty: none. The same time twice: all day.
+  function renderAlertQuiet(sdoc) {
+    const q = sdoc.alert_quiet || {};
+    const set = (key, value) => {
+      const now = sdoc.alert_quiet || {};
+      const next = { start: now.start || "", end: now.end || "", [key]: value };
+      if (!next.start && !next.end) delete sdoc.alert_quiet;
+      else sdoc.alert_quiet = next;    // one end alone is refused by the save, with the reason
+      markDirty();
+    };
+    const time = (key, label) => h("div", {},
+      h("label", { for: `disp-alert-quiet-${key}` }, label),
+      h("input", { id: `disp-alert-quiet-${key}`, type: "time", class: "field-narrow", value: q[key] || "",
+                   onchange: (e) => set(key, e.target.value) }));
+    return [
+      h("div", { class: "row" }, time("start", "No banners from"), time("end", "Until")),
+      help("Banners from Home Assistant (a bird, a whale) don't show on this screen in these hours, in the house's time zone, whether they were sent to every screen or to this one. Leave both empty for none; the same time in both is all day. Alerts with Got it still show. A dark room never lights up for a banner."),
+    ];
   }
 
   // Density and home layout (screen keys 5 and 6): only on a screen that takes them (caps `screen.layout`). One that

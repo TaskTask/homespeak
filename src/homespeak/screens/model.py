@@ -452,13 +452,14 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     }
     if groups:
         out["page_groups"] = groups
-    all_alerts = doc.get("all_alerts", True)
-    if not isinstance(all_alerts, bool):
-        raise ScreenError("all_alerts must be true or false")
-    if not all_alerts:
-        # Banners sent to every screen (MQTT `to: all`, D135) skip this one; kept only when off, so other files
-        # don't change.
-        out["all_alerts"] = False
+    from ..events.quiet import QuietError, parse as parse_quiet
+    try:
+        quiet = parse_quiet(doc.get("alert_quiet"))
+    except QuietError as e:
+        raise ScreenError(str(e)) from None
+    if quiet:
+        # No banner on this screen in these hours, house time (events/quiet.py, D135); kept only when set.
+        out["alert_quiet"] = quiet
     if legacy:
         # The panel name protocol 1.0 firmware used for its own HA discovery: its old entities are taken over
         # (screens/ha_mqtt.py, D127).
