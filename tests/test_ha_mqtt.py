@@ -22,10 +22,17 @@ VOICE = {"devices": {
 }}
 
 
-def screens(online=True, protocol="2", wanted="2", enabled=True, page="home"):
+def screens(online=True, protocol="2", wanted="2", enabled=True, page="home", legacy="voice_dev"):
     return {"screens": [{"name": "voice_dev", "enabled": enabled, "topic": "voice_dev", "online": online,
                          "page": page, "firmware": "0.9.0", "board": "sunton-4.3", "protocol": protocol,
-                         "wanted_protocol": wanted}]}
+                         "wanted_protocol": wanted, "ha_legacy_panel": legacy}]}
+
+
+def bedroom(legacy="nightstand_dev"):
+    """A screen paired as nightstand-6cafc0 that was panel nightstand_dev on protocol 1.0 (the live case)."""
+    return {"screens": [{"name": "nightstand-6cafc0", "enabled": True, "topic": "nightstand-6cafc0",
+                         "online": True, "page": "home", "firmware": "fw-28", "board": "sunton-4.3",
+                         "protocol": "2", "wanted_protocol": "2", "ha_legacy_panel": legacy}]}
 
 
 class Broker:
@@ -74,16 +81,18 @@ def test_a_disabled_screen_is_left_out():
     assert devices_from(None, screens(enabled=False)) == []
 
 
-def test_only_protocol_2_screens_get_their_old_discovery_cleared():
-    devs = devices_from(VOICE, screens())
-    assert legacy_topics(devs) == [f"homeassistant/sensor/voice_dev_{s}/config"
-                                   for s in ("firmware", "last_reset", "ota", "lux", "brightness")]
+def test_only_what_is_published_is_taken_over_and_only_on_protocol_2():
+    # voice_dev is a voice device too, so it has a last restart; the bedroom screen only has its firmware
+    assert legacy_topics(devices_from(VOICE, screens())) == ["homeassistant/sensor/voice_dev_firmware/config",
+                                                            "homeassistant/sensor/voice_dev_last_reset/config"]
+    assert legacy_topics(devices_from(None, bedroom())) == ["homeassistant/sensor/nightstand_dev_firmware/config"]
     assert legacy_topics(devices_from(VOICE, screens(wanted="1.0", protocol="1.0"))) == []
+    assert legacy_topics(devices_from(None, bedroom(legacy=""))) == []     # no old panel named: nothing
 
 
 # ---------------------------------------------------------------- discovery
-def test_discovery_keeps_the_panels_entity_ids_and_keys_on_the_device_name():
-    d = devices_from(VOICE, screens())[0]
+def test_discovery_keys_on_the_device_name():
+    d = devices_from(VOICE, screens(legacy=""))[0]
     topic, p = discovery(d)
     assert topic == "homeassistant/device/homespeak_voice_dev/config"
     assert p["dev"]["ids"] == ["homespeak_voice_dev"] and p["dev"]["sw"] == "0.9.0"
@@ -91,7 +100,7 @@ def test_discovery_keeps_the_panels_entity_ids_and_keys_on_the_device_name():
     c = p["cmps"]
     assert set(c) == {"connected", "firmware", "wifi_signal", "last_restart", "page"}
     assert c["firmware"]["default_entity_id"] == "sensor.voice_dev_firmware"
-    assert c["last_restart"]["default_entity_id"] == "sensor.voice_dev_last_reset"      # the 1.0 name
+    assert c["last_restart"]["default_entity_id"] == "sensor.voice_dev_last_reset"
     assert c["wifi_signal"]["unit_of_measurement"] == "dBm"
     assert all(x["unique_id"].startswith("homespeak_voice_dev_") for x in c.values())
     assert all(x["state_topic"] == "homespeak/voice_dev/state" for x in c.values())
@@ -104,13 +113,38 @@ def test_discovery_keeps_the_panels_entity_ids_and_keys_on_the_device_name():
 
 def test_a_voice_only_device_has_no_page_and_a_screen_only_one_no_wifi():
     assert "page" not in discovery(Device(name="sat", voice=True))[1]["cmps"]
-    cmps = discovery(Device(name="wall", screen=True, panel="Lab-Wall"))[1]["cmps"]
+    cmps = discovery(Device(name="Lab-Wall", screen=True))[1]["cmps"]
     assert "wifi_signal" not in cmps and "last_restart" not in cmps
     assert cmps["page"]["default_entity_id"] == "sensor.lab_wall_page"
 
 
+def test_a_screen_takes_over_its_old_panel_entity_with_the_old_ids():
+    # what HA's registry holds for the bedroom panel (read 2026-12-23): unique ID nightstand_dev_firmware,
+    # entity sensor.nightstand_dev_firmware, from the firmware's homeassistant/sensor/nightstand_dev_firmware/config
+    topic, p = discovery(devices_from(None, bedroom())[0])
+    assert topic == "homeassistant/device/homespeak_nightstand_6cafc0/config"     # the new device
+    c = p["cmps"]
+    old = c["nightstand_dev_firmware"]
+    assert (old["unique_id"], old["default_entity_id"]) == ("nightstand_dev_firmware", "sensor.nightstand_dev_firmware")
+    assert old["state_topic"] == "homespeak/nightstand_6cafc0/state" and old["name"] == "Firmware"
+    assert c["firmware"] == {"p": "sensor"}          # the duplicate sensor.nightstand_6cafc0_firmware goes
+    # the rest keep the device's own ids
+    assert c["page"]["unique_id"] == "homespeak_nightstand_6cafc0_page"
+    assert c["connected"]["default_entity_id"] == "binary_sensor.nightstand_6cafc0_connected"
+
+
+def test_the_old_ids_for_every_kind_match_what_1_0_firmware_and_ha_used():
+    # unique IDs from homespeak-hardware board/net.cpp; entity IDs as HA named them (registry, 2026-12-23)
+    d = Device(name="voice_dev", voice=True, screen=True, p2=True, panel="voice_dev")
+    c = discovery(d)[1]["cmps"]
+    assert c["voice_dev_last_reset"]["default_entity_id"] == "sensor.voice_dev_last_restart"
+    assert c["last_restart"] == {"p": "sensor"}
+    assert ha_mqtt.LEGACY["illuminance"] == ("lux", "illuminance")        # sensor.<panel>_illuminance (#163)
+    assert ha_mqtt.LEGACY["backlight"] == ("brightness", "backlight")     # sensor.<panel>_backlight (#163)
+
+
 # ---------------------------------------------------------------- the publisher
-async def test_connect_clears_old_discovery_then_publishes_everything_retained():
+async def test_connect_migrates_the_old_entities_then_publishes_everything_retained():
     broker, slept = Broker(), []
 
     async def sleep(s):
@@ -120,18 +154,24 @@ async def test_connect_clears_old_discovery_then_publishes_everything_retained()
     await pub.connected(devices_from(VOICE, screens()))
     topics = broker.topics()
     assert topics[0] == "homespeak/status" and broker.out[0][1] == "online"
+    old = legacy_topics(devices_from(VOICE, screens()))
+    migrate = [t for t, p, _r in broker.out if p == '{"migrate_discovery": true}']
     cleared = [t for t, p, _r in broker.out if p == ""]
-    assert cleared == legacy_topics(devices_from(VOICE, screens()))
-    assert topics.index("homeassistant/device/homespeak_voice_dev/config") > topics.index(cleared[-1])
-    assert slept == [ha_mqtt.CLEAR_SETTLE_S]
+    assert migrate == old and cleared == old
+    dev = topics.index("homeassistant/device/homespeak_voice_dev/config")
+    assert topics.index(old[-1]) < dev < len(topics) - len(old)          # migrate, the device, then clear
+    assert topics[-len(old):] == old
+    assert slept == [ha_mqtt.CLEAR_SETTLE_S, ha_mqtt.MIGRATE_SETTLE_S]
     assert all(r for _t, _p, r in broker.out)
     assert json.loads(broker.last("homespeak/voice_dev/state")) == \
         {"connected": True, "fw": "0.9.0", "rssi": -61, "reset": "software", "page": "home"}
     assert broker.last("homespeak/voice_dev/availability") == "online"
     assert broker.last("homespeak/kitchen_a1b2c3/availability") == "offline"
-    # a reconnect clears again (harmless) but doesn't wait again
+    # a reconnect doesn't migrate again
+    n = len(broker.out)
     await pub.connected(devices_from(VOICE, screens()))
-    assert slept == [ha_mqtt.CLEAR_SETTLE_S]
+    assert not set(old) & set(broker.topics()[n:])
+    assert slept == [ha_mqtt.CLEAR_SETTLE_S, ha_mqtt.MIGRATE_SETTLE_S]
 
 
 async def test_only_changes_are_published():
@@ -290,3 +330,30 @@ async def test_start_with_only_the_broker_set_does_not_connect(tmp_path, monkeyp
         assert [t.get_name() for t in runner.tasks] == ["screens-clock"]
     finally:
         await runner.cleanup()
+
+
+# ---------------------------------------------------------------- the screen file's ha_legacy_panel (D127)
+def test_ha_legacy_panel_is_checked_kept_and_reaches_the_engines_status(tmp_path):
+    import pytest
+
+    from homespeak.screens.model import ScreenError, validate
+    doc = {**sample(protocol="2"), "ha_legacy_panel": "nightstand_dev"}
+    assert validate("nightstand-6cafc0", doc)["ha_legacy_panel"] == "nightstand_dev"
+    assert "ha_legacy_panel" not in validate("nightstand-6cafc0", sample(protocol="2"))
+    with pytest.raises(ScreenError, match="ha_legacy_panel"):
+        validate("x", {**sample(), "ha_legacy_panel": "Nightstand-Dev"})
+    eng, _bus = engine(tmp_path, doc)
+    assert eng.status()["screens"][0]["ha_legacy_panel"] == "nightstand_dev"
+
+
+def test_ha_legacy_panel_is_a_screen_setting(tmp_path):
+    from test_screens import HOUSE, LIVE_ENV, write_screen
+
+    from homespeak.core.store import Store
+    from homespeak.importer import import_voice
+    cfg = tmp_path / "config"
+    import_voice(HOUSE, cfg, env=LIVE_ENV)
+    write_screen(cfg, sample(protocol="2"))
+    store = Store(cfg)
+    store.save_screen_settings("voice_dev", {"ha_legacy_panel": "voice_dev"}, "test")
+    assert store.screen("voice_dev")["ha_legacy_panel"] == "voice_dev"

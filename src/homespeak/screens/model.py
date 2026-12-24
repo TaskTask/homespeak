@@ -357,6 +357,9 @@ def page_group(doc: dict[str, Any], page_id: str) -> list[str] | None:
     return next((g for g in doc.get("page_groups") or [] if page_id in g), None)
 
 
+LEGACY_PANEL = re.compile(r"[a-z0-9_]{1,64}")
+
+
 def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, Any]:
     """Normalize a screen document or raise ScreenError with a message that names the field.
 
@@ -419,6 +422,10 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     if home_layout not in HOME_LAYOUTS:
         raise ScreenError("home_layout must be classic or split")
     groups = _page_groups(doc.get("page_groups"), pages, strict)
+    legacy = str(doc.get("ha_legacy_panel") or "")
+    if legacy and not LEGACY_PANEL.fullmatch(legacy):
+        raise ScreenError("ha_legacy_panel is the panel's old MQTT name as Home Assistant has it (a-z, 0-9 and _), "
+                          f"not {legacy!r}")
     # `rotation:` from before 2026-12-18 is ignored and dropped on the next save: nothing ever sent it to a screen
     # and the firmware has no rotation (docs/ux/2026-12-18-ux-pass.md).
     out = {
@@ -445,6 +452,10 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     }
     if groups:
         out["page_groups"] = groups
+    if legacy:
+        # The panel name protocol 1.0 firmware used for its own HA discovery: its old entities are taken over
+        # (screens/ha_mqtt.py, D127).
+        out["ha_legacy_panel"] = legacy
     return out
 
 

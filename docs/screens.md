@@ -54,6 +54,10 @@ home_layout: classic    # or split. The home page (a grid page with no prev/next
                         # (text items) as chips on the left and up to 6 buttons as tiles on the right.
 ```
 
+`ha_legacy_panel: nightstand_dev` (optional, a-z 0-9 _): the panel name this screen had on protocol 1.0, so on
+protocol 2 it takes over that panel's Home Assistant entities and their history (D127,
+[deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)). A screen setting (`PUT api/screens/<name>/settings`).
+
 They go to the screen as screen keys 5 (density, 0 comfortable, 1 compact) and 6 (home layout, 0 classic, 1 split)
 ahead of its first page after each `hello`, and again when a save changes them. A split home of more than 6 items
 (up to 4 chips and 6 tiles) is sent as a `cardGrid`, not a `cardGrid2`, since the firmware takes only a `cardGrid` as
