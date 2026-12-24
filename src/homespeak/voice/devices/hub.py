@@ -1859,7 +1859,8 @@ class Hub:
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
                 await self._text_retry(at, rec.heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
-                                       cued=spoke["any"], clock=speak_clock if spoke["any"] else None)
+                                       cued=spoke["any"], clock=speak_clock if spoke["any"] else None,
+                                       history=[] if typed is not None else None)
                 return True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
@@ -2113,7 +2114,8 @@ class Hub:
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
                           speaker: str | None = None, line: str = "", cued: bool = False,
-                          clock: dict[str, float] | None = None) -> None:
+                          clock: dict[str, float] | None = None,
+                          history: list[dict[str, Any]] | None = None) -> None:
         """Re-run a turn whose brain failed, from the text already heard, on the fallback brain. cued: the failed
         brain already played the request's one "working on it" cue, so this one gives none; clock is then the first
         try's playback clock, so the cue's audio still buffered on the device counts against the answer's lead."""
@@ -2128,6 +2130,7 @@ class Hub:
                          entities_hash=self.services.exposure.file.text_hash,
                          toolset_version=self.toolset.version, fw=sat.fw, wake={"fallback": True})
         recorder = Recorder(rec, log=self.turnlog)
+        at.recorder = recorder              # the turn's answer is the fallback's now (a typed turn returns it)
         clock = clock if clock is not None else {"start": time.monotonic(), "samples": 0}
         answered = {"screen": False}
 
@@ -2158,7 +2161,8 @@ class Hub:
         calls: dict[Any, dict[str, Any]] = {}
         tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
         turn = Turn(id=rec.id, device=dev, tools=tools,
-                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text, history=list(dc.history), context=self._context(sat),
+                    tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit, text=text,
+                    history=list(dc.history) if history is None else history, context=self._context(sat),
                     waited=cued, cue_pcm=self._night_cue(sat.name))
         if speaker or line:
             self._apply_speaker(turn, self._agent(sat.name).name, speaker, line)

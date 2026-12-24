@@ -188,3 +188,27 @@ async def test_the_voice_engine_endpoint(cfg, services, toolset, aiohttp_client)
     assert r.status == 400
     r = await client.post("/devices/voice-left/say", json={"text": "hello"})
     assert r.status == 401
+
+
+async def test_a_typed_turn_on_the_fallback_brain_starts_from_no_history_too(cfg, services, toolset):
+    cfg.fallback_brain = "other"
+    seen = {}
+
+    class Boom(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": turn.text}))
+            raise RuntimeError("vendor down")
+
+    class Other(ChainBrain):
+        async def run_turn(self, turn):
+            seen["history"] = turn.history
+            return await super().run_turn(turn)
+
+    brains = {"test": Boom("test", "S", ScriptedLLM([]), None, None),
+              "other": Other("other", "S", ScriptedLLM([[text("Done."), DONE]]), None, FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    await connect(hub)
+    hub._conversation("voice-left").history.append({"role": "user", "text": "my code is 1234"})
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "hello"), 5)
+    assert seen["history"] == []
+    assert out["ok"] and out["reply"] == "Done."            # the answer is the fallback's
