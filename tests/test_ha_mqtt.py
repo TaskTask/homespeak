@@ -256,7 +256,7 @@ def fake_aiomqtt(record):
         async def __aexit__(self, *exc):
             return False
 
-        async def subscribe(self, topic):
+        async def subscribe(self, topic, **kw):
             record.setdefault("subs", []).append(topic)
 
         async def publish(self, topic, payload, qos=0, retain=False):
@@ -295,7 +295,7 @@ async def test_the_ha_publisher_alone_never_drives_a_1_0_screen(tmp_path, monkey
                 break
             await asyncio.sleep(0.01)
         assert eng.bus is bus and isinstance(bus, MemoryBus)       # the 1.0 driver kept its own (here, test) bus
-        assert record["subs"] == ["homeassistant/status"]          # not tele/+/RESULT
+        assert record["subs"] == ["homeassistant/status", "homespeak/alert"]   # not tele/+/RESULT
         will = record["kw"]["will"]
         assert (will.topic, will.payload, will.retain) == ("homespeak/status", "offline", True)
         pub = record["pub"]
