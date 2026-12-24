@@ -60,6 +60,8 @@ PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detecti
                              # after the wake word keeps its first word (#82); wakewords.py strips the wake
                              # word's tail that comes through
 VERIFY_WAIT_S = 1.0          # the most a turn waits for the wake check's verdict (it takes ~20 ms)
+VERIFY_AFTER_FRAMES = 25     # the wake check hears the pre-roll and the 500 ms after it (#186): the detection can
+                             # come before the wake word ends, and the check finds no word whose end is cut off
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
@@ -913,23 +915,30 @@ class Hub:
             return
         else:
             at.numbered = True
+            self._verify_frame(at, pcm)     # the pre-roll is in: the half second after it may still be wanted
         self._mic_frame(at, pcm)
 
     def _preroll_frame(self, at: ActiveTurn, pcm: bytes) -> None:
         """A turn-0 frame of the wake that opened this turn: the wake word's part is kept for who is talking, the
         rest (the margin and what followed) goes on like any mic frame."""
         at.pre_seen += 1
-        if at.verify_word and at.pre_seen <= at.pre_total:
-            at.verify_pcm.extend(pcm)
-            if at.pre_seen == at.pre_total:
-                self._start_check(at)
+        self._verify_frame(at, pcm)
         if at.pre_seen <= at.pre_cut:
             at.wake_pcm.extend(pcm)
         else:
             self._mic_frame(at, pcm)
 
+    def _verify_frame(self, at: ActiveTurn, pcm: bytes) -> None:
+        """A frame of the wake's audio for the check: the whole pre-roll, then VERIFY_AFTER_FRAMES of what came after
+        it (turn-0 frames or the turn's own), and then the check starts."""
+        if not at.verify_word:
+            return
+        at.verify_pcm.extend(pcm)
+        if len(at.verify_pcm) >= (at.pre_total + VERIFY_AFTER_FRAMES) * FRAME_BYTES:
+            self._start_check(at)
+
     def _start_check(self, at: ActiveTurn) -> None:
-        """The whole pre-roll is in: check the wake word on a worker thread, while the turn already goes on."""
+        """The wake's audio is in: check the wake word on a worker thread, while the turn already goes on."""
         target, wc = at.verify_target, self.services.wake_check
         pcm, at.verify_pcm, word, at.verify_word = bytes(at.verify_pcm), bytearray(), at.verify_word, ""
         if target is None or target.done() or wc is None:
@@ -981,7 +990,14 @@ class Hub:
         rejected the wake and turns.wake_verify is enforce."""
         fut, at.verify = at.verify, None
         try:
-            v = await asyncio.wait_for(asyncio.shield(fut), VERIFY_WAIT_S)
+            try:
+                v = await asyncio.wait_for(asyncio.shield(fut), VERIFY_WAIT_S)
+            except asyncio.TimeoutError:
+                if not at.verify_word or len(at.verify_pcm) < at.pre_total * FRAME_BYTES:
+                    raise
+                # the whole pre-roll is in, but not all the audio after it (the mic stopped): check what there is
+                self._start_check(at)
+                v = await asyncio.wait_for(asyncio.shield(fut), VERIFY_WAIT_S)
         except Exception as e:  # noqa: BLE001 - a check that fails or is late never holds a turn back
             v = {"passed": None, "reason": "late" if isinstance(e, asyncio.TimeoutError) else f"error: {e}"[:80]}
         mode = self.cfg.turns.wake_verify

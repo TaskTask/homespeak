@@ -3,8 +3,11 @@
 """A second opinion on the device's wake word (#81, D101): sherpa-onnx's keyword spotter on the wake's pre-roll.
 
 The device decides a wake on its own (microWakeWord, openWakeWord) and sends the 1.5 s of audio that ended in it
-(the pre-roll, protocol 1.4). This runs a bigger model on that clip, on the server's CPU, while the turn already
-streams to speech to text: it only has to answer by the end of speech, so a pass costs no time.
+(the pre-roll, protocol 1.4). This runs a bigger model on that clip and the half second after it, on the server's
+CPU, while the turn already streams to speech to text: it only has to answer by the end of speech, so a pass costs
+no time. The half second after (#186): the device can detect the word before it ends (or its processed channel lag
+the wake word's), and the spotter finds no word whose end is cut off (0.2 s cut: 2 of 11 synthetic clips found;
+with the 0.5 s after: 11 of 11 up to 0.4 s cut, and still none of 42 near misses).
 
 The model: k2-fsa's zipformer keyword spotter trained on GigaSpeech (3.3 M parameters, int8, Apache-2.0), with the
 wake phrase as its keyword (open vocabulary: a custom wake word, #16, needs only its tokens here). Measured on
@@ -163,8 +166,8 @@ class WakeCheck:
                 log.warning("wake check: %s didn't load: %s", w, e)
 
     def check(self, pcm: bytes, word: str) -> dict[str, Any]:
-        """The verdict on one wake's pre-roll (16 kHz s16le): {engine, passed, ms} (passed None: no keyword for
-        this wake word, or no audio)."""
+        """The verdict on one wake's pre-roll and what followed it (16 kHz s16le): {engine, passed, ms} (passed
+        None: no keyword for this wake word, or no audio)."""
         if word not in KEYWORDS or not pcm:
             return {"engine": ENGINE, "passed": None, "reason": "no keyword" if pcm else "no audio"}
         t0 = time.monotonic()
