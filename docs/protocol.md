@@ -215,7 +215,7 @@ The device drops speaker frames whose turn isn't the open turn (except turn 0).
 | `sound.stop` | | Fade out ~3 s. |
 | `sound.volume` | `level` 0–8 | 8 is the cap; each step is 4 dB. A device starts at 6 (−8 dB: a loop plays about as loud as a spoken reply, #144) until it is told a level. |
 | `sound.fetch` | `id`, `url`, `size`, `hash`, `sha256` (1.8), `then_play{...}` | Download a .nsnd (check the hash before keeping it, [Sound downloads](#sound-downloads)), reply `sound.fetched`, then act on `then_play` like a `sound.play`. The server waits up to 6 s for the answer. |
-| `media.play` | `url`, `format` (`flac`, `mp3`, `aac`, `wav`), `rate` (Hz), `channels`, `kbps`?, `title`? | (1.9) Play this music stream, replacing what plays (a sleep sound the server has already stopped). The URL is the server's own ([Music](#music)). `title` is outside text, for a display: show it as it is. |
+| `media.play` | `url`, `format` (`flac`, `mp3`, `aac`, `wav`), `rate` (Hz), `channels`, `kbps`?, `title`? | (1.9) Play this music stream, replacing what plays (a sleep sound the server has already stopped). The URL is the server's own ([Music](#music)). On a skip the server sends no `media.stop` first and keeps the old stream going about a second, so the device's player stops it itself; a device whose player is still idle a second after a `media.play` asks for the same URL once more (a refetch of the same id is allowed). `title` is outside text, for a display: show it as it is. |
 | `media.pause` / `media.resume` | | (1.9) Pause the music, keeping the stream; carry on. |
 | `media.stop` | | (1.9) Stop the music and let go of the stream. |
 | `media.volume` | `level` 0–10 | (1.9) The music's volume, on the device's own scale. |

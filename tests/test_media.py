@@ -319,6 +319,24 @@ async def test_a_stop_ends_the_stream_and_a_refetch_takes_over(relay_client, ups
     assert (await relay_client.get(f"/media/{sid}")).status == 404
 
 
+async def test_a_skip_lets_the_old_stream_go_on_a_moment(relay_client, upstream):
+    # the device's player stops the old stream itself on the new URL (cut under it, ESPHome's player counts the
+    # old track as finished and skips past the new one)
+    relay = relay_client.relay
+    old = relay.open("voice-left", str(upstream.make_url("/slow")), "audio/mpeg")
+    r1 = await relay_client.get(f"/media/{old}")
+    await r1.content.readexactly(4096)
+    new = relay.open("voice-left", str(upstream.make_url("/slow")), "audio/mpeg", linger=0.3)
+    assert relay.current("voice-left") == new
+    assert (await relay_client.get(f"/media/{old}")).status == 404    # the old id stops working at once
+    assert await drain(r1) == 15 * 4096                               # its fetch goes on (here, to the end)
+    slow = relay.open("voice-left", str(upstream.make_url("/slow")), "audio/mpeg")
+    r2 = await relay_client.get(f"/media/{slow}")
+    await r2.content.readexactly(4096)
+    relay.open("voice-left", str(upstream.make_url("/slow")), "audio/mpeg")   # a plain new play: cut at once
+    assert await drain(r2) < 14 * 4096
+
+
 async def test_the_relay_route_is_open_and_media_base_follows_the_link():
     from types import SimpleNamespace
 
@@ -368,8 +386,8 @@ async def test_play_on_another_device_by_name_or_room(toolset, mctx, media, medi
     next_turn(mctx)
     await media.device_offline("office-satellite1")
     r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="office satellite")
-    # the second play replaced the first: stop, then play (a skip, for the Satellite1's player)
-    assert "error" in r and media_dev.types("office-satellite1") == ["media.play", "media.stop", "media.play"]
+    # the second play replaced the first, with no stop between (a skip: the device's player stops the old one)
+    assert "error" in r and media_dev.types("office-satellite1") == ["media.play", "media.play"]
 
 
 async def test_stop_the_music_acts_only_here(toolset, mctx, media, media_dev, services):

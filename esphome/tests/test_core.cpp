@@ -1747,6 +1747,46 @@ static void test_media() {
   CHECK(std::string(io.last("media.state")["state"] | "") == std::string("playing"));
   sat.media_state(MediaState::STOPPED, 1700);  // the stream really ended: stopped
   CHECK(sat.media() == MediaState::STOPPED);
+  // a skip the player drops: the URL comes as the old track ends, ESPHome's player counts that as the track
+  // finishing and moves past the new URL, and stays idle (the Satellite1, Dec 24 2026). Idle kMediaRetryS after
+  // the play, the URL is given once more, and the start timeout begins again.
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/h"})", 1800);
+  sat.media_state(MediaState::PLAYING, 1801);
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/i"})", 1810);
+  sat.media_state(MediaState::PLAYING, 1810.05);  // the old stream, read afresh
+  sat.media_state(MediaState::STOPPED, 1810.2);   // the old one ends, and nothing starts
+  sat.tick(1810.2 + Satellite::kMediaRetryS - 0.1);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 1);
+  sat.tick(1810.2 + Satellite::kMediaRetryS + 0.1);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 2);
+  CHECK(sat.media() == MediaState::BUFFERING);
+  CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
+  sat.media_state(MediaState::STOPPED, 1811.5);   // the retry's own idle as it opens: still buffering
+  sat.tick(1813);
+  sat.tick(1815);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 2);  // once only
+  sat.tick(1811.3 + Satellite::kMediaStartS - 1);
+  CHECK(sat.media() == MediaState::BUFFERING);   // the start timeout counts from the retry
+  sat.media_state(MediaState::PLAYING, 1820);
+  CHECK(sat.media() == MediaState::PLAYING);
+  // a skip the player takes: idle briefly between the streams, then playing; no retry
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/j"})", 1900);
+  sat.media_state(MediaState::STOPPED, 1900.1);
+  sat.tick(1900.5);
+  sat.media_state(MediaState::PLAYING, 1900.6);
+  sat.tick(1902);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/j")), 1);
+  // a track that ends well after its play isn't played again
+  sat.media_state(MediaState::STOPPED, 1910);
+  sat.tick(1912);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/j")), 1);
+  CHECK(sat.media() == MediaState::STOPPED);
+  // a play stopped at once isn't asked again either
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/k"})", 2000);
+  sat.handle_text(R"({"t":"media.stop"})", 2000.1);
+  sat.media_state(MediaState::STOPPED, 2000.2);
+  sat.tick(2002);
+  CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/k")), 1);
 }
 
 int main() {

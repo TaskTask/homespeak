@@ -160,6 +160,11 @@ class Satellite {
   // A music stream that hasn't started playing this long after media.play is an error (the player stays idle).
   static constexpr double kMediaStartS = 15.0;
   static constexpr double kMediaSwitchS = 3.0;   // after a media.play, the player's IDLE is the old stream closing
+  // A player still IDLE this long after a media.play never took the URL: it's given once more, if the play was
+  // under kMediaRetryWindowS ago. ESPHome's player can drop a URL that comes as the old track ends (it counts the
+  // old one as finished and moves its playlist past the new one; the Satellite1's skip, Dec 24 2026).
+  static constexpr double kMediaRetryS = 1.0;
+  static constexpr double kMediaRetryWindowS = 5.0;
   // The health (`diag`, 1.10, #166) goes to the server this often while linked, and this long after a sleep sound
   // starts or stops or a download ends (once the board's audio pipeline has started or stopped), so its log shows
   // whether internal RAM steps down per relink, per play or per download.
@@ -367,6 +372,9 @@ class Satellite {
   MediaState media_ = MediaState::STOPPED;
   int media_volume_ = 4;  // 0..10, what the server last set
   double media_since_ = 0.0;  // when the last media.play came (a stream that never starts is an error)
+  std::string media_url_;     // the last media.play's URL, for its one retry
+  bool media_retry_ = false;  // that retry is still to come if the player stays idle
+  double board_idle_since_ = -1.0;  // since when the board's player has said IDLE (-1: it hasn't)
   std::string last_media_report_;
   void report_media_(const std::string &error = "");
   uint32_t revision_ = 0;

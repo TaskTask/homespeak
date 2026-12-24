@@ -16,7 +16,10 @@ player" (`up…`), whose queue is what Homespeak plays to.
 - **Every stream is a new play.** Music Assistant ends the stream on pause, skip and stop, and starts a new one on
   resume, skip and play. A start is a `play` to the controller (a fresh `/media/` id, so the device drops what it
   had buffered and a skip is heard at once). An end that no start follows within END_GRACE is a pause or a stop:
-  the queue's state says which.
+  the queue's state says which. On a skip (an end and a start, or a `stream/clear`) the old stream isn't cut: it
+  goes on SWITCH_LINGER more, so the device's player stops it itself on the new play. A stream that ends under it
+  is a track that finished, and ESPHome's player then moves its playlist past the new URL and plays nothing (the
+  Satellite1, Dec 24 2026).
 - **Searching and the queue** go over Music Assistant's HTTP API (`POST /api`, the token as a Bearer): music/search,
   player_queues/play_media, pause, resume, next, previous, stop.
 - **Volume** is the player's: Music Assistant's volume slider is a Sendspin `server/command`, passed on as a
@@ -48,6 +51,7 @@ log = logging.getLogger(__name__)
 
 SENDSPIN_PORT = 8927
 END_GRACE = 1.0              # s: a stream/end followed by a start this soon is a skip, not a pause or stop
+SWITCH_LINGER = 1.0          # s: on a skip the old stream goes on this long (the device stops it itself)
 PAUSE_WINDOW = 10.0          # s: an end this soon after Homespeak asked for a pause is that pause
 FEED_MAX = 8 * 1024 * 1024   # bytes held for a device that isn't reading (then the oldest go)
 BUFFER_CAPACITY = 512_000    # bytes Music Assistant may send ahead (about 4 s of FLAC)
@@ -187,7 +191,8 @@ class MusicAssistant:
     def __init__(self, url: str, token: str, key_dir: Path, sendspin: str | None = None,
                  session: Callable[[], ClientSession] | None = None,
                  client_factory: Callable[[Link, Path], Any] = make_sendspin_client,
-                 end_grace: float = END_GRACE, retry: tuple[float, ...] = RETRY):
+                 end_grace: float = END_GRACE, retry: tuple[float, ...] = RETRY,
+                 switch_linger: float = SWITCH_LINGER):
         self.url = url.rstrip("/")
         self._token = token
         self.sendspin = sendspin or sendspin_url(url)
@@ -196,6 +201,7 @@ class MusicAssistant:
         self._session: ClientSession | None = None
         self.client_factory = client_factory
         self.end_grace = end_grace
+        self.switch_linger = switch_linger
         self.retry = retry
         self.on_command: OnCommand | None = None
         self.links: dict[str, Link] = {}
@@ -351,8 +357,9 @@ class MusicAssistant:
         self._new_feed(link)
 
     def _new_feed(self, link: Link) -> None:
-        if link.feed is not None:
-            link.feed.end()
+        old = link.feed
+        if old is not None and not old.ended:        # a skip: the device stops the old one on the new play
+            asyncio.get_running_loop().call_later(self.switch_linger, old.end)
         feed = link.feed = Feed(link.fmt.content_type)
         self._spawn(self._send(link.device, {"cmd": "play", "source": feed.source,
                                              "content_type": feed.content_type, **link.meta}))
@@ -384,9 +391,8 @@ class MusicAssistant:
         f = link.feed
         log.info("%s: Sendspin stream end (%s)", link.device,
                  f"{f.pushed} bytes, {f.dropped} dropped" if f is not None else "no stream")
-        if link.feed is not None:
-            link.feed.end()
-            link.feed = None
+        # the feed stays open: a start within END_GRACE is a skip (the old stream lingers, _new_feed); none, and
+        # _ended ends it
         if link.end_task is None:
             link.end_task = self._spawn(self._ended(link))
 
@@ -397,6 +403,9 @@ class MusicAssistant:
         and a resume from either side starts a new stream all the same)."""
         await asyncio.sleep(self.end_grace)
         link.end_task = None
+        if link.feed is not None:
+            link.feed.end()
+            link.feed = None
         if asyncio.get_running_loop().time() - link.paused_at < PAUSE_WINDOW:
             await self._send(link.device, {"cmd": "pause"})
             return

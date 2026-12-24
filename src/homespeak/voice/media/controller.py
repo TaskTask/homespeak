@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 Send = Callable[[str, dict[str, Any]], Awaitable[bool]]   # (device, message) -> delivered
 STATES = ("playing", "paused", "buffering", "stopped", "error")
 MAX_VOLUME = 10
+SWITCH_LINGER = 1.0   # s: on a skip the old stream goes on this long, for the device to stop it itself
 DEFAULT_VOLUME = 4
 MAX_TEXT = 80
 NO_BACKEND = "Music on this speaker isn't set up yet: it needs Music Assistant."
@@ -72,6 +73,7 @@ class MediaController:
         self.backend: MusicBackend | None = None
         self.sounds = sounds
         self.now = now or time.time
+        self.switch_linger = SWITCH_LINGER
         self.devices: dict[str, DevicePlayer] = {}
         self.bases: dict[str, str] = {}       # device -> where it fetches /media/ from (the host its link came in on)
         self.remotes: dict[str, str] = {}     # device -> the address its link came from (only it may fetch)
@@ -187,14 +189,13 @@ class MediaController:
                 log.warning("%s: music play without a usable stream (%s)", name, "no base" if not base else "url")
                 return
             await self.stop_sleep_sound(name)          # music replaces the sleep sound
-            if d.active:
-                # a skip (a new stream while one plays): stop the old one first. The Satellite1 firmware before
-                # this fix waits for its player's state to change after a play, and a player going from one
-                # stream straight to the next says PLAYING throughout: it stayed "buffering" and stopped the
-                # music 15 s later (seen Dec 24 2026). The stop gives it the change it waits for.
-                await self._send(name, {"t": "media.stop"})
+            # a skip (a new stream while one plays): no media.stop first, and the old stream isn't cut at once. The
+            # device's player stops the old one itself on the new URL; a stop, or the old stream ending, just
+            # before is a track that finished, and ESPHome's player then moves past the new URL and plays nothing
+            # (the Satellite1, Dec 24 2026: "the stream didn't start").
+            linger = self.switch_linger if d.active else 0.0
             ctype = cmd.get("content_type") if isinstance(cmd.get("content_type"), str) else d.fmt.content_type
-            sid = self.relay.open(name, src, ctype, self.remotes.get(name, ""))
+            sid = self.relay.open(name, src, ctype, self.remotes.get(name, ""), linger=linger)
             d.title, d.artist, d.album = _text(cmd.get("title")), _text(cmd.get("artist")), _text(cmd.get("album"))
             d.state, d.error, d.since = "buffering", "", self.now()
             await self._send(name, {"t": "media.play", "url": f"{base}/media/{sid}", **d.fmt.as_msg(),

@@ -37,6 +37,7 @@ class Stream:
     remote: str = ""                           # the device link's address; a fetch from another one is refused
     task: asyncio.Task | None = None          # the fetch being served now
     served: int = 0                            # bytes passed on, all fetches
+    until: float = 0.0                         # replaced by a new play: the fetch goes on to this loop time
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -70,26 +71,36 @@ class MediaRelay:
             self._session = ClientSession()
         return self._session
 
-    def open(self, device: str, source: Source | str, content_type: str, remote: str = "") -> str:
+    def open(self, device: str, source: Source | str, content_type: str, remote: str = "",
+             linger: float = 0.0) -> str:
         """A new stream for `device` (its old one stops); its id, for the URL. `remote`: the address its link came
-        from (only that address may fetch it; empty: any, for tests and a link whose address isn't known)."""
-        self.cancel(device)
+        from (only that address may fetch it; empty: any, for tests and a link whose address isn't known).
+        `linger`: a skip; the old fetch goes on this long (the device's player stops it itself on the new URL;
+        cut under it, the old track has finished and ESPHome's player skips past the new one)."""
+        self.cancel(device, linger)
         sid = secrets.token_urlsafe(18)
         src = url_source(source, self.session) if isinstance(source, str) else source
         self.streams[sid] = Stream(sid, device, src, content_type, remote)
         self.by_device[device] = sid
         return sid
 
-    def cancel(self, device: str) -> bool:
-        """Stop the device's stream (stop, a new play, the link went). True if there was one."""
+    def cancel(self, device: str, linger: float = 0.0) -> bool:
+        """Stop the device's stream (stop, a new play, the link went), at once or after `linger` s (its id stops
+        working at once all the same). True if there was one."""
         sid = self.by_device.pop(device, None)
         if sid is None:
             return False
         s = self.streams.pop(sid, None)
         if s is not None:
             s.done.set()
-            if s.task is not None and not s.task.done():
-                s.task.cancel()
+            task = s.task
+            if task is not None and not task.done():
+                if linger > 0:
+                    loop = asyncio.get_running_loop()
+                    s.until = loop.time() + linger
+                    loop.call_later(linger, task.cancel)
+                else:
+                    task.cancel()
         return True
 
     def current(self, device: str) -> str | None:
@@ -142,7 +153,7 @@ class MediaRelay:
                 await resp.write(first)
                 s.served += len(first)
             async for chunk in agen:
-                if self.streams.get(sid) is not s:
+                if self.streams.get(sid) is not s and asyncio.get_running_loop().time() >= s.until:
                     why = "stopped"
                     break
                 await resp.write(chunk)       # waits while the device's socket is full: back-pressure upstream

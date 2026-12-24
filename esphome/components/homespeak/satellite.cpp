@@ -105,6 +105,7 @@ void Satellite::link_down(double now) {
     this->io_.media_stop();
     this->media_ = MediaState::STOPPED;
   }
+  this->media_retry_ = false;
   this->last_media_report_.clear();
   if (this->turn_)
     this->end_turn_(now);
@@ -333,17 +334,22 @@ void Satellite::handle_text(std::string_view json, double now) {
     }
     this->media_ = MediaState::BUFFERING;
     this->media_since_ = now;
+    this->media_url_ = url;
+    this->media_retry_ = true;
+    this->board_idle_since_ = -1.0;
     this->changed_();
     this->io_.media_play(url);
     if (this->media_ == MediaState::BUFFERING)  // the board may have refused it (another host): ERROR, said
       this->report_media_();
   } else if (t == "media.pause") {
+    this->media_retry_ = false;
     if (this->media_ == MediaState::PLAYING || this->media_ == MediaState::BUFFERING)
       this->io_.media_pause();
   } else if (t == "media.resume") {
     if (this->media_ == MediaState::PAUSED)
       this->io_.media_resume();
   } else if (t == "media.stop") {
+    this->media_retry_ = false;
     this->io_.media_stop();
     if (this->media_ != MediaState::STOPPED) {
       this->media_ = MediaState::STOPPED;
@@ -854,6 +860,14 @@ const char *media_state_name(MediaState s) {
 void Satellite::media_state(MediaState s, double now, const std::string &error) {
   if (!this->media_caps_.enabled())
     return;
+  if (s == MediaState::STOPPED && error.empty()) {
+    if (this->board_idle_since_ < 0)
+      this->board_idle_since_ = now;
+  } else {
+    this->board_idle_since_ = -1.0;
+    if (s != MediaState::PLAYING)
+      this->media_retry_ = false;  // paused or an error: the player took it
+  }
   // the board's player says IDLE while a new stream opens: still buffering until it plays or fails. On a skip it
   // can say PLAYING (the old stream) and then IDLE (the old one closing) just after the media.play: not a stop.
   if (s == MediaState::STOPPED && error.empty() &&
@@ -883,6 +897,20 @@ void Satellite::report_media_(const std::string &error) {
 
 void Satellite::tick(double now) {
   this->sync_wall_(now);
+  if (this->media_retry_ && now - this->media_since_ >= kMediaRetryWindowS)
+    this->media_retry_ = false;
+  if (this->media_retry_ && this->board_idle_since_ >= 0 && now - this->board_idle_since_ >= kMediaRetryS &&
+      (this->media_ == MediaState::BUFFERING || this->media_ == MediaState::PLAYING)) {
+    // the player dropped the URL (it stays idle): give it once more, with a fresh start timeout
+    this->media_retry_ = false;
+    this->board_idle_since_ = -1.0;
+    this->io_.log(1, "media: the player didn't take the stream; asking again");
+    this->media_ = MediaState::BUFFERING;
+    this->media_since_ = now;
+    this->io_.media_play(this->media_url_);
+    if (this->media_ == MediaState::BUFFERING)
+      this->report_media_();
+  }
   if (this->media_ == MediaState::BUFFERING && now - this->media_since_ > kMediaStartS) {
     this->io_.media_stop();
     this->media_ = MediaState::ERROR;
