@@ -131,7 +131,12 @@ Dec 17 2026:
   (steps 1 and 2). The Update button, the screens and the Satellite1 pulling the signed image over their pinned
   link, the per-device lock and Ryan's approval are live since Dec 20 2026 (`sha-da00ff0`, steps 3 to 5, D98; updates
   off on every device). The rollout, spare screen first
-  (step 6), is not (added Dec 20 2026)
+  (step 6), is not (added Dec 20 2026). A whole-API token can start an update too (#195, D133): **live** since Dec 24
+  2026 15:28 (`sha-7607603`), not used yet
+- A typed command into a device's voice session by API (#196, D134): `POST /api/devices/<id>/say {"text"}` runs one
+  exchange there as if it were said (its agent and conversation, the reply spoken and shown on the device; 409 when
+  offline, muted or in a conversation), for a person on the page or a whole-API token only. **Live** since Dec 24 2026
+  15:28 (`sha-7607603`), **not tried** on the live server yet
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech
