@@ -63,8 +63,12 @@ DEAD_S = 30.0
 # A screen's replies can wait behind a doorbell frame on a weak Wi-Fi link (voice_dev: about 20 s for 40 KB), and the
 # screen itself calls its link dead after 45 s of silence (homespeak-hardware core/link_liveness.h): longer here.
 SCREEN_DEAD_S = 60.0
-SHUTDOWN_CLOSE_S = 2.0       # s: links that do not answer the close by then are dropped
-SHUTDOWN_TIMEOUT_S = 3.0     # s: aiohttp cancels handlers still running (a /media stream) after this
+# Shutdown, within the supervisor's 10 s: mDNS and the Music Assistant players (2 s, together), the links' close
+# (1.5 s), then aiohttp's wait for handlers still running (a /media stream, a chat turn), twice SHUTDOWN_TIMEOUT_S at
+# most (it waits, cancels, and waits again): about 7.5 s at worst.
+SHUTDOWN_CLOSE_S = 1.5       # s: links that do not answer the close by then are dropped
+SHUTDOWN_TIMEOUT_S = 2.0     # s: aiohttp cancels handlers still running after this
+SHUTDOWN_STEP_S = 2.0        # s: mDNS's goodbye and the Music Assistant players' each get this long
 
 
 class Server:
@@ -902,14 +906,17 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
         """On shutdown: every device's and screen's link closes now (1001, going away; it reconnects to the next
         server). Left open, aiohttp waits for each link's handler (its shutdown_timeout, 60 s) and the supervisor
         kills the server at 10 s."""
-        socks = [ws for ws in list(self.sockets) if not ws.closed]
-        if not socks:
+        socks = [ws for ws in list(self.sockets) if ws.prepared and not ws.closed]   # a handshake underway: aiohttp's
+        if not socks:                                                                  # shutdown_timeout ends it
             return
         done, pending = await asyncio.wait(
             [asyncio.ensure_future(ws.close(code=WSCloseCode.GOING_AWAY, message=b"server stopping"))
              for ws in socks], timeout=SHUTDOWN_CLOSE_S)
         for t in pending:
             t.cancel()
+        for t in done:
+            if not t.cancelled() and t.exception() is not None:
+                log.debug("shutdown: a link's close: %s", type(t.exception()).__name__)
         log.info("shutdown: closed %d link(s)%s", len(socks), f", {len(pending)} didn't answer" if pending else "")
 
     def app(self) -> web.Application:
@@ -1283,10 +1290,25 @@ async def serve(cfg: Config, stop: asyncio.Event | None = None, reload_from=None
     try:
         await stop.wait()
     finally:
-        if srv.mdns is not None:
-            await srv.mdns.stop()
-        if srv.services.media is not None:
-            await srv.services.media.close()      # the Music Assistant players say goodbye
-        if control is not None:
-            await control.cleanup()
-        await runner.cleanup()
+        await shutdown(srv, runner, control)
+
+
+async def _bounded(what: str, aw: Any, s: float) -> None:
+    try:
+        await asyncio.wait_for(aw, s)
+    except asyncio.TimeoutError:
+        log.info("shutdown: %s took over %.0f s; left", what, s)
+    except Exception as e:  # noqa: BLE001 - stopping anyway
+        log.info("shutdown: %s: %s", what, type(e).__name__)
+
+
+async def shutdown(srv: Any, runner: web.AppRunner, control: web.AppRunner | None) -> None:
+    """Stop within the supervisor's 10 s (it kills the voice process then): see SHUTDOWN_*."""
+    steps = []
+    if srv.mdns is not None:
+        steps.append(_bounded("mDNS", srv.mdns.stop(), SHUTDOWN_STEP_S))
+    if srv.services.media is not None:
+        steps.append(_bounded("Music Assistant", srv.services.media.close(), SHUTDOWN_STEP_S))  # players' goodbye
+    await asyncio.gather(*steps)
+    await srv.close_links()                 # the devices', screens' and chat's links, both servers
+    await asyncio.gather(*(r.cleanup() for r in (runner, control) if r is not None))

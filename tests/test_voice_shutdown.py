@@ -25,3 +25,25 @@ async def test_a_linked_device_doesnt_hold_the_shutdown(running):  # noqa: F811
         m = await asyncio.wait_for(ws.receive(), 2)
         assert m.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED) and ws.close_code == 1001   # going away
         await ws.close()
+
+
+async def test_the_whole_shutdown_fits_in_the_supervisors_10_s(running, monkeypatch):  # noqa: F811
+    # mDNS and Music Assistant both hang, a device is linked: each step is bounded
+    from types import SimpleNamespace
+
+    import homespeak.voice.app as app
+    monkeypatch.setattr(app, "SHUTDOWN_STEP_S", 0.3)
+    r = await running()
+
+    async def hang():
+        await asyncio.sleep(3600)
+    stand_in = SimpleNamespace(mdns=SimpleNamespace(stop=hang), close_links=r.srv.close_links,
+                               services=SimpleNamespace(media=SimpleNamespace(close=hang)))
+    async with aiohttp.ClientSession() as http:
+        ws = await http.ws_connect(f"ws://127.0.0.1:{r.plain}/v1/device?name=voice-left",
+                                   headers={"Authorization": "Bearer tok"})
+        await _hello(ws)
+        t0 = time.monotonic()
+        await asyncio.wait_for(app.shutdown(stand_in, r.runner, None), 9)
+        assert time.monotonic() - t0 < 2
+        await ws.close()

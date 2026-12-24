@@ -158,6 +158,9 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 16)
         await ws.prepare(req)
+        socks = getattr(server, "sockets", None)
+        if socks is not None:
+            socks.add(ws)          # closed on shutdown with the devices' links (app.py close_links)
         listening = Listening()
 
         async def send(ev: dict[str, Any]) -> None:
@@ -831,7 +834,8 @@ async def start_control(server: Any, load: Callable[[], Any], port: int | None =
     token = token if token is not None else read_token()
     if not token:
         log.warning("control: no token in %s; core can't reload the voice engine", token_path())
-    runner = web.AppRunner(control_app(server, load, token), access_log=None)
+    # a handler still running at shutdown (a chat turn) is cancelled after this: the supervisor waits 10 s
+    runner = web.AppRunner(control_app(server, load, token), access_log=None, shutdown_timeout=2.0)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", port or control_port()).start()
     log.info("control API on 127.0.0.1:%d", port or control_port())
