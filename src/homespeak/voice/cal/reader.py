@@ -69,8 +69,8 @@ def _parse(v: Any, tz: dt.tzinfo) -> tuple[dt.datetime, bool] | None:
 
 
 class FakeCalendarSource:
-    """The evals' calendars: {display name: [{summary, start, end, location, description}]} with ISO times (a bare
-    date is all day). `queries` records each fetch; `available=False` makes every read fail like a dead server."""
+    """The evals' calendars: {display name: [{summary, start, end, location, description, recurring}]} with ISO times
+    (a bare date is all day; `recurring: true` marks an instance of a repeating event). `queries` records each fetch; `available=False` makes every read fail like a dead server."""
 
     def __init__(self, data: dict[str, list[dict[str, Any]]] | None, tz: dt.tzinfo, available: bool = True):
         self.data, self.tz, self.available = data or {}, tz, available
@@ -93,7 +93,7 @@ class FakeCalendarSource:
             if not s:
                 continue
             ev = Event(s[0], f[0] if f else s[0], s[1], str(e.get("summary") or "(no title)")[:80],
-                       str(e.get("location") or "")[:80])
+                       str(e.get("location") or "")[:80], recurring=bool(e.get("recurring")))
             if ev.start < end and ev.end > start:
                 out.append(ev)
         return out

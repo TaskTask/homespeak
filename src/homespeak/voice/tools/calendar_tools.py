@@ -107,7 +107,8 @@ async def read_events(ctx: ToolContext, start: dt.datetime, end: dt.datetime, on
             continue
         for ev in evs:
             out.append({"start": ev.start.astimezone(tz), "end": ev.end.astimezone(tz), "all_day": ev.all_day,
-                        "calendar": say, "title": ev.title, **({"where": ev.where} if ev.where else {})})
+                        "calendar": say, "title": ev.title, **({"where": ev.where} if ev.where else {}),
+                        **({"recurring": True} if ev.recurring else {})})
     out.sort(key=lambda x: (x["start"].date(), not x["all_day"], x["start"]))
     return out, failed
 
@@ -126,6 +127,45 @@ def describe(ev: dict[str, Any], now: dt.datetime, several_days: bool) -> dict[s
     if "where" in ev:
         d["where"] = ev["where"]
     return d
+
+
+def routine(ev: dict[str, Any], repeats: dict[str, int]) -> bool:
+    """A week's routine event (#32): a timed one that repeats (an instance of a repeating event, or a title on the
+    calendar more than once that week). All-day events (a visit, a holiday, a birthday) are never routine."""
+    return not ev["all_day"] and (ev.get("recurring", False) or repeats[_key(ev)] > 1)
+
+
+def _key(ev: dict[str, Any]) -> str:
+    return " ".join(ev["title"].lower().split())
+
+
+def week(events: list[dict[str, Any]], now: dt.datetime) -> dict[str, Any]:
+    """'This week' (#32, style C): only the notable events, with the routine ones summed up by title and count, and
+    the ones that are over left out. Notable: a one-off, or anything all day."""
+    ahead = [e for e in events if e["end"] > now]
+    repeats: dict[str, int] = {}
+    for e in ahead:
+        repeats[_key(e)] = repeats.get(_key(e), 0) + 1
+    notable = [e for e in ahead if not routine(e, repeats)]
+    usual: dict[str, dict[str, Any]] = {}
+    for e in ahead:
+        if routine(e, repeats):
+            u = usual.setdefault(_key(e), {"title": e["title"], "calendar": e["calendar"], "times": 0})
+            u["times"] += 1
+    out: dict[str, Any] = {"count": len(ahead), "notable": len(notable),
+                           "untrusted_events": [describe(e, now, True) for e in notable[:MAX_EVENTS]]}
+    if len(notable) > MAX_EVENTS:
+        out["more"] = len(notable) - MAX_EVENTS
+    if usual:
+        out["untrusted_routine"] = list(usual.values())[:MAX_EVENTS]
+    return out
+
+
+WEEK_NOTE = ("Only the notable events are in untrusted_events; the routine, repeating ones are in untrusted_routine "
+             "(title and how many times). Name each notable one once, briefly, with its day, and the time only when "
+             "it helps; then sum up the routine ones in one short phrase at the end, with no days or times (e.g. "
+             "'plus the usual standups and lessons'). Keep it under about 60 words. If no event is notable, say "
+             "briefly that it's a quiet week, just the usual.")
 
 
 async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -159,10 +199,14 @@ async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[st
     if when == "next":
         events = [e for e in events if e["end"] > now and not e["all_day"]][:3]
     several = (end - start) > dt.timedelta(days=1, hours=4)
-    out: dict[str, Any] = {"span": label, "count": len(events),
-                           "untrusted_events": [describe(e, now, several) for e in events[:MAX_EVENTS]]}
-    if len(events) > MAX_EVENTS:
-        out["more"] = len(events) - MAX_EVENTS
+    out: dict[str, Any] = {"span": label}
+    if when == "this week":
+        out.update(week(events, now))
+    else:
+        out.update({"count": len(events),
+                    "untrusted_events": [describe(e, now, several) for e in events[:MAX_EVENTS]]})
+        if len(events) > MAX_EVENTS:
+            out["more"] = len(events) - MAX_EVENTS
     if failed:
         out["unreadable_calendars"] = failed
     if hidden:
@@ -174,6 +218,8 @@ async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[st
                    "Answer briefly: times and titles, all-day events first; skip events that are over unless "
                    "asked; name the calendar only when it helps. Private calendars that weren't read: mention "
                    "them only if asked, or if nothing else is on.")
+    if when == "this week":
+        out["note"] += " " + WEEK_NOTE
     return out
 
 

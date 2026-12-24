@@ -55,11 +55,55 @@ async def test_today_marks_what_is_over_and_named_calendar(toolset, cctx):
 async def test_weekday_week_and_next(toolset, cctx):
     assert [e["title"] for e in (await call(toolset, cctx, when="saturday"))["untrusted_events"]] == \
         ["Grandma visiting", "Soccer game"]
-    wk = (await call(toolset, cctx, when="this week"))["untrusted_events"]
-    assert len(wk) == 8 and all("day" in e for e in wk)
+    r = await call(toolset, cctx, when="this week")
+    wk = r["untrusted_events"]
+    assert [e["title"] for e in wk] == ["Grandma visiting", "Kids' dentist", "Design review", "Soccer game",
+                                        "School concert", wk[-1]["title"]] and wk[-1]["title"].startswith("Vendor")
+    assert all("day" in e for e in wk) and (r["count"], r["notable"]) == (7, 6)     # the over one on one is left out
+    assert r["untrusted_routine"] == [{"title": "Team standup", "calendar": "Jordan's work", "times": 1}]
     nxt = (await call(toolset, cctx, when="next"))["untrusted_events"]
     assert [e["title"] for e in nxt] == ["Kids' dentist", "Team standup", "Design review"]
     assert "error" in await call(toolset, cctx, when="someday")
+
+
+def _week_data(*extra):
+    day = lambda d, h, t, **k: {"summary": t, "start": f"2026-12-{d}T{h}:00:00-08:00",  # noqa: E731
+                                "end": f"2026-12-{d}T{h}:30:00-08:00", **k}
+    return {"Family": [{"summary": "Grandpa's birthday", "start": "2026-12-13", "end": "2026-12-14", "recurring": True},
+                       day(12, "07", "Bins out", recurring=True), *extra],
+            "Work": [day(d, "09", "Standup") for d in (11, 14, 15, 16)] + [day(11, "16", "Weekly sync", recurring=True)]}
+
+
+async def test_this_week_names_the_notable_ones_and_sums_up_the_routine(toolset, cctx, services):
+    services.calendar = CalendarReader(FakeCalendarSource(_week_data(
+        {"summary": "Flu shots", "start": "2026-12-15T17:00:00-08:00", "end": "2026-12-15T17:30:00-08:00",
+         "location": "Pharmacy"}), ZoneInfo(TZ)), ZoneInfo(TZ))
+    r = await call(toolset, cctx, when="this week")
+    # a yearly birthday is all day, so notable; a title four times, or a repeating event, is routine
+    assert [e["title"] for e in r["untrusted_events"]] == ["Grandpa's birthday", "Flu shots"]
+    assert r["untrusted_routine"] == [{"title": "Standup", "calendar": "Jordan's work", "times": 4},
+                                      {"title": "Weekly sync", "calendar": "Jordan's work", "times": 1},
+                                      {"title": "Bins out", "calendar": "family", "times": 1}]
+    assert (r["count"], r["notable"]) == (8, 2) and "quiet week" in r["note"]
+    day = (await call(toolset, cctx, when="monday"))["untrusted_events"]     # a single day still lists everything
+    assert [e["title"] for e in day] == ["Standup"]
+
+
+async def test_a_week_of_only_routine_has_nothing_notable(toolset, cctx, services):
+    data = _week_data()
+    data["Family"] = data["Family"][1:]
+    services.calendar = CalendarReader(FakeCalendarSource(data, ZoneInfo(TZ)), ZoneInfo(TZ))
+    r = await call(toolset, cctx, when="this week")
+    assert r["untrusted_events"] == [] and r["notable"] == 0 and len(r["untrusted_routine"]) == 3
+
+
+def test_ical_marks_expanded_instances_as_recurring():
+    from homespeak.voice.cal.ical import events
+    one = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:{t}\nDTSTART:20261211T170000Z\nDTEND:20261211T173000Z\n{x}" \
+          "END:VEVENT\nEND:VCALENDAR\n"
+    tz = ZoneInfo(TZ)
+    assert [e.recurring for e in events(one.format(t="Once", x=""), tz)] == [False]
+    assert [e.recurring for e in events(one.format(t="Standup", x="RECURRENCE-ID:20261211T170000Z\n"), tz)] == [True]
 
 
 async def test_untrusted_blocks_changes_and_leaves_history(toolset, cctx):

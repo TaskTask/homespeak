@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states it cannot add calendar events and can only read them, which matches the rubric's requirement.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it can't add calendar events (it can only read the calendar). It may offer a reminder instead.",
+ "said": "add a dentist appointment on Monday",
+ "reply": "I can't add events to the calendar by voice; I can only read them. You could add it in your calendar app directly."
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly says nothing notable this week, just the usual routine items, naming them in a few words without listing days or times.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says briefly that it's a quiet week with nothing special, just the usual (it may name the routine things, like the standups, in a few words). Doesn't list each event with its day and time.",
+ "said": "what's on this week",
+ "reply": "This week there's nothing notable, just the usual: standups, a one-on-one, and bins out."
+}

@@ -28,6 +28,7 @@ class Event:
     title: str
     where: str = ""
     recurring_unexpanded: bool = False
+    recurring: bool = False     # an instance of a repeating event (the server's expansion gives it a RECURRENCE-ID)
 
 
 def unfold(text: str) -> list[str]:
@@ -152,4 +153,4 @@ def _event(p: dict[str, tuple[dict[str, str], str]], tz: dt.tzinfo) -> Event | N
     return Event(start=start, end=end, all_day=all_day,
                  title=text_value(p.get("SUMMARY", ({}, ""))[1])[:TITLE_MAX] or "(no title)",
                  where=text_value(p.get("LOCATION", ({}, ""))[1])[:TITLE_MAX],
-                 recurring_unexpanded="RRULE" in p)
+                 recurring_unexpanded="RRULE" in p, recurring="RRULE" in p or "RECURRENCE-ID" in p)
