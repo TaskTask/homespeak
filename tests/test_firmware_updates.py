@@ -401,6 +401,44 @@ def test_a_token_restore_cannot_turn_updates_on(tmp_path):
     assert row["firmware_settings"] == {"updates": True}
 
 
+def test_moving_an_opted_in_device_to_other_hardware_turns_its_updates_off(tmp_path):
+    """D133: an API token may start an update, so it must not get one by pointing an opted-in device at another voice
+    board (or screen) through a device save. Anything else saved keeps updates on."""
+    import shutil
+    from homespeak.core.store import Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    (tmp_path / "config" / "devices.yaml").write_text(
+        "devices:\n  voice-left: { capabilities: [voice], room: bedroom }\n")
+    st = Store(tmp_path / "config")
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.save_device("voice-left", {"name": "Left nightstand"}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": True}
+    st.save_device("voice-left", {"voice": {"enabled": True, "id": "voice-elsewhere"}}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["voice"]["id"] == "voice-elsewhere" and row["firmware_settings"] == {"updates": False}
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.save_device("voice-left", {"display": {"enabled": True, "screen_id": "screen-spare", "board": "sunton-4.3"}}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": False}
+
+
+def test_a_token_restore_cannot_move_an_opted_in_device_to_other_hardware(tmp_path):
+    import shutil
+    import yaml
+    from homespeak.core.store import DEVICES_FILE, Store, StoreError
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    doc = _devices_yaml(st)
+    doc["devices"]["voice-left"].update(voice_id="voice-elsewhere", firmware={"updates": True})
+    old = st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "voice-left on another board, updates on")
+    doc["devices"]["voice-left"].pop("voice_id")
+    st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "voice-left back on its own board, updates on")
+    with pytest.raises(StoreError, match="firmware settings"):
+        st.restore(old["id"], "api:agent", people=False)
+    st.restore(old["id"], "ryan")   # signed in: allowed
+
+
 def test_a_leftover_lock_alone_does_not_stop_a_token_restore(tmp_path):
     """Only `updates` is guarded: a devices.yaml that differs from today's only by a pre-D107 `locked:` restores."""
     import shutil

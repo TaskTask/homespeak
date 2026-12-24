@@ -243,7 +243,8 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
   - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
     new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
   - `PUT /api/firmware/settings {device, updates}` sets the device's `firmware:` block in devices.yaml.
-    API tokens can't reach any other `/api/firmware/` path (`TOKEN_DENIED`).
+    API tokens can't reach any other `/api/firmware/` path (`TOKEN_DENIED`). Saving a device onto another voice id
+    or screen turns its updates off (D133), and a token can't restore a devices.yaml that does.
 - **Homespeak, voice** (`voice/firmware.py`).
   - The relay sends `fw.offer` and `fw.cancel` and serves `/v1/firmware/<offer>.bin` ([protocol](../protocol.md#firmware-updates)).
   - It works out what blocks an offer: a turn, the minute after one, a ringing timer or one due within 15
