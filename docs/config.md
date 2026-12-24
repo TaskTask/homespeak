@@ -494,7 +494,8 @@ Two ways in, same API:
   there, with the reply spoken on the device: `POST /api/devices/<id>/say {"text": "play white noise"}` (D134).
   It answers when the turn is over with what was `heard`, the `reply`, the `tools` called (name and `ok`, never
   their results) and `ms`; it starts from no history and nobody is identified by voice. 409 when the
-  device is not connected, is muted or is in a conversation. A scoped token can't, `agents` included. `--scope events` is
+  device is not connected, is muted, is in a conversation, is hearing a wake or is taking a firmware update (`code`
+  says which). A scoped token can't, `agents` included. `--scope events` is
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen

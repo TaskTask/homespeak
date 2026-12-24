@@ -94,6 +94,14 @@ def conversations_read(scopes: set[str], method: str, path: str) -> bool:
     return "conversations" in scopes and method in ("GET", "HEAD") and CONVERSATIONS_READ.fullmatch(path) is not None
 
 
+def is_device_say(req: web.Request) -> bool:
+    """The typed-command path (D134), on the decoded path or the raw one: `/api/devices/a%2Fb/say` decodes to a
+    path DEVICE_SAY doesn't match but is still routed to it."""
+    raw = req.raw_path.split("?", 1)[0]
+    return bool(DEVICE_SAY.fullmatch(req.path) or DEVICE_SAY.fullmatch(raw)
+                or (req.path.startswith("/api/devices/") and req.path.endswith("/say")))
+
+
 def firmware_update_by_token(scopes: set[str], method: str, path: str) -> bool:
     """A whole-API token (`*`) may start a firmware update (D133): POST /api/firmware/update and nothing else under
     /api/firmware/. A scoped token never can."""
@@ -543,7 +551,7 @@ class Core:
                 return await handler(req)
             if req.path.startswith(TOKEN_DENIED):
                 raise web.HTTPForbidden(text="API tokens can't use the settings")
-            if DEVICE_SAY.fullmatch(req.path) and "*" not in req["scopes"]:
+            if is_device_say(req) and "*" not in req["scopes"]:
                 raise web.HTTPForbidden(text="only a whole-API token can talk to a device")
             if not scope_allows(req["scopes"], req.method, req.path):
                 raise web.HTTPForbidden(text="this token's scope doesn't include that")
@@ -1291,6 +1299,8 @@ class Core:
         who = str(req.get("user") or "")
         if not who:
             raise web.HTTPUnauthorized(text="sign in")
+        if who.startswith("api:") and "*" not in (req.get("scopes") or set()):
+            raise web.HTTPForbidden(text="only a whole-API token can talk to a device")     # the guard's check too
         b = await _json_object(req)
         text = str(b.get("text") or "").strip()
         if not text or len(text) > CHAT_MAX_TEXT:

@@ -125,6 +125,12 @@ class FirmwareRelay:
                     (o.kind == "voice" and o.device == satellite) or (o.kind == "screen" and screen and o.device == screen)):
                 await self.cancel(o.id, "a voice turn started")
 
+    def updating(self, satellite: str, screen: str = "") -> bool:
+        """An update is offered to or downloading on the device (or its screen): what turn_started would stop."""
+        return any(o.state in ("offered", "downloading") and (
+            (o.kind == "voice" and o.device == satellite) or (o.kind == "screen" and screen and o.device == screen))
+            for o in self.offers.values())
+
     def on_message(self, kind: str, device: str, m: dict[str, Any]) -> bool:
         """A device's fw.* message; True if it was one."""
         t = m.get("t")

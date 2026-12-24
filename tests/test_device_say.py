@@ -212,3 +212,153 @@ async def test_a_typed_turn_on_the_fallback_brain_starts_from_no_history_too(cfg
     out = await asyncio.wait_for(hub.text_turn("voice-left", "hello"), 5)
     assert seen["history"] == []
     assert out["ok"] and out["reply"] == "Done."            # the answer is the fallback's
+
+
+# ------------------------------------------------------------------ the review of #196
+class SlowBrain(ChainBrain):
+    """Waits at heard_final until released, so the test can act while the typed turn is open."""
+
+    def __init__(self, *a, gate=None, **kw):
+        super().__init__(*a, **kw)
+        self.gate = gate
+        self.seen = {}
+
+    async def run_turn(self, turn):
+        self.seen["turn"] = turn
+        if self.gate is not None:
+            await self.gate.wait()
+        return await super().run_turn(turn)
+
+
+async def test_a_typed_turn_never_hears_or_keeps_the_room(cfg, services, toolset):
+    from test_chain_and_hub import speech_frame
+    gate = asyncio.Event()
+    brain = SlowBrain("test", "S", ScriptedLLM([[text("Hi."), DONE]]), None, FakeTTS(), gate=gate)
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    task = asyncio.create_task(hub.text_turn("voice-left", "hello"))
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if sat.turn is not None and sat.turn.recorder is not None:
+            break
+    at = sat.turn
+    for _ in range(20):
+        hub.satellite_audio(sat, at.number, speech_frame())
+    gate.set()
+    await asyncio.wait_for(task, 5)
+    assert len(at.recorder.mic) == 0
+    left = [at.queue.get_nowait() for _ in range(at.queue.qsize())]
+    assert all(x is None for x in left)                     # no frame of the room went to the STT queue
+
+
+async def test_a_typed_turn_has_a_conversation_of_its_own(cfg, services, toolset):
+    brain = SlowBrain("test", "S", ScriptedLLM([[text("Hi."), DONE]]), None, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    await connect(hub)
+    spoken = hub._conversation("voice-left")
+    spoken.history.append({"role": "user", "text": "my code is 1234"})
+    spoken.conv.pending_confirm = {"tool": "something"}
+    before = list(spoken.history)
+    await asyncio.wait_for(hub.text_turn("voice-left", "hello"), 5)
+    turn = brain.seen["turn"]
+    assert turn.tool_ctx.conversation is not spoken.conv and turn.tool_ctx.conversation.pending_confirm is None
+    assert hub.convs["voice-left"] is spoken and spoken.history == before       # nothing typed went into it
+
+
+async def test_report_a_bug_and_voice_commands_are_not_for_typed_turns(hub_factory, services, monkeypatch):
+    from types import SimpleNamespace
+    from homespeak.voice.devices import hub as hub_mod
+    hub = hub_factory([[text("Okay."), DONE], [text("Okay."), DONE]])
+    filed = []
+
+    class Bugs:
+        def enabled(self):
+            return True
+
+        async def file(self, *a, **kw):
+            filed.append(a)
+    hub.bugs = Bugs()
+    services.speakers = SimpleNamespace(active=False)
+    seen = []
+    monkeypatch.setattr(hub_mod.voice_id, "voice_command", lambda t: seen.append(t) or ("whoami", ""))
+    await connect(hub)
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "report a bug the timer is wrong"), 5)
+    assert filed == [] and out["reply"] == "Okay."
+    await asyncio.wait_for(hub.text_turn("voice-left", "who am I"), 5)
+    assert seen == []
+    services.speakers = None
+
+
+async def test_a_mute_while_the_turn_opens_runs_nothing(cfg, services, toolset):
+    brain = SlowBrain("test", "S", ScriptedLLM([[text("Hi."), DONE]]), None, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    real = sat.send
+
+    async def send(m):
+        ok = await real(m)
+        if '"turn_start"' in m:
+            await hub.satellite_message(sat, {"t": "mute", "state": True})
+        return ok
+    sat.send = send
+    with pytest.raises(TextTurnRefused):
+        await asyncio.wait_for(hub.text_turn("voice-left", "hello"), 5)
+    assert "turn" not in brain.seen and sat.turn is None
+
+
+async def test_a_typed_turn_waits_for_a_wake_and_a_firmware_update(hub_factory):
+    from types import SimpleNamespace
+    hub = hub_factory([[text("Hi."), DONE]])
+    sat, link = await connect(hub)
+    hub._wakes["voice-left"] = {"word": "hey_jarvis", "score": 0.9}
+    with pytest.raises(TextTurnRefused) as e:
+        await hub.text_turn("voice-left", "hello")
+    assert e.value.code == "busy"
+    del hub._wakes["voice-left"]
+    stopped = []
+    hub.firmware = SimpleNamespace(updating=lambda sat_, scr="": True,
+                                   turn_started=lambda *a: stopped.append(a))
+    with pytest.raises(TextTurnRefused) as e:
+        await hub.text_turn("voice-left", "hello")
+    assert e.value.code == "updating" and stopped == []
+
+
+async def test_a_typed_fallback_keeps_typed_in_the_log_and_plays_out(cfg, services, toolset):
+    cfg.fallback_brain = "other"
+
+    class Boom(ChainBrain):
+        async def run_turn(self, turn):
+            raise RuntimeError("connect failed")          # before heard_final, as a realtime connect failure
+
+    class TextOnly(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": turn.text}))
+            await turn.emit(TurnEvent("reply_text", {"delta": "Done."}))
+            await turn.emit(TurnEvent("reply_done", {"text": "Done."}))
+            return []
+
+    brains = {"test": Boom("test", "S", ScriptedLLM([]), None, None),
+              "other": TextOnly("other", "S", ScriptedLLM([]), None, None)}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    hub._tts = lambda name: FakeTTS()
+    sat, link = await connect(hub)
+    link.text.clear()
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "turn off my lamp", by="api:ci"), 5)
+    assert out["reply"] == "Done." and link.audio                 # the fallback ran and was spoken
+    rec = next(r for r in hub.turnlog.recent(5) if r.brain == "other")
+    assert rec.wake["typed"] and rec.wake["by"] == "api:ci" and rec.wake["fallback"]
+    assert out["error"] == ""
+
+
+async def test_the_answer_is_honest_about_how_it_went(hub_factory):
+    from homespeak.voice.devices.hub import _tool_ok
+    assert not _tool_ok({"name": "x"})                            # cut short before it answered
+    assert not _tool_ok({"name": "x", "result": {"refused": "safe mode"}})
+    assert _tool_ok({"name": "x", "result": {"ok": True}})
+
+
+async def test_an_encoded_slash_doesnt_get_a_scoped_token_in(core_api):
+    api, tokens, calls = core_api
+    r = await api.post("/api/devices/a%2Fb/say", json={"text": "hi"},
+                       headers={"Authorization": f"Bearer {tokens['agents']}"})
+    assert r.status == 403 and calls == []

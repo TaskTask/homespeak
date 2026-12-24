@@ -360,3 +360,25 @@ async def test_realtime_cue_is_stopped_when_setup_fails(toolset, ctx, services, 
         await s.run()
     await asyncio.sleep(0.1)
     assert "tool_wait" not in [e.kind for e in events]
+
+
+async def test_realtime_typed_turn_the_server_handled_never_asks_the_model(aiohttp_server, toolset, ctx, services):
+    """D134 review: a typed "stop" the hub handles itself (it sets cancelled at heard_final) sends the model nothing:
+    no user item and no response.create, as the chain brain does."""
+    log = []
+    srv = await aiohttp_server(fake_realtime(log))
+    b = RealtimeBrain("rt", "S", "openrouter", "text-model", url=str(srv.make_url("/v1/realtime")).replace("http", "ws"),
+                      api_key="k")
+    events = []
+    import asyncio
+    cancelled = asyncio.Event()
+
+    async def emit(ev):
+        events.append(ev)
+        if ev.kind == "heard_final":
+            cancelled.set()
+
+    added = await b.run_turn(Turn(id="t", device=ctx.device, tools=toolset, tool_ctx=ctx, emit=emit, text="stop",
+                                  cancelled=cancelled))
+    assert added == [] and "response.create" not in log and "conversation.item.create" not in log
+    assert events[-1].kind == "reply_done" and events[-1].data.get("empty")
