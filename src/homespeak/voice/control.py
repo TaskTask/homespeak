@@ -613,6 +613,25 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
         return web.json_response({"ok": True, "online": online, "source": source, "entities": rows})
 
+    async def device_say(req: web.Request) -> web.Response:
+        """{"text", "by"}: a typed command into the device's voice session, as if said there (D134; core checks who
+        may ask). Answers when the turn is over: what was heard, said and done. 409 when the device can't take it."""
+        from .devices.hub import TEXT_TURN_MAX, TextTurnRefused
+        try:
+            b = await req.json()
+        except ValueError:
+            b = None
+        if not isinstance(b, dict):
+            return web.json_response({"ok": False, "error": "a JSON object is needed"}, status=400)
+        text = str(b.get("text") or "").strip()
+        if not text or len(text) > TEXT_TURN_MAX:
+            return web.json_response({"ok": False, "error": f"text is 1 to {TEXT_TURN_MAX} characters"}, status=400)
+        try:
+            out = await server.hub.text_turn(req.match_info["name"], text, by=str(b.get("by") or ""))
+        except TextTurnRefused as e:
+            return web.json_response({"ok": False, "error": str(e), "code": e.code}, status=409)
+        return web.json_response(out)
+
     async def firmware_offer(req: web.Request) -> web.Response:
         """Core asks for an update offer (core/firmware_updates.py): checked here again for a busy device."""
         from pathlib import Path
@@ -706,6 +725,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_get("/timer-history", timer_history_get)
     app.router.add_get("/costs", costs_get)
     app.router.add_get("/costs/sessions", cost_sessions_get)
+    app.router.add_post("/devices/{name}/say", device_say)
     app.router.add_post("/firmware/offer", firmware_offer)
     app.router.add_post("/firmware/cancel", firmware_cancel)
     app.router.add_post("/reload", reload)
