@@ -34,7 +34,16 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
 
 Home Assistant can also publish a banner on MQTT topic `homespeak/alert` with `mqtt.publish`, no token needed
 ([deploy.md](../deploy.md#banners-from-home-assistant-by-mqtt-189-d130), #189, D130); it goes through the same
-`parse_event`.
+`parse_event`. There, `"to": {"screens": "all"}` (or `MQTT_ALERT_TO=all`) is every screen that can show it now (D135):
+enabled, not opted out (`all_alerts: false` in its screen file), not a `quiet: always` screen at night, linked now
+and on firmware that draws banners (homespeak-hardware release build 38 on, or a hello that says 1.12 or
+`caps.banner`). The screens process picks the first three and posts the names with `reach: banner_now`; the voice
+engine keeps the linked banner screens and sets `to` to exactly those, so an offline one doesn't get it on its next
+link, and answers with what it skipped (`offline`, `no banner`). Core's `/api/events` never passes `reach`, and its
+`"all"` stays as before (every screen, queued for offline ones). Dark and asleep screens: the server can't see a dark
+room, so it doesn't skip them; the firmware doesn't draw a banner in a dark room and never wakes the backlight for
+one (a sleeping screen at its dim level shows the strip without brightening), so a banner never lights a dark room,
+after a reboot too.
 
 From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`; a banner, such as the
 office frame's BirdNET line, adds `"show": "banner", "show_s": 15, "to": {"screens": ["pi-60fbc6"]}`):

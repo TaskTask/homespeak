@@ -392,18 +392,40 @@ class Control:
         except Exception:  # noqa: BLE001 - never let a payload take the client down
             log.exception("MQTT alert on %s dropped: unreadable", mqtt_alerts.TOPIC)
             return
+        req: dict[str, Any] = {"via": mqtt_alerts.VIA, "event": body}
+        skipped: dict[str, list[str]] = {}
+        everywhere = mqtt_alerts.is_all(body)
+        if everywhere:
+            # every screen that can show it now (D135): this process knows the screen files, the opt-outs and the
+            # night; the voice engine keeps the ones linked now that draw banners (`reach`)
+            names, skipped = self.engine.all_alert_screens()
+            if not names:
+                log.info("MQTT alert to all screens: %s", mqtt_alerts.summary([], skipped))
+                return
+            body["to"] = {"screens": names}
+            req["reach"] = "banner_now"
         url = f"http://127.0.0.1:{control_port()}/events"
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.post(url, json={"via": mqtt_alerts.VIA, "event": body},
+                async with session.post(url, json=req,
                                         headers={"Authorization": f"Bearer {read_token()}"}) as resp:
                     data = await resp.json(content_type=None)
                     if resp.status >= 300:
                         log.warning("MQTT alert refused (%s): %s", resp.status,
                                     (data or {}).get("error") if isinstance(data, dict) else data)
                         return
-                    log.info("MQTT alert %s: delivered to %s", (data or {}).get("id"),
-                             ", ".join((data or {}).get("delivered") or []) or "no screen")
+                    data = data if isinstance(data, dict) else {}
+                    delivered = [str(x) for x in data.get("delivered") or []]
+                    if everywhere:
+                        theirs = data.get("skipped") if isinstance(data.get("skipped"), dict) else {}
+                        skipped = {**{k: [str(x) for x in v] for k, v in theirs.items() if isinstance(v, list)},
+                                   **skipped}
+                        if data.get("failed"):
+                            skipped["didn't take it"] = [str(x) for x in data["failed"]]
+                        log.info("MQTT alert %s to all screens: %s", data.get("id") or "(none up)",
+                                 mqtt_alerts.summary(delivered, skipped))
+                        return
+                    log.info("MQTT alert %s: delivered to %s", data.get("id"), ", ".join(delivered) or "no screen")
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
             log.warning("MQTT alert: the voice engine didn't take it: %s", e)
         except Exception:  # noqa: BLE001 - one bad message must never close the broker connection

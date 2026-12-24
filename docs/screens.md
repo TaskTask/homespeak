@@ -72,6 +72,11 @@ home_layout: classic    # or split. The home page (a grid page with no prev/next
 protocol 2 it takes over that panel's Home Assistant entities and their history (D127,
 [deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)). A screen setting (`PUT api/screens/<name>/settings`).
 
+`all_alerts: false` (optional; the default is true and isn't written): this screen skips banners Home Assistant sends
+to every screen (MQTT `"to": {"screens": "all"}`, D135, [deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130));
+a banner or alert that names it still shows. The device page's **Show banners sent to every screen**, and a screen
+setting. Saving it saves the screen file, so the screen engine reloads that screen's pages.
+
 They go to the screen as screen keys 5 (density, 0 comfortable, 1 compact) and 6 (home layout, 0 classic, 1 split)
 ahead of its first page after each `hello`, and again when a save changes them. A split home of more than 6 items
 (up to 4 chips and 6 tiles) is sent as a `cardGrid`, not a `cardGrid2`, since the firmware takes only a `cardGrid` as

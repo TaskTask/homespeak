@@ -244,6 +244,10 @@ class Screen:
     views: set[str] = field(default_factory=set)   # built-in views up on it (`view{name, on}`): "close" closes them
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
+    proto: tuple[int, int] | None = None   # its hello's protocol (screens from before versions send none)
+    fw: str = ""                 # its hello's firmware version, `board` and caps: whether it draws banners (D135)
+    board: str = ""
+    caps: dict[str, Any] = field(default_factory=dict)
 
     async def send(self, m: str) -> bool:
         try:
@@ -420,6 +424,36 @@ class Hub:
         want = {t.strip().lower() for t in ev.to}
         sat = (self.cfg.screens.get(name) or "").lower()
         return name.lower() in want or (sat and sat in want) or (self._screen_area(name) in want)
+
+    @staticmethod
+    def draws_banners(link: Any) -> bool:
+        """Does this display draw a banner (`show: banner`, 1.12)? Its hello says protocol 1.12 or later or
+        `caps.banner`, or its firmware is a release from homespeak-hardware build 38 on (the screen firmware draws
+        banners but still says 1.1). Anything else would show an info chip instead."""
+        from ...core.firmware import BANNER_BUILD, release_build
+        proto = getattr(link, "proto", None)
+        if proto and tuple(proto) >= (1, 12):
+            return True
+        if (getattr(link, "caps", None) or {}).get("banner") is True:
+            return True
+        build = release_build(str(getattr(link, "fw", "") or ""))
+        return build is not None and build >= BANNER_BUILD
+
+    def banner_now(self, names: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+        """Of these screens, the ones a banner for every screen goes to (D135): linked now and drawing banners. Returns
+        those and the rest by why (`offline`, `no banner`): they don't get it later either."""
+        shown = self.displays()
+        keep: list[str] = []
+        skipped: dict[str, list[str]] = {"offline": [], "no banner": []}
+        for n in names:
+            link = shown.get(n)
+            if link is None:
+                skipped["offline"].append(n)
+            elif not self.draws_banners(link):
+                skipped["no banner"].append(n)
+            else:
+                keep.append(n)
+        return keep, skipped
 
     def alerts_for_device(self, device: str) -> list[Event]:
         """The alerts up on this voice device's paired screen, newest first: only those the screen took on its link
@@ -2289,6 +2323,8 @@ class Hub:
             v = check_proto(m)
             log.info("screen %s: fw %s, protocol %s", scr.name, m.get("fw", "?"),
                      "%d.%d" % v if v else "unversioned")
+            scr.proto, scr.fw, scr.board = v, str(m.get("fw") or "")[:100], str(m.get("board") or "")[:40]
+            scr.caps = dict(m["caps"]) if isinstance(m.get("caps"), dict) else {}
             return
         if t == "pong":
             return

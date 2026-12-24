@@ -151,10 +151,40 @@ Fields: `title` (required), `text`, `icon` (`mdi:...`), `category` (one word), `
 to 60, default 15), `severity` (`info` default, or `normal`; never urgent), `to: {screens: [device IDs or areas]}`.
 They go through the voice engine's `parse_event` exactly as from the API, so dedupe, the strip's time and the history
 are the same; the source line says "BirdNET, via Home Assistant (MQTT)". A message without `to` goes to the screens
-in `MQTT_ALERT_TO` (comma separated) or is dropped: it never goes to every screen. Dropped with a log line (`MQTT
+in `MQTT_ALERT_TO` (comma separated, or `all`) or is dropped: it never goes to every screen unless asked. Dropped with a log line (`MQTT
 alert on homespeak/alert dropped: ...`), never answered: a retained message (so a banner can't come back on a
 reconnect), one over 4096 bytes, not a JSON object, an unknown field, a field `parse_event` refuses, or more than 30
 in a minute. Use `to_json` for the payload so a quote in a species name can't break the JSON.
+
+**Every screen (D135).** `"to": {"screens": "all"}` (or `"to": "all"`) sends it to every screen that can show it
+now, without naming them:
+
+- a screen with a file in `screens/` that is enabled, and hasn't opted out (`all_alerts: false` in its file, the
+  device page's **Show banners sent to every screen** off);
+- not a nightstand at night (a screen whose device or paired voice device has `quiet: always`, in voice.yaml's
+  `night:`): it stays dark, as for the doorbell (D105);
+- linked now: an offline screen is skipped, and doesn't get it when it links later;
+- drawing banners: homespeak-hardware release build 38 (`firmware-38-1`, 17d59a4) or later, or a hello that says
+  protocol 1.12 or `caps.banner`. Older firmware, or a local build, is skipped (it would show an info chip instead).
+
+A dark room: the server can't see it, so a screen whose light sensor says the room is dark still gets the banner,
+and its firmware neither draws it nor turns the backlight up for it (homespeak-hardware's README, "A banner"). A
+banner never lights a dark room, and a screen that restarts in the dark stays dark. One log line counts it:
+`MQTT alert <id> to all screens: delivered to 2 (office, pi-60fbc6); skipped 3 (offline: kitchen; no banner: hall;
+opted out: nightstand)`. The rate limit, size cap, retained-message rule and `dedupe` are the same as for named
+screens.
+
+```yaml
+action: mqtt.publish
+data:
+  topic: homespeak/alert
+  qos: 1
+  retain: false
+  payload: >-
+    {{ {"title": species ~ " · " ~ sci, "icon": "mdi:bird", "category": "birds",
+        "source_label": "BirdNET", "dedupe": "birdnet-" ~ code,
+        "to": {"screens": "all"}} | to_json }}
+```
 
 ## Behind a reverse proxy
 

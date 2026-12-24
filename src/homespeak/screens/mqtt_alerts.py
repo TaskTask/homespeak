@@ -11,8 +11,14 @@ exactly as for the API, so dedupe and the strip's time behave the same.
 Who may publish: the broker's ACL gives `homespeak/#` to Homespeak's own login and `#` to Home Assistant's, and no
 other client. The source line says "via Home Assistant (MQTT)". Retained messages are ignored, so a banner never
 comes back on a reconnect. A message with no `to` goes where `MQTT_ALERT_TO` says (device IDs or areas, comma
-separated), or is ignored: it never goes to every screen by default, because a bedroom screen shouldn't light up for a
-bird. At most RATE_MAX messages a minute are taken. Bad ones are dropped with a log line and never answered.
+separated, or `all`), or is ignored: it never goes to every screen by default, because a bedroom screen shouldn't light
+up for a bird. At most RATE_MAX messages a minute are taken. Bad ones are dropped with a log line and never answered.
+
+Every screen (D135): `"to": {"screens": "all"}` (or `"to": "all"`, or `MQTT_ALERT_TO=all`) is asked for by name, never
+assumed. It reaches only the screens that can show it now: enabled in their screen file, not opted out
+(`all_alerts: false`), not a quiet screen (`quiet: always`) at night, linked now, and drawing banners (firmware build 38
+or later, or a hello that says protocol 1.12 or `caps.banner`). The rest are skipped and counted in one log line. A
+screen whose room is dark gets it and draws nothing (the firmware's rule: a banner never lights a dark room).
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ TOPIC = "homespeak/alert"
 VIA = "Home Assistant (MQTT)"
 MAX_BYTES = 4096
 RATE_MAX = 30          # messages a minute
+ALL = "all"
 FIELDS = {"title", "text", "icon", "category", "source_label", "dedupe", "show_s", "to", "severity", "show", "kind"}
 
 
@@ -67,17 +74,35 @@ def parse(payload: bytes | bytearray | str, retain: bool = False, default_to: li
     v = out.get("show_s")
     if isinstance(v, str) and v.strip().isascii() and v.strip().isdecimal() and len(v.strip()) <= 3:
         out["show_s"] = int(v.strip())
-    # `to` as the API takes it ({"screens": [...]}, a list or one name), but never every screen from here: "all" is
-    # refused, and none at all (None, "", [], {} or {"screens": null}) means MQTT_ALERT_TO or nowhere.
+    # `to` as the API takes it ({"screens": [...]}, a list or one name). "all" is every screen that can show it now
+    # (is_all; the caller picks them); none at all (None, "", [], {} or {"screens": null}) means MQTT_ALERT_TO, or
+    # nowhere: never every screen by default.
     to = out.get("to")
     screens = to.get("screens") if isinstance(to, dict) else to
-    if screens == "all":
-        raise Refused('to "all" isn\'t taken by MQTT: name the screens')
-    if screens in (None, "", [], {}):
+    if isinstance(screens, str) and screens.strip().lower() == ALL:
+        out["to"] = {"screens": ALL}
+    elif screens in (None, "", [], {}):
         dflt = default_targets() if default_to is None else default_to
         if not dflt:
             raise Refused("no to.screens (and MQTT_ALERT_TO isn't set): never every screen by default")
-        out["to"] = {"screens": dflt}
+        out["to"] = {"screens": ALL} if [d.lower() for d in dflt] == [ALL] else {"screens": dflt}
+    return out
+
+
+def is_all(body: dict[str, Any]) -> bool:
+    """A parsed message for every screen that can show it (`"to": {"screens": "all"}`)."""
+    to = body.get("to")
+    return isinstance(to, dict) and to.get("screens") == ALL
+
+
+def summary(delivered: list[str], skipped: dict[str, list[str]]) -> str:
+    """The log line's counts: "delivered to 2 (office, pi-60fbc6); skipped 3 (offline: kitchen; opted out: ...)"."""
+    out = f"delivered to {len(delivered)}" + (f" ({', '.join(delivered)})" if delivered else "")
+    n = sum(len(v) for v in skipped.values())
+    if n:
+        out += f"; skipped {n} (" + "; ".join(f"{why}: {', '.join(names)}" for why, names in skipped.items() if names) + ")"
+    else:
+        out += "; skipped 0"
     return out
 
 
