@@ -150,7 +150,9 @@ Dec 17 2026:
   Assistant; the Music Assistant client (each device a Sendspin player, D131) is built and checked live against the
   house's Music Assistant 2.10 with a stand-in device (Dec 23 2026), and **live** since Dec 24 2026 00:15
   (`sha-8f04fbf`, `MUSIC_ASSISTANT_URL` and `MUSIC_ASSISTANT_TOKEN` in the deploy): the Satellite1's Sendspin player
-  connected at its relink and Music Assistant made its universal player 16 s later. The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
+  connected at its relink and Music Assistant made its universal player 16 s later. A skip no longer stops after
+  15 s (#192: a new stream while music plays is `media.stop` then `media.play`; media state logged at INFO): server
+  **live** since Dec 24 2026 01:03 (`sha-1373f97`); its firmware half is not on the board yet. The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
   music's own volume and duck): the Satellite1 runs `satellite1-056bd14` and offers its music player (FLAC 48 kHz)
   at the Dec 23 2026 10:01 relink, with the server side live since then (`sha-056bd14`). Left: a test in the room
   with real music, then the Mac app, Voice PE and laptop (added Dec 22 2026)
