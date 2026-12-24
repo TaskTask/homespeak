@@ -389,6 +389,9 @@ class Control:
         except mqtt_alerts.Refused as e:
             log.warning("MQTT alert on %s dropped: %s", mqtt_alerts.TOPIC, e)
             return
+        except Exception:  # noqa: BLE001 - never let a payload take the client down
+            log.exception("MQTT alert on %s dropped: unreadable", mqtt_alerts.TOPIC)
+            return
         url = f"http://127.0.0.1:{control_port()}/events"
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
@@ -403,6 +406,8 @@ class Control:
                              ", ".join((data or {}).get("delivered") or []) or "no screen")
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
             log.warning("MQTT alert: the voice engine didn't take it: %s", e)
+        except Exception:  # noqa: BLE001 - one bad message must never close the broker connection
+            log.exception("MQTT alert: dropped after an unexpected error")
 
     async def _voice_status(self) -> dict[str, Any] | None:
         """The voice engine's GET /status (who is linked, their hello's firmware and diag); None if it is down."""

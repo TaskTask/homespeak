@@ -37,6 +37,19 @@ def test_no_to_goes_to_mqtt_alert_to_or_nowhere(monkeypatch):
         parse(json.dumps(bare))
     monkeypatch.setenv("MQTT_ALERT_TO", "pi-60fbc6, Office")
     assert parse(json.dumps(bare))["to"] == {"screens": ["pi-60fbc6", "Office"]}
+    for empty in (None, "", [], {}, {"screens": None}, {"screens": []}):
+        assert parse(json.dumps({**bare, "to": empty}))["to"] == {"screens": ["pi-60fbc6", "Office"]}
+    monkeypatch.delenv("MQTT_ALERT_TO")
+    with pytest.raises(Refused, match="never every screen"):
+        parse(json.dumps({**bare, "to": {"screens": None}}))
+
+
+def test_odd_show_s_text_is_left_for_parse_event_to_refuse():
+    from homespeak.events import EventError
+    for odd in ("\u0663", "99999999999999999999", " 1 5 "):
+        body = parse(json.dumps({**BIRD, "show_s": odd}))
+        with pytest.raises(EventError, match="show_s"):
+            parse_event(body, mqtt_alerts.VIA, NOW)
 
 
 @pytest.mark.parametrize("payload,retain,why", [
@@ -48,6 +61,9 @@ def test_no_to_goes_to_mqtt_alert_to_or_nowhere(monkeypatch):
     (json.dumps({**BIRD, "kind": "doorbell"}).encode(), False, "kind"),
     (json.dumps({**BIRD, "expires_s": 60, "token": "x"}).encode(), False, "unknown field expires_s, token"),
     (b"\xff\xfe", False, "not JSON"),
+    (b"[" * 4000, False, "not JSON"),   # nested deeper than json can go
+    (json.dumps({**BIRD, "to": "all"}).encode(), False, 'to "all"'),
+    (json.dumps({**BIRD, "to": {"screens": "all"}}).encode(), False, 'to "all"'),
 ])
 def test_bad_messages_are_refused_with_a_reason(payload, retain, why):
     with pytest.raises(Refused, match=why):

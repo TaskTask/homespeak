@@ -46,7 +46,7 @@ def parse(payload: bytes | bytearray | str, retain: bool = False, default_to: li
         raise Refused(f"over {MAX_BYTES} bytes")
     try:
         body = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refused("not JSON") from None
     if not isinstance(body, dict):
         raise Refused("not a JSON object")
@@ -64,13 +64,20 @@ def parse(payload: bytes | bytearray | str, retain: bool = False, default_to: li
     for k in ("dedupe", "icon", "category", "source_label", "text"):
         if out.get(k) == "":
             out.pop(k)
-    if "show_s" in out and isinstance(out["show_s"], str) and out["show_s"].strip().isdigit():
-        out["show_s"] = int(out["show_s"])
-    if out.get("to") in (None, "", [], {}):
-        to = default_targets() if default_to is None else default_to
-        if not to:
+    v = out.get("show_s")
+    if isinstance(v, str) and v.strip().isascii() and v.strip().isdecimal() and len(v.strip()) <= 3:
+        out["show_s"] = int(v.strip())
+    # `to` as the API takes it ({"screens": [...]}, a list or one name), but never every screen from here: "all" is
+    # refused, and none at all (None, "", [], {} or {"screens": null}) means MQTT_ALERT_TO or nowhere.
+    to = out.get("to")
+    screens = to.get("screens") if isinstance(to, dict) else to
+    if screens == "all":
+        raise Refused('to "all" isn\'t taken by MQTT: name the screens')
+    if screens in (None, "", [], {}):
+        dflt = default_targets() if default_to is None else default_to
+        if not dflt:
             raise Refused("no to.screens (and MQTT_ALERT_TO isn't set): never every screen by default")
-        out["to"] = {"screens": to}
+        out["to"] = {"screens": dflt}
     return out
 
 
