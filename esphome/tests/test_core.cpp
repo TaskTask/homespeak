@@ -1732,6 +1732,21 @@ static void test_media() {
   CHECK_EQ(io.count("media.state"), states + 1);
   sat.handle_text(R"({"t":"media.play"})", 1512);  // no URL: ignored
   CHECK_EQ(io.media.size(), told + 1);
+  // a skip: a new stream while one plays. The board's player says PLAYING (read afresh after the play), then IDLE
+  // as the old stream closes: playing, not stopped, and no "didn't start" error 15 s later (seen Dec 24 2026)
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/f"})", 1600);
+  sat.media_state(MediaState::PLAYING, 1601);
+  sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/g"})", 1610);
+  CHECK_EQ(io.media.back(), std::string("play http://h:8765/media/g"));
+  sat.media_state(MediaState::PLAYING, 1610.1);
+  CHECK(sat.media() == MediaState::PLAYING);
+  sat.media_state(MediaState::STOPPED, 1610.6);
+  CHECK(sat.media() == MediaState::PLAYING);
+  sat.tick(1610 + Satellite::kMediaStartS + 1);
+  CHECK(sat.media() == MediaState::PLAYING);
+  CHECK(std::string(io.last("media.state")["state"] | "") == std::string("playing"));
+  sat.media_state(MediaState::STOPPED, 1700);  // the stream really ended: stopped
+  CHECK(sat.media() == MediaState::STOPPED);
 }
 
 int main() {

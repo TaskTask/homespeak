@@ -154,11 +154,14 @@ class MediaController:
         if st not in STATES:
             log.info("%s: media.state with an unknown state %r", name, str(st)[:20])
             return
+        v = m.get("volume")
+        vol = max(0, min(MAX_VOLUME, int(round(v)))) if isinstance(v, (int, float)) and not isinstance(v, bool) \
+            else d.volume
+        if st != d.state or vol != d.volume:
+            log.info("%s: music %s at volume %d", name, st, vol)
         if st != d.state:
             d.state, d.since = st, self.now()
-        v = m.get("volume")
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            d.volume = max(0, min(MAX_VOLUME, int(round(v))))
+        d.volume = vol
         d.error = _text(m.get("error")) if st == "error" else ""
         if st == "error":
             log.warning("%s: music error: %s", name, d.error or "?")
@@ -184,17 +187,27 @@ class MediaController:
                 log.warning("%s: music play without a usable stream (%s)", name, "no base" if not base else "url")
                 return
             await self.stop_sleep_sound(name)          # music replaces the sleep sound
+            if d.active:
+                # a skip (a new stream while one plays): stop the old one first. The Satellite1 firmware before
+                # this fix waits for its player's state to change after a play, and a player going from one
+                # stream straight to the next says PLAYING throughout: it stayed "buffering" and stopped the
+                # music 15 s later (seen Dec 24 2026). The stop gives it the change it waits for.
+                await self._send(name, {"t": "media.stop"})
             ctype = cmd.get("content_type") if isinstance(cmd.get("content_type"), str) else d.fmt.content_type
             sid = self.relay.open(name, src, ctype, self.remotes.get(name, ""))
             d.title, d.artist, d.album = _text(cmd.get("title")), _text(cmd.get("artist")), _text(cmd.get("album"))
             d.state, d.error, d.since = "buffering", "", self.now()
             await self._send(name, {"t": "media.play", "url": f"{base}/media/{sid}", **d.fmt.as_msg(),
                                     **({"title": d.title} if d.title else {})})
+            log.info("%s: music media.play %s… (%s %d Hz)", name, sid[:6], d.fmt.codec, d.fmt.rate)
         elif c == "pause":
+            log.info("%s: music media.pause", name)
             await self._send(name, {"t": "media.pause"})
         elif c == "resume":
+            log.info("%s: music media.resume", name)
             await self._send(name, {"t": "media.resume"})
         elif c == "stop":
+            log.info("%s: music media.stop", name)
             await self._stop_here(name)
         elif c == "volume":
             lv = cmd.get("level")
@@ -202,6 +215,7 @@ class MediaController:
                 level = max(0, min(MAX_VOLUME, int(round(lv / 10))))
                 if level != d.volume:
                     d.volume = level
+                    log.info("%s: music media.volume %d", name, level)
                     await self._send(name, {"t": "media.volume", "level": level})
         else:
             log.info("%s: unknown music command %r", name, str(c)[:20])
@@ -289,6 +303,7 @@ class MediaController:
                 new = d.volume + (1 if action == "louder" else -1)
             new = max(0, min(MAX_VOLUME, new))
             d.volume = new
+            log.info("%s: music media.volume %d", name, new)
             await self._send(name, {"t": "media.volume", "level": new})
             if self.backend is not None and self.backend.connected:
                 try:

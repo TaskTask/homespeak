@@ -739,6 +739,9 @@ void HomespeakComponent::media_play(const std::string &url) {
   }
   ESP_LOGI(TAG, "Music: playing the server's stream");
   this->media_player_->make_call().set_media_url(url).perform();
+  // A new stream while one plays (a skip): the player may say PLAYING throughout, so no change would ever be seen
+  // and the music would stay "buffering" until the start timeout stopped it. Read its state afresh next loop.
+  this->seen_media_ = media_player::MEDIA_PLAYER_STATE_NONE;
 #else
   (void) url;
 #endif

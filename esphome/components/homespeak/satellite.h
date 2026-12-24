@@ -159,6 +159,7 @@ class Satellite {
   static constexpr size_t kHeldBudget = 3 * 1024 * 1024;
   // A music stream that hasn't started playing this long after media.play is an error (the player stays idle).
   static constexpr double kMediaStartS = 15.0;
+  static constexpr double kMediaSwitchS = 3.0;   // after a media.play, the player's IDLE is the old stream closing
   // The health (`diag`, 1.10, #166) goes to the server this often while linked, and this long after a sleep sound
   // starts or stops or a download ends (once the board's audio pipeline has started or stopped), so its log shows
   // whether internal RAM steps down per relink, per play or per download.

@@ -85,6 +85,7 @@ class Feed:
         self.header: bytes | None = None
         self.chunks: collections.deque[bytes] = collections.deque()
         self.size = 0
+        self.pushed = 0
         self.dropped = 0
         self.ended = False
         self._wake = asyncio.Event()
@@ -96,6 +97,7 @@ class Feed:
             self.header = header
         self.chunks.append(data)
         self.size += len(data)
+        self.pushed += len(data)
         while self.size > FEED_MAX and len(self.chunks) > 1:      # nobody is reading: keep the newest
             old = self.chunks.popleft()
             self.size -= len(old)
@@ -341,6 +343,7 @@ class MusicAssistant:
         player = getattr(getattr(msg, "payload", None), "player", None)
         if player is None:
             return
+        log.info("%s: Sendspin stream start%s", link.device, " (a skip)" if link.end_task is not None else "")
         if link.end_task is not None:                 # an end and then a start: a skip
             link.end_task.cancel()
             link.end_task = None
@@ -378,6 +381,9 @@ class MusicAssistant:
     def _on_end(self, link: Link, c: Any, roles: list[str] | None) -> None:
         if link.client is not c or (roles is not None and "player" not in roles):
             return
+        f = link.feed
+        log.info("%s: Sendspin stream end (%s)", link.device,
+                 f"{f.pushed} bytes, {f.dropped} dropped" if f is not None else "no stream")
         if link.feed is not None:
             link.feed.end()
             link.feed = None
