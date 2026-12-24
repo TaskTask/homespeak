@@ -488,7 +488,9 @@ Two ways in, same API:
   server keeps only SHA-256 hashes, in the secret `API_TOKENS="name=<sha256>,..."` (an environment variable, like
   `DEVICE_TOKENS`). Make one with `homespeak api-token NAME` (prints the token and its entry), or hash a token you
   made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
-  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings. `--scope events` is
+  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings; it can start a firmware update
+  (`POST /api/firmware/update`, D133) when the device has Updates from Homespeak on, but not change that setting,
+  stop an update or check the feed. `--scope events` is
   only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen

@@ -55,8 +55,10 @@ OPEN = (
 # An API token can't read or change secrets (or mint itself more tokens), and can't talk to the agents: house control
 # from the page is for a signed-in person (decisions.md D26). Nor can it pair devices or see or revoke their tokens:
 # letting a device in is for a signed-in person too, whatever the token's scope.
-# /api/firmware/: turning updates on, the lock, approving and stopping an update are for a person signed in on the
+# /api/firmware/: turning updates on, stopping an update and checking the feed are for a person signed in on the
 # page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
+# The one way past it is POST /api/firmware/update with a whole-API token (no `:scope`), Ryan's D133: the API can
+# start an update as it can any other device action. Updates from Homespeak must still be on for the device.
 # A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
 # /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
 # reads the voice engine's own /api/turns with the admin password.
@@ -65,6 +67,7 @@ OPEN = (
 # and nothing else, so a whole-API token still can't. CONVERSATIONS_READ is what it reads.
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
                 "/api/conversations", "/api/reports")
+FIRMWARE_UPDATE = "/api/firmware/update"
 CONVERSATIONS_READ = re.compile(r"/api/conversations(/turns|/timers|/export|/(?!audio(/|$))[^/]+)?")
 CHAT_MAX_TEXT = 1000
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
@@ -85,6 +88,12 @@ def conversations_read(scopes: set[str], method: str, path: str) -> bool:
     """A `conversations` token's whole reach: GET (or HEAD) of the turn log's list, a conversation, its turns, the
     timer events and the export. Never a turn's audio, a write or anything else under TOKEN_DENIED."""
     return "conversations" in scopes and method in ("GET", "HEAD") and CONVERSATIONS_READ.fullmatch(path) is not None
+
+
+def firmware_update_by_token(scopes: set[str], method: str, path: str) -> bool:
+    """A whole-API token (`*`) may start a firmware update (D133): POST /api/firmware/update and nothing else under
+    /api/firmware/. A scoped token never can."""
+    return "*" in scopes and method == "POST" and path == FIRMWARE_UPDATE
 
 
 def split_token_scope(raw: str) -> tuple[str, set[str]]:
@@ -526,6 +535,8 @@ class Core:
                 raise web.HTTPUnauthorized(text="bad API token")
             if conversations_read(req["scopes"], req.method, req.path):
                 return await handler(req)
+            if firmware_update_by_token(req["scopes"], req.method, req.path):
+                return await handler(req)
             if req.path.startswith(TOKEN_DENIED):
                 raise web.HTTPForbidden(text="API tokens can't use the settings")
             if not scope_allows(req["scopes"], req.method, req.path):
@@ -937,8 +948,11 @@ class Core:
         return web.json_response({"ok": True, "saved": entry})
 
     async def firmware_update(self, req: web.Request) -> web.Response:
-        """POST {device, version}: Ryan's approval of one update, now (core/firmware_updates.py)."""
-        who = self._people_only(req)
+        """POST {device, version}: an approval of one update, now (core/firmware_updates.py), by a person signed in
+        on the page or a whole-API token (D133); the guard has already refused anyone else."""
+        who = str(req.get("user") or "")
+        if not who:
+            raise web.HTTPUnauthorized(text="sign in")
         b = await _json_object(req)
         row = self._device_or_404(str(b.get("device") or ""))
         voice_st, screens_st = await asyncio.gather(self.voice_status(), self.screens_status())

@@ -173,12 +173,14 @@ then gives up and says so.
 - **Every update is Ryan's approval.**
   - The Update button works only for a signed-in owner session on the web page (D45), with the page's CSRF check.
   - Each approval names one device and one version, and expires after 30 minutes.
-  - No voice tool, chat agent, agent API, device token or CLI command can create one, and none is added.
+  - No voice tool, chat agent, device token or CLI command can create one, and none is added. A whole-API token can
+    (D133, Dec 24 2026), through the same `POST /api/firmware/update`.
   - Each approval and result goes into `data/firmware/log.jsonl`: who, when, the device, from and to, and the
     outcome.
 - **No lock (D107).** The plan had a per-device `locked: true` that needed the device's name typed for every update.
   Ryan dropped it on 2026-12-21: **Updates from Homespeak** off is the whole protection. A device with updates off
-  is never updated, by itself, by an API token or by an agent; nightstand_dev keeps them off until Ryan turns them
+  is never updated, by itself, by an API token or by an agent (a whole-API token can start an update on a device
+  with updates on, D133, never turn them on); nightstand_dev keeps them off until Ryan turns them
   on.
 
 ## Build order and size
@@ -232,8 +234,8 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
 
 - **Homespeak, core** (`core/firmware_updates.py`). A job is `waiting → offered → downloading → restarting → trial
   → confirmed`, or `rolled_back`, `failed`, `expired` or `cancelled`. Jobs are kept in `data/firmware/jobs.json`.
-  - `POST /api/firmware/update {device, version, confirm}` starts one. It refuses an API token (only a signed-in
-    person approves). It also refuses a device with updates off,
+  - `POST /api/firmware/update {device, version, confirm}` starts one. A signed-in person or a whole-API token
+    approves (D133; a scoped token can't, and the job names the token in `approved_by`). It also refuses a device with updates off,
     any version but the newest, an image without app rollback (screens), and a second job while one is active.
   - Core downloads the image into `data/firmware/images/<sha256>.bin` and checks its size and sha256.
   - A job waits up to 30 minutes for the device to be idle. It restarts that wait while the doorbell is up or
@@ -241,7 +243,7 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
   - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
     new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
   - `PUT /api/firmware/settings {device, updates}` sets the device's `firmware:` block in devices.yaml.
-    API tokens can't reach any `/api/firmware/` path (`TOKEN_DENIED`).
+    API tokens can't reach any other `/api/firmware/` path (`TOKEN_DENIED`).
 - **Homespeak, voice** (`voice/firmware.py`).
   - The relay sends `fw.offer` and `fw.cancel` and serves `/v1/firmware/<offer>.bin` ([protocol](../protocol.md#firmware-updates)).
   - It works out what blocks an offer: a turn, the minute after one, a ringing timer or one due within 15
