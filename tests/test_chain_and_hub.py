@@ -10,7 +10,7 @@ from homespeak.voice import protocol
 from homespeak.voice.brains.base import Turn, TurnEvent, split_sentences
 from homespeak.voice.brains.chain import ChainBrain
 from homespeak.voice.brains.llm import LLMEvent, ScriptedLLM, to_anthropic_messages, to_openai_messages
-from homespeak.voice.devices.hub import Hub
+from homespeak.voice.devices.hub import VERIFY_AFTER_FRAMES, Hub
 from homespeak.voice.speech.fake import FakeSTT, FakeTTS
 from homespeak.voice.tools.base import Conversation, DeviceContext, ToolContext
 from homespeak.voice.turnlog.store import TurnLog
@@ -1406,20 +1406,31 @@ class FakeWakeCheck:
     def __init__(self, passed):
         self.passed = passed
         self.calls = []
+        self.pcm = []
 
     def check(self, pcm, word):
         self.calls.append((len(pcm), word))
+        self.pcm.append(pcm)
         return {"engine": "fake", "passed": self.passed, "ms": 1.0}
 
 
-async def _preroll_turn(hub, sat, stt_frames=12):
+# what the check hears: the 50-frame pre-roll of a 1000 ms wake and the half second after it (#186)
+CHECKED = (50 + VERIFY_AFTER_FRAMES) * 640
+
+
+def first_samples(pcm):
+    return [int.from_bytes(pcm[i:i + 2], "little", signed=True) for i in range(0, len(pcm), 640)]
+
+
+async def _preroll_turn(hub, sat, stt_frames=VERIFY_AFTER_FRAMES):
     await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
     for i in range(50):
         hub.satellite_audio(sat, 0, numbered_frame(i))
     await asyncio.sleep(0.06)
+    await feed(hub, sat, [speech_frame()] * stt_frames)
+    await asyncio.sleep(0.02)
     if sat.turn is None:
         return          # an enforced wake check already turned it down
-    await feed(hub, sat, [speech_frame()] * stt_frames)
     sat.turn.queue.put_nowait(None)
 
 
@@ -1434,7 +1445,7 @@ async def test_wake_check_passes(cfg, services, toolset, tmp_path, mode):
     sat, link = await connect(hub)
     await _preroll_turn(hub, sat)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
-    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]     # the whole pre-roll, wake word included
+    assert services.wake_check.calls == [(CHECKED, "hey_jarvis")]    # the pre-roll, wake word included, and after
     assert len(llm.requests) == 1
     rec = log_.recent(5)[0]
     assert rec.wake["verify"] == {"engine": "fake", "passed": True, "ms": 1.0, "mode": mode}
@@ -1538,8 +1549,10 @@ async def test_wake_check_waits_for_the_whole_preroll(cfg, services, toolset, tm
     for i in range(20, 50):
         hub.satellite_audio(sat, 0, numbered_frame(i))
     await asyncio.sleep(0.02)
-    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]
-    await feed(hub, sat, [speech_frame()] * 12)
+    assert services.wake_check.calls == []                  # the half second after it isn't in yet
+    await feed(hub, sat, [speech_frame()] * VERIFY_AFTER_FRAMES)
+    await asyncio.sleep(0.02)
+    assert services.wake_check.calls == [(CHECKED, "hey_jarvis")]
     sat.turn.queue.put_nowait(None)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert len(llm.requests) == 1
@@ -1561,13 +1574,58 @@ async def test_wake_check_resolves_when_the_preroll_ends_after_the_exchange_star
     await asyncio.sleep(0.08)
     assert sat.turn is not None and sat.turn.verify is None    # the exchange started and took the verdict's wait
     assert services.wake_check.calls == []
-    for i in range(46, 50):                        # the rest of the pre-roll, still as turn 0
+    for i in range(46, 50 + VERIFY_AFTER_FRAMES):  # the rest of the pre-roll and the live mic, still as turn 0
         hub.satellite_audio(sat, 0, numbered_frame(i))
     await asyncio.sleep(0.02)
-    assert services.wake_check.calls == [(50 * 640, "hey_jarvis")]
+    assert services.wake_check.calls == [(CHECKED, "hey_jarvis")]
     sat.turn.queue.put_nowait(None)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert log_.recent(5)[0].wake["verify"] == {"engine": "fake", "passed": True, "ms": 1.0, "mode": "log"}
+
+
+@pytest.mark.parametrize("renumbered", [False, True])
+async def test_wake_check_hears_the_half_second_after_the_preroll(cfg, services, toolset, tmp_path, renumbered):
+    """#186: the device can detect "hey jarvis" before the word ends, so the pre-roll alone may cut its end off and
+    the check turned real wakes down. It hears the half second after too: the device's turn-0 frames, or the turn's
+    own once it has renumbered, in order, and nothing more."""
+    cfg.turns.wake_verify = "log"
+    services.wake_check = FakeWakeCheck(True)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(50):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    assert sat.turn is not None and services.wake_check.calls == []
+    for i in range(50, 50 + VERIFY_AFTER_FRAMES + 10):
+        hub.satellite_audio(sat, sat.turn.number if renumbered else 0, numbered_frame(i))
+    await asyncio.sleep(0.02)
+    assert services.wake_check.calls == [(CHECKED, "hey_jarvis")]
+    assert first_samples(services.wake_check.pcm[0]) == list(range(50 + VERIFY_AFTER_FRAMES))
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+
+
+async def test_wake_check_runs_on_the_preroll_when_the_audio_after_it_stops(cfg, services, toolset, tmp_path,
+                                                                           monkeypatch):
+    """No more audio after the pre-roll (the mic stopped, a stalled link): once the wait runs out the check runs on
+    what there is, and an enforced rejection still ends the turn quietly."""
+    from homespeak.voice.devices import hub as hub_mod
+    monkeypatch.setattr(hub_mod, "VERIFY_WAIT_S", 0.05)
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(False)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
+    for i in range(55):
+        hub.satellite_audio(sat, 0, speech_frame())
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert services.wake_check.calls == [(55 * 640, "hey_jarvis")]
+    assert {"t": "turn_end", "turn": 1, "reason": "false_wake"} in link.text and llm.requests == []
 
 
 async def test_wake_check_not_run_for_push_to_talk_or_without_preroll(cfg, services, toolset):
