@@ -72,10 +72,15 @@ home_layout: classic    # or split. The home page (a grid page with no prev/next
 protocol 2 it takes over that panel's Home Assistant entities and their history (D127,
 [deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)). A screen setting (`PUT api/screens/<name>/settings`).
 
-`all_alerts: false` (optional; the default is true and isn't written): this screen skips banners Home Assistant sends
-to every screen (MQTT `"to": {"screens": "all"}`, D135, [deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130));
-a banner or alert that names it still shows. The device page's **Show banners sent to every screen**, and a screen
-setting. Saving it saves the screen file, so the screen engine reloads that screen's pages.
+`alert_quiet: {start: "20:00", end: "07:00"}` (optional; none by default): the screen's alert quiet hours (D136). In
+the house's time zone (voice.yaml `timezone`), not the screen's; the range may cross midnight, and the same time
+twice is all day. While they last no banner is shown on this screen, whether Home Assistant sent it to every screen
+(MQTT `"to": {"screens": "all"}`, D135, [deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130)) or names
+this one, by MQTT or by `POST /api/events`; alerts that aren't banners (with Got it, or a chip) still show. A banner
+that comes in the quiet hours isn't kept for later. The device page's **No banners from** / **Until**, and a screen
+setting (`PUT api/screens/<name>/settings` with `{"alert_quiet": {...}}`, or `null` to clear it). Saving it saves the
+screen file, so the screen engine reloads that screen's pages; the voice engine reads the key again when the file
+changes. Write the times quoted (`"20:00"`): unquoted, YAML reads 20:00 as a number (it is taken back as 20:00).
 
 They go to the screen as screen keys 5 (density, 0 comfortable, 1 compact) and 6 (home layout, 0 classic, 1 split)
 ahead of its first page after each `hello`, and again when a save changes them. A split home of more than 6 items

@@ -159,8 +159,9 @@ in a minute. Use `to_json` for the payload so a quote in a species name can't br
 **Every screen (D135).** `"to": {"screens": "all"}` (or `"to": "all"`) sends it to every screen that can show it
 now, without naming them:
 
-- a screen with a file in `screens/` that is enabled, and hasn't opted out (`all_alerts: false` in its file, the
-  device page's **Show banners sent to every screen** off);
+- a screen with a file in `screens/` that is enabled;
+- not in its alert quiet hours (`alert_quiet` in its file, the device page's **No banners from** / **Until**, D136;
+  they hold for a banner that names the screen too, so the bedroom screen shows none from 20:00 to 07:00);
 - not a nightstand at night (a screen whose device or paired voice device has `quiet: always`, in voice.yaml's
   `night:`): it stays dark, as for the doorbell (D105);
 - linked now: an offline screen is skipped, and doesn't get it when it links later;
@@ -170,8 +171,8 @@ now, without naming them:
 A dark room: the server can't see it, so a screen whose light sensor says the room is dark still gets the banner,
 and its firmware neither draws it nor turns the backlight up for it (homespeak-hardware's README, "A banner"). A
 banner never lights a dark room, and a screen that restarts in the dark stays dark. One log line counts it:
-`MQTT alert <id> to all screens: delivered to 2 (office, pi-60fbc6); skipped 3 (offline: kitchen; no banner: hall;
-opted out: nightstand)`. The rate limit, size cap, retained-message rule and `dedupe` are the same as for named
+`MQTT alert <id> to all screens: delivered to 2 (office, pi-60fbc6); skipped 3 (quiet hours: nightstand_dev;
+offline: kitchen; no banner: hall)`. The rate limit, size cap, retained-message rule and `dedupe` are the same as for named
 screens.
 
 ```yaml

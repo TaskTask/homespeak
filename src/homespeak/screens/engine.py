@@ -525,17 +525,15 @@ class ScreenEngine:
             log.warning("doorbell to the voice devices failed", exc_info=True)
 
     def all_alert_screens(self) -> tuple[list[str], dict[str, list[str]]]:
-        """Where a banner for every screen may go (MQTT `to: all`, D135): each screen with a file that is enabled, not
-        opted out (`all_alerts: false`) and not a quiet screen at night (a nightstand stays dark, D105). Returns
-        those, and the rest by why. The voice engine then keeps only the ones linked now that draw banners."""
+        """Where a banner for every screen may go (MQTT `to: all`, D135): each screen with a file that is enabled and
+        not a quiet screen at night (a nightstand stays dark, D105). Returns those, and the rest by why. The voice
+        engine then keeps only the ones out of their alert quiet hours, linked now and drawing banners."""
         self.house = _house(self.root)   # the quiet devices and the night as saved now
         ok: list[str] = []
-        skipped: dict[str, list[str]] = {"not enabled": [], "opted out": [], "quiet at night": []}
+        skipped: dict[str, list[str]] = {"not enabled": [], "quiet at night": []}
         for name, doc in sorted(self.docs.items()):
             if not doc.get("enabled"):
                 skipped["not enabled"].append(name)
-            elif doc.get("all_alerts") is False:
-                skipped["opted out"].append(name)
             elif self.quiet_now(name, doc):
                 skipped["quiet at night"].append(name)
             else:

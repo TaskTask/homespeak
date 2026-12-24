@@ -1,15 +1,18 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""A banner for every screen by MQTT (D135): `"to": {"screens": "all"}` reaches the enabled screens that haven't
-opted out, aren't quiet at night, are linked now and draw banners; the rest are skipped and counted."""
+"""A banner for every screen by MQTT (D135): `"to": {"screens": "all"}` reaches the enabled screens that are
+out of their alert quiet hours, not quiet at night, linked now and drawing banners; the rest are skipped and counted."""
 import json
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
 from aiohttp import web
 
 from homespeak.core import firmware
+from homespeak.events import quiet as q
 from homespeak.screens import mqtt_alerts
 from homespeak.screens.model import ScreenError, validate
 from homespeak.screens.mqtt_alerts import RateLimit, parse
@@ -52,18 +55,61 @@ def test_the_safeguards_still_apply_to_all():
 
 
 def test_the_summary_line():
-    assert mqtt_alerts.summary(["office"], {"offline": ["kitchen"], "opted out": [], "no banner": ["hall"]}) == \
+    assert mqtt_alerts.summary(["office"], {"offline": ["kitchen"], "quiet hours": [], "no banner": ["hall"]}) == \
         "delivered to 1 (office); skipped 2 (offline: kitchen; no banner: hall)"
     assert mqtt_alerts.summary([], {}) == "delivered to 0; skipped 0"
 
 
-# ---------------------------------------------------------------- the screen file
-def test_all_alerts_is_kept_only_when_off():
-    assert "all_alerts" not in validate("office", sample())
-    assert "all_alerts" not in validate("office", {**sample(), "all_alerts": True})
-    assert validate("office", {**sample(), "all_alerts": False})["all_alerts"] is False
-    with pytest.raises(ScreenError, match="all_alerts"):
-        validate("office", {**sample(), "all_alerts": "no"})
+# ---------------------------------------------------------------- the screen file: alert quiet hours
+def test_alert_quiet_is_kept_only_when_set_and_checked():
+    assert "alert_quiet" not in validate("office", sample())
+    assert "alert_quiet" not in validate("office", {**sample(), "alert_quiet": None})
+    doc = validate("office", {**sample(), "alert_quiet": {"start": "20:00", "end": "07:00"}})
+    assert doc["alert_quiet"] == {"start": "20:00", "end": "07:00"}
+    # unquoted in YAML, 20:00 is read as 1200 (base 60): it comes back as the time it was
+    raw = yaml.safe_load("alert_quiet: {start: 20:00, end: 07:00}")
+    assert validate("office", {**sample(), **raw})["alert_quiet"] == {"start": "20:00", "end": "07:00"}
+    for bad, why in [({"start": "20:00"}, "start and end"), ({"start": "8pm", "end": "07:00"}, "alert_quiet.start"),
+                     ({"start": "20:00", "end": "24:00"}, "alert_quiet.end"), ("20:00-07:00", "start and end"),
+                     ({"start": "20:00", "end": ""}, "alert_quiet.end")]:
+        with pytest.raises(ScreenError, match=why):
+            validate("office", {**sample(), "alert_quiet": bad})
+
+
+def la(h, m=0):
+    """Epoch seconds for Dec 24 2026 h:m in the house's time zone (the evals' house: America/Los_Angeles)."""
+    return datetime(2026, 12, 24, h, m, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp()
+
+
+@pytest.mark.parametrize("h,m,quiet", [
+    (19, 59, False), (20, 0, True), (23, 59, True), (0, 0, True), (3, 0, True), (6, 59, True), (7, 0, False),
+    (12, 0, False)])
+def test_quiet_hours_cross_midnight(h, m, quiet):
+    window = {"start": "20:00", "end": "07:00"}
+    assert q.quiet_now(window, la(h, m), "America/Los_Angeles") is quiet
+
+
+def test_quiet_hours_in_the_day_all_day_and_none():
+    day = {"start": "09:00", "end": "17:00"}
+    assert [q.quiet_now(day, la(h), "America/Los_Angeles") for h in (8, 9, 16, 17)] == [False, True, True, False]
+    assert q.quiet_now({"start": "00:00", "end": "00:00"}, la(12), "America/Los_Angeles") is True   # all day
+    assert q.quiet_now(None, la(23), "America/Los_Angeles") is False
+    # the zone matters: noon in Los Angeles is 20:00 UTC
+    assert q.quiet_now({"start": "20:00", "end": "07:00"}, la(12), "America/Los_Angeles") is False
+    assert q.quiet_now({"start": "20:00", "end": "07:00"}, la(12), "UTC") is True
+    assert q.words({"start": "20:00", "end": "07:00"}) == "20:00 to 07:00" and q.words(None) == ""
+
+
+def test_window_for_reads_the_screen_file_again_when_it_changes(tmp_path):
+    assert q.window_for(tmp_path, "office") is None
+    write_screen(tmp_path, {**sample(), "alert_quiet": {"start": "20:00", "end": "07:00"}}, name="office")
+    assert q.window_for(tmp_path, "office") == {"start": "20:00", "end": "07:00"}
+    write_screen(tmp_path, {**sample(), "alert_quiet": {"start": "21:30", "end": "06:00"}, "time_zone": "Europe/Paris"},
+                 name="office")
+    assert q.window_for(tmp_path, "office") == {"start": "21:30", "end": "06:00"}
+    (tmp_path / "screens" / "office.yaml").write_text("alert_quiet: {start: nope}\n")
+    assert q.window_for(tmp_path, "office") is None
+    assert q.window_for(tmp_path, "../etc") is None
 
 
 def screens_house(tmp_path):
@@ -72,16 +118,15 @@ def screens_house(tmp_path):
     (tmp_path / "devices.yaml").write_text(yaml.safe_dump({"devices": {
         "voice-left": {"capabilities": ["voice"], "screen": "voice_dev", "quiet": "always"}}}))
     write_screen(tmp_path, {**sample(), "topic": "office", "paired_voice": ""}, name="office")
-    write_screen(tmp_path, {**sample(), "topic": "den", "paired_voice": "", "all_alerts": False}, name="den")
     write_screen(tmp_path, {**sample(enabled=False), "topic": "attic", "paired_voice": ""}, name="attic")
 
 
-def test_the_engine_picks_enabled_screens_that_take_them_and_not_a_nightstand_at_night(tmp_path):
+def test_the_engine_picks_enabled_screens_and_not_a_nightstand_at_night(tmp_path):
     screens_house(tmp_path)
     eng, _ = engine(tmp_path, sample(), now=WHEN)          # voice_dev: the nightstand (quiet: always)
     ok, skipped = eng.all_alert_screens()
     assert ok == ["office", "voice_dev"]
-    assert skipped == {"not enabled": ["attic"], "opted out": ["den"], "quiet at night": []}
+    assert skipped == {"not enabled": ["attic"], "quiet at night": []}
     eng._now = lambda: NIGHT
     ok, skipped = eng.all_alert_screens()
     assert ok == ["office"] and skipped["quiet at night"] == ["voice_dev"]
@@ -113,7 +158,9 @@ def test_release_build_reads_the_feed(tmp_path):
 def hub(cfg, services, toolset, tmp_path, monkeypatch):
     monkeypatch.setenv("HOMESPEAK_DATA", str(tmp_path / "data"))
     feed(tmp_path)
-    return Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
+    h = Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
+    h.quiet_root = tmp_path / "config"
+    return h
 
 
 async def linked(h, name, **hello):
@@ -130,7 +177,7 @@ async def test_banner_now_keeps_linked_screens_that_draw_banners(hub):
     await linked(hub, "den", fw="dev", caps={"banner": True})
     keep, skipped = hub.banner_now(["nightstand-left", "nightstand-right", "office", "den", "kitchen"])
     assert keep == ["nightstand-left", "office", "den"]
-    assert skipped == {"offline": ["kitchen"], "no banner": ["nightstand-right"]}
+    assert skipped == {"quiet hours": [], "offline": ["kitchen"], "no banner": ["nightstand-right"]}
 
 
 async def test_the_control_api_sends_it_only_to_those(hub, cfg, services, aiohttp_client):
@@ -147,7 +194,7 @@ async def test_the_control_api_sends_it_only_to_those(hub, cfg, services, aiohtt
                                                        "reach": "banner_now"})
     body = await r.json()
     assert r.status == 202 and body["delivered"] == ["nightstand-left"]
-    assert body["skipped"] == {"offline": ["x"], "no banner": ["nightstand-right"]}
+    assert body["skipped"] == {"quiet hours": [], "offline": ["x"], "no banner": ["nightstand-right"]}
     assert [m["t"] for m in left.text if m["t"] == "notice"] == ["notice"]
     assert not [m for m in right.text if m["t"] == "notice"]
     # it is up for nightstand-left only: the other screen linking again (on new firmware) doesn't get it
@@ -165,6 +212,37 @@ async def test_the_control_api_sends_it_only_to_those(hub, cfg, services, aiohtt
     assert r.status == 422
     r = await ctl.post("/events", headers=auth, json={"via": "x", "reach": "everyone", "event": ev})
     assert r.status == 422
+
+
+async def test_quiet_hours_hold_for_a_banner_to_all_and_one_that_names_the_screen(hub, services):
+    from homespeak.events import parse_event
+    write_screen(hub.quiet_root, {**sample(), "alert_quiet": {"start": "20:00", "end": "07:00"}},
+                 name="nightstand-left")
+    left = await linked(hub, "nightstand-left", fw=BANNER_FW)
+    right = await linked(hub, "nightstand-right", fw=BANNER_FW)
+    banners = lambda link: [m for m in link.text if m["t"] == "notice"]   # noqa: E731
+    services.now.t = la(21)                                            # 9 pm: the bedroom's quiet hours
+    keep, skipped = hub.banner_now(["nightstand-left", "nightstand-right"])
+    assert keep == ["nightstand-right"] and skipped["quiet hours"] == ["nightstand-left"]
+    named = parse_event({**BIRD, "show": "banner", "to": {"screens": ["nightstand-left", "nightstand-right"]}},
+                        "x", services.now())
+    await hub.events.add(named)
+    assert not banners(left) and len(banners(right)) == 1
+    # nor when it links again while that banner is up
+    again = await linked(hub, "nightstand-left", fw=BANNER_FW)
+    assert not banners(again)
+    # an alert that isn't a banner still shows (quiet hours are for banners)
+    card = parse_event({"title": "Leak under the sink", "to": {"screens": ["nightstand-left"]}}, "x", services.now())
+    await hub.events.add(card)
+    assert [m["id"] for m in banners(again)] == [card.id]
+    # in the morning the bedroom gets banners again
+    services.now.t = la(7, 30)
+    keep, _ = hub.banner_now(["nightstand-left", "nightstand-right"])
+    assert keep == ["nightstand-left", "nightstand-right"]
+    late = parse_event({**BIRD, "show": "banner", "dedupe": "", "to": {"screens": ["nightstand-left"]}}, "x",
+                       services.now())
+    await hub.events.add(late)
+    assert banners(again)[-1]["id"] == late.id
 
 
 # ---------------------------------------------------------------- the whole MQTT path
@@ -193,27 +271,31 @@ async def test_an_mqtt_message_for_all_goes_to_the_picked_screens_with_one_log_l
     assert len(got) == 1 and got[0]["reach"] == "banner_now"
     assert got[0]["event"]["to"] == {"screens": ["office", "voice_dev"]}
     line = [r.getMessage() for r in caplog.records if "all screens" in r.getMessage()][-1]
-    assert "delivered to 1 (office); skipped 3 (offline: voice_dev; not enabled: attic; opted out: den)" in line
+    assert "delivered to 1 (office); skipped 2 (offline: voice_dev; not enabled: attic)" in line
     # at night the nightstand isn't even asked; with nobody left, nothing is posted
     eng._now = lambda: NIGHT
-    write_screen(tmp_path, {**sample(), "topic": "office", "paired_voice": "", "all_alerts": False}, name="office")
+    write_screen(tmp_path, {**sample(enabled=False), "topic": "office", "paired_voice": ""}, name="office")
     eng.load()
     with caplog.at_level(logging.INFO, logger=service.log.name):
         await ctl._on_mqtt_alert(json.dumps({**BIRD, "to": {"screens": "all"}}).encode(), False)
     assert len(got) == 1
     line = [r.getMessage() for r in caplog.records if "all screens" in r.getMessage()][-1]
-    assert "delivered to 0; skipped 4 (not enabled: attic; opted out: den, office; quiet at night: voice_dev)" in line
+    assert "delivered to 0; skipped 3 (not enabled: attic, office; quiet at night: voice_dev)" in line
 
 
-def test_the_settings_api_turns_all_alerts_off_and_on(tmp_path):
-    from homespeak.core.store import Store
+def test_the_settings_api_sets_and_clears_alert_quiet(tmp_path):
+    from homespeak.core.store import Store, StoreError
     from homespeak.importer import import_voice
     from test_screens import HOUSE, LIVE_ENV
     cfg = tmp_path / "config"
     import_voice(HOUSE, cfg, env=LIVE_ENV)
     write_screen(cfg, sample())
     store = Store(cfg)
-    store.save_screen_settings("voice_dev", {"all_alerts": False}, "test")
-    assert yaml.safe_load((cfg / "screens" / "voice_dev.yaml").read_text())["all_alerts"] is False
-    store.save_screen_settings("voice_dev", {"all_alerts": True}, "test")
-    assert "all_alerts" not in yaml.safe_load((cfg / "screens" / "voice_dev.yaml").read_text())
+    store.save_screen_settings("voice_dev", {"alert_quiet": {"start": "20:00", "end": "07:00"}}, "test")
+    saved = yaml.safe_load((cfg / "screens" / "voice_dev.yaml").read_text())
+    assert saved["alert_quiet"] == {"start": "20:00", "end": "07:00"}     # quoted: it reads back as text
+    assert q.window_for(cfg, "voice_dev") == {"start": "20:00", "end": "07:00"}
+    with pytest.raises(StoreError, match="alert_quiet.end"):
+        store.save_screen_settings("voice_dev", {"alert_quiet": {"start": "20:00", "end": "7pm"}}, "test")
+    store.save_screen_settings("voice_dev", {"alert_quiet": None}, "test")
+    assert "alert_quiet" not in yaml.safe_load((cfg / "screens" / "voice_dev.yaml").read_text())
