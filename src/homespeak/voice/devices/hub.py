@@ -64,6 +64,8 @@ VERIFY_AFTER_FRAMES = 25     # the wake check hears the pre-roll and the 500 ms 
                              # come before the wake word ends, and the check finds no word whose end is cut off
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
 SPEAKER_PROMPT_WAIT_S = 0.5  # brief wait after STT so a matched voiceprint can override {human} on this turn
+TEXT_TURN_MAX = 1000          # a typed command into a device's session (D134): at most this many characters
+TYPED_UNCHECKED = "sent as text through the API, not spoken"   # its Speaker: line; nobody is identified
 _IMAGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -331,6 +333,14 @@ def _meter(tts: Any) -> tuple[dict[str, str], dict[str, Any]]:
     """(meter, synthesize's kwargs): a voice that says which voice spoke (Fish may fall back) fills the meter."""
     meter: dict[str, str] = {}
     return meter, ({"meter": meter} if getattr(tts, "takes_meter", False) else {})
+
+class TextTurnRefused(Exception):
+    """A typed command the device can't take now (Hub.text_turn, D134): `code` is offline, muted or busy."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
 
 class Hub:
     def __init__(self, cfg: Config, services: Services, toolset: ToolSet, brain_factory: BrainFactory,
@@ -1135,7 +1145,7 @@ class Hub:
             await self.start_turn(sat, tap=False, wake=wakes[winner])
 
     async def start_turn(self, sat: Satellite, tap: bool = False, wake: dict[str, Any] | None = None,
-                         alert: bool = False) -> ActiveTurn | None:
+                         alert: bool = False, text: str | None = None) -> ActiveTurn | None:
         # a wake's held audio belongs to this turn or to none: never kept for a later one
         pending, sat.pending = sat.pending, None
         if sat.muted or sat.turn:
@@ -1151,6 +1161,15 @@ class Hub:
             at.task = asyncio.create_task(self._run_alert(at))
             return at
         self.last_room = sat.cfg.room
+        if text is not None:
+            # a typed command (D134): no listening, straight to thinking; the mic frames the device streams after
+            # turn_start are not heard (only the listening phase queues them), and no follow-up window opens
+            at.phase = "thinking"
+            await sat.send(msg("turn_start", turn=at.number))
+            await sat.send(msg("thinking"))
+            await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
+            at.task = asyncio.create_task(self._run_text(at, text))
+            return at
         # the held audio goes into the turn before anything is awaited: frames that arrive while a send waits
         # then come after it, in order (review on #100)
         if pending is not None and not tap and wake and "pre_ms" in wake:
@@ -1173,6 +1192,48 @@ class Hub:
         await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
         at.task = asyncio.create_task(self._run(at))
         return at
+
+    async def text_turn(self, name: str, text: str, by: str = "") -> dict[str, Any]:
+        """A typed command into a device's voice session, as if it had been said there (D134): one exchange on the
+        device's agent and conversation, the reply spoken on the device and shown on its screen, then the turn ends
+        (no follow-up window). `by` (the API token's name) goes into the turn log's wake. Raises TextTurnRefused when
+        the device is not linked, is muted, or has a turn open; returns what was heard, said and done."""
+        sat = self.satellites.get(name)
+        if sat is None or not sat.helloed:
+            raise TextTurnRefused("offline", f"{name} is not connected")
+        if sat.muted:
+            raise TextTurnRefused("muted", f"{name} is muted")
+        if sat.turn is not None:
+            raise TextTurnRefused("busy", f"{name} is in a conversation")
+        t0 = time.monotonic()
+        at = await self.start_turn(sat, wake={"typed": True, **({"by": by[:64]} if by else {})}, text=text)
+        if at is None:
+            raise TextTurnRefused("busy", f"{name} is in a conversation")
+        log.info("%s: typed command%s: %r", name, f" from {by}" if by else "", text[:120])
+        if at.task is not None:
+            await asyncio.wait({at.task})      # a caller that goes away doesn't cut the device's turn short
+        rec = at.recorder.rec if at.recorder is not None else None
+        out: dict[str, Any] = {"ok": rec is not None and not rec.error, "device": name,
+                               "ended": at.end_reason or "", "ms": round((time.monotonic() - t0) * 1000)}
+        if rec is not None:
+            out.update(turn=rec.id, heard=rec.heard, reply=rec.reply, error=rec.error,
+                       tools=[{"name": c.get("name"), "args": c.get("args", {}), "result": c.get("result")}
+                              for c in rec.tool_calls])
+        return out
+
+    async def _run_text(self, at: ActiveTurn, text: str) -> None:
+        sat = at.sat
+        try:
+            await self._exchange(at, 0, typed=text)
+            if not at.cancelled.is_set():
+                await self._end_turn(sat, "done")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.exception("typed turn failed")
+            self._log_failed(at, e)
+            if sat.turn is at:
+                await self._end_turn(sat, "error")
 
     async def cancel_turn(self, sat: Satellite, reason: str = "cancelled", why: str = "") -> None:
         await self._end_turn(sat, reason, why=why)
@@ -1535,9 +1596,10 @@ class Hub:
             yield f
 
     async def _exchange(self, at: ActiveTurn, index: int, brain_name: str | None = None,
-                        follow_up_end: float | None = None) -> bool:
+                        follow_up_end: float | None = None, typed: str | None = None) -> bool:
         """One thing said and its answer. False if it was neither answered nor acted on. Sets at.closing when what
-        was said ends the conversation (endings.py), so no follow-up window opens after it."""
+        was said ends the conversation (endings.py), so no follow-up window opens after it. `typed`: the words came
+        as text (D134), not from the mic: the brain gets them without STT and nobody is identified by voice."""
         sat = at.sat
         brain_name = self._brain_key(sat.name, brain_name)
         brain = self.brain_factory(brain_name)
@@ -1692,8 +1754,8 @@ class Hub:
                     # who is talking, from what the STT heard; wait briefly so the turn prompt/context can address
                     # them by name (overriding human_name / {human} for this turn) and say how they are known, or
                     # that nobody is (a Speaker: line every turn). Never used for security checks.
-                    m, unchecked = None, self.unchecked()
-                    if sp is not None and sp.active:
+                    m, unchecked = None, self.unchecked() if typed is None else TYPED_UNCHECKED
+                    if sp is not None and sp.active and typed is None:
                         voice = (bytes(at.wake_pcm) if index == 0 else b"") + bytes(heard_pcm)   # the wake word too
                         dev.speaker_task = asyncio.create_task(sp.identify(voice))
                         unchecked = "the voice check didn't finish in time"
@@ -1753,10 +1815,11 @@ class Hub:
         tools = await self.services.turn_tools(self.toolset, self._agent(sat.name).name)     # MCP tools (#84)
         turn = Turn(id=rec.id, device=dev, tools=tools,
                     tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit,
-                    audio_in=tee(self._audio_iter(at, q, endpointed,
-                                                  words if getattr(brain, "partials", False) else None, follow_up_end)),
-                    history=list(dc.history), context=self._context(sat),
-                    cancelled=cancel, clean_text=lambda t: strip_wake(t, sat.wake_words or None),
+                    audio_in=None if typed is not None else tee(self._audio_iter(
+                        at, q, endpointed, words if getattr(brain, "partials", False) else None, follow_up_end)),
+                    text=typed, history=list(dc.history), context=self._context(sat),
+                    cancelled=cancel,
+                    clean_text=None if typed is not None else (lambda t: strip_wake(t, sat.wake_words or None)),
                     cue_pcm=self._night_cue(sat.name))
         watcher = asyncio.create_task(watch())
         verdict = asyncio.create_task(self._false_wake(at, rec)) if index == 0 and at.verify is not None else None
@@ -1769,6 +1832,10 @@ class Hub:
             else:
                 remember_reply(dc.conv, added)
                 dc.history.extend(keep_for_history(added, dc.conv))
+                said = "".join(reply_text).strip()
+                if typed is not None and said and not spoke["answer"] and not at.cancelled.is_set():
+                    # a brain that answers text with text only (the realtime one): the server says it on the device
+                    await self._say_server(at, said, recorder, speak_clock, spoke, "typed turn")
             dc.last = time.monotonic()
             keep_conversation(self.turnlog, sat.name, sat.name, dc)
         except asyncio.CancelledError:

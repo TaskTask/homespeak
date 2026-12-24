@@ -68,8 +68,12 @@ OPEN = (
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
                 "/api/conversations", "/api/reports")
 FIRMWARE_UPDATE = "/api/firmware/update"
+# A typed command into a device's voice session (D134): a person on the page or a whole-API token (no `:scope`),
+# never a scoped one, though `agents` otherwise opens /api/devices: this is talking to the agent on that device.
+DEVICE_SAY = re.compile(r"/api/devices/[^/]+/say")
 CONVERSATIONS_READ = re.compile(r"/api/conversations(/turns|/timers|/export|/(?!audio(/|$))[^/]+)?")
 CHAT_MAX_TEXT = 1000
+DEVICE_SAY_TIMEOUT_S = 180.0     # a typed command's turn: the answer, its tools and the reply played on the device
 CHAT_MAX_AUDIO = 30 * 16000 * 2         # 30 s of 16 kHz mono PCM16 (a device turn is at most max_turn_seconds)
 VOICE_MAX_AUDIO = 30 * 16000 * 2        # enrollment recordings, 30 s in all (under client_max_size)
 PREVIEW_MAX_TEXT = 300                  # the agent editor's voice preview (D66): a sentence or two
@@ -539,6 +543,8 @@ class Core:
                 return await handler(req)
             if req.path.startswith(TOKEN_DENIED):
                 raise web.HTTPForbidden(text="API tokens can't use the settings")
+            if DEVICE_SAY.fullmatch(req.path) and "*" not in req["scopes"]:
+                raise web.HTTPForbidden(text="only a whole-API token can talk to a device")
             if not scope_allows(req["scopes"], req.method, req.path):
                 raise web.HTTPForbidden(text="this token's scope doesn't include that")
             return await handler(req)
@@ -1278,6 +1284,26 @@ class Core:
             log.info("pairing: %s revoked device token %s", user, tid)
         return web.json_response(data, status=status)
 
+    async def device_say(self, req: web.Request) -> web.Response:
+        """POST {text}: a typed command into the device's voice session, as if said there, the reply spoken on the
+        device (D134). A person on the page or a whole-API token; the guard refused a scoped one. Answers when the
+        turn is over (what was heard, said and done), 409 when the device is offline, muted or in a conversation."""
+        who = str(req.get("user") or "")
+        if not who:
+            raise web.HTTPUnauthorized(text="sign in")
+        b = await _json_object(req)
+        text = str(b.get("text") or "").strip()
+        if not text or len(text) > CHAT_MAX_TEXT:
+            raise web.HTTPBadRequest(text=f"text is 1 to {CHAT_MAX_TEXT} characters")
+        row = self._device_or_404(req.match_info["name"])
+        voice = row.get("voice") or {}
+        if not voice.get("enabled") or not voice.get("id"):
+            return web.json_response({"ok": False, "error": f"{row['id']} has no voice"}, status=409)
+        log.info("typed command from %s to %s", who, row["id"])
+        status, data = await self._control_json("POST", f"/devices/{quote(voice['id'], safe='')}/say",
+                                                {"text": text, "by": who}, DEVICE_SAY_TIMEOUT_S)
+        return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
+
     async def device_agent(self, req: web.Request) -> web.Response:
         b = await _json_object(req)
         entry = self.store.set_device_agent(req.match_info["name"], b.get("agent") or None, req["user"])
@@ -1878,6 +1904,7 @@ class Core:
         r.add_put("/api/devices/{name}", self.save_device)
         r.add_delete("/api/devices/{name}", self.delete_device)
         r.add_put("/api/devices/{name}/agent", self.device_agent)
+        r.add_post("/api/devices/{name}/say", self.device_say)
         r.add_put("/api/default-agent", self.default_agent)
         r.add_get("/api/firmware", self.firmware_status)
         r.add_post("/api/firmware/check", self.firmware_check)
