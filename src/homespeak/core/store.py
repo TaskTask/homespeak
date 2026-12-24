@@ -91,10 +91,19 @@ def _entity_now(raw: Any) -> str:
     return text
 
 
+def _hardware(name: str, v: dict[str, Any]) -> tuple[str, str, str]:
+    """What a devices.yaml entry points at: its voice id, its screen and its roles. An update goes to that hardware,
+    so an opt-in to updates holds for it only (D133)."""
+    caps = v.get("capabilities") if isinstance(v.get("capabilities"), list) else []
+    voice = str(v.get("voice_id") or name) if "voice" in caps else ""
+    return voice, str(v.get("screen") or ""), "+".join(sorted(str(c) for c in caps))
+
+
 def _firmware_blocks(text: str | None) -> dict[str, Any]:
     """The devices whose updates from Homespeak are on in devices.yaml text ({} for none, or text that doesn't
-    parse). Only `updates` counts: anything else in a `firmware:` block (a `locked:` from before D107) changes
-    nothing."""
+    parse), each with the hardware it points at (_hardware), so a restore that moves an opted-in device to another
+    voice board or screen differs too. Only `updates` counts: anything else in a `firmware:` block (a `locked:` from
+    before D107) changes nothing."""
     try:
         doc = yaml.safe_load(text or "") or {}
     except yaml.YAMLError:
@@ -102,7 +111,7 @@ def _firmware_blocks(text: str | None) -> dict[str, Any]:
     devs = doc.get("devices") if isinstance(doc, dict) else None
     if not isinstance(devs, dict):
         return {}
-    return {str(k): True for k, v in devs.items()
+    return {str(k): _hardware(str(k), v) for k, v in devs.items()
             if isinstance(v, dict) and isinstance(v.get("firmware"), dict) and v["firmware"].get("updates") is True}
 
 class StoreError(ValueError):
@@ -1112,6 +1121,15 @@ class Store:
                         changes[f"screens/{old_screen_id}.yaml"] = self._screen_text(old_screen_id, existing_sdoc)
 
         updated["capabilities"] = caps
+        fw = updated.get("firmware")
+        was = ((existing["voice"]["id"] if existing["voice"]["enabled"] else ""),
+               (existing["display"]["screen_id"] if existing["display"]["enabled"] else "")) if existing else ("", "")
+        if isinstance(fw, dict) and fw.get("updates") is True and \
+                was != ((voice_id if voice_enabled else ""), (screen_id if display_enabled else "")):
+            # Updates were turned on for the hardware the device pointed at; another voice board or screen is not
+            # opted in (D133: an API token may start an update, so it must not get one by moving a device). A person
+            # turns them on again on the page.
+            updated["firmware"] = {**fw, "updates": False}
 
         # Assemble devices.yaml preserving order and folding any legacy shadow display record.
         new_devs: dict[str, Any] = {}

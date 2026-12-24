@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from homespeak.core.firmware_updates import FirmwareUpdates, UpdateRefused
-from homespeak.core.web import TOKEN_DENIED
+from homespeak.core.web import TOKEN_DENIED, firmware_update_by_token
 from homespeak.voice.firmware import OFFER_TTL_S, FirmwareOfferError, FirmwareRelay, blocker
 
 IMAGE = b"\xe9NSBOARD=sunton-4.3;NSAPPROLLBACK=1;1a2b3c4" + bytes(1000)
@@ -180,8 +180,8 @@ def jobs(tmp_path):
 
 async def test_only_ryan_and_only_by_the_rules(jobs):
     u, eng, clock = jobs
-    with pytest.raises(UpdateRefused, match="signed in"):
-        await u.approve(_dev(), "1a2b3c4", "api:agent")
+    with pytest.raises(UpdateRefused, match="off"):
+        await u.approve(_dev(updates=False), "1a2b3c4", "api:agent")   # a token is held to the same rules (D133)
     with pytest.raises(UpdateRefused, match="off"):
         await u.approve(_dev(updates=False), "1a2b3c4", "ryan")
     with pytest.raises(UpdateRefused, match="signed in"):
@@ -200,10 +200,83 @@ async def test_only_ryan_and_only_by_the_rules(jobs):
     assert eng.calls == []                     # nothing offered before the next tick
 
 
-def test_api_tokens_never_reach_the_update_paths():
+async def test_an_api_token_can_approve_an_update_and_is_named_on_the_job(jobs):
+    u, eng, clock = jobs
+    job = await u.approve(_dev(), "1a2b3c4", "api:agent")
+    assert job["state"] == "waiting" and job["approved_by"] == "api:agent"
+
+
+def test_only_a_whole_api_token_and_only_to_start_an_update():
+    """D133: a whole-API token may POST /api/firmware/update; settings, stopping, checking stay a person's, and a
+    scoped token never gets past TOKEN_DENIED there."""
     for p in ("/api/firmware/update", "/api/firmware/settings", "/api/firmware/jobs/x/cancel", "/api/firmware/check"):
         assert p.startswith(TOKEN_DENIED)
     assert not "/api/firmware".startswith(TOKEN_DENIED)
+    assert firmware_update_by_token({"*"}, "POST", "/api/firmware/update")
+    assert not firmware_update_by_token({"*"}, "GET", "/api/firmware/update")
+    for p in ("/api/firmware/settings", "/api/firmware/jobs/x/cancel", "/api/firmware/check", "/api/firmware/update/x"):
+        assert not firmware_update_by_token({"*"}, "POST", p), p
+    for scopes in ({"screens"}, {"agents"}, {"events"}, {"timers"}, {"conversations"}, set(),
+                   {"screens", "agents", "events", "timers", "conversations"}):
+        assert not firmware_update_by_token(scopes, "POST", "/api/firmware/update"), scopes
+
+
+async def test_the_update_endpoint_through_the_guard(tmp_path, monkeypatch, aiohttp_client):
+    """The whole way through core's guard: a whole-API token starts an update (named on it), a scoped token, no
+    sign-in and a bad token don't, and the other /api/firmware/ paths still refuse every token."""
+    from homespeak.core.auth import Sessions
+    from homespeak.core.secretstore import Secrets
+    from homespeak.core.store import Store
+    from homespeak.core.web import Core
+    from homespeak.voice.auth import hash_token
+    import shutil
+
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    monkeypatch.setenv("HOMESPEAK_DATA", str(tmp_path / "data"))
+    whole, scoped = "whole-api-token-for-tests-0123456", "screens-token-for-tests-0123456"
+    secrets = Secrets(tmp_path / "data" / "secrets.yaml", env={
+        "ADMIN_PASSWORD": "pw", "API_TOKENS": f"ci={hash_token(whole)},panel={hash_token(scoped)}:screens"})
+    core = Core(Store(tmp_path / "config"), secrets, Sessions(tmp_path / "data" / "key", lambda: "pw"),
+                control_url="http://127.0.0.1:9", screens_url="http://127.0.0.1:9")
+    approvals = []
+
+    class Updates:
+        async def approve(self, dev, version, who):
+            approvals.append((dev["id"], version, who))
+            return {"id": "j1", "device": dev["id"], "approved_by": who}
+
+        def public(self, job):
+            return job
+
+    async def same(d):
+        return d
+
+    async def empty():
+        return {}
+    core.updates = Updates()
+    monkeypatch.setattr(core, "_device_or_404", lambda d: {"id": d})
+    monkeypatch.setattr(core, "_enrich_device", lambda row, v, s: row)
+    monkeypatch.setattr(core, "_with_caps", lambda d: d)
+    monkeypatch.setattr(core, "_with_firmware", same)
+    monkeypatch.setattr(core, "voice_status", empty)
+    monkeypatch.setattr(core, "screens_status", empty)
+    api = await aiohttp_client(core.app())
+    body = {"device": "voice-left", "version": "1a2b3c4"}
+
+    r = await api.post("/api/firmware/update", json=body, headers={"Authorization": f"Bearer {whole}"})
+    assert r.status == 200 and (await r.json())["job"]["approved_by"] == "api:ci"
+    assert approvals == [("voice-left", "1a2b3c4", "api:ci")]
+    r = await api.post("/api/firmware/update", json=body, headers={"Authorization": f"Bearer {scoped}"})
+    assert r.status == 403
+    r = await api.post("/api/firmware/update", json=body, headers={"Authorization": "Bearer not-a-token"})
+    assert r.status == 401
+    r = await api.post("/api/firmware/update", json=body, headers={"X-Homespeak": "1"})
+    assert r.status == 401                                     # no sign-in: nobody unauthenticated starts one
+    for method, path in (("PUT", "/api/firmware/settings"), ("POST", "/api/firmware/jobs/j1/cancel"),
+                         ("POST", "/api/firmware/check")):
+        r = await api.request(method, path, json=body, headers={"Authorization": f"Bearer {whole}"})
+        assert r.status == 403, path
+    assert len(approvals) == 1
 
 
 async def test_a_job_waits_for_quiet_then_follows_the_device_to_confirmed(jobs, tmp_path):
@@ -326,6 +399,44 @@ def test_a_token_restore_cannot_turn_updates_on(tmp_path):
     st.restore(first["id"], "ryan")   # signed in: allowed
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
     assert row["firmware_settings"] == {"updates": True}
+
+
+def test_moving_an_opted_in_device_to_other_hardware_turns_its_updates_off(tmp_path):
+    """D133: an API token may start an update, so it must not get one by pointing an opted-in device at another voice
+    board (or screen) through a device save. Anything else saved keeps updates on."""
+    import shutil
+    from homespeak.core.store import Store
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    (tmp_path / "config" / "devices.yaml").write_text(
+        "devices:\n  voice-left: { capabilities: [voice], room: bedroom }\n")
+    st = Store(tmp_path / "config")
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.save_device("voice-left", {"name": "Left nightstand"}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": True}
+    st.save_device("voice-left", {"voice": {"enabled": True, "id": "voice-elsewhere"}}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["voice"]["id"] == "voice-elsewhere" and row["firmware_settings"] == {"updates": False}
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.save_device("voice-left", {"display": {"enabled": True, "screen_id": "screen-spare", "board": "sunton-4.3"}}, "api:agent")
+    row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
+    assert row["firmware_settings"] == {"updates": False}
+
+
+def test_a_token_restore_cannot_move_an_opted_in_device_to_other_hardware(tmp_path):
+    import shutil
+    import yaml
+    from homespeak.core.store import DEVICES_FILE, Store, StoreError
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    st = Store(tmp_path / "config")
+    doc = _devices_yaml(st)
+    doc["devices"]["voice-left"].update(voice_id="voice-elsewhere", firmware={"updates": True})
+    old = st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "voice-left on another board, updates on")
+    doc["devices"]["voice-left"].pop("voice_id")
+    st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "voice-left back on its own board, updates on")
+    with pytest.raises(StoreError, match="firmware settings"):
+        st.restore(old["id"], "api:agent", people=False)
+    st.restore(old["id"], "ryan")   # signed in: allowed
 
 
 def test_a_leftover_lock_alone_does_not_stop_a_token_restore(tmp_path):

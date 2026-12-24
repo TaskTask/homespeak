@@ -109,8 +109,8 @@ class FirmwareUpdates:
             settings = dev.get("firmware_settings") or {}
             fw = dev.get("firmware") or {}
             name = dev["id"]
-            if not who or who.startswith("api:"):
-                raise UpdateRefused("only someone signed in on the page can approve an update")
+            if not who:   # a person signed in or a whole-API token (D133); never nobody (the updater's own call)
+                raise UpdateRefused("only someone signed in or an API token can approve an update")
             if not settings.get("updates"):
                 raise UpdateRefused(f"updates from Homespeak are off for {name}; turn them on first")
             if (busy := self.active()) is not None:
