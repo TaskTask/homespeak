@@ -10,13 +10,16 @@ from __future__ import annotations
 import io
 from datetime import datetime
 
-BOARD_SIZE = {"sunton-4.3": (800, 480), "crowpanel-7": (800, 480), "waveshare-7b": (1024, 600)}
+BOARD_SIZE = {"sunton-4.3": (800, 480), "crowpanel-7": (800, 480), "waveshare-7b": (1024, 600),
+              "rpi-hdmi-1024x600": (1024, 600)}
 # Bytes per frame, under the firmware's 60 KB frame buffer (nightstand-screen core/doorbell.h kMaxFrameBytes). It was
 # 20 KB for the spare's weak Wi-Fi, but 800x480 at 20 KB left nearly every photo at the bottom of the quality steps
 # and then smoothed (the blur steps in _finish): Ryan, 2026-12-20, "all the photos look blurry". At 48 KB a busy
 # photo keeps its detail at quality 64 or more; on the spare's Wi-Fi it is on the panel in about 3 s, within the
 # 30 s the engine waits (PHOTO_ACK_TIMEOUT_S), once a minute. Frames from the SD card cost no Wi-Fi when shown.
-BUDGET = {"sunton-4.3": 48 * 1024, "crowpanel-7": 48 * 1024, "waveshare-7b": 56 * 1024}
+# The Raspberry Pi screen gets the 7B's: the frame buffer on the screen (60 KB, MAX_FRAME_BYTES) is the same code; its
+# photos from the cache are made for quality (CARD_QUALITIES) anyway.
+BUDGET = {"sunton-4.3": 48 * 1024, "crowpanel-7": 48 * 1024, "waveshare-7b": 56 * 1024, "rpi-hdmi-1024x600": 56 * 1024}
 BAND_PX = 120          # at 480 px high; scaled for taller boards
 BAND_ALPHA = 0.55
 QUALITIES = (80, 72, 64, 56, 48, 42, 36, 30)

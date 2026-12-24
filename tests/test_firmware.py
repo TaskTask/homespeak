@@ -365,3 +365,11 @@ async def test_the_real_fetch_reads_the_whole_body(tmp_path, aiohttp_server):
     assert await feed._get(str(srv.make_url("/big"))) == (200, big)
     with pytest.raises(FirmwareError, match="more than"):
         await feed._get(str(srv.make_url("/huge")))
+
+
+def test_the_hardware_repo_may_publish_the_raspberry_pi_screen():
+    # The Pi screen app's image (homespeak-hardware src/linux) is the program itself, under its own board.
+    m = _manifest(SCREEN, 5, "d" * 40, [("waveshare-7b", "std", "ddddddd"), ("rpi-hdmi-1024x600", "std", "ddddddd")])
+    raw, sig = _signed(m)
+    assert [im["board"] for im in verify_manifest(raw, sig.decode(), SCREEN, key=PUB)["images"]] == \
+        ["waveshare-7b", "rpi-hdmi-1024x600"]

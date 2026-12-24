@@ -91,6 +91,10 @@ BOARDS: dict[str, dict[str, Any]] = {
     # The CrowPanel's backlight is on or off (homespeak-hardware board/backlight.cpp): no PWM in its builds.
     "crowpanel-7": {"screen.size": {"w": 800, "h": 480}, "screen.touch": True, "screen.backlight": False,
                     "screen.icons": "subset", "screen.cache": False, "ota": "homespeak"},
+    # The Raspberry Pi screen app (homespeak-hardware src/linux, item 279): the 7B's geometry on an HDMI panel whose
+    # brightness is its own dial (no software backlight), no light sensor, its photo cache on the Pi's disk.
+    "rpi-hdmi-1024x600": {"screen.size": {"w": 1024, "h": 600}, "screen.touch": True, "screen.backlight": False,
+                          "sensor.light": False, "screen.icons": "full", "ota": "homespeak"},
     "satellite1": {"mic": True, "speaker": True, "aec": True, "ota": "homespeak"},
     "voice-pe": {"mic": True, "speaker": True, "aec": True, "ota": "homespeak"},
     "voice-pe-8mb": {"mic": True, "speaker": True, "aec": True, "ota": "homespeak"},
@@ -98,6 +102,7 @@ BOARDS: dict[str, dict[str, Any]] = {
             "ota": "app"},
 }
 BOARD_LABELS = {"sunton-4.3": "Sunton 4.3\"", "waveshare-7b": "Waveshare 7B", "crowpanel-7": "CrowPanel 7.0",
+                "rpi-hdmi-1024x600": "Raspberry Pi screen",
                 "satellite1": "Satellite1", "voice-pe": "Voice PE", "voice-pe-8mb": "Voice PE", "mac": "the Mac app"}
 
 

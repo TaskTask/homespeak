@@ -1725,3 +1725,11 @@ def test_import_makes_a_group_of_hidden_cards_whose_second_buttons_go_round():
     # one way only (the bedroom's AC -> Floors, Floors back by its up arrow): no group
     panel["hiddenCards"] = [thermo("ac", "floors"), thermo("floors")]
     assert "page_groups" not in panel_to_screen("voice_dev", panel, {})
+
+
+def test_a_screen_file_may_name_the_raspberry_pi_board():
+    from homespeak.screens.model import ScreenError, validate
+    doc = {**sample(), "board": "rpi-hdmi-1024x600"}
+    assert validate("pi-60fbc6", doc, strict=True)["board"] == "rpi-hdmi-1024x600"
+    with pytest.raises(ScreenError, match="board must be one of"):
+        validate("pi-60fbc6", {**sample(), "board": "rpi"})

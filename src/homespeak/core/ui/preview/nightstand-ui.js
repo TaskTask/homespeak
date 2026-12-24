@@ -12,6 +12,8 @@ export const BOARDS = {
   "sunton-4.3": { label: "Sunton 4.3\" (800×480)", geometry: "800x480", icons: "mdi.ttf" },
   "crowpanel-7": { label: "Elecrow CrowPanel 7.0 (800×480)", geometry: "800x480", icons: "mdi_subset.ttf" },
   "waveshare-7b": { label: "Waveshare 7B (1024×600)", geometry: "1024x600", icons: "mdi.ttf" },
+  // The Raspberry Pi screen app (homespeak-hardware src/linux) draws the 7B's geometry with the full icon font.
+  "rpi-hdmi-1024x600": { label: "Raspberry Pi screen (1024×600)", geometry: "1024x600", icons: "mdi.ttf" },
 };
 
 // The boards whose panel is `screen` ("800x480", as the startup event's screen= says).
