@@ -18,7 +18,7 @@ from homespeak.voice.app import music_assistant_from_env
 from homespeak.voice.media.backend import BackendError
 from homespeak.voice.media.controller import MediaController
 from homespeak.voice.media.formats import choose, parse_media_caps
-from homespeak.voice.media.music_assistant import (Feed, MusicAssistant, UNREACHABLE, make_sendspin_client,
+from homespeak.voice.media.music_assistant import (Feed, MusicAssistant, UNREACHABLE, is_ours, make_sendspin_client,
                                                    sendspin_url, wav_header)
 
 SAT1 = {"formats": ["flac", "mp3", "wav"], "rates": [16000, 44100, 48000], "channels": 2, "buffer_s": 7}
@@ -55,6 +55,8 @@ class FakeSendspin:
 
     async def disconnect(self):
         self.disconnected = True
+        if getattr(self, "hang", False):              # Music Assistant never answers the goodbye
+            await asyncio.sleep(3600)
 
     async def send_player_state(self, **kw):
         self.states.append(kw)
@@ -168,6 +170,50 @@ async def test_a_device_with_media_becomes_a_sendspin_player(rig):
     assert c.key_path.name == "sat.key"
     assert rig.ma.links["sat"].player_id == "upabc"          # Music Assistant's universal player, found
     assert all(a == f"Bearer {TOKEN}" for a in rig.api.auth)
+
+
+# Music Assistant 2.11.2's players/all for a Homespeak client (seen Dec 24 2026): the client is a native Sendspin
+# player, with no universal player around it
+MA_211_PLAYERS = [
+    {"player_id": "media_player.sat1", "provider": "hass_players", "type": "player",
+     "output_protocols": [{"output_protocol_id": "native", "protocol_domain": "hass_players", "is_native": True}]},
+    {"player_id": "upold", "provider": "sendspin", "type": "player", "available": False,
+     "protocols": [{"protocol_id": "peer-old", "domain": "sendspin", "role": "audio"}],
+     "device_info": {"identifiers": {}},
+     "output_protocols": [{"output_protocol_id": "peer-old", "protocol_domain": "sendspin", "is_native": False}]},
+    {"player_id": "up91d3deaf", "provider": "sendspin", "type": "player", "available": True,
+     "protocols": [{"protocol_id": "peer-1", "domain": "sendspin", "provider": "sendspin", "role": "native"}],
+     "device_info": {"model": "Homespeak device", "identifiers": {"uuid": "peer-1"}},
+     "output_protocols": [{"output_protocol_id": "native", "protocol_domain": "sendspin", "is_native": True}]},
+]
+
+
+@pytest.mark.parametrize("players,want", [
+    (MA_211_PLAYERS, "up91d3deaf"),                                                       # 2.11: native
+    ([{"player_id": "peer-1", "provider": "sendspin", "output_protocols": []},          # 2.10: never the
+      {"player_id": "upabc", "provider": "universal_player",                            # protocol player
+       "output_protocols": [{"output_protocol_id": "peer-1"}]}], "upabc"),
+    ([{"player_id": "peer-1", "provider": "sendspin",                                   # its own protocol
+       "protocols": [{"protocol_id": "peer-1", "role": "native"}]}], ""),               # player: not it
+    ([{"player_id": "upx", "provider": "sendspin", "device_info": {"identifiers": {"uuid": "peer-1"}}}], "upx"),
+    ([{"player_id": "upy", "provider": "sendspin",
+       "protocols": [{"protocol_id": "peer-1", "role": "audio"}]}], ""),                # another's output
+    ([{"player_id": "upz", "provider": "airplay",
+       "output_protocols": [{"output_protocol_id": "peer-1"}]}], ""),
+])
+def test_which_music_assistant_player_is_the_devices(players, want):
+    got = [p["player_id"] for p in players if is_ours(p, "peer-1")]
+    assert got == ([want] if want else [])
+
+
+async def test_on_music_assistant_211_the_native_sendspin_player_is_found(rig):
+    rig.api.players = MA_211_PLAYERS
+    link = rig.ma.links["sat"]
+    link.player_id = ""
+    assert await rig.ma._find_player(link) == "up91d3deaf"
+    await rig.mc.play("sat", "Kind of Blue", "album", None)
+    assert ("player_queues/play_media", {"queue_id": "up91d3deaf", "media": "am://album/2",
+                                         "option": "replace"}) in rig.api.calls
 
 
 def test_the_sendspin_url_comes_from_the_api_url():
@@ -375,6 +421,15 @@ async def test_volume_both_ways(rig):
     assert c.states[-1]["volume"] == 30
     await rig.mc.device_state("sat", {"state": "playing", "volume": 5})
     assert c.states[-1]["volume"] == 50
+
+
+async def test_a_goodbye_music_assistant_never_answers_doesnt_hold_the_shutdown(rig, monkeypatch):
+    import homespeak.voice.media.music_assistant as mod
+    monkeypatch.setattr(mod, "DISCONNECT_S", 0.2)
+    rig.client.hang = True
+    t0 = asyncio.get_running_loop().time()
+    await asyncio.wait_for(rig.mc.close(), 5)
+    assert rig.client.disconnected and asyncio.get_running_loop().time() - t0 < 1
 
 
 async def test_the_device_going_takes_its_player_away(rig):

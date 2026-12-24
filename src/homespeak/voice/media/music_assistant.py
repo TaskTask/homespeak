@@ -6,8 +6,9 @@ Music Assistant 2.10 plays to its own players over Sendspin, the Open Home Found
 dials `ws://<music assistant>:8927/sendspin` and Music Assistant pushes it the stream (`stream/start` with the
 format, then audio frames, `stream/end`). Homespeak is that player, one per device that says `caps.media`: a
 Sendspin client (aiosendspin) named after the device, with a key of its own kept in the data directory, so the
-device stays the same player in Music Assistant across restarts. Music Assistant wraps each in a "universal
-player" (`up…`), whose queue is what Homespeak plays to.
+device stays the same player in Music Assistant across restarts. Homespeak plays to that player's queue: in
+Music Assistant 2.10 a "universal player" (`up…`) wrapped around it, in 2.11 the native Sendspin player (`up…`)
+itself (`is_ours`).
 
 - **Music goes to the device as one FLAC stream.** Sendspin's FLAC frames, after the STREAMINFO header Music
   Assistant sends with `stream/start`, are a FLAC file as it streams: the relay (relay.py) serves them at
@@ -55,6 +56,7 @@ SWITCH_LINGER = 1.0          # s: on a skip the old stream goes on this long (th
 PAUSE_WINDOW = 10.0          # s: an end this soon after Homespeak asked for a pause is that pause
 FEED_MAX = 8 * 1024 * 1024   # bytes held for a device that isn't reading (then the oldest go)
 BUFFER_CAPACITY = 512_000    # bytes Music Assistant may send ahead (about 4 s of FLAC)
+DISCONNECT_S = 2.0           # s: a Sendspin goodbye that takes longer is dropped
 PLAYER_WAIT = 20.0           # s: how long a new player waits for Music Assistant's universal player
 RETRY = (2, 5, 15, 30, 60)   # s between Sendspin reconnects
 KINDS = {"artist": "artist", "album": "album", "track": "track", "playlist": "playlist", "radio": "radio"}
@@ -69,6 +71,29 @@ def sendspin_url(url: str) -> str:
     host = u.hostname or "localhost"
     h = f"[{host}]" if ":" in host else host
     return f"ws://{h}:{SENDSPIN_PORT}/sendspin"
+
+
+def is_ours(p: dict[str, Any], peer_id: str) -> bool:
+    """Whether Music Assistant's player `p` is the one to play to for the Sendspin client `peer_id`.
+
+    - Music Assistant 2.10: a universal player (`up…`, made about 15 s after a new client first connects) whose
+      `output_protocols` list the client. The client's own protocol player (its id is the peer id) takes no
+      play_media (a 500), so it is never the one.
+    - Music Assistant 2.11: the client is a native Sendspin player (`up…`, provider `sendspin`): the client is its
+      `protocols` entry with role `native`, and its device identifier. No universal player is made.
+    """
+    if not peer_id or not p.get("player_id") or p.get("player_id") == peer_id:
+        return False
+    if p.get("provider") == "universal_player":
+        return any(isinstance(o, dict) and o.get("output_protocol_id") == peer_id
+                   for o in p.get("output_protocols") or [])
+    if p.get("provider") == "sendspin":
+        if any(isinstance(x, dict) and x.get("protocol_id") == peer_id and x.get("role") == "native"
+               for x in p.get("protocols") or []):
+            return True
+        ids = (p.get("device_info") or {}).get("identifiers") or {}
+        return isinstance(ids, dict) and ids.get("uuid") == peer_id
+    return False
 
 
 def wav_header(rate: int, channels: int, bits: int) -> bytes:
@@ -278,9 +303,10 @@ class MusicAssistant:
         link.down.set()
         if c is not None:
             try:
-                await c.disconnect()
-            except Exception as e:  # noqa: BLE001 - it is going anyway
-                log.debug("%s: Sendspin disconnect: %s", link.device, e)
+                # its goodbye waits for Music Assistant's close: never longer than this (the server's shutdown)
+                await asyncio.wait_for(c.disconnect(), DISCONNECT_S)
+            except Exception as e:  # noqa: BLE001 - it is going anyway (a timeout too)
+                log.debug("%s: Sendspin disconnect: %s", link.device, type(e).__name__)
 
     async def _run(self, link: Link) -> None:
         """Keep the device's player connected while the device is linked."""
@@ -322,8 +348,7 @@ class MusicAssistant:
             self._spawn(self._find_player(link, wait=PLAYER_WAIT))
 
     async def _find_player(self, link: Link, wait: float = 0.0) -> str:
-        """Music Assistant's universal player around the device's Sendspin player (made about 15 s after a new
-        player first connects)."""
+        """The Music Assistant player whose queue plays to the device's Sendspin client (`is_ours`)."""
         loop = asyncio.get_running_loop()
         until = loop.time() + wait
         while True:
@@ -332,9 +357,7 @@ class MusicAssistant:
             except BackendError:
                 players = []
             for p in players if isinstance(players, list) else []:
-                outs = p.get("output_protocols") or []
-                if p.get("provider") == "universal_player" and any(
-                        o.get("output_protocol_id") == link.peer_id for o in outs if isinstance(o, dict)):
+                if isinstance(p, dict) and is_ours(p, link.peer_id):
                     link.player_id = str(p.get("player_id") or "")
                     log.info("%s: Music Assistant player %s", link.device, link.player_id)
                     return link.player_id
@@ -524,8 +547,7 @@ class MusicAssistant:
         return dict(link.meta) if link is not None and link.meta else None
 
     async def close(self) -> None:
-        for link in list(self.links.values()):
-            await self.unavailable(link.device)
+        await asyncio.gather(*(self.unavailable(d) for d in list(self.links)), return_exceptions=True)
         for t in list(self._tasks):
             t.cancel()
         if self._session is not None:

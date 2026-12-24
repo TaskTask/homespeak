@@ -11,11 +11,12 @@ import json
 import logging
 import os
 import time
+import weakref
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from aiohttp import WSMsgType, web
+from aiohttp import WSCloseCode, WSMsgType, web
 
 from . import protocol
 from .auth import DeviceAuth, hash_token, new_token
@@ -62,6 +63,8 @@ DEAD_S = 30.0
 # A screen's replies can wait behind a doorbell frame on a weak Wi-Fi link (voice_dev: about 20 s for 40 KB), and the
 # screen itself calls its link dead after 45 s of silence (homespeak-hardware core/link_liveness.h): longer here.
 SCREEN_DEAD_S = 60.0
+SHUTDOWN_CLOSE_S = 2.0       # s: links that do not answer the close by then are dropped
+SHUTDOWN_TIMEOUT_S = 3.0     # s: aiohttp cancels handlers still running (a /media stream) after this
 
 
 class Server:
@@ -72,6 +75,7 @@ class Server:
         self.hub = hub
         self.turnlog = turnlog
         self.auth = auth
+        self.sockets: weakref.WeakSet[web.WebSocketResponse] = weakref.WeakSet()   # closed on shutdown
         self.ha_client = ha_client
         self.started = time.time()
         self.entity_error = ""
@@ -370,6 +374,7 @@ class Server:
             # minute per device, then 429 until the oldest is a minute old (the Devices page says so)
             return self._refuse(req, "satellite", name, 429, "too many reconnects; try again in a minute")
         ws = web.WebSocketResponse(heartbeat=None, max_msg_size=1 << 20)
+        self.sockets.add(ws)
         if not await self._open_link(req, tid, ws):
             return ws
         sat = await self.hub.satellite_connected(name, ws, req.remote or "")
@@ -415,6 +420,7 @@ class Server:
         if name not in self.cfg.screens:
             return self._refuse(req, "screen", name, 404, "unknown screen")
         ws = web.WebSocketResponse(heartbeat=None)
+        self.sockets.add(ws)
         if not await self._open_link(req, tid, ws):
             return ws
         scr = await self.hub.screen_connected(name, ws)
@@ -463,6 +469,7 @@ class Server:
         if why:
             return self._refuse(req, "pair", ip, 429, why)
         ws = web.WebSocketResponse(heartbeat=None, max_msg_size=4096)
+        self.sockets.add(ws)
         await ws.prepare(req)
         pr = None
         try:
@@ -891,8 +898,23 @@ input{{background:#222;color:#ddd;border:1px solid #444}}</style></head><body>
             return web.Response(status=403, text="cross-origin POST")
         return await handler(req)
 
+    async def close_links(self, _app: web.Application | None = None) -> None:
+        """On shutdown: every device's and screen's link closes now (1001, going away; it reconnects to the next
+        server). Left open, aiohttp waits for each link's handler (its shutdown_timeout, 60 s) and the supervisor
+        kills the server at 10 s."""
+        socks = [ws for ws in list(self.sockets) if not ws.closed]
+        if not socks:
+            return
+        done, pending = await asyncio.wait(
+            [asyncio.ensure_future(ws.close(code=WSCloseCode.GOING_AWAY, message=b"server stopping"))
+             for ws in socks], timeout=SHUTDOWN_CLOSE_S)
+        for t in pending:
+            t.cancel()
+        log.info("shutdown: closed %d link(s)%s", len(socks), f", {len(pending)} didn't answer" if pending else "")
+
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self.admin_auth])
+        app.on_shutdown.append(self.close_links)
         app.router.add_get("/signin", self.signin)
         app.router.add_post("/signin", self.signin)
         app.router.add_post("/signout", self.signout)
@@ -1241,7 +1263,7 @@ async def serve(cfg: Config, stop: asyncio.Event | None = None, reload_from=None
     if reload_from is not None:
         from .control import start_control
         control = await start_control(srv, reload_from)
-    runner = web.AppRunner(srv.app())
+    runner = web.AppRunner(srv.app(), shutdown_timeout=SHUTDOWN_TIMEOUT_S)   # the supervisor waits 10 s
     await runner.setup()
     sites = [web.TCPSite(runner, cfg.listen_host, cfg.listen_port)]
     if cfg.tls.enabled:
