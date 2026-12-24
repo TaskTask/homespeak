@@ -121,7 +121,11 @@ Dec 17 2026:
 - The Raspberry Pi screen (item 279, #177 to #183, [plan](docs/plans/2026-12-23-raspberry-pi-display.md)): the frame Pi
   (hass-hub-01) off ImmichFrame onto Homespeak as a screen, the firmware's UI built natively for Linux
   (homespeak-hardware `src/linux`); the server's board `rpi-hdmi-1024x600` (#178) in this repo; the Home Assistant
-  notifications the frame shows moved onto Homespeak (#180) before the cutover (#181) (added Dec 23 2026)
+  notifications the frame shows moved onto Homespeak (#180) before the cutover (#181) (added Dec 23 2026). **Cut over**
+  Dec 23 2026 22:02 at Ryan's word: the app owns the panel as `pi-60fbc6` (firmware-38-1), ImmichFrame and the desktop
+  are off (disabled, purge after a week, #182), and the photos, the clock, the Office pages and a test banner were
+  checked on the panel. Left: Home Assistant's banners (its `home-assistant` events token and the dual run, #180), a
+  reboot of the Pi, and the one-week check (Dec 30)
 - Firmware updates from the Devices page (#53, [plan](docs/plans/firmware-updates.md)): the read-only check is live
   (steps 1 and 2). The Update button, the screens and the Satellite1 pulling the signed image over their pinned
   link, the per-device lock and Ryan's approval are live since Dec 20 2026 (`sha-da00ff0`, steps 3 to 5, D98; updates
@@ -191,7 +195,7 @@ build order for people, permissions, events and content types: [docs/roadmap.md]
 | Screen protocol 2: a page's layout sent once and cached, then small state deltas (CBOR) on the screen's wss link instead of whole pages over MQTT; about 95 % less traffic, and no page rebuild per update | Phase 2.5: **live on voice_dev** since 2026-12-16, the other screens on 1.0 (#10, [docs/screen-protocol-2.md](docs/screen-protocol-2.md)); `protocol: 2` per screen, off for every screen; 1.0 removed in phase 5 |
 | Device sensors (light, temperature and humidity, mmWave presence) reported to Home Assistant; devices, firmware updates and health in HA | Phase 3. Devices with Connected, Wi-Fi signal, Firmware, Last restart and a screen's Page by MQTT discovery from the server: **live** since Dec 23 2026 15:53 (`sha-7c8fb2b`; #75, D124; `HA_MQTT=on`, broker login `homespeak`): six devices in Home Assistant. A protocol 2 screen takes over its old panel's entities, with their history and entity IDs, once its file names the panel (`ha_legacy_panel:`, D127, #176): **live** since Dec 23 2026 16:29 (`sha-2e1b00c`), set on `nightstand-d1b804` (`voice_dev`) and `nightstand-fea44c` (`homelab_display`), whose `sensor.<panel>_firmware` moved to the Homespeak device with its history at 16:30; the other screens' old entities are not taken over. Light and backlight need the firmware's protocol 2 `sensor` message (#163); OTA with update entities later |
 | Home Assistant add-on | Phase 4 (after 4 weeks on the app with no rollback) |
-| Display boards beyond our ESP32-P4: Cheap Yellow Display (ESP32), Raspberry Pi | Phase 5 with protocol 2 (from phase 2.5) and screen classes, then per board. The Raspberry Pi is being built first, as a native Linux build of the screen firmware, not a browser kiosk (item 279, #177, D128) |
+| Display boards beyond our ESP32-P4: Cheap Yellow Display (ESP32), Raspberry Pi | Phase 5 with protocol 2 (from phase 2.5) and screen classes, then per board. The Raspberry Pi is first, as a native Linux build of the screen firmware, not a browser kiosk (item 279, #177, D128): the office frame runs it since Dec 23 2026 22:02 |
 | Calendar and mail from Google, Outlook and Fastmail as pluggable sources | Later: the calendar is a source behind `cal/` (Fastmail over CalDAV today), per person with [people](docs/design/people.md); mail is new; mail only for its owner, recognised as the speaker, and each calendar at an access level (D44, D45, [permissions](docs/design/permissions.md)) |
 | Weather | **Today** (Home Assistant's weather entity); other providers later behind the same tool |
 | Home Assistant control: switches, lights, climate, covers, locks (safe mode), scenes | **Today**; automations (run, turn on and off) later, behind the same entity list |
