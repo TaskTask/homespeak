@@ -148,11 +148,12 @@ Dec 17 2026:
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
   replacing each other, "good night" stopping it. The server side is built and tested against a fake Music
   Assistant; the Music Assistant client (each device a Sendspin player, D131) is built and checked live against the
-  house's Music Assistant 2.10 with a stand-in device (Dec 23 2026), and needs `MUSIC_ASSISTANT_URL` and
-  `MUSIC_ASSISTANT_TOKEN` in the deploy. The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
+  house's Music Assistant 2.10 with a stand-in device (Dec 23 2026), and **live** since Dec 24 2026 00:15
+  (`sha-8f04fbf`, `MUSIC_ASSISTANT_URL` and `MUSIC_ASSISTANT_TOKEN` in the deploy): the Satellite1's Sendspin player
+  connected at its relink and Music Assistant made its universal player 16 s later. The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
   music's own volume and duck): the Satellite1 runs `satellite1-056bd14` and offers its music player (FLAC 48 kHz)
-  at the Dec 23 2026 10:01 relink, with the server side live since then (`sha-056bd14`). Left: the deploy with the Music
-  Assistant variables and a test in the room with real music, then the Mac app, Voice PE and laptop (added Dec 22 2026)
+  at the Dec 23 2026 10:01 relink, with the server side live since then (`sha-056bd14`). Left: a test in the room
+  with real music, then the Mac app, Voice PE and laptop (added Dec 22 2026)
 - The Home Assistant Voice PE as a voice device (#29, [esphome/README-voice-pe.md](esphome/README-voice-pe.md),
   [plan](docs/plans/voice-pe.md)): Nabu Casa's config pinned to 26.11.0 with our component, 16 MB and 8 MB builds in
   CI beside the Satellite1; not yet flashed or tried on the hardware (added Dec 20 2026)
