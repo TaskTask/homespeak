@@ -149,7 +149,11 @@ Dec 17 2026:
   and 5 s after a sleep sound starts or stops or a sound download ends, with `heap_largest`) and the sound state in
   the log ("sound at hello", each `sound.state` change) (#166, #137): server **live** since Dec 23 2026 15:00
   (`sha-67e294c`); the device side, with #174 (the link tried again forever; a failed mDNS lookup goes back to the
-  known address), is on the dev kit (`satellite1-7c8fb2b`, relinked 2 s after the Dec 23 2026 15:53 server restart)
+  known address), is on the dev kit (`satellite1-7c8fb2b`, relinked 2 s after the Dec 23 2026 15:53 server restart). Why a
+  link ended (protocol 1.13 `diag.drop`: the client's error, internal RAM then and what was going on;
+  `diag.heap_min_during`), with sends on their own task so a slow socket doesn't drop the link (#203): server **live**
+  since Dec 24 2026 20:09 (`sha-4bbd1af`), the Satellite1 on `satellite1-4bbd1af` (its hello at that relink); no drop
+  seen since
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
@@ -167,7 +171,9 @@ Dec 17 2026:
   **live** since Dec 24 2026 01:03 (`sha-1373f97`); its firmware half is not on the board yet. A skip plays the next
   track (#194: no `media.stop` before the new `media.play`, the old stream kept 1 s so the player stops it itself; the
   firmware retries a URL its player dropped): server **live** since Dec 24 2026 14:32 (`sha-64dda4f`), and the Satellite1
-  runs `satellite1-64dda4f` (its hello at that relink); **not tried** with real music yet. The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
+  runs `satellite1-64dda4f` (its hello at that relink); **not tried** with real music yet. A play at volume 0 turns it
+  up and says so, the floor's words are fixed, every music command is `music_control`, and a Satellite1 is called by
+  its own name (#202): **live** since Dec 24 2026 20:09 (`sha-4bbd1af`). The Satellite1's side is built and host-tested (caps.media, `media.*` on its HTTP media player, the
   music's own volume and duck): the Satellite1 runs `satellite1-056bd14` and offers its music player (FLAC 48 kHz)
   at the Dec 23 2026 10:01 relink, with the server side live since then (`sha-056bd14`). Left: a test in the room
   with real music, then the Mac app, Voice PE and laptop (added Dec 22 2026)
