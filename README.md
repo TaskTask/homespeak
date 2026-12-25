@@ -136,7 +136,8 @@ Dec 17 2026:
 - A typed command into a device's voice session by API (#196, D134): `POST /api/devices/<id>/say {"text"}` runs one
   exchange there as if it were said (its agent and conversation, the reply spoken and shown on the device; 409 when
   offline, muted or in a conversation), for a person on the page or a whole-API token only. **Live** since Dec 24 2026
-  15:28 (`sha-7607603`), **not tried** on the live server yet
+  15:28 (`sha-7607603`), with the review fixes holding it to D134 (#198) live since Dec 24 2026 16:36 (`sha-d225a50`);
+  **not tried** on the live server yet
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech
@@ -156,7 +157,9 @@ Dec 17 2026:
   Assistant; the Music Assistant client (each device a Sendspin player, D131) is built and checked live against the
   house's Music Assistant 2.10 with a stand-in device (Dec 23 2026), and **live** since Dec 24 2026 00:15
   (`sha-8f04fbf`, `MUSIC_ASSISTANT_URL` and `MUSIC_ASSISTANT_TOKEN` in the deploy): the Satellite1's Sendspin player
-  connected at its relink and Music Assistant made its universal player 16 s later. A skip no longer stops after
+  connected at its relink and Music Assistant made its universal player 16 s later. On Music Assistant 2.11 the
+  player is found by its native Sendspin player and the voice server stops at once (#199): **live** since Dec 24 2026
+  16:36 (`sha-d225a50`), the Satellite1's player found at its relink. A skip no longer stops after
   15 s (#192: a new stream while music plays is `media.stop` then `media.play`; media state logged at INFO): server
   **live** since Dec 24 2026 01:03 (`sha-1373f97`); its firmware half is not on the board yet. A skip plays the next
   track (#194: no `media.stop` before the new `media.play`, the old stream kept 1 s so the player stops it itself; the
