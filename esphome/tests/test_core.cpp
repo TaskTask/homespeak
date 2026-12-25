@@ -1393,6 +1393,15 @@ static void test_link_drop_diag() {
   sat.link_up(1710);
   CHECK_EQ(std::string(io.last("hello")["diag"]["drop"]["why"] | ""), std::string("unknown"));
   CHECK_EQ(std::string(io.last("hello")["diag"]["drop"]["during"] | ""), std::string("idle"));
+  // music stopped by the server (media.stop): a diag after it too
+  sat.handle_text(R"({"t":"media.play","url":"http://h/media/b","format":"flac"})", 1720);
+  sat.media_state(MediaState::PLAYING, 1721);
+  sat.tick(1721 + Satellite::kDiagAfterS);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("music_started"));
+  sat.handle_text(R"({"t":"media.stop"})", 1730);
+  sat.media_state(MediaState::STOPPED, 1731);
+  sat.tick(1730 + Satellite::kDiagAfterS);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("music_stopped"));
 }
 
 static void test_fw_offer() {

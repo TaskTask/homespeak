@@ -96,6 +96,7 @@ class WsLink {
   size_t out_bytes_ = 0;     // out_lock_
   esp_websocket_client_handle_t tx_client_ = nullptr;  // out_lock_: the client the sender may use
   TaskHandle_t sender_task_ = nullptr;
+  uint32_t sender_gen_ = 0;  // the generation of sender_task_ (s_sender_gen when it was made)
   bool direct_ = false;      // no sender task could be made: send on the caller, as before
   std::atomic<uint32_t> dropped_{0};
 };

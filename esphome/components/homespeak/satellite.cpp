@@ -416,6 +416,8 @@ void Satellite::handle_text(std::string_view json, double now) {
   } else if (t == "media.stop") {
     this->media_retry_ = false;
     this->io_.media_stop();
+    if (this->media_ == MediaState::PLAYING)
+      this->diag_soon_("music_stopped", now);
     if (this->media_ != MediaState::STOPPED) {
       this->media_ = MediaState::STOPPED;
       this->changed_();

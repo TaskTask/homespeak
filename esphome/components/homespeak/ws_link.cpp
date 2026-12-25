@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
@@ -13,6 +14,7 @@
 #include <freertos/task.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
+#include <sdkconfig.h>
 
 #include "pairing.h"
 #include "sha256.h"
@@ -78,14 +80,35 @@ esp_err_t pin_tls_attach(void *ssl_conf) {
 // and stays (3 KB of stack); a client that can't be queued is freed on the caller as before.
 static QueueHandle_t s_reap_queue = nullptr;
 static std::atomic<int> s_reaping{0};
-// The client the sender task is sending on right now (nullptr: none). A client is closed and freed only once the
-// sender is off it: close() takes it from the sender first (tx_client_), and the teardown waits here for the send
-// in flight, at most WsLink::kSendTimeoutMs.
-static std::atomic<esp_websocket_client_handle_t> s_tx_busy{nullptr};
+// The clients a sender task is sending on right now. A client is closed and freed only once no sender is on it:
+// close() takes it from the sender first (tx_client_), and the teardown waits here for the send in flight (at most
+// WsLink::kSendTimeoutMs, unless the send is stuck: then the teardown is abandoned, abandon_closing).
+static std::mutex s_busy_lock;
+static std::multiset<esp_websocket_client_handle_t> s_busy;
+// Bumped by abandon_closing: a sender of an older generation is stuck too, so the next open() starts a new one and
+// the old one stops for good once its send returns.
+static std::atomic<uint32_t> s_sender_gen{0};
+
+static void set_busy(esp_websocket_client_handle_t c, bool on) {
+  std::lock_guard<std::mutex> g(s_busy_lock);
+  if (on) {
+    s_busy.insert(c);
+  } else {
+    auto it = s_busy.find(c);
+    if (it != s_busy.end())
+      s_busy.erase(it);
+  }
+}
 
 static void wait_sender_off(esp_websocket_client_handle_t c) {
-  while (s_tx_busy.load() == c)
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> g(s_busy_lock);
+      if (s_busy.count(c) == 0)
+        return;
+    }
     vTaskDelay(pdMS_TO_TICKS(10));
+  }
 }
 
 static void reap_task(void *arg) {
@@ -130,6 +153,7 @@ void WsLink::abandon_closing() {
   // lowers the count, which is floored at 0 here.
   s_reap_queue = nullptr;
   s_reaping.store(0);
+  s_sender_gen.fetch_add(1);  // its client's sender may be stuck in the same send: the next open() starts another
 }
 
 // ------------------------------------------------------------------------------------------------------ the link
@@ -184,31 +208,43 @@ bool WsLink::open(const std::string &uri, const std::string &headers) {
 // The sender: one task for the device's life, its stack in PSRAM where there is some (it only sends: no flash
 // access), else in internal RAM.
 bool WsLink::start_sender_() {
-  if (this->sender_task_ != nullptr)
+  const uint32_t gen = s_sender_gen.load();
+  if (this->sender_task_ != nullptr && this->sender_gen_ == gen)
     return true;
+  this->sender_gen_ = gen;  // read by the new task as its own
+  this->sender_task_ = nullptr;
+#if CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY
   if (xTaskCreatePinnedToCoreWithCaps(&WsLink::sender_, "hs_ws_tx", 6144, this, 5, &this->sender_task_,
                                       tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
     return true;
   this->sender_task_ = nullptr;
+#endif
   return xTaskCreate(&WsLink::sender_, "hs_ws_tx", 6144, this, 5, &this->sender_task_) == pdPASS;
 }
 
 void WsLink::sender_(void *arg) {
   auto *self = static_cast<WsLink *>(arg);
+  const uint32_t mine = self->sender_gen_;
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
     for (;;) {
+      if (mine != s_sender_gen.load()) {
+        // given up (it was stuck): a newer sender has the queue. This one stops for good; its stack is lost, as
+        // the abandoned teardown's clients are.
+        for (;;)
+          vTaskSuspend(nullptr);
+      }
       Out o;
       esp_websocket_client_handle_t c = nullptr;
       {
         std::lock_guard<std::mutex> g(self->out_lock_);
-        if (self->out_.empty() || self->tx_client_ == nullptr)
+        if (mine != s_sender_gen.load() || self->out_.empty() || self->tx_client_ == nullptr)
           break;
         o = std::move(self->out_.front());
         self->out_.pop_front();
         self->out_bytes_ -= std::min(self->out_bytes_, o.len);
         c = self->tx_client_;
-        s_tx_busy.store(c);  // under out_lock_: close() can't take the client between the read and this
+        set_busy(c, true);  // under out_lock_: close() can't take the client between the read and this
       }
       if (esp_websocket_client_is_connected(c)) {
         const auto n = static_cast<int>(o.len);
@@ -218,7 +254,7 @@ void WsLink::sender_(void *arg) {
         else
           esp_websocket_client_send_text(c, o.data.get(), n, t);
       }
-      s_tx_busy.store(nullptr);
+      set_busy(c, false);
     }
   }
 }
@@ -281,6 +317,7 @@ void WsLink::close() {
     this->current_ = nullptr;
     this->events_.clear();
     this->partial_.clear();
+    this->last_error_.clear();  // a reason is this client's only
   }
   {
     // the sender lets go of it (a send in flight finishes first, on the teardown task)
@@ -346,7 +383,8 @@ static std::string drop_reason(int32_t id, const esp_websocket_event_data_t *d, 
       std::snprintf(buf, sizeof(buf), "server close");
       break;
     default:
-      std::snprintf(buf, sizeof(buf), "%s", id == WEBSOCKET_EVENT_CLOSED ? "closed" : "disconnected");
+      std::snprintf(buf, sizeof(buf), "%s",
+                    id == WEBSOCKET_EVENT_CLOSED ? "closed" : id == WEBSOCKET_EVENT_ERROR ? "error" : "disconnected");
       break;
   }
   std::string out = buf;
@@ -402,7 +440,7 @@ void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *ev
         self->last_error_ = short_error(std::string(d->data_ptr, static_cast<size_t>(d->data_len)));
       if (d->error_handle.esp_ws_handshake_status_code != 0)
         self->push_locked_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
-      self->push_locked_(Event{Event::DISCONNECTED, "error: " + self->last_error_, 0});
+      self->push_locked_(Event{Event::DISCONNECTED, drop_reason(id, d, self->last_error_), 0});
       break;
     case WEBSOCKET_EVENT_DATA: {
       if (d == nullptr)
