@@ -23,7 +23,7 @@ async def test_a_linked_device_doesnt_hold_the_shutdown(running):  # noqa: F811
         took = time.monotonic() - t0
         assert took < 3, f"shutdown took {took:.1f} s"
         m = await asyncio.wait_for(ws.receive(), 2)
-        assert m.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED) and ws.close_code == 1001   # going away
+        assert m.type == aiohttp.WSMsgType.CLOSE and m.data == 1001         # going away
         await ws.close()
 
 
@@ -44,6 +44,10 @@ async def test_the_whole_shutdown_fits_in_the_supervisors_10_s(running, monkeypa
                                    headers={"Authorization": "Bearer tok"})
         await _hello(ws)
         t0 = time.monotonic()
-        await asyncio.wait_for(app.shutdown(stand_in, r.runner, None), 9)
+        async def boom():
+            raise RuntimeError("the control server's cleanup failed")
+        await asyncio.wait_for(app.shutdown(stand_in, r.runner, SimpleNamespace(cleanup=boom)), 9)
         assert time.monotonic() - t0 < 2
+        m = await asyncio.wait_for(ws.receive(), 2)          # the voice server still closed its links
+        assert m.type == aiohttp.WSMsgType.CLOSE and m.data == 1001
         await ws.close()

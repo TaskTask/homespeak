@@ -674,6 +674,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
                                                                      str(b.get("why") or "cancelled"))})
 
     app = web.Application(middlewares=[guard], client_max_size=2 << 20)
+    if hasattr(server, "close_links"):
+        app.on_shutdown.append(server.close_links)     # its chat sockets too, after it stops listening
     # ---------------------------------------------------------------- the turn log (core's Conversations page)
     def _turnlog():
         return getattr(server, "turnlog", None)

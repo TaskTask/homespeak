@@ -63,12 +63,12 @@ DEAD_S = 30.0
 # A screen's replies can wait behind a doorbell frame on a weak Wi-Fi link (voice_dev: about 20 s for 40 KB), and the
 # screen itself calls its link dead after 45 s of silence (homespeak-hardware core/link_liveness.h): longer here.
 SCREEN_DEAD_S = 60.0
-# Shutdown, within the supervisor's 10 s: mDNS and the Music Assistant players (2 s, together), the links' close
-# (1.5 s), then aiohttp's wait for handlers still running (a /media stream, a chat turn), twice SHUTDOWN_TIMEOUT_S at
-# most (it waits, cancels, and waits again): about 7.5 s at worst.
+# Shutdown, within the supervisor's 10 s: mDNS and the Music Assistant players (2.5 s, together), then both servers
+# at once: they stop listening, the links close (on_shutdown, 1.5 s), and aiohttp waits for handlers still running (a
+# /media stream, a chat turn) twice SHUTDOWN_TIMEOUT_S at most (it waits, cancels, and waits again): 8 s at worst.
 SHUTDOWN_CLOSE_S = 1.5       # s: links that do not answer the close by then are dropped
 SHUTDOWN_TIMEOUT_S = 2.0     # s: aiohttp cancels handlers still running after this
-SHUTDOWN_STEP_S = 2.0        # s: mDNS's goodbye and the Music Assistant players' each get this long
+SHUTDOWN_STEP_S = 2.5        # s: mDNS's goodbye and the Music Assistant players' (their own limit is 1.5 s)
 
 
 class Server:
@@ -1310,5 +1310,8 @@ async def shutdown(srv: Any, runner: web.AppRunner, control: web.AppRunner | Non
     if srv.services.media is not None:
         steps.append(_bounded("Music Assistant", srv.services.media.close(), SHUTDOWN_STEP_S))  # players' goodbye
     await asyncio.gather(*steps)
-    await srv.close_links()                 # the devices', screens' and chat's links, both servers
-    await asyncio.gather(*(r.cleanup() for r in (runner, control) if r is not None))
+    # both servers stop listening, then close their links (on_shutdown: close_links), then wait for handlers
+    for r in await asyncio.gather(*(r.cleanup() for r in (runner, control) if r is not None),
+                                  return_exceptions=True):
+        if isinstance(r, BaseException):
+            log.info("shutdown: a server's cleanup: %s", type(r).__name__)

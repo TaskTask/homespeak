@@ -56,7 +56,7 @@ SWITCH_LINGER = 1.0          # s: on a skip the old stream goes on this long (th
 PAUSE_WINDOW = 10.0          # s: an end this soon after Homespeak asked for a pause is that pause
 FEED_MAX = 8 * 1024 * 1024   # bytes held for a device that isn't reading (then the oldest go)
 BUFFER_CAPACITY = 512_000    # bytes Music Assistant may send ahead (about 4 s of FLAC)
-DISCONNECT_S = 2.0           # s: a Sendspin goodbye that takes longer is dropped
+DISCONNECT_S = 1.5           # s: a Sendspin goodbye that takes longer is dropped (under app.SHUTDOWN_STEP_S)
 PLAYER_WAIT = 20.0           # s: how long a new player waits for Music Assistant's universal player
 RETRY = (2, 5, 15, 30, 60)   # s between Sendspin reconnects
 KINDS = {"artist": "artist", "album": "album", "track": "track", "playlist": "playlist", "radio": "radio"}
@@ -547,8 +547,10 @@ class MusicAssistant:
         return dict(link.meta) if link is not None and link.meta else None
 
     async def close(self) -> None:
-        await asyncio.gather(*(self.unavailable(d) for d in list(self.links)), return_exceptions=True)
-        for t in list(self._tasks):
-            t.cancel()
-        if self._session is not None:
-            await self._session.close()
+        try:
+            await asyncio.gather(*(self.unavailable(d) for d in list(self.links)), return_exceptions=True)
+        finally:                                   # even when the shutdown's limit cut the goodbyes short
+            for t in list(self._tasks):
+                t.cancel()
+            if self._session is not None:
+                await self._session.close()
