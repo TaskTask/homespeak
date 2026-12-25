@@ -11,6 +11,7 @@
 // were short enough for a busy Wi-Fi link, music streaming in, to end it (the Satellite1, Dec 25 2026).
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -81,9 +82,14 @@ class WsLink {
   int partial_op_ = 0;
   std::string last_error_;  // lock_: the client's last ERROR text, the reason for the DISCONNECTED after it
 
+  // A queued message: its bytes in PSRAM where there is some (internal RAM is what runs short), freed once sent.
+  struct Free {
+    void operator()(char *p) const;
+  };
   struct Out {
     bool binary = false;
-    std::string data;
+    std::unique_ptr<char, Free> data;
+    size_t len = 0;
   };
   std::mutex out_lock_;
   std::deque<Out> out_;      // out_lock_

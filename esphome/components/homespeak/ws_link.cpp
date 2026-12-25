@@ -186,11 +186,11 @@ bool WsLink::open(const std::string &uri, const std::string &headers) {
 bool WsLink::start_sender_() {
   if (this->sender_task_ != nullptr)
     return true;
-  if (xTaskCreatePinnedToCoreWithCaps(&WsLink::sender_, "hs_ws_tx", 4096, this, 5, &this->sender_task_,
+  if (xTaskCreatePinnedToCoreWithCaps(&WsLink::sender_, "hs_ws_tx", 6144, this, 5, &this->sender_task_,
                                       tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
     return true;
   this->sender_task_ = nullptr;
-  return xTaskCreate(&WsLink::sender_, "hs_ws_tx", 4096, this, 5, &this->sender_task_) == pdPASS;
+  return xTaskCreate(&WsLink::sender_, "hs_ws_tx", 6144, this, 5, &this->sender_task_) == pdPASS;
 }
 
 void WsLink::sender_(void *arg) {
@@ -206,22 +206,24 @@ void WsLink::sender_(void *arg) {
           break;
         o = std::move(self->out_.front());
         self->out_.pop_front();
-        self->out_bytes_ -= std::min(self->out_bytes_, o.data.size());
+        self->out_bytes_ -= std::min(self->out_bytes_, o.len);
         c = self->tx_client_;
         s_tx_busy.store(c);  // under out_lock_: close() can't take the client between the read and this
       }
       if (esp_websocket_client_is_connected(c)) {
-        const auto n = static_cast<int>(o.data.size());
+        const auto n = static_cast<int>(o.len);
         const TickType_t t = pdMS_TO_TICKS(kSendTimeoutMs);
         if (o.binary)
-          esp_websocket_client_send_bin(c, o.data.data(), n, t);
+          esp_websocket_client_send_bin(c, o.data.get(), n, t);
         else
-          esp_websocket_client_send_text(c, o.data.data(), n, t);
+          esp_websocket_client_send_text(c, o.data.get(), n, t);
       }
       s_tx_busy.store(nullptr);
     }
   }
 }
+
+void WsLink::Free::operator()(char *p) const { heap_caps_free(p); }
 
 size_t WsLink::room() {
   if (this->direct_)
@@ -239,7 +241,7 @@ bool WsLink::queue_(bool binary, const char *data, size_t len) {
     // full: the oldest mic audio goes first (a stall loses audio, not the link or a control message)
     for (auto it = this->out_.begin(); this->out_bytes_ + len > cap && it != this->out_.end();) {
       if (it->binary) {
-        this->out_bytes_ -= std::min(this->out_bytes_, it->data.size());
+        this->out_bytes_ -= std::min(this->out_bytes_, it->len);
         it = this->out_.erase(it);
         this->dropped_.fetch_add(1);
       } else {
@@ -251,7 +253,17 @@ bool WsLink::queue_(bool binary, const char *data, size_t len) {
         this->dropped_.fetch_add(1);
       return false;
     }
-    this->out_.push_back(Out{binary, std::string(data, len)});
+    auto *p = static_cast<char *>(heap_caps_malloc(len > 0 ? len : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (p == nullptr)
+      p = static_cast<char *>(heap_caps_malloc(len > 0 ? len : 1, MALLOC_CAP_8BIT));
+    if (p == nullptr) {
+      if (binary)
+        this->dropped_.fetch_add(1);
+      return false;
+    }
+    if (len > 0)
+      std::memcpy(p, data, len);
+    this->out_.push_back(Out{binary, std::unique_ptr<char, Free>(p), len});
     this->out_bytes_ += len;
   }
   xTaskNotifyGive(this->sender_task_);
