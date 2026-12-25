@@ -40,6 +40,7 @@ from typing import Any
 
 from ..ha.base import HAUnavailable
 from ..ha.entities import Exposed, normalize
+from ..media.controller import LOWEST_ALREADY, OFF_NOTE, WAKE_VOLUME
 from ..sounds.controller import SoundError
 from .base import Tool, ToolContext, web_tainted
 
@@ -298,6 +299,14 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except HAUnavailable as e:
         return {"error": f"That didn't work: {e}"}
     out = {"ok": True, "playing": what, "speaker": spk.names[0], "room": spk.room}
+    vol = ((ha.state(spk.entity_id) or {}).get("attributes") or {}).get("volume_level")
+    if isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 1e-6:
+        # a play at volume 0 would be silent: up to WAKE_VOLUME, and the reply says so
+        try:
+            await ha.call_service("media_player", "volume_set", {"volume_level": WAKE_VOLUME / 10}, target)
+            out.update(volume=WAKE_VOLUME, note=f"The volume was at 0, so I turned it up to {WAKE_VOLUME}.")
+        except HAUnavailable:
+            pass
     if await _stop_sleep_sound_if_here(ctx, spk):
         out["sleep_sound_stopped"] = True
     return out
@@ -314,7 +323,8 @@ async def _play_on_device(ctx: ToolContext, name: str, query: str, kind: str, by
     what = {"untrusted_title": untrusted(r["title"]), "kind": r.get("kind") or kind,
             **({"untrusted_artist": untrusted(r["artist"])} if r.get("artist") else {})}
     out: dict[str, Any] = {"ok": True, "playing": what, "speaker": "this device" if name == ctx.device.name
-                           else d.label or name, "room": d.room}
+                           else d.label or name, "room": d.room,
+                           **({"volume": r["volume"], "note": r["note"]} if r.get("note") else {})}
     if sleep_was and not ctx.services.sounds.dev(name).playing:
         out["sleep_sound_stopped"] = True
     return out
@@ -360,8 +370,7 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
         # its lowest step you can hear: not down to 0 (silent while it plays), and say so
         return {"ok": True, "action": action, "speaker": spk.names[0], "volume": 0 if vol <= 1e-6 else max(1, round(vol * 10)),
-                "note": "The music is off (volume 0)." if vol <= 1e-6 else
-                "It's already at the lowest level; 'volume 0' turns it off."}
+                "note": OFF_NOTE if vol <= 1e-6 else LOWEST_ALREADY}
     if action == "volume":
         if args.get("level") is None:
             return {"error": "volume needs a level from 0 to 10"}
@@ -515,14 +524,16 @@ def tools() -> list[Tool]:
              "speaker): 'play Norah Jones on the kitchen speaker' (query='Norah Jones', kind=artist), 'play the "
              "album Kind of Blue in the bedroom' (kind=album), 'play some jazz' or 'something relaxing' (a genre or mood: "
              "kind=genre, query='jazz'). kind=radio only when a radio station is asked for ('play KEXP', 'jazz "
-             "radio'): a station can't skip. by: the artist, when a song or album is named with one ('Come Away "
+             "radio'): a station can't skip. A result's note is what to tell them: say it as written. by: the artist, when a song or album is named with one ('Come Away "
              "With Me by Norah Jones').",
              {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": KINDS},
                                                "by": {"type": "string"}, "speaker": SPEAKER},
               "required": ["query"], "additionalProperties": False},
              play_music),
-        Tool("music_control", "Control music on a speaker: pause, resume, next, previous, stop, louder, quieter, or "
-             "volume with level 0-10. With no speaker, the one that's playing.",
+        Tool("music_control", "Control music on a speaker, this device's own included: pause, resume, next "
+             "('next', 'skip', 'next song'), previous, stop, louder, quieter ('turn it down'), or volume with level "
+             "0-10. Every music command is this tool, never ha_control. With no speaker, the one that's playing. A "
+             "result's note is what to tell them: say it as written.",
              {"type": "object", "properties": {"action": {"type": "string", "enum": list(CONTROL)},
                                                "level": {"type": "number"}, "speaker": SPEAKER},
               "required": ["action"], "additionalProperties": False},

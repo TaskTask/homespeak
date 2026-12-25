@@ -30,6 +30,10 @@ STATES = ("playing", "paused", "buffering", "stopped", "error")
 MAX_VOLUME = 10
 SWITCH_LINGER = 1.0   # s: on a skip the old stream goes on this long, for the device to stop it itself
 DEFAULT_VOLUME = 4
+WAKE_VOLUME = 3       # a play at volume 0 with no audible level known: this, not silence (Dec 25 2026)
+LOWEST_NOTE = "It's at the lowest level now. Say 'volume 0' to turn it off."
+LOWEST_ALREADY = "It's already at the lowest level. Say 'volume 0' to turn it off."
+OFF_NOTE = "The music is off at volume 0. Say a volume, like 'volume 3', to hear it."
 MAX_TEXT = 80
 NO_BACKEND = "Music on this speaker isn't set up yet: it needs Music Assistant."
 OFFLINE = "That speaker is offline."
@@ -46,6 +50,7 @@ class DevicePlayer:
     fmt: Format | None = None
     state: str = "stopped"
     volume: int = DEFAULT_VOLUME     # 0-10
+    audible: int = 0                 # the last volume above 0 it had (0: none known), for a play at volume 0
     title: str = ""                  # outside text (the music service's)
     artist: str = ""
     album: str = ""
@@ -164,6 +169,8 @@ class MediaController:
         if st != d.state:
             d.state, d.since = st, self.now()
         d.volume = vol
+        if vol > 0:
+            d.audible = vol
         d.error = _text(m.get("error")) if st == "error" else ""
         if st == "error":
             log.warning("%s: music error: %s", name, d.error or "?")
@@ -216,6 +223,8 @@ class MediaController:
                 level = max(0, min(MAX_VOLUME, int(round(lv / 10))))
                 if level != d.volume:
                     d.volume = level
+                    if level > 0:
+                        d.audible = level
                     log.info("%s: music media.volume %d", name, level)
                     await self._send(name, {"t": "media.volume", "level": level})
         else:
@@ -273,8 +282,17 @@ class MediaController:
             return {"error": "Music Assistant didn't answer."}
         if r.get("error"):
             return {"error": str(r["error"])}
-        return {"ok": True, "title": _text(r.get("title") or query), "kind": r.get("kind") or kind,
-                **({"artist": _text(r["artist"])} if r.get("artist") else {})}
+        out = {"ok": True, "title": _text(r.get("title") or query), "kind": r.get("kind") or kind,
+               **({"artist": _text(r["artist"])} if r.get("artist") else {})}
+        d = self.dev(name)
+        if d.volume == 0:
+            # a new play at volume 0 would be silent (Dec 25 2026, the Satellite1): back to the last level it was
+            # heard at, else WAKE_VOLUME, and the reply says so
+            level = d.audible or WAKE_VOLUME
+            v = await self.control(name, "volume", level)
+            if v.get("ok"):
+                out.update(volume=level, note=f"The volume was at 0, so I turned it up to {level}.")
+        return out
 
     async def stop(self, name: str) -> dict[str, Any]:
         """Stop the music here: on the device at once, and on Music Assistant's queue when it can be reached."""
@@ -296,14 +314,13 @@ class MediaController:
         d = self.dev(name)
         if change < 0 and d.volume <= 1:
             return {"ok": True, "volume": d.volume, "lowest": True,
-                    "note": "The music is off (volume 0)." if d.volume == 0 else
-                    "It's already at the lowest level; 'volume 0' turns it off."}
+                    "note": OFF_NOTE if d.volume == 0 else LOWEST_ALREADY}
         if change > 0 and d.volume >= MAX_VOLUME:
             return {"ok": True, "volume": d.volume, "loudest": True, "note": "It's already as loud as it goes."}
         new = max(1 if d.volume >= 1 else 0, min(MAX_VOLUME, d.volume + change))
         r = await self.control(name, "volume", new)
         if r.get("ok") and change < 0 and new == 1:
-            r = {**r, "lowest": True, "note": "That's the lowest level; 'volume 0' turns it off."}
+            r = {**r, "lowest": True, "note": LOWEST_NOTE}
         return r
 
     async def control(self, name: str, action: str, level: float | None = None) -> dict[str, Any]:
@@ -320,6 +337,8 @@ class MediaController:
                 return {"error": "volume needs a level from 0 to 10"}
             new = max(0, min(MAX_VOLUME, int(round(float(level)))))
             d.volume = new
+            if new > 0:
+                d.audible = new
             log.info("%s: music media.volume %d", name, new)
             await self._send(name, {"t": "media.volume", "level": new})
             if self.backend is not None and self.backend.connected:

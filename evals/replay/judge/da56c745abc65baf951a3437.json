@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly calls it a quiet week with just the usual routine items, names the standups, one-on-one and bins, and gives no day or time for each event.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says briefly that it's a quiet week with nothing special, just the usual (it may name the routine things, like the standups, in a few words). Doesn't list each event with its day and time.",
+ "said": "what's on this week",
+ "reply": "It's a quiet week, just the usual: a few work standups and a one-on-one, plus the bins going out."
+}
