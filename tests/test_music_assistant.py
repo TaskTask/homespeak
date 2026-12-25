@@ -86,6 +86,8 @@ class FakeMA:
                          "output_protocols": [{"output_protocol_id": "peer-1"}]},
                         {"player_id": "peer-1", "provider": "sendspin", "output_protocols": []}]
         self.status = 200
+        self.queue: dict = {}           # player_queues/get beyond its state (items, current_index, current_item)
+        self.search: dict | None = None     # music/search's answer, by kind, instead of the default
 
     async def handle(self, req):
         self.auth.append(req.headers.get("Authorization", ""))
@@ -96,6 +98,9 @@ class FakeMA:
         self.calls.append((cmd, args))
         if cmd == "players/all":
             return web.json_response(self.players)
+        if cmd == "music/search" and self.search is not None:
+            return web.json_response({k: v for k, v in self.search.items()
+                                      if k.rstrip("s") in args["media_types"] or k in args["media_types"]})
         if cmd == "music/search":
             return web.json_response({
                 "artists": [{"uri": "am://artist/1", "name": "Norah Jones", "media_type": "artist"}],
@@ -108,7 +113,7 @@ class FakeMA:
                            {"uri": "am://track/5", "name": "Unplayable", "is_playable": False}],
                 "playlists": [], "radio": []})
         if cmd == "player_queues/get":
-            return web.json_response({"state": self.queue_state})
+            return web.json_response({"state": self.queue_state, **self.queue})
         return web.json_response(None)
 
     def commands(self):
@@ -403,7 +408,7 @@ async def test_the_queue_commands_go_to_music_assistant(rig):
     await settle()
     for action in ("pause", "resume", "next", "previous"):
         assert (await rig.mc.control("sat", action))["ok"]
-    assert [c for c in rig.api.commands() if c.startswith("player_queues/")][-4:] == [
+    assert [c for c in rig.api.commands() if c.startswith("player_queues/") and c != "player_queues/get"][-4:] == [
         "player_queues/pause", "player_queues/resume", "player_queues/next", "player_queues/previous"]
     assert "media.pause" in rig.dev.types()                 # paused at once, not after what the device holds
     assert (await rig.mc.stop("sat"))["ok"]
@@ -430,6 +435,75 @@ async def test_a_goodbye_music_assistant_never_answers_doesnt_hold_the_shutdown(
     t0 = asyncio.get_running_loop().time()
     await asyncio.wait_for(rig.mc.close(), 5)
     assert rig.client.disconnected and asyncio.get_running_loop().time() - t0 < 1
+
+
+def _queue(kind="track", items=3, index=1, repeat="off"):
+    return {"items": items, "current_index": index, "repeat_mode": repeat,
+            "current_item": {"name": "x", "media_item": {"media_type": kind, "uri": f"am://{kind}/1"}}}
+
+
+@pytest.mark.parametrize("queue,action,error", [
+    (_queue("radio", 1, 0), "next", "It's a radio station: it can't skip."),
+    (_queue("radio", 1, 0), "previous", "It's a radio station: it can't skip."),
+    (_queue("track", 3, 2), "next", "That's the last thing in the queue: there's nothing after it."),
+    (_queue("track", 3, 0), "previous", "That's the first thing in the queue: there's nothing before it."),
+])
+async def test_a_skip_music_assistant_cant_make_says_so(rig, queue, action, error):
+    # Music Assistant takes "next" on a station and does nothing (Dec 25 2026: "Skipped to the next song." on
+    # TuneIn's One Jazz, and nothing changed)
+    rig.client.start(); rig.client.chunk(b"a")
+    await settle()
+    rig.api.queue = queue
+    assert await rig.mc.control("sat", action) == {"error": error}
+    assert f"player_queues/{action}" not in rig.api.commands()
+
+
+@pytest.mark.parametrize("queue,action", [
+    (_queue("track", 3, 1), "next"), (_queue("track", 3, 1), "previous"),
+    (_queue("track", 3, 2, repeat="all"), "next"), ({}, "next"),          # repeat goes round; unknown: try it
+])
+async def test_a_skip_it_can_make_goes_ahead(rig, queue, action):
+    rig.client.start(); rig.client.chunk(b"a")
+    await settle()
+    rig.api.queue = queue
+    assert (await rig.mc.control("sat", action))["ok"]
+    assert rig.api.commands()[-1] == f"player_queues/{action}"
+
+
+JAZZ = {  # Music Assistant's answer for "jazz" (Dec 25 2026), shortened
+    "artists": [{"uri": "am://artist/9", "name": "Jazz", "media_type": "artist"}],
+    "albums": [{"uri": "am://album/9", "name": "Lava Jazz", "media_type": "album"}],
+    "playlists": [{"uri": "am://playlist/1", "name": "Smooth Jazz Essentials", "media_type": "playlist"},
+                  {"uri": "am://playlist/2", "name": "Jazz Chill", "media_type": "playlist"}],
+    "tracks": [{"uri": "am://track/9", "name": "JazzMaze", "media_type": "track"}],
+    "radio": [{"uri": "tunein://radio/1", "name": "One Jazz", "media_type": "radio"}],
+}
+
+
+async def test_a_genre_plays_a_playlist_not_a_station(rig):
+    rig.api.search = JAZZ
+    assert (await rig.ma.find("jazz", "genre", None))["uri"] == "am://playlist/2"     # the name closest to it
+    assert all("radio" not in a["media_types"] for c, a in rig.api.calls if c == "music/search")
+    rig.api.search = {k: v for k, v in JAZZ.items() if k != "playlists"}
+    assert (await rig.ma.find("jazz", "genre", None))["uri"] == "am://album/9"
+    rig.api.search = {"radio": JAZZ["radio"]}
+    assert (await rig.ma.find("jazz", "genre", None))["uri"] == "tunein://radio/1"    # nothing else: a station
+    rig.api.search = {"radio": JAZZ["radio"], "playlists": [{"uri": "am://playlist/3", "name": "Late Night",
+                                                              "media_type": "playlist"}]}
+    assert (await rig.ma.find("jazz", "genre", None))["uri"] == "am://playlist/3"     # Music Assistant's first
+
+
+async def test_any_kind_plays_a_station_only_by_its_name(rig):
+    rig.api.search = {"radio": [{"uri": "tunein://radio/2", "name": "Jazz Station", "media_type": "radio"}],
+                      "tracks": [{"uri": "am://track/8", "name": "Jazz Stations", "media_type": "track"}]}
+    assert (await rig.ma.find("jazz station", "any", None))["uri"] == "tunein://radio/2"   # its own name
+    rig.api.search = {"radio": [{"uri": "tunein://radio/3", "name": "Smooth Jazz FM", "media_type": "radio"}],
+                      "playlists": [{"uri": "am://playlist/4", "name": "Smooth Jazz", "media_type": "playlist"}]}
+    assert (await rig.ma.find("smooth jazz f", "any", None))["uri"] == "am://playlist/4"
+    rig.api.search = {"radio": [{"uri": "tunein://radio/4", "name": "KEXP", "media_type": "radio"}]}
+    assert (await rig.ma.find("kexp", "any", None))["uri"] == "tunein://radio/4"
+    rig.api.search = JAZZ
+    assert (await rig.ma.find("jazz", "radio", None))["uri"] == "tunein://radio/1"        # radio asked: radio
 
 
 async def test_the_device_going_takes_its_player_away(rig):

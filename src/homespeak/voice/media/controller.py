@@ -301,6 +301,11 @@ class MediaController:
                     return {"error": "volume needs a level from 0 to 10"}
                 new = int(round(float(level)))
             else:
+                # "turn it down" stops at the lowest level you can hear, and says so (0 only when asked for)
+                if action == "quieter" and d.volume <= 1:
+                    return {"ok": True, "volume": d.volume, "lowest": True}
+                if action == "louder" and d.volume >= MAX_VOLUME:
+                    return {"ok": True, "volume": d.volume, "loudest": True}
                 new = d.volume + (1 if action == "louder" else -1)
             new = max(0, min(MAX_VOLUME, new))
             d.volume = new

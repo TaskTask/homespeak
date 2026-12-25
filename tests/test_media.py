@@ -604,3 +604,38 @@ async def test_a_screen_has_no_speaker_for_music(toolset, mctx, media, media_dev
     next_turn(mctx)
     r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the garage boombox")
     assert "instead" not in r
+
+
+async def test_turn_it_down_stops_at_the_lowest_level(toolset, mctx, media, media_dev):
+    # Dec 25 2026: "turn it down" at level 1 went to 0 ("Music's at zero now"), silent while it still played
+    await link(media)
+    await media.play("voice-left", "Norah Jones", "artist")
+    await media.control("voice-left", "volume", 2)
+    assert (await media.control("voice-left", "quieter")) == {"ok": True, "volume": 1}
+    sent = media_dev.types("voice-left").count("media.volume")
+    r = await call(toolset, mctx, "music_control", action="quieter")
+    assert r["ok"] and r["volume"] == 1 and "lowest" in r["note"]
+    assert media_dev.types("voice-left").count("media.volume") == sent and media.dev("voice-left").volume == 1
+    assert (await media.control("voice-left", "volume", 0))["volume"] == 0        # off only when asked for
+    await media.control("voice-left", "volume", 10)
+    r = await call(toolset, mctx, "music_control", action="louder")
+    assert r["ok"] and r["volume"] == 10 and "loud" in r["note"]
+
+
+async def test_a_skip_that_cant_happen_says_so(toolset, mctx, media):
+    # a station can't skip, and the last track has nothing after it: the tool says so, the agent tells
+    await link(media)
+    await media.play("voice-left", "KEXP", "radio")
+    r = await call(toolset, mctx, "music_control", action="next")
+    assert r["error"] == "It's a radio station: it can't skip." and "ok" not in r
+    await media.play("voice-left", "Come Away with Me", "track")
+    assert (await call(toolset, mctx, "music_control", action="next"))["error"].startswith("That's the last")
+    assert (await call(toolset, mctx, "music_control", action="previous"))["error"].startswith("That's the first")
+    await media.play("voice-left", "Kind of Blue", "album")
+    assert (await call(toolset, mctx, "music_control", action="next"))["ok"]
+
+
+async def test_a_genre_plays_a_playlist(toolset, mctx, media, ma):
+    await link(media)
+    r = await call(toolset, mctx, "play_music", query="Chill Evening", kind="genre")
+    assert r["ok"] and r["playing"]["kind"] == "playlist" and ma.calls[-1][3] == "genre"

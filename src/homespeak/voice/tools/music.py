@@ -43,7 +43,7 @@ from ..ha.entities import Exposed, normalize
 from ..sounds.controller import SoundError
 from .base import Tool, ToolContext, web_tainted
 
-KINDS = ["artist", "album", "track", "playlist", "radio", "any"]
+KINDS = ["artist", "album", "track", "playlist", "radio", "genre", "any"]
 NO_HA = "I can't reach Home Assistant right now."
 CONTROL = {"pause": "media_pause", "resume": "media_play", "next": "media_next_track",
            "previous": "media_previous_track", "stop": "media_stop", "louder": "volume_up",
@@ -260,6 +260,8 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return {"error": NO_HA}
     target = {"entity_id": [spk.entity_id]}
     provider = ctx.services.features.music_provider
+    if kind == "genre":
+        kind = "playlist"          # a Home Assistant speaker: a playlist for it (it can skip; a station can't)
     try:
         if provider == "music_assistant":
             data: dict[str, Any] = {"media_id": query, "enqueue": "replace"}
@@ -381,7 +383,12 @@ async def _control_device(ctx: ToolContext, name: str, action: str, level: Any, 
     r = await m.control(name, action, None if level is None else float(level))
     if r.get("error"):
         return {**r, "speaker": where}
-    return {"ok": True, "action": action, "speaker": where, **({"volume": r["volume"]} if "volume" in r else {})}
+    out = {"ok": True, "action": action, "speaker": where, **({"volume": r["volume"]} if "volume" in r else {})}
+    if r.get("lowest"):
+        out["note"] = "It's already at the lowest level; 'volume 0' turns it off."
+    elif r.get("loudest"):
+        out["note"] = "It's already as loud as it goes."
+    return out
 
 
 def local_stop_target(services: Any, device: str, room: str) -> str:
@@ -497,8 +504,10 @@ def tools() -> list[Tool]:
     return [
         Tool("play_music", "Play music on one of the house's speakers (not the nightstand's own sleep-sound "
              "speaker): 'play Norah Jones on the kitchen speaker' (query='Norah Jones', kind=artist), 'play the "
-             "album Kind of Blue in the bedroom' (kind=album). by: the artist, when a song or album is named with "
-             "one ('Come Away With Me by Norah Jones').",
+             "album Kind of Blue in the bedroom' (kind=album), 'play some jazz' or 'something relaxing' (a genre or mood: "
+             "kind=genre, query='jazz'). kind=radio only when a radio station is asked for ('play KEXP', 'jazz "
+             "radio'): a station can't skip. by: the artist, when a song or album is named with one ('Come Away "
+             "With Me by Norah Jones').",
              {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": KINDS},
                                                "by": {"type": "string"}, "speaker": SPEAKER},
               "required": ["query"], "additionalProperties": False},

@@ -28,6 +28,12 @@ OnCommand = Callable[[str, dict[str, Any]], Awaitable[None]]
 ACTIONS = ("pause", "resume", "next", "previous", "stop", "volume")
 
 
+# a skip Music Assistant can't make: said, not taken and ignored (a station, the end of the queue)
+NO_SKIP_RADIO = "It's a radio station: it can't skip."
+NO_NEXT = "That's the last thing in the queue: there's nothing after it."
+NO_PREVIOUS = "That's the first thing in the queue: there's nothing before it."
+
+
 class BackendError(Exception):
     """Music Assistant didn't do it (unreachable, refused): the message is safe to say."""
 
@@ -123,6 +129,8 @@ class FakeMusicAssistant:
 
     def _find(self, query: str, kind: str, by: str | None) -> FakeItem | None:
         q = query.lower().strip()
+        if kind == "genre":            # as Music Assistant's: a playlist (a station only when nothing else matches)
+            kind = "playlist"
         items = [i for i in self.library if kind in ("any", "") or i.kind == kind] or self.library
         if by:
             items = [i for i in items if by.lower() in i.artist.lower()] or items
@@ -168,7 +176,13 @@ class FakeMusicAssistant:
         elif qu is None:
             return
         elif action in ("next", "previous"):
-            qu.index = max(0, min(len(qu.item.tracks) - 1, qu.index + (1 if action == "next" else -1)))
+            if qu.item.kind == "radio":
+                raise BackendError(NO_SKIP_RADIO)
+            if action == "next" and qu.index >= len(qu.item.tracks) - 1:
+                raise BackendError(NO_NEXT)
+            if action == "previous" and qu.index <= 0:
+                raise BackendError(NO_PREVIOUS)
+            qu.index += 1 if action == "next" else -1
             qu.state = "playing"
             await self._play_current(device)
         elif action == "stop":
