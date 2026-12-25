@@ -96,7 +96,20 @@ void Satellite::link_up(double now) {
   this->changed_();
 }
 
-void Satellite::link_down(double now) {
+void Satellite::link_down(double now, const std::string &why) {
+  if (this->connected_) {
+    Drop d;
+    d.why = why.empty() ? "unknown" : why.substr(0, 96);
+    d.during = this->activity_();
+    d.at = now;
+    DeviceDiag h;
+    if (this->io_.diag(h)) {
+      d.heap_free = h.heap_free;
+      d.heap_min = h.heap_min;
+      d.heap_largest = h.heap_largest;
+    }
+    this->drop_ = d;
+  }
   this->connected_ = false;
   this->offline_ = true;
   this->next_diag_at_ = 0.0;
@@ -113,6 +126,44 @@ void Satellite::link_down(double now) {
   this->stop_pre_();
   this->update_mic_();
   this->changed_();
+}
+
+// 1.13: what was going on when internal RAM was at its lowest since boot (as far as note_heap_min saw it)
+static void put_low(JsonObject diag, uint32_t low, const std::string &during, double at) {
+  if (low == UINT32_MAX || during.empty())
+    return;
+  diag["heap_min_during"] = during;
+  diag["heap_min_at_s"] = static_cast<uint32_t>(at);
+}
+
+std::string Satellite::activity_() {
+  std::string out;
+  auto add = [&out](const char *w) {
+    if (!out.empty())
+      out += ",";
+    out += w;
+  };
+  if (this->turn_)
+    add("turn");
+  if (this->mixer_.speech_pending_s() > 0.0)
+    add("reply");
+  if (this->media_ == MediaState::PLAYING || this->media_ == MediaState::BUFFERING)
+    add("music");
+  if (this->mixer_.playing())
+    add("sound");
+  if (this->pending_play_)
+    add("fetch");
+  if (!this->connected_)
+    add("offline");
+  return out.empty() ? "idle" : out;
+}
+
+void Satellite::note_heap_min(uint32_t heap_min, double now) {
+  if (heap_min >= this->heap_low_)
+    return;
+  this->heap_low_ = heap_min;
+  this->heap_low_during_ = this->activity_();
+  this->heap_low_at_ = now;
 }
 
 // The board's health as hello's `diag` (1.3) and the `diag` message's (1.10).
@@ -168,8 +219,22 @@ void Satellite::hello_() {
   // How much reply audio the device can hold, so the server may send that much ahead and ride out a Wi-Fi stall.
   caps["playout_s"] = this->mixer_.speech_capacity_s();
   DeviceDiag d;
-  if (this->io_.diag(d))
-    put_diag(doc["diag"].to<JsonObject>(), d, this->links_);
+  if (this->io_.diag(d)) {
+    JsonObject diag = doc["diag"].to<JsonObject>();
+    put_diag(diag, d, this->links_);
+    put_low(diag, this->heap_low_, this->heap_low_during_, this->heap_low_at_);
+    if (this->drop_) {  // 1.13: why the last link ended
+      JsonObject drop = diag["drop"].to<JsonObject>();
+      drop["why"] = this->drop_->why;
+      drop["during"] = this->drop_->during;
+      drop["at_s"] = static_cast<uint32_t>(this->drop_->at);
+      drop["heap_free"] = this->drop_->heap_free;
+      drop["heap_min"] = this->drop_->heap_min;
+      if (this->drop_->heap_largest > 0)
+        drop["heap_largest"] = this->drop_->heap_largest;
+      this->drop_.reset();
+    }
+  }
   if (this->pre_ != nullptr)
     caps["preroll"] = true;  // 1.4: a wake carries pre_ms and its audio follows as turn 0
   if (this->media_caps_.enabled()) {  // 1.9: the board's media player plays music (D120)
@@ -351,6 +416,8 @@ void Satellite::handle_text(std::string_view json, double now) {
   } else if (t == "media.stop") {
     this->media_retry_ = false;
     this->io_.media_stop();
+    if (this->media_ == MediaState::PLAYING)
+      this->diag_soon_("music_stopped", now);
     if (this->media_ != MediaState::STOPPED) {
       this->media_ = MediaState::STOPPED;
       this->changed_();
@@ -609,7 +676,12 @@ void Satellite::send_mic_(const int16_t *pcm, size_t n, uint8_t turn) {
 }
 
 void Satellite::pump_pre() {
-  this->drain_pre_(kPumpSamples);
+  // no faster than the link's send queue takes it: what doesn't fit stays in the ring for the next loop
+  const size_t room = this->io_.send_room();
+  const size_t frames = room == SIZE_MAX ? SIZE_MAX : room / kMicFrameBytes;
+  if (frames == 0)
+    return;
+  this->drain_pre_(frames >= kPumpSamples / kFrameSamples ? kPumpSamples : frames * kFrameSamples);
 }
 
 void Satellite::drain_pre_(size_t most) {
@@ -875,8 +947,11 @@ void Satellite::media_state(MediaState s, double now, const std::string &error) 
     return;
   if (s != this->media_)
     this->changed_();  // the music input's level follows (media_duck_db)
+  const bool was = this->media_ == MediaState::PLAYING;
   this->media_ = s;
   this->report_media_(error);
+  if (was != (s == MediaState::PLAYING))  // 1.13: the health 5 s into music and after it, like a sleep sound's
+    this->diag_soon_(s == MediaState::PLAYING ? "music_started" : "music_stopped", now);
 }
 
 void Satellite::report_media_(const std::string &error) {
@@ -1031,7 +1106,9 @@ void Satellite::report_diag_(double now) {
   JsonDocument m;
   m["t"] = "diag";
   m["why"] = why;
-  put_diag(m["diag"].to<JsonObject>(), d, this->links_);
+  JsonObject diag = m["diag"].to<JsonObject>();
+  put_diag(diag, d, this->links_);
+  put_low(diag, this->heap_low_, this->heap_low_during_, this->heap_low_at_);
   this->send_(to_json(m));
 }
 

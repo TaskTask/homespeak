@@ -6,11 +6,18 @@
 // SHA-256 of the certificate the server presents with the pin before anything (the token included) is sent.
 //
 // esp_websocket_client runs its own task; its events are queued here and read from ESPHome's main loop with pop().
+// What goes out is queued too, and a task of its own sends it: esp_websocket_client drops the whole link when
+// a send can't get room on the socket within its timeout, and the main loop's 50 ms (mic audio) and 200 ms (text)
+// were short enough for a busy Wi-Fi link, music streaming in, to end it (the Satellite1, Dec 25 2026).
+#include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 
 #include <esp_websocket_client.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 namespace esphome::homespeak {
 
@@ -44,13 +51,27 @@ class WsLink {
   static void abandon_closing();
   bool is_open() const { return this->client_ != nullptr; }
   bool connected() const;
-  bool send_text(const std::string &text, uint32_t timeout_ms = 200);
-  bool send_binary(const uint8_t *data, size_t len, uint32_t timeout_ms = 50);
+  // Queued for the sender task; false: not connected, or the queue is full (mic audio over kMaxOutBytes drops the
+  // oldest audio first; text is never dropped for audio).
+  bool send_text(const std::string &text);
+  bool send_binary(const uint8_t *data, size_t len);
   bool pop(Event &out);
+  // Bytes the queue can take now for mic audio.
+  size_t room();
+  // Mic audio dropped because the queue was full, since boot.
+  uint32_t dropped() const { return this->dropped_.load(); }
+  // About 0.6 s of mic audio, or a few JSON messages: a stall longer than that loses audio, not the link.
+  static constexpr size_t kMaxOutBytes = 24 * 1024;
+  // How long one send may wait for room on the socket before esp_websocket_client gives the link up: a link that
+  // can't take a frame in this long is dead.
+  static constexpr uint32_t kSendTimeoutMs = 3000;
 
  protected:
   static void handler_(void *arg, esp_event_base_t base, int32_t id, void *data);
+  static void sender_(void *arg);
   void push_locked_(Event e);  // lock_ held
+  bool queue_(bool binary, const char *data, size_t len);
+  bool start_sender_();
 
   esp_websocket_client_handle_t client_ = nullptr;
   esp_websocket_client_handle_t current_ = nullptr;  // whose events count (lock_; read on the client's task)
@@ -59,6 +80,25 @@ class WsLink {
   std::deque<Event> events_;
   std::string partial_;
   int partial_op_ = 0;
+  std::string last_error_;  // lock_: the client's last ERROR text, the reason for the DISCONNECTED after it
+
+  // A queued message: its bytes in PSRAM where there is some (internal RAM is what runs short), freed once sent.
+  struct Free {
+    void operator()(char *p) const;
+  };
+  struct Out {
+    bool binary = false;
+    std::unique_ptr<char, Free> data;
+    size_t len = 0;
+  };
+  std::mutex out_lock_;
+  std::deque<Out> out_;      // out_lock_
+  size_t out_bytes_ = 0;     // out_lock_
+  esp_websocket_client_handle_t tx_client_ = nullptr;  // out_lock_: the client the sender may use
+  TaskHandle_t sender_task_ = nullptr;
+  uint32_t sender_gen_ = 0;  // the generation of sender_task_ (s_sender_gen when it was made)
+  bool direct_ = false;      // no sender task could be made: send on the caller, as before
+  std::atomic<uint32_t> dropped_{0};
 };
 
 }  // namespace esphome::homespeak

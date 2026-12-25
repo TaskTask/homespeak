@@ -203,6 +203,8 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
   boot). The server logs it in one line at each connect and the Devices page shows it under Hardware. While linked
   the device also sends it as a `diag` message (protocol 1.10, #166) every 10 minutes and 5 s after a sleep sound
   starts or stops or a sound download ends, so the server's log shows where internal RAM goes.
+- **Why a link ended** (protocol 1.13, Dec 25 2026): the next hello's `diag.drop` has the reason (the WebSocket client's error type, the socket's errno and the TLS error, or `wifi`, `server <code>`, `silent`), internal RAM at that moment and what was going on (a turn, a reply, music, a sleep sound). `diag.heap_min_during` says what was going on when internal RAM hit its lowest since boot.
+- **Sends never wait on the main loop** (Dec 25 2026): what goes to Homespeak is queued (24 kB, about 0.6 s of mic audio) and a task of its own sends it, with 3 s for each send. esp_websocket_client gives the whole link up when a send can't get room on the socket in time, and the main loop's 50 ms for mic audio was short enough for a busy Wi-Fi link (music streaming in) to end the link. A stall now drops the oldest mic audio instead, and the wake's pre-roll goes out no faster than the queue takes it.
 - **Reply audio up to 2 s ahead.** The device holds 4 s of reply speech (128 kB of PSRAM, already allocated) and says
   so (`caps.playout_s`); the server sends up to half of that ahead instead of the 400 ms every other device gets, so a
   Wi-Fi stall shorter than about 2 s no longer breaks a reply up. No extra RAM.

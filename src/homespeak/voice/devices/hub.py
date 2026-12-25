@@ -107,6 +107,7 @@ _BSSID = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 _RESET = re.compile(r"[a-z_]{1,32}")
 _DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "heap_largest", "psram_free", "wifi_drops", "links")
 _DIAG_WHY = re.compile(r"[a-z_]{1,32}")
+_DIAG_ACTIVITY = re.compile(r"[a-z]{1,12}(,[a-z]{1,12}){0,7}")
 
 
 def parse_diag(value: Any) -> dict[str, Any]:
@@ -132,7 +133,34 @@ def parse_diag(value: Any) -> dict[str, Any]:
     for k in _DIAG_COUNTS:
         if (n := num(value.get(k), 0, 2**32 - 1)) is not None:
             out[k] = n
+    # 1.13: what was going on at internal RAM's low point, and why the last link ended
+    if (w := _diag_words(value.get("heap_min_during"))):
+        out["heap_min_during"] = w
+        if (n := num(value.get("heap_min_at_s"), 0, 2**32 - 1)) is not None:
+            out["heap_min_at_s"] = n
+    drop = value.get("drop")
+    if isinstance(drop, dict) and (why := _diag_text(drop.get("why"))):
+        d: dict[str, Any] = {"why": why}
+        if (w := _diag_words(drop.get("during"))):
+            d["during"] = w
+        for k in ("at_s", "heap_free", "heap_min", "heap_largest"):
+            if (n := num(drop.get(k), 0, 2**32 - 1)) is not None:
+                d[k] = n
+        out["drop"] = d
     return out
+
+
+def _diag_words(v: Any) -> str:
+    """A diag activity list ("turn,reply,music"): lower-case words and commas, else ""."""
+    return v if isinstance(v, str) and _DIAG_ACTIVITY.fullmatch(v) else ""
+
+
+def _diag_text(v: Any) -> str:
+    """A device's short reason (diag.drop.why): printable ASCII, one line, at most 96 characters, else ""."""
+    if not isinstance(v, str):
+        return ""
+    t = "".join(c for c in v if " " <= c <= "~")[:96].strip()
+    return t
 
 
 def diag_line(d: dict[str, Any]) -> str:
@@ -154,6 +182,16 @@ def diag_line(d: dict[str, Any]) -> str:
         parts.append(f"Wi-Fi drops {d['wifi_drops']}")
     if "links" in d:
         parts.append(f"link {d['links']}")
+    if "heap_min_during" in d:
+        at = f" at {d['heap_min_at_s']} s" if "heap_min_at_s" in d else ""
+        parts.append(f"heap low during {d['heap_min_during']}{at}")
+    if "drop" in d:
+        x = d["drop"]
+        mem = ", ".join(f"{k.removeprefix('heap_')} {x[k] // 1024} kB" for k in ("heap_free", "heap_min", "heap_largest")
+                        if k in x)
+        when = f" at {x['at_s']} s" if "at_s" in x else ""
+        during = f" during {x['during']}" if "during" in x else ""
+        parts.append(f"last link ended{when}{during}: {x['why']}" + (f" (heap {mem})" if mem else ""))
     return ", ".join(parts)
 
 
@@ -918,7 +956,9 @@ class Hub:
             # download ends
             diag = parse_diag(m.get("diag"))
             if diag:
-                sat.diag = {**diag, "at": self.services.now()}
+                # the hello's drop (1.13) stays until the next hello: the Devices page says why the link last ended
+                kept = {"drop": sat.diag["drop"]} if "drop" in (sat.diag or {}) and "drop" not in diag else {}
+                sat.diag = {**diag, **kept, "at": self.services.now()}
                 why = m.get("why")
                 why = why if isinstance(why, str) and _DIAG_WHY.fullmatch(why) else "?"
                 log.info("%s: health (%s), %s", sat.name, why, diag_line(diag))

@@ -61,6 +61,8 @@ test("the device's health from its hello, in words", async () => {
   assert.equal(bad.cls, "attn");
   assert.equal(bad.text, "Wi-Fi -74 dBm (weak) · up 40 s · last start: power dipped (brownout) · " +
     "Wi-Fi lost 2× since it started · reconnected to Homespeak 2×");
+  const drop = healthText({ links: 2, drop: { why: "no pong", during: "turn,music", heap_free: 8192 } });
+  assert.equal(drop.text, "reconnected to Homespeak 1× · last link ended during turn, music: no pong (memory 8 kB free)");
 });
 
 test("a firmware update in words", async () => {
