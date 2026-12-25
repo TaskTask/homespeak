@@ -108,6 +108,7 @@ _RESET = re.compile(r"[a-z_]{1,32}")
 _DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "heap_largest", "psram_free", "wifi_drops", "links")
 _DIAG_WHY = re.compile(r"[a-z_]{1,32}")
 _DIAG_ACTIVITY = re.compile(r"[a-z]{1,12}(,[a-z]{1,12}){0,7}")
+_DEVICE_WORD = re.compile(r"[a-z_]{1,24}")  # the device's turn_end: its reason, and by (1.14), what ended it there
 
 
 def parse_diag(value: Any) -> dict[str, Any]:
@@ -943,8 +944,13 @@ class Hub:
             await self._mute_changed(sat)
         elif t == "turn_end":
             if sat.turn and (m.get("turn") is None or (int(m["turn"]) & 0xFF) == (sat.turn.number & 0xFF)):
-                await self._end_turn(sat, m.get("reason") or "cancelled", notify=False,
-                                     why=f"{str(m.get('reason') or 'cancelled')[:40]} (device)")
+                reason = m.get("reason") if isinstance(m.get("reason"), str) and _DEVICE_WORD.fullmatch(
+                    m["reason"]) else "cancelled"
+                # 1.14: what ended it there (stop_word, button); a device before that says nothing
+                by = m.get("by") if isinstance(m.get("by"), str) and _DEVICE_WORD.fullmatch(m["by"]) else ""
+                log.info("%s: the device ended turn %d (%s%s)", sat.name, sat.turn.number, reason,
+                         f", {by}" if by else "")
+                await self._end_turn(sat, reason, notify=False, why=f"{reason} (device{': ' + by if by else ''})")
         elif t == "sound.state":
             d = self.services.sounds.dev(sat.name)
             before = _sound_key(d)
@@ -2028,8 +2034,24 @@ class Hub:
         if spoke["any"]:
             left = speak_clock["start"] + speak_clock["samples"] / 16000 - time.monotonic()
             if left > 0:
-                await asyncio.sleep(left)
+                try:
+                    await asyncio.sleep(left)
+                except asyncio.CancelledError:
+                    self._ended_while_playing(at, rec)
+                    raise
         return spoke["answer"] or bool(rec.tool_calls)
+
+    def _ended_while_playing(self, at: ActiveTurn, rec: TurnRecord) -> None:
+        """The row is already saved, and the turn ended while its reply still played (the device's stop word or
+        button, a drop): it says so in the row, as a turn that ended before the row was written does. A storage
+        error is only logged, so the turn's own cancellation goes on."""
+        if not at.cancelled.is_set() or rec.ended:
+            return
+        rec.ended = at.end_why or at.end_reason
+        try:
+            self.turnlog.save(rec)
+        except Exception:  # noqa: BLE001
+            log.exception("%s: the turn log row's end", at.sat.name)
 
     @staticmethod
     def _missed(at: ActiveTurn, index: int, rec: TurnRecord, answered: bool) -> bool:
@@ -2335,7 +2357,8 @@ class Hub:
         finally:
             if at.cancelled.is_set() and not rec.ended:
                 rec.ended = at.end_why or at.end_reason
-            self.turnlog.save(recorder.finish(), b"", bytes(recorder.spk))
+            rec = recorder.finish()
+            self.turnlog.save(rec, b"", bytes(recorder.spk))
         # the answer plays out on the device before the turn goes on (or ends: a typed one's turn_end would cut it)
         left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
         if left > 0 and not at.cancelled.is_set() and not at.exchange_cancel.is_set():
@@ -2347,6 +2370,7 @@ class Hub:
             finally:
                 stop.cancel()
                 end.cancel()
+                self._ended_while_playing(at, rec)
 
     async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
         """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""
