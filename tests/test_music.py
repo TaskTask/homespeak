@@ -205,6 +205,10 @@ async def test_a_home_assistant_speaker_turned_down_stops_at_its_lowest_step(too
     r = await call(toolset, mctx, "music_control", action="quieter", speaker="kitchen")
     assert r == {"ok": True, "action": "quieter", "speaker": "kitchen display"}
     assert services.ha.calls[-1].service == "volume_down"
+    services.ha.set_state("media_player.kitchen_display", {"attributes": {"volume_level": 0.0}})
+    n = len(services.ha.calls)
+    r = await call(toolset, mctx, "music_control", action="quieter", speaker="kitchen")
+    assert "off" in r["note"] and len(services.ha.calls) == n
 
 
 async def test_a_genre_on_a_home_assistant_speaker_takes_a_playlist_then_anything(toolset, mctx, services):
@@ -215,6 +219,10 @@ async def test_a_genre_on_a_home_assistant_speaker_takes_a_playlist_then_anythin
     r = await call(toolset, mctx, "play_music", query="jazz", kind="genre", speaker="kitchen speaker")
     assert r["ok"]                                           # no playlist for it: what matches, not "couldn't find"
     assert services.ha.calls[-1].data["media_content_id"] == "lib://album/1"            # the album, not the station
+    services.ha.media.append({"title": "Jazz Folder", "media_class": "playlist", "can_play": False})
+    next_turn(mctx)
+    r = await call(toolset, mctx, "play_music", query="jazz", kind="genre", speaker="kitchen speaker")
+    assert r["ok"] and services.ha.calls[-1].data["media_content_id"] == "lib://album/1"  # unplayable: look further
     services.ha.media.append({"title": "Jazz Evenings", "media_class": "playlist", "media_content_id": "lib://pl/1"})
     next_turn(mctx)
     await call(toolset, mctx, "play_music", query="jazz", kind="genre", speaker="kitchen speaker")

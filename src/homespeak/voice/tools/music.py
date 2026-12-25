@@ -279,7 +279,8 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 search["media_filter_classes"] = ["playlist" if kind == "genre" else kind]
             r = await ha.call_service("media_player", "search_media", search, target, return_response=True)
             results = list(((r or {}).get(spk.entity_id) or {}).get("result") or [])
-            if kind == "genre" and not results:      # no playlist for it: anything that matches
+            if kind == "genre" and not any(x.get("can_play", True) and x.get("media_content_id") for x in results):
+                # no playlist for it that plays: anything that matches
                 r = await ha.call_service("media_player", "search_media", {"search_query": query}, target,
                                           return_response=True)
                 results = list(((r or {}).get(spk.entity_id) or {}).get("result") or [])
@@ -356,10 +357,11 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
         return {"error": NO_HA}
     data: dict[str, Any] = {}
     vol = ((ctx.services.ha.state(spk.entity_id) or {}).get("attributes") or {}).get("volume_level")
-    if action == "quieter" and isinstance(vol, (int, float)) and 0 < vol <= 0.1 + 1e-6:
+    if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
         # its lowest step you can hear: not down to 0 (silent while it plays), and say so
-        return {"ok": True, "action": action, "speaker": spk.names[0], "volume": 1,
-                "note": "It's already at the lowest level; 'volume 0' turns it off."}
+        return {"ok": True, "action": action, "speaker": spk.names[0], "volume": round(vol * 10),
+                "note": "The music is off (volume 0)." if vol <= 1e-6 else
+                "It's already at the lowest level; 'volume 0' turns it off."}
     if action == "volume":
         if args.get("level") is None:
             return {"error": "volume needs a level from 0 to 10"}

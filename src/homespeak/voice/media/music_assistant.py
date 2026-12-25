@@ -527,11 +527,10 @@ class MusicAssistant:
         by_kind = {t: [i for i in res.get(t + "s") or []
                        if isinstance(i, dict) and i.get("uri") and i.get("is_playable") is not False]
                    for t in GENRE_ORDER}
-        for t in GENRE_ORDER:                  # one with the genre in its name, a playlist first
+        for t in GENRE_ORDER:                  # a playlist first (it can skip): one named for it, else the first
             named = [i for i in by_kind[t] if want and want in _s(i.get("name")).lower()]
             if named:
                 return max(named, key=lambda i: difflib.SequenceMatcher(None, want, _s(i.get("name")).lower()).ratio())
-        for t in GENRE_ORDER:                  # else what Music Assistant ranked first for it
             if by_kind[t]:
                 return by_kind[t][0]
         res = await self.api("music/search", search_query=query, media_types=["radio"], limit=8)
@@ -581,12 +580,14 @@ class MusicAssistant:
         if _s(media.get("media_type") or cur.get("media_type")) == "radio":
             raise BackendError(NO_SKIP_RADIO)
         items, index = q.get("items"), q.get("current_index")
-        if not isinstance(items, int) or _s(q.get("repeat_mode")) == "all":      # all goes round; one doesn't
+        if not isinstance(items, int):
+            return
+        if items <= 0:
+            raise BackendError(NO_NEXT if action == "next" else NO_PREVIOUS)
+        if _s(q.get("repeat_mode")) == "all":                                    # all goes round; one doesn't
             return
         if action == "next" and (q.get("dont_stop_the_music_enabled") or q.get("radio_source")):
             return                             # Music Assistant adds more music at the end: let it
-        if items <= 0:
-            raise BackendError(NO_NEXT if action == "next" else NO_PREVIOUS)
         if not isinstance(index, int):
             return
         if action == "next" and index >= items - 1:

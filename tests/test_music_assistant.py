@@ -450,6 +450,8 @@ def _queue(kind="track", items=3, index=1, repeat="off"):
     (_queue("track", 1, 0, repeat="one"), "next", "That's the last thing in the queue: there's nothing after it."),
     ({"items": 0, "current_index": None, "repeat_mode": "off"}, "next",
      "That's the last thing in the queue: there's nothing after it."),
+    ({"items": 0, "current_index": None, "repeat_mode": "all", "dont_stop_the_music_enabled": True}, "next",
+     "That's the last thing in the queue: there's nothing after it."),
 ])
 async def test_a_skip_music_assistant_cant_make_says_so(rig, queue, action, error):
     # Music Assistant takes "next" on a station and does nothing (Dec 25 2026: "Skipped to the next song." on
@@ -499,6 +501,9 @@ async def test_a_genre_plays_a_playlist_not_a_station(rig):
     rig.api.search = {"radio": JAZZ["radio"], "albums": [{"uri": "am://album/7", "name": "Lo-Fi Beats",
                                                            "media_type": "album"}]}
     assert (await rig.ma.find("lofi", "genre", None))["uri"] == "am://album/7"        # an album before a station
+    rig.api.search = {"playlists": [{"uri": "am://playlist/5", "name": "Lo-Fi Chill", "media_type": "playlist"}],
+                      "tracks": [{"uri": "am://track/6", "name": "Lofi Intro", "media_type": "track"}]}
+    assert (await rig.ma.find("lofi", "genre", None))["uri"] == "am://playlist/5"     # a playlist before a track
 
 
 async def test_any_kind_plays_a_station_only_by_its_name(rig):
