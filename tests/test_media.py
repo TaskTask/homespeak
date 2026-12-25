@@ -611,12 +611,19 @@ async def test_turn_it_down_stops_at_the_lowest_level(toolset, mctx, media, medi
     await link(media)
     await media.play("voice-left", "Norah Jones", "artist")
     await media.control("voice-left", "volume", 2)
-    assert (await media.control("voice-left", "quieter")) == {"ok": True, "volume": 1}
+    r = await media.control("voice-left", "quieter")
+    assert r["ok"] and r["volume"] == 1 and r["lowest"]                            # down to 1, and it says so
     sent = media_dev.types("voice-left").count("media.volume")
     r = await call(toolset, mctx, "music_control", action="quieter")
     assert r["ok"] and r["volume"] == 1 and "lowest" in r["note"]
     assert media_dev.types("voice-left").count("media.volume") == sent and media.dev("voice-left").volume == 1
+    r = await call(toolset, mctx, "set_sound_volume", change=-3)                  # the sleep-sound tool's way too
+    assert r["what"] == "music" and r["volume"] == 1 and media.dev("voice-left").volume == 1
+    await media.control("voice-left", "volume", 4)
+    r = await call(toolset, mctx, "set_sound_volume", change=-5)
+    assert r["volume"] == 1 and r["lowest"]                                       # not 0
     assert (await media.control("voice-left", "volume", 0))["volume"] == 0        # off only when asked for
+    assert "off" in (await media.control("voice-left", "quieter"))["note"]
     await media.control("voice-left", "volume", 10)
     r = await call(toolset, mctx, "music_control", action="louder")
     assert r["ok"] and r["volume"] == 10 and "loud" in r["note"]

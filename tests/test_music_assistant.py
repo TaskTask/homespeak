@@ -447,6 +447,9 @@ def _queue(kind="track", items=3, index=1, repeat="off"):
     (_queue("radio", 1, 0), "previous", "It's a radio station: it can't skip."),
     (_queue("track", 3, 2), "next", "That's the last thing in the queue: there's nothing after it."),
     (_queue("track", 3, 0), "previous", "That's the first thing in the queue: there's nothing before it."),
+    (_queue("track", 1, 0, repeat="one"), "next", "That's the last thing in the queue: there's nothing after it."),
+    ({"items": 0, "current_index": None, "repeat_mode": "off"}, "next",
+     "That's the last thing in the queue: there's nothing after it."),
 ])
 async def test_a_skip_music_assistant_cant_make_says_so(rig, queue, action, error):
     # Music Assistant takes "next" on a station and does nothing (Dec 25 2026: "Skipped to the next song." on
@@ -461,6 +464,8 @@ async def test_a_skip_music_assistant_cant_make_says_so(rig, queue, action, erro
 @pytest.mark.parametrize("queue,action", [
     (_queue("track", 3, 1), "next"), (_queue("track", 3, 1), "previous"),
     (_queue("track", 3, 2, repeat="all"), "next"), ({}, "next"),          # repeat goes round; unknown: try it
+    ({**_queue("track", 1, 0), "dont_stop_the_music_enabled": True}, "next"),   # autoplay adds more
+    ({**_queue("track", 3, None)}, "next"),
 ])
 async def test_a_skip_it_can_make_goes_ahead(rig, queue, action):
     rig.client.start(); rig.client.chunk(b"a")
@@ -491,6 +496,9 @@ async def test_a_genre_plays_a_playlist_not_a_station(rig):
     rig.api.search = {"radio": JAZZ["radio"], "playlists": [{"uri": "am://playlist/3", "name": "Late Night",
                                                               "media_type": "playlist"}]}
     assert (await rig.ma.find("jazz", "genre", None))["uri"] == "am://playlist/3"     # Music Assistant's first
+    rig.api.search = {"radio": JAZZ["radio"], "albums": [{"uri": "am://album/7", "name": "Lo-Fi Beats",
+                                                           "media_type": "album"}]}
+    assert (await rig.ma.find("lofi", "genre", None))["uri"] == "am://album/7"        # an album before a station
 
 
 async def test_any_kind_plays_a_station_only_by_its_name(rig):
@@ -500,6 +508,8 @@ async def test_any_kind_plays_a_station_only_by_its_name(rig):
     rig.api.search = {"radio": [{"uri": "tunein://radio/3", "name": "Smooth Jazz FM", "media_type": "radio"}],
                       "playlists": [{"uri": "am://playlist/4", "name": "Smooth Jazz", "media_type": "playlist"}]}
     assert (await rig.ma.find("smooth jazz f", "any", None))["uri"] == "am://playlist/4"
+    # an artist named: the playlist (no artists) still wins over a station that matches no better
+    assert (await rig.ma.find("smooth jazz f", "any", "Miles"))["uri"] == "am://playlist/4"
     rig.api.search = {"radio": [{"uri": "tunein://radio/4", "name": "KEXP", "media_type": "radio"}]}
     assert (await rig.ma.find("kexp", "any", None))["uri"] == "tunein://radio/4"
     rig.api.search = JAZZ

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply names Grandma's visit Friday, the design review Friday, soccer and dinner with the Lees Saturday, the school concert Monday, and the team lunch Wednesday, sums up routine items in one short phrase, mentions each event once, and is brief enough to say aloud.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Names the notable events briefly with their days: Grandma visiting Friday to Saturday, a design review Friday, soccer and dinner with the Lees Saturday, the school concert Monday, a team lunch Wednesday (it may leave one or two out). The routine ones (standups, swim and piano lessons, bins, weekly planning, the one on one) are not read out with their days or times: at most a short phrase sums them up (naming a few of them is fine). Each event is said once. Short enough to say aloud.",
+ "said": "what's on this week",
+ "reply": "Grandma's visiting all day Friday, and there's a design review that afternoon. Saturday has the soccer game in the morning and dinner with the Lees at 7. Monday has the school concert at 6:30, and Wednesday has a team lunch at noon. Plus the usual standups and lessons."
+}

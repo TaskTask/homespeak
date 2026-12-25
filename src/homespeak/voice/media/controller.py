@@ -288,6 +288,24 @@ class MediaController:
                 log.info("%s: Music Assistant didn't take the stop: %s", name, e)
         return {"ok": True, "was_playing": was}
 
+    async def step(self, name: str, change: int) -> dict[str, Any]:
+        """Louder or quieter by `change` levels: never below 1 (you can still hear it; 0 only when asked for by
+        level) or above MAX_VOLUME, and at either end it says so (Dec 25 2026: "turn it down" at 1 went to 0)."""
+        if (e := self._check(name)):
+            return {"error": e}
+        d = self.dev(name)
+        if change < 0 and d.volume <= 1:
+            return {"ok": True, "volume": d.volume, "lowest": True,
+                    "note": "The music is off (volume 0)." if d.volume == 0 else
+                    "It's already at the lowest level; 'volume 0' turns it off."}
+        if change > 0 and d.volume >= MAX_VOLUME:
+            return {"ok": True, "volume": d.volume, "loudest": True, "note": "It's already as loud as it goes."}
+        new = max(1 if d.volume >= 1 else 0, min(MAX_VOLUME, d.volume + change))
+        r = await self.control(name, "volume", new)
+        if r.get("ok") and change < 0 and new == 1:
+            r = {**r, "lowest": True, "note": "That's the lowest level; 'volume 0' turns it off."}
+        return r
+
     async def control(self, name: str, action: str, level: float | None = None) -> dict[str, Any]:
         """pause, resume, next, previous, stop, louder, quieter, volume (level 0-10)."""
         if (e := self._check(name)):
@@ -296,18 +314,11 @@ class MediaController:
         if action == "stop":
             return await self.stop(name)
         if action in ("volume", "louder", "quieter"):
-            if action == "volume":
-                if level is None:
-                    return {"error": "volume needs a level from 0 to 10"}
-                new = int(round(float(level)))
-            else:
-                # "turn it down" stops at the lowest level you can hear, and says so (0 only when asked for)
-                if action == "quieter" and d.volume <= 1:
-                    return {"ok": True, "volume": d.volume, "lowest": True}
-                if action == "louder" and d.volume >= MAX_VOLUME:
-                    return {"ok": True, "volume": d.volume, "loudest": True}
-                new = d.volume + (1 if action == "louder" else -1)
-            new = max(0, min(MAX_VOLUME, new))
+            if action != "volume":
+                return await self.step(name, 1 if action == "louder" else -1)
+            if level is None:
+                return {"error": "volume needs a level from 0 to 10"}
+            new = max(0, min(MAX_VOLUME, int(round(float(level)))))
             d.volume = new
             log.info("%s: music media.volume %d", name, new)
             await self._send(name, {"t": "media.volume", "level": new})

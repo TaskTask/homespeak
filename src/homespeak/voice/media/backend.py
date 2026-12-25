@@ -129,8 +129,10 @@ class FakeMusicAssistant:
 
     def _find(self, query: str, kind: str, by: str | None) -> FakeItem | None:
         q = query.lower().strip()
-        if kind == "genre":            # as Music Assistant's: a playlist (a station only when nothing else matches)
-            kind = "playlist"
+        if kind == "genre":            # as Music Assistant's: the genre in the name, a playlist first; a station last
+            order = {"playlist": 0, "album": 1, "track": 2, "artist": 3, "radio": 4}
+            named = [i for i in self.library if q and q in i.name.lower()]
+            return min(named, key=lambda i: order.get(i.kind, 5), default=None)
         items = [i for i in self.library if kind in ("any", "") or i.kind == kind] or self.library
         if by:
             items = [i for i in items if by.lower() in i.artist.lower()] or items
