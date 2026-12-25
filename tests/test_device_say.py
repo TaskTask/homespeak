@@ -458,3 +458,44 @@ async def test_the_fallbacks_playout_wait_ends_on_a_barge_in(cfg, services, tool
     t0 = _time.monotonic()
     await asyncio.wait_for(hub._text_retry(at, "hi", "other", DeviceConversation(), clock=clock), 5)
     assert _time.monotonic() - t0 < 1.0
+
+
+async def test_a_turn_the_device_ends_while_its_reply_plays_says_why(hub_factory, caplog):
+    """Dec 25 2026, 03:46:06: a typed "turn it down" ran its tool and its reply played, and the result said
+    ok=false with nothing in the server's log or the turn log about why. The row is written before the reply has
+    finished playing; the device's stop word (or button) ended the turn in that wait. Now the device says what
+    ended it (1.14), the server logs it, and the row gets it."""
+    long_reply = " ".join(["quieter"] * 60)          # 1.2 s of reply: some of it is still playing once it's all sent
+    hub = hub_factory([[text(long_reply), DONE]])
+    sat, link = await connect(hub)
+    saved = asyncio.Event()
+    save = hub.turnlog.save
+
+    def spy(rec, *a, **k):
+        save(rec, *a, **k)
+        if not k.get("progress"):
+            saved.set()
+    hub.turnlog.save = spy
+    caplog.set_level("INFO", logger="homespeak.voice.devices.hub")
+    task = asyncio.create_task(hub.text_turn("voice-left", "turn it down"))
+    await asyncio.wait_for(saved.wait(), 5)        # the row is in; the reply's last 400 ms are still on the device
+    turn = sat.turn.number
+    await hub.satellite_message(sat, {"t": "turn_end", "turn": turn, "reason": "cancelled", "by": "stop_word"})
+    out = await asyncio.wait_for(task, 5)
+    assert out["ok"] is False and out["ended"] == "cancelled" and out["reply"] == long_reply
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.ended == "cancelled (device: stop_word)" and rec.status == "cancelled"
+    assert f"voice-left: the device ended turn {turn} (cancelled, stop_word)" in caplog.text
+
+
+async def test_a_device_turn_end_from_before_1_14_or_with_a_bad_by(hub_factory, caplog):
+    hub = hub_factory([])
+    sat, link = await connect(hub)
+    caplog.set_level("INFO", logger="homespeak.voice.devices.hub")
+    for by in (None, "Stop Word!", 7):
+        await hub.start_turn(sat, wake={"word": "hey_jarvis"})
+        turn = sat.turn.number
+        m = {"t": "turn_end", "turn": turn, "reason": "cancelled", **({"by": by} if by is not None else {})}
+        await hub.satellite_message(sat, m)
+        assert sat.turn is None
+        assert f"voice-left: the device ended turn {turn} (cancelled)" in caplog.text

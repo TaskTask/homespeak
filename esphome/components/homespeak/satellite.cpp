@@ -740,13 +740,14 @@ void Satellite::end_turn_(double now) {
   this->set_phase_(Phase::IDLE, now);
 }
 
-void Satellite::cancel_turn_(double now) {
+void Satellite::cancel_turn_(double now, const char *by) {
   if (!this->turn_)
     return;
   JsonDocument m;
   m["t"] = "turn_end";
   m["turn"] = *this->turn_;
   m["reason"] = "cancelled";
+  m["by"] = by;  // 1.14: what ended it here (stop_word, button), so the server's log can say
   this->send_(to_json(m));
   this->mixer_.clear_speech();
   this->end_turn_(now);
@@ -759,7 +760,7 @@ void Satellite::wake(std::string_view word, double now) {
     if (this->ringing(now)) {
       this->stop_alert_(now);
     } else if (this->turn_ && (this->phase_ == Phase::SPEAKING || this->phase_ == Phase::THINKING)) {
-      this->cancel_turn_(now);
+      this->cancel_turn_(now, "stop_word");
     }
     return;
   }
@@ -862,7 +863,7 @@ void Satellite::action_press(double now) {
       this->changed_();
     }
   } else if (this->turn_) {
-    this->cancel_turn_(now);
+    this->cancel_turn_(now, "button");
   } else if (!this->mute_) {
     this->wake("push_to_talk", now);
   }

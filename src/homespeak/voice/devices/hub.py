@@ -108,6 +108,7 @@ _RESET = re.compile(r"[a-z_]{1,32}")
 _DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "heap_largest", "psram_free", "wifi_drops", "links")
 _DIAG_WHY = re.compile(r"[a-z_]{1,32}")
 _DIAG_ACTIVITY = re.compile(r"[a-z]{1,12}(,[a-z]{1,12}){0,7}")
+_DEVICE_BY = re.compile(r"[a-z_]{1,24}")    # turn_end's by (1.14): what ended the turn on the device
 
 
 def parse_diag(value: Any) -> dict[str, Any]:
@@ -943,8 +944,13 @@ class Hub:
             await self._mute_changed(sat)
         elif t == "turn_end":
             if sat.turn and (m.get("turn") is None or (int(m["turn"]) & 0xFF) == (sat.turn.number & 0xFF)):
+                reason = str(m.get("reason") or "cancelled")[:40]
+                # 1.14: what ended it there (stop_word, button); a device before that says nothing
+                by = m.get("by") if isinstance(m.get("by"), str) and _DEVICE_BY.fullmatch(m["by"]) else ""
+                log.info("%s: the device ended turn %d (%s%s)", sat.name, sat.turn.number, reason,
+                         f", {by}" if by else "")
                 await self._end_turn(sat, m.get("reason") or "cancelled", notify=False,
-                                     why=f"{str(m.get('reason') or 'cancelled')[:40]} (device)")
+                                     why=f"{reason} (device{': ' + by if by else ''})")
         elif t == "sound.state":
             d = self.services.sounds.dev(sat.name)
             before = _sound_key(d)
@@ -2028,7 +2034,15 @@ class Hub:
         if spoke["any"]:
             left = speak_clock["start"] + speak_clock["samples"] / 16000 - time.monotonic()
             if left > 0:
-                await asyncio.sleep(left)
+                try:
+                    await asyncio.sleep(left)
+                except asyncio.CancelledError:
+                    # the row is already saved: a turn ended while its reply still played (the device's stop word
+                    # or button, a drop) says so in it, as one ended before the row was written does
+                    if at.cancelled.is_set() and not rec.ended:
+                        rec.ended = at.end_why or at.end_reason
+                        self.turnlog.save(rec)
+                    raise
         return spoke["answer"] or bool(rec.tool_calls)
 
     @staticmethod

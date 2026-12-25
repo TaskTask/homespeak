@@ -286,7 +286,7 @@ class Satellite {
   void set_timers_(const void *json_array, double now);
   void set_phase_(Phase p, double now);
   void end_turn_(double now);
-  void cancel_turn_(double now);
+  void cancel_turn_(double now, const char *by);  // by: what ended it (stop_word, button), in turn_end (1.14)
   void stop_alert_(double now);
   void make_room_(const std::string &incoming, size_t size);
   void play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes, double now);

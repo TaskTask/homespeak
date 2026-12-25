@@ -730,6 +730,17 @@ static void test_satellite() {
   auto te = io.last("turn_end");
   CHECK_EQ(te["turn"].as<int>(), 4);
   CHECK_EQ(std::string(te["reason"] | ""), std::string("cancelled"));
+  CHECK_EQ(std::string(te["by"] | ""), std::string("button"));  // 1.14: what ended it, for the server's log
+  CHECK(!sat.turn_open());
+  // the stop word while a reply plays (a typed turn's, opened by the server) ends it too, and says so
+  sat.handle_text(R"({"t":"turn_start","turn":5})", 1012);
+  sat.handle_text(R"({"t":"speaking"})", 1012);
+  CHECK(sat.wants_stop_word(1012));
+  sat.wake("Stop", 1013);
+  te = io.last("turn_end");
+  CHECK_EQ(te["turn"].as<int>(), 5);
+  CHECK_EQ(std::string(te["reason"] | ""), std::string("cancelled"));
+  CHECK_EQ(std::string(te["by"] | ""), std::string("stop_word"));
   CHECK(!sat.turn_open());
 
   // timers ring on the device from ends_at (server clock), even offline
