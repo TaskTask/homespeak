@@ -437,3 +437,24 @@ def test_only_the_say_path_is_held_to_a_whole_api_token():
     assert is_device_say(req("/api/devices/a/b/say", "/api/devices/a%2Fb/say"))
     assert not is_device_say(req("/api/devices/say"))          # a device called "say"
     assert not is_device_say(req("/api/devices/voice-left/agent"))
+
+
+async def test_the_fallbacks_playout_wait_ends_on_a_barge_in(cfg, services, toolset):
+    """agy on #198: a barge-in during the fallback's wait for its reply to play out ends the wait at once."""
+    import time as _time
+    from types import SimpleNamespace
+    hub = Hub(cfg, services, toolset, lambda n: None, TurnLog(None))
+    sat, link = await connect(hub)
+    at = SimpleNamespace(sat=sat, cancelled=asyncio.Event(), exchange_cancel=asyncio.Event(), wake={}, number=1,
+                         queue=None, recorder=None, phase="speaking", closing=False, end_why="", end_reason="")
+
+    class Quiet(ChainBrain):
+        async def run_turn(self, turn):
+            return []
+    hub.brain_factory = lambda n: Quiet("other", "S", ScriptedLLM([]), None, None)
+    from homespeak.voice.devices.hub import DeviceConversation
+    clock = {"start": _time.monotonic(), "samples": 16000 * 3}        # 3 s still to play
+    asyncio.get_running_loop().call_later(0.2, at.exchange_cancel.set)
+    t0 = _time.monotonic()
+    await asyncio.wait_for(hub._text_retry(at, "hi", "other", DeviceConversation(), clock=clock), 5)
+    assert _time.monotonic() - t0 < 1.0

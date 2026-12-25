@@ -2273,7 +2273,14 @@ class Hub:
         # the answer plays out on the device before the turn goes on (or ends: a typed one's turn_end would cut it)
         left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
         if left > 0 and not at.cancelled.is_set() and not at.exchange_cancel.is_set():
-            await asyncio.sleep(left)    # not after a barge-in: the exchange sends stop_playback at once
+            # a barge-in (or the turn's end) during the wait stops it: the exchange sends stop_playback at once
+            stop = asyncio.ensure_future(at.exchange_cancel.wait())
+            end = asyncio.ensure_future(at.cancelled.wait())
+            try:
+                await asyncio.wait({stop, end}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                stop.cancel()
+                end.cancel()
 
     async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
         """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""
