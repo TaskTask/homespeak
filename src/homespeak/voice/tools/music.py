@@ -359,7 +359,7 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     vol = ((ctx.services.ha.state(spk.entity_id) or {}).get("attributes") or {}).get("volume_level")
     if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
         # its lowest step you can hear: not down to 0 (silent while it plays), and say so
-        return {"ok": True, "action": action, "speaker": spk.names[0], "volume": round(vol * 10),
+        return {"ok": True, "action": action, "speaker": spk.names[0], "volume": 0 if vol <= 1e-6 else max(1, round(vol * 10)),
                 "note": "The music is off (volume 0)." if vol <= 1e-6 else
                 "It's already at the lowest level; 'volume 0' turns it off."}
     if action == "volume":

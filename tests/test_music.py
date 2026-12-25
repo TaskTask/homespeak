@@ -205,6 +205,9 @@ async def test_a_home_assistant_speaker_turned_down_stops_at_its_lowest_step(too
     r = await call(toolset, mctx, "music_control", action="quieter", speaker="kitchen")
     assert r == {"ok": True, "action": "quieter", "speaker": "kitchen display"}
     assert services.ha.calls[-1].service == "volume_down"
+    services.ha.set_state("media_player.kitchen_display", {"attributes": {"volume_level": 0.05}})
+    r = await call(toolset, mctx, "music_control", action="quieter", speaker="kitchen")
+    assert r["volume"] == 1 and "lowest" in r["note"]
     services.ha.set_state("media_player.kitchen_display", {"attributes": {"volume_level": 0.0}})
     n = len(services.ha.calls)
     r = await call(toolset, mctx, "music_control", action="quieter", speaker="kitchen")
