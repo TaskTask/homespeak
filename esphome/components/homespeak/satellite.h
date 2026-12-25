@@ -102,6 +102,8 @@ class SatelliteIO {
   virtual ~SatelliteIO() = default;
   virtual bool send_text(const std::string &json) = 0;
   virtual bool send_binary(const uint8_t *data, size_t len) = 0;
+  // Bytes the link can take now without dropping audio (its send queue's room); SIZE_MAX: no limit.
+  virtual size_t send_room() { return SIZE_MAX; }
   // Download a .nsnd from the server (same origin only, sound_url_ok) and keep it only if its sha256 matches `hash`
   // (sound_hash_ok: all 64 hex from a 1.8 server, 16 from an older one); answer with Satellite::sound_fetched.
   virtual void fetch_sound(const std::string &id, const std::string &url, const std::string &hash) = 0;
@@ -201,7 +203,13 @@ class Satellite {
 
   // ---- the link (the board calls these)
   void link_up(double now);    // connected: sends hello
-  void link_down(double now);  // lost: a turn ends here, timers keep ringing from what we know
+  // lost: a turn ends here, timers keep ringing from what we know. `why` (the board's words: "wifi", "transport
+  // errno 11", "server 1006", ...) and the memory and what was going on at that moment go in the next hello's
+  // diag.drop (1.13), so the server's log says why a link ended.
+  void link_down(double now, const std::string &why = "");
+  // Every loop: the board's lowest internal RAM free since boot. When it goes lower, what was going on then (a turn,
+  // a reply, music...) is kept for diag.heap_min_during (1.13): what took the memory.
+  void note_heap_min(uint32_t heap_min, double now);
   void handle_text(std::string_view json, double now);
   void handle_audio(const uint8_t *data, size_t len);
   // Mic audio, 16 kHz mono, any length: sent as 20 ms frames while a turn is open, and from a wake until the
@@ -269,6 +277,7 @@ class Satellite {
  protected:
   bool send_(const std::string &json) { return this->io_.send_text(json); }
   void hello_();
+  std::string activity_();  // what is going on now, for diag: "turn,reply,music", or "idle"
   void report_sound_(bool force, double now);
   void report_diag_(double now);
   void diag_soon_(const char *why, double now);
@@ -366,6 +375,16 @@ class Satellite {
   std::string last_sound_report_;
   bool last_playing_ = false;    // the last sound.state sent said a sound was playing
   double next_diag_at_ = 0.0;    // when the next `diag` goes (0: not linked)
+  struct Drop {
+    std::string why;
+    std::string during;
+    double at = 0.0;  // uptime, s
+    uint32_t heap_free = 0, heap_min = 0, heap_largest = 0;
+  };
+  std::optional<Drop> drop_;   // the last link's end, for the next hello (then cleared)
+  uint32_t heap_low_ = UINT32_MAX;  // the lowest heap_min seen by note_heap_min
+  std::string heap_low_during_;
+  double heap_low_at_ = 0.0;
   std::string diag_why_ = "periodic";
   // music (1.9)
   MediaCaps media_caps_;

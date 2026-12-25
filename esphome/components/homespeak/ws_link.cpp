@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 #include "ws_link.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <mbedtls/ssl.h>
@@ -74,6 +78,15 @@ esp_err_t pin_tls_attach(void *ssl_conf) {
 // and stays (3 KB of stack); a client that can't be queued is freed on the caller as before.
 static QueueHandle_t s_reap_queue = nullptr;
 static std::atomic<int> s_reaping{0};
+// The client the sender task is sending on right now (nullptr: none). A client is closed and freed only once the
+// sender is off it: close() takes it from the sender first (tx_client_), and the teardown waits here for the send
+// in flight, at most WsLink::kSendTimeoutMs.
+static std::atomic<esp_websocket_client_handle_t> s_tx_busy{nullptr};
+
+static void wait_sender_off(esp_websocket_client_handle_t c) {
+  while (s_tx_busy.load() == c)
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
 
 static void reap_task(void *arg) {
   auto q = static_cast<QueueHandle_t>(arg);  // its own queue, given at creation: never the global before it is set
@@ -81,6 +94,7 @@ static void reap_task(void *arg) {
     esp_websocket_client_handle_t c = nullptr;
     if (xQueueReceive(q, &c, portMAX_DELAY) != pdTRUE || c == nullptr)
       continue;
+    wait_sender_off(c);
     if (esp_websocket_client_is_connected(c))
       esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
     esp_websocket_client_destroy(c);  // waits for the client's task to stop: fine here
@@ -154,6 +168,93 @@ bool WsLink::open(const std::string &uri, const std::string &headers) {
     this->close();
     return false;
   }
+  if (!this->direct_ && !this->start_sender_()) {
+    ESP_LOGW(TAG, "no task for sending: sends wait on the main loop, as before");
+    this->direct_ = true;
+  }
+  {
+    std::lock_guard<std::mutex> g(this->out_lock_);
+    this->out_.clear();
+    this->out_bytes_ = 0;
+    this->tx_client_ = this->client_;
+  }
+  return true;
+}
+
+// The sender: one task for the device's life, its stack in PSRAM where there is some (it only sends: no flash
+// access), else in internal RAM.
+bool WsLink::start_sender_() {
+  if (this->sender_task_ != nullptr)
+    return true;
+  if (xTaskCreatePinnedToCoreWithCaps(&WsLink::sender_, "hs_ws_tx", 4096, this, 5, &this->sender_task_,
+                                      tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
+    return true;
+  this->sender_task_ = nullptr;
+  return xTaskCreate(&WsLink::sender_, "hs_ws_tx", 4096, this, 5, &this->sender_task_) == pdPASS;
+}
+
+void WsLink::sender_(void *arg) {
+  auto *self = static_cast<WsLink *>(arg);
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+    for (;;) {
+      Out o;
+      esp_websocket_client_handle_t c = nullptr;
+      {
+        std::lock_guard<std::mutex> g(self->out_lock_);
+        if (self->out_.empty() || self->tx_client_ == nullptr)
+          break;
+        o = std::move(self->out_.front());
+        self->out_.pop_front();
+        self->out_bytes_ -= std::min(self->out_bytes_, o.data.size());
+        c = self->tx_client_;
+        s_tx_busy.store(c);  // under out_lock_: close() can't take the client between the read and this
+      }
+      if (esp_websocket_client_is_connected(c)) {
+        const auto n = static_cast<int>(o.data.size());
+        const TickType_t t = pdMS_TO_TICKS(kSendTimeoutMs);
+        if (o.binary)
+          esp_websocket_client_send_bin(c, o.data.data(), n, t);
+        else
+          esp_websocket_client_send_text(c, o.data.data(), n, t);
+      }
+      s_tx_busy.store(nullptr);
+    }
+  }
+}
+
+size_t WsLink::room() {
+  if (this->direct_)
+    return SIZE_MAX;
+  std::lock_guard<std::mutex> g(this->out_lock_);
+  return this->out_bytes_ >= kMaxOutBytes ? 0 : kMaxOutBytes - this->out_bytes_;
+}
+
+bool WsLink::queue_(bool binary, const char *data, size_t len) {
+  {
+    std::lock_guard<std::mutex> g(this->out_lock_);
+    if (this->tx_client_ == nullptr)
+      return false;
+    const size_t cap = binary ? kMaxOutBytes : 2 * kMaxOutBytes;  // text may use the audio's room as well
+    // full: the oldest mic audio goes first (a stall loses audio, not the link or a control message)
+    for (auto it = this->out_.begin(); this->out_bytes_ + len > cap && it != this->out_.end();) {
+      if (it->binary) {
+        this->out_bytes_ -= std::min(this->out_bytes_, it->data.size());
+        it = this->out_.erase(it);
+        this->dropped_.fetch_add(1);
+      } else {
+        ++it;
+      }
+    }
+    if (this->out_bytes_ + len > cap) {
+      if (binary)
+        this->dropped_.fetch_add(1);
+      return false;
+    }
+    this->out_.push_back(Out{binary, std::string(data, len)});
+    this->out_bytes_ += len;
+  }
+  xTaskNotifyGive(this->sender_task_);
   return true;
 }
 
@@ -169,7 +270,15 @@ void WsLink::close() {
     this->events_.clear();
     this->partial_.clear();
   }
+  {
+    // the sender lets go of it (a send in flight finishes first, on the teardown task)
+    std::lock_guard<std::mutex> g(this->out_lock_);
+    this->tx_client_ = nullptr;
+    this->out_.clear();
+    this->out_bytes_ = 0;
+  }
   if (!reap_later(c)) {
+    wait_sender_off(c);
     if (esp_websocket_client_is_connected(c))
       esp_websocket_client_close(c, pdMS_TO_TICKS(1000));
     esp_websocket_client_destroy(c);
@@ -178,18 +287,60 @@ void WsLink::close() {
 
 bool WsLink::connected() const { return this->client_ != nullptr && esp_websocket_client_is_connected(this->client_); }
 
-bool WsLink::send_text(const std::string &text, uint32_t timeout_ms) {
+bool WsLink::send_text(const std::string &text) {
   if (!this->connected())
     return false;
-  return esp_websocket_client_send_text(this->client_, text.data(), static_cast<int>(text.size()),
-                                        pdMS_TO_TICKS(timeout_ms)) == static_cast<int>(text.size());
+  if (this->direct_)
+    return esp_websocket_client_send_text(this->client_, text.data(), static_cast<int>(text.size()),
+                                          pdMS_TO_TICKS(200)) == static_cast<int>(text.size());
+  return this->queue_(false, text.data(), text.size());
 }
 
-bool WsLink::send_binary(const uint8_t *data, size_t len, uint32_t timeout_ms) {
+bool WsLink::send_binary(const uint8_t *data, size_t len) {
   if (!this->connected())
     return false;
-  return esp_websocket_client_send_bin(this->client_, reinterpret_cast<const char *>(data), static_cast<int>(len),
-                                       pdMS_TO_TICKS(timeout_ms)) == static_cast<int>(len);
+  if (this->direct_)
+    return esp_websocket_client_send_bin(this->client_, reinterpret_cast<const char *>(data), static_cast<int>(len),
+                                         pdMS_TO_TICKS(50)) == static_cast<int>(len);
+  return this->queue_(true, reinterpret_cast<const char *>(data), len);
+}
+
+// The client's ERROR text, short: what failed and the errno ("esp_transport_write() returned 0, errno=11").
+static std::string short_error(const std::string &msg) {
+  std::string out = msg.substr(0, msg.find(','));
+  const size_t e = msg.find("errno=");
+  if (e != std::string::npos && out.find("errno=") == std::string::npos)
+    out += ", " + msg.substr(e, msg.find_first_of(", ", e) - e);
+  return out.substr(0, 72);
+}
+
+// Why the client dropped the link, in a few words for diag.drop (1.13): its error type, the socket's errno and
+// the TLS stack's error, and the text of the ERROR before it (which says whether a write or a read failed).
+static std::string drop_reason(int32_t id, const esp_websocket_event_data_t *d, const std::string &error) {
+  char buf[64];
+  const auto &e = d->error_handle;
+  switch (e.error_type) {
+    case WEBSOCKET_ERROR_TYPE_TCP_TRANSPORT:
+      std::snprintf(buf, sizeof(buf), "transport errno %d tls 0x%x/-0x%x", e.esp_transport_sock_errno,
+                    static_cast<unsigned>(e.esp_tls_last_esp_err), static_cast<unsigned>(-e.esp_tls_stack_err));
+      break;
+    case WEBSOCKET_ERROR_TYPE_PONG_TIMEOUT:
+      std::snprintf(buf, sizeof(buf), "no pong");
+      break;
+    case WEBSOCKET_ERROR_TYPE_HANDSHAKE:
+      std::snprintf(buf, sizeof(buf), "handshake %d", e.esp_ws_handshake_status_code);
+      break;
+    case WEBSOCKET_ERROR_TYPE_SERVER_CLOSE:
+      std::snprintf(buf, sizeof(buf), "server close");
+      break;
+    default:
+      std::snprintf(buf, sizeof(buf), "%s", id == WEBSOCKET_EVENT_CLOSED ? "closed" : "disconnected");
+      break;
+  }
+  std::string out = buf;
+  if (!error.empty())
+    out += ": " + error;
+  return out.substr(0, 96);
 }
 
 bool WsLink::pop(Event &out) {
@@ -230,12 +381,16 @@ void WsLink::handler_(void *arg, esp_event_base_t /*base*/, int32_t id, void *ev
       break;
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
-      self->push_locked_(Event{Event::DISCONNECTED, {}, 0});
+      self->push_locked_(Event{Event::DISCONNECTED, drop_reason(id, d, self->last_error_), 0});
+      self->last_error_.clear();
       break;
     case WEBSOCKET_EVENT_ERROR:
-      if (d != nullptr && d->error_handle.esp_ws_handshake_status_code != 0)
+      // the text says what failed ("esp_transport_write() returned 0, ... errno=11"): it is the reason given
+      if (d->data_ptr != nullptr && d->data_len > 0)
+        self->last_error_ = short_error(std::string(d->data_ptr, static_cast<size_t>(d->data_len)));
+      if (d->error_handle.esp_ws_handshake_status_code != 0)
         self->push_locked_(Event{Event::HTTP_STATUS, {}, d->error_handle.esp_ws_handshake_status_code});
-      self->push_locked_(Event{Event::DISCONNECTED, {}, 0});
+      self->push_locked_(Event{Event::DISCONNECTED, "error: " + self->last_error_, 0});
       break;
     case WEBSOCKET_EVENT_DATA: {
       if (d == nullptr)

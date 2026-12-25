@@ -183,6 +183,10 @@ export function healthText(d) {
     parts.push(`memory ${kib(d.heap_free)} free${Number.isFinite(d.heap_min) ? ` (lowest ${kib(d.heap_min)})` : ""}` +
       (Number.isFinite(d.psram_free) ? `, PSRAM ${kib(d.psram_free)}` : ""));
   }
+  if (d.drop && typeof d.drop.why === "string") {
+    parts.push(`last link ended${d.drop.during ? ` during ${d.drop.during.replace(/,/g, ", ")}` : ""}: ${d.drop.why}` +
+      (Number.isFinite(d.drop.heap_free) ? ` (memory ${kib(d.drop.heap_free)} free)` : ""));
+  }
   const weak = (Number.isFinite(d.rssi) && d.rssi < -70) || ["panic", "task_watchdog", "interrupt_watchdog", "watchdog", "brownout"].includes(d.reset);
   return { cls: weak ? "attn" : "", text: parts.join(" · ") };
 }

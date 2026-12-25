@@ -77,6 +77,25 @@ def test_the_hello_health_is_checked_and_said_in_one_line():
     assert parse_diag("junk") == {} and parse_diag(None) == {}
 
 
+def test_why_the_last_link_ended_is_checked_and_said():
+    """1.13 (Dec 25 2026: the Satellite1's link dropped during music with no reason anywhere)."""
+    from homespeak.voice.devices.hub import diag_line, parse_diag
+    d = parse_diag({"heap_free": 71680, "heap_min": 6144, "heap_min_during": "turn,reply,music", "heap_min_at_s": 21000,
+                    "drop": {"why": "error: esp_transport_write() returned 0, errno=11", "during": "turn,music",
+                             "at_s": 22150, "heap_free": 8192, "heap_min": 6144, "heap_largest": 4096}})
+    assert d["heap_min_during"] == "turn,reply,music" and d["heap_min_at_s"] == 21000
+    assert d["drop"] == {"why": "error: esp_transport_write() returned 0, errno=11", "during": "turn,music",
+                         "at_s": 22150, "heap_free": 8192, "heap_min": 6144, "heap_largest": 4096}
+    assert diag_line(d) == ("heap 70 kB (min 6 kB), heap low during turn,reply,music at 21000 s, last link ended at "
+                            "22150 s during turn,music: error: esp_transport_write() returned 0, errno=11 (heap free 8 kB, "
+                            "min 6 kB, largest 4 kB)")
+    # a log-line injection, a bad activity list, no reason: dropped
+    bad = parse_diag({"heap_min_during": "music\nFAKE", "drop": {"why": "x\nFAKE line" + "y" * 200, "during": "A B"}})
+    assert "heap_min_during" not in bad and "\n" not in bad["drop"]["why"] and len(bad["drop"]["why"]) == 96
+    assert "during" not in bad["drop"]
+    assert "drop" not in parse_diag({"drop": {"during": "music"}}) and "drop" not in parse_diag({"drop": "x"})
+
+
 def test_reply_audio_runs_further_ahead_only_on_a_device_that_holds_it():
     from homespeak.voice.devices.hub import LEAD_S, lead_for
     assert lead_for(None) == LEAD_S == 0.4          # a device that doesn't say: as before

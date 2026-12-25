@@ -691,3 +691,14 @@ async def test_a_satellite1_is_named_by_its_own_name(hub_with_music, services):
     assert "never 'the nightstand'" in line
     sat.cfg.label = "Office speaker"
     assert "This device: Office speaker, in the bedroom." in hub._context(sat)
+async def test_why_the_last_link_ended_stays_until_the_next_hello(hub_with_music):
+    from test_chain_and_hub import FakeLink
+    hub = hub_with_music([])
+    sat = await hub.satellite_connected("voice-left", FakeLink())
+    await hub.satellite_message(sat, {"t": "hello", "fw": "test", "mute": False, "caps": {},
+                                      "diag": {"heap_free": 70000, "drop": {"why": "no pong", "during": "music"}}})
+    assert sat.diag["drop"] == {"why": "no pong", "during": "music"}
+    await hub.satellite_message(sat, {"t": "diag", "why": "periodic", "diag": {"heap_free": 69000}})
+    assert sat.diag["heap_free"] == 69000 and sat.diag["drop"]["why"] == "no pong"       # kept for the Devices page
+    await hub.satellite_message(sat, {"t": "hello", "fw": "test", "mute": False, "caps": {}, "diag": {"heap_free": 1}})
+    assert "drop" not in sat.diag                                                           # a new link: gone

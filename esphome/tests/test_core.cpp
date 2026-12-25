@@ -1349,6 +1349,52 @@ static void test_fixtures() {
   check_fixture("device_hello.json", io.sent.empty() ? std::string() : io.sent.front());
 }
 
+// Why a link ended (1.13): the board's reason, the memory and what was going on then, in the next hello's
+// diag.drop, once; and what was going on when internal RAM was lowest (diag.heap_min_during).
+static void test_link_drop_diag() {
+  Assets assets;
+  Mixer mixer(16000, 4);
+  DiagIO io;
+  io.heap_largest = 30000;
+  Satellite sat(io, mixer, assets);
+  MediaCaps caps;
+  caps.formats = {"flac"};
+  caps.rates = {48000};
+  sat.set_media(caps);
+  sat.note_heap_min(60000, 990);  // before the first link
+  sat.link_up(1000);
+  auto h = io.last("hello");
+  CHECK(h["diag"]["drop"].isNull());  // nothing dropped yet
+  CHECK_EQ(std::string(h["diag"]["heap_min_during"] | ""), std::string("offline"));
+  CHECK_EQ(h["diag"]["heap_min_at_s"].as<int>(), 990);
+  sat.handle_text(R"({"t":"media.play","url":"http://h/media/a","format":"flac"})", 1001);
+  sat.media_state(MediaState::PLAYING, 1002);
+  sat.note_heap_min(61000, 1003);  // not lower: kept as it was
+  sat.note_heap_min(20000, 1004);
+  sat.tick(1002 + Satellite::kDiagAfterS);
+  CHECK_EQ(std::string(io.last("diag")["why"] | ""), std::string("music_started"));
+  CHECK_EQ(std::string(io.last("diag")["diag"]["heap_min_during"] | ""), std::string("music"));
+  CHECK_EQ(io.last("diag")["diag"]["heap_min_at_s"].as<int>(), 1004);
+  CHECK(io.last("diag")["diag"]["drop"].isNull());
+  sat.link_down(1010, "transport errno 11 (send)");
+  sat.link_down(1011, "ignored: already down");
+  sat.link_up(1020);
+  JsonDocument hv = io.last("hello");
+  JsonVariantConst d = hv["diag"]["drop"];
+  CHECK_EQ(std::string(d["why"] | ""), std::string("transport errno 11 (send)"));
+  CHECK_EQ(std::string(d["during"] | ""), std::string("music"));
+  CHECK_EQ(d["at_s"].as<int>(), 1010);
+  CHECK_EQ(d["heap_free"].as<int>(), 61000);
+  CHECK_EQ(d["heap_min"].as<int>(), 48000);
+  CHECK_EQ(d["heap_largest"].as<int>(), 30000);
+  sat.tick(1020 + Satellite::kDiagS);
+  CHECK(io.last("diag")["diag"]["drop"].isNull());  // said once
+  sat.link_down(1700);  // no reason given
+  sat.link_up(1710);
+  CHECK_EQ(std::string(io.last("hello")["diag"]["drop"]["why"] | ""), std::string("unknown"));
+  CHECK_EQ(std::string(io.last("hello")["diag"]["drop"]["during"] | ""), std::string("idle"));
+}
+
 static void test_fw_offer() {
   auto check = [](const char *json, const char *board = "satellite1", const char *variant = "std",
                   size_t max = 1 << 20) { return fw_check_offer(json, board, variant, max, kTestKey); };
@@ -1805,6 +1851,7 @@ int main() {
   test_ring_alerts_and_doorbell();
   test_hello_diag();
   test_diag_message();
+  test_link_drop_diag();
   test_reconnect_forever();
   test_fw_offer();
   test_sound_fetch_rules();

@@ -194,6 +194,8 @@ void HomespeakComponent::dump_config() {
 // ------------------------------------------------------------------------------------------------------- the loop
 void HomespeakComponent::loop() {
   const double now = this->now_();
+  // what was going on when internal RAM was lowest (diag.heap_min_during, 1.13): cheap, a few heaps' counters
+  this->sat_.note_heap_min(static_cast<uint32_t>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)), now);
 
   if (this->muted_f_) {
     const bool m = this->muted_f_();
@@ -221,7 +223,7 @@ void HomespeakComponent::loop() {
       ESP_LOGW(TAG, "Wi-Fi is down");
       this->wifi_drops_++;
       if (this->phase_ == Phase::CONNECTED)
-        this->sat_.link_down(now);
+        this->sat_.link_down(now, "wifi");
       this->link_.close();
       this->set_phase_(Phase::WAIT_NETWORK);
     }
@@ -569,14 +571,14 @@ void HomespeakComponent::handle_device_event_(const WsLink::Event &e) {
       if (e.code == 4001) {
         ESP_LOGE(TAG, "Homespeak speaks another protocol version: this firmware needs updating");
         if (this->phase_ == Phase::CONNECTED)
-          this->sat_.link_down(now);
+          this->sat_.link_down(now, "server 4001");
         this->link_.close();
         this->set_phase_(Phase::STOPPED);
         return;
       }
       if (e.code == 4004) {
         if (this->phase_ == Phase::CONNECTED)
-          this->sat_.link_down(now);
+          this->sat_.link_down(now, "server 4004");
         this->link_.close();
         ESP_LOGW(TAG, "This device was removed on the Devices page; pairing again");
         this->token_.clear();
@@ -585,20 +587,22 @@ void HomespeakComponent::handle_device_event_(const WsLink::Event &e) {
         return;
       }
       ESP_LOGW(TAG, "Homespeak closed the link (%d)", e.code);
-      this->link_lost_(this->phase_ != Phase::CONNECTED);
+      this->link_lost_(this->phase_ != Phase::CONNECTED, "server " + std::to_string(e.code));
       break;
     case WsLink::Event::DISCONNECTED:
       this->log_rejected_certificate_();
-      this->link_lost_(this->phase_ != Phase::CONNECTED);
+      if (this->phase_ == Phase::CONNECTED)
+        ESP_LOGW(TAG, "The link dropped: %s", e.data.empty() ? "no reason given" : e.data.c_str());
+      this->link_lost_(this->phase_ != Phase::CONNECTED, e.data.empty() ? "disconnected" : e.data);
       break;
   }
 }
 
 // The link dropped or never came up: wait (2, 5, 10, 30, 60 s) and try again, forever; after a few failed connects
 // look the server up again in case it moved (reconnect.h, #166).
-void HomespeakComponent::link_lost_(bool count_failure) {
+void HomespeakComponent::link_lost_(bool count_failure, const std::string &why) {
   if (this->phase_ == Phase::CONNECTED)
-    this->sat_.link_down(this->now_());
+    this->sat_.link_down(this->now_(), why);
   this->link_.close();
   this->dead_since_ = 0.0;
   const auto r = ::hs_core::Reconnect::link_lost(this->failures_, count_failure, this->server_.empty());
@@ -625,7 +629,7 @@ void HomespeakComponent::link_watchdog_(double now) {
     this->dead_since_ = now;
   if (now - this->dead_since_ > ::hs_core::Reconnect::kDeadLinkS) {
     ESP_LOGW(TAG, "The link is down but nothing said so; connecting again");
-    this->link_lost_(false);
+    this->link_lost_(false, "silent");
   }
 }
 

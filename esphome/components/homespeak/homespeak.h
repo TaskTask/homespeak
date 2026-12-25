@@ -97,6 +97,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   // ---- SatelliteIO
   bool send_text(const std::string &json) override;
   bool send_binary(const uint8_t *data, size_t len) override;
+  size_t send_room() override { return this->link_.room(); }
   void fetch_sound(const std::string &id, const std::string &url, const std::string &hash) override;
   void generate_sound(const std::string &id) override;
   void set_mic(bool on) override;
@@ -155,7 +156,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   void start_device_link_();
   void handle_pair_event_(const WsLink::Event &e);
   void handle_device_event_(const WsLink::Event &e);
-  void link_lost_(bool count_failure);
+  void link_lost_(bool count_failure, const std::string &why = "");
   void link_watchdog_(double now);
   void find_failed_();
   void save_pairing_(const std::string &token);
