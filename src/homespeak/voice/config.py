@@ -60,6 +60,8 @@ class DeviceConfig:
     # What the owner switched off on it (D124, D41's per-device list): capability names (`media`, `notices`) for
     # now, group names later. Only ever turns things off; names this version doesn't know are kept and ignored.
     off: tuple[str, ...] = ()
+    # Its devices.yaml `name` ("Office speaker"), what a reply calls a device that isn't a nightstand; "" for none.
+    label: str = ""
 
 
 @dataclass
@@ -688,6 +690,8 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
         for k in ("screen", "agent"):
             if k in dev and dev[k] not in (None, ""):
                 entry[k] = dev[k]
+        if isinstance(dev.get("name"), str) and dev["name"].strip():
+            entry["label"] = dev["name"]
         for k in ("wake_sound", "wake_priority", "wake_bias_db", "earshot", "off"):
             if k in dev:
                 entry[k] = dev[k]
@@ -776,7 +780,8 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
                            agent=d.get("agent") or None, capabilities=tuple(caps), wake_sound=ws,
                            wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"),
                            wake_bias_db=_wake_bias(d.get("wake_bias_db"), name),
-                           earshot=str(d.get("earshot") or "").strip(), off=parse_off(d.get("off"), name))
+                           earshot=str(d.get("earshot") or "").strip(), off=parse_off(d.get("off"), name),
+                           label=" ".join(str(d.get("label") or "").split())[:40])
         devices[name] = dev
         if dev.screen:
             screens[dev.screen] = name

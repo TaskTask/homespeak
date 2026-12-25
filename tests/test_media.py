@@ -689,5 +689,5 @@ async def test_a_satellite1_is_named_by_its_own_name(hub_with_music, services):
     line = hub._context(sat)
     assert "This device: the bedroom Satellite1, in the bedroom." in line and "Nightstand:" not in line
     assert "never 'the nightstand'" in line
-    hub.cfg.raw.setdefault("devices", {}).setdefault("voice-left", {})["name"] = "Office speaker"
+    sat.cfg.label = "Office speaker"
     assert "This device: Office speaker, in the bedroom." in hub._context(sat)

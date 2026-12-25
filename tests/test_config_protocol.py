@@ -38,6 +38,19 @@ def test_a_leftover_side_is_ignored(tmp_path):
     assert c.devices["voice-right"].room == "bedroom"
 
 
+def test_a_devices_name_is_its_label(tmp_path):
+    """devices.yaml `name` is what a reply calls a device that isn't a nightstand (Dec 25 2026)."""
+    from homespeak.voice.config import load_home
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "voice.yaml").write_text(
+        "brain: t\nbrains:\n  t: { kind: chain, llm: { vendor: openrouter, model: m } }\n")
+    (tmp_path / "devices.yaml").write_text(
+        "default_agent: default\ndevices:\n  satellite1-c41db4: { capabilities: [voice], room: office, "
+        "name: '  Office   speaker ' }\n  voice-left: { capabilities: [voice], room: bedroom }\n")
+    cfg = load_home(tmp_path, env={})
+    assert cfg.devices["satellite1-c41db4"].label == "Office speaker" and cfg.devices["voice-left"].label == ""
+
+
 def test_repo_voice_yaml_loads():
     from pathlib import Path
     root = Path(__file__).parent.parent

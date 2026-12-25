@@ -1370,9 +1370,7 @@ class Hub:
         board = BOARD_WORDS.get(sat.board or "")
         if not board:
             return ""
-        dev_raw = ((self.cfg.raw.get("devices") or {}).get(sat.name) or {}) if isinstance(self.cfg.raw, dict) else {}
-        own = " ".join(str(dev_raw.get("name") or "").split())[:40]
-        return own or (f"the {sat.cfg.room} {board}" if sat.cfg.room else f"the {board}")
+        return sat.cfg.label or (f"the {sat.cfg.room} {board}" if sat.cfg.room else f"the {board}")
 
     def _conversation(self, name: str) -> DeviceConversation:
         dc = self.convs.get(name)
