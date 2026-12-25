@@ -7,7 +7,10 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 
-def describe_now(services, device: str, room: str, speaker: str | None = None) -> str:
+def describe_now(services, device: str, room: str, speaker: str | None = None, this_device: str = "") -> str:
+    """`this_device`: what this device is in words when it isn't a nightstand ("the office Satellite1"), so the
+    reply names it by its own name (Dec 25 2026: the Satellite1 called itself "this nightstand"); "" for a
+    nightstand."""
     now = dt.datetime.fromtimestamp(services.now(), ZoneInfo(services.timezone))
     d = services.sounds.dev(device)
     if d.playing:
@@ -39,5 +42,7 @@ def describe_now(services, device: str, room: str, speaker: str | None = None) -
     if m is not None and m.has_media(device):
         md = m.dev(device)
         music_s = f" Music here: {md.state} at volume {md.volume}." if md.active else " Music here: none playing."
-    return (f"[Now: {now.strftime('%A %B %-d %Y, %-I:%M %p')}.{home_s} Nightstand: {room}. "
+    where = (f"This device: {this_device}, in the {room}. It is not a nightstand: call it {this_device} or "
+             f"'this speaker', never 'the nightstand'." if this_device else f"Nightstand: {room}.")
+    return (f"[Now: {now.strftime('%A %B %-d %Y, %-I:%M %p')}.{home_s} {where} "
             f"Sleep sound: {sound}.{music_s} Timers: {len(timers) - n_alarms}. Alarms: {n_alarms}.{ring_s}{sec_s}{spk_s}]")

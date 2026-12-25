@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks which display, naming the bedroom, kitchen, office, and family room options exactly as the tool's candidates indicate, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks which display: the bedroom, kitchen, office or family room one.",
+ "said": "play Chill Evening on the display",
+ "reply": "Which display: the bedroom, kitchen, office, or family room one?"
+}

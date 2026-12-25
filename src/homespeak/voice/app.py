@@ -186,6 +186,9 @@ class Server:
                 elif n in new_devs and old_devs[n][0] == new_devs[n][0] and old_devs[n][1] is None:
                     self.cfg.devices[n].screen = new.devices[n].screen
                     restart.remove(n)
+            for n, d in new.devices.items():                 # what a reply calls it: no restart needed
+                if n in self.cfg.devices:
+                    self.cfg.devices[n].label = d.label
             for scr, sat in new.screens.items():
                 if scr not in self.cfg.screens:
                     self.cfg.screens[scr] = sat

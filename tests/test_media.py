@@ -646,3 +646,48 @@ async def test_a_genre_plays_a_playlist(toolset, mctx, media, ma):
     await link(media)
     r = await call(toolset, mctx, "play_music", query="Chill Evening", kind="genre")
     assert r["ok"] and r["playing"]["kind"] == "playlist" and ma.calls[-1][3] == "genre"
+
+
+async def test_a_play_at_volume_0_turns_it_up_and_says_so(toolset, mctx, media, media_dev):
+    # Dec 25 2026: the Satellite1 was left at volume 0, and "play some jazz" played it silently
+    await link(media)
+    await media.control("voice-left", "volume", 0)
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", kind="artist")
+    assert r["ok"] and r["volume"] == 3 and r["note"] == "The volume was at 0, so I turned it up to 3."
+    assert media.dev("voice-left").volume == 3 and media_dev.types("voice-left")[-1] == "media.volume"
+    await media.control("voice-left", "volume", 6)                  # the last level it was heard at comes back
+    await media.control("voice-left", "volume", 0)
+    r = await media.play("voice-left", "Kind of Blue", "album")
+    assert r["volume"] == 6 and media.dev("voice-left").volume == 6
+    r = await media.play("voice-left", "Kind of Blue", "album")      # audible already: nothing changes
+    assert "note" not in r and media.dev("voice-left").volume == 6
+
+
+async def test_the_floor_says_the_same_words_each_time(media):
+    from homespeak.voice.media.controller import LOWEST_ALREADY, LOWEST_NOTE
+    await link(media)
+    await media.play("voice-left", "Norah Jones", "artist")
+    await media.control("voice-left", "volume", 2)
+    assert (await media.control("voice-left", "quieter"))["note"] == LOWEST_NOTE
+    assert (await media.control("voice-left", "quieter"))["note"] == LOWEST_ALREADY
+    assert "'volume 0'" in LOWEST_NOTE and "'volume 0'" in LOWEST_ALREADY
+
+
+def test_music_commands_go_to_music_control_and_its_notes_are_said():
+    from homespeak.voice.tools.music import tools
+    t = {x.name: x for x in tools()}
+    d = t["music_control"].description
+    assert "never ha_control" in d and "'next'" in d and "say it as written" in d
+    assert "say it as written" in t["play_music"].description
+
+
+async def test_a_satellite1_is_named_by_its_own_name(hub_with_music, services):
+    hub = hub_with_music([])
+    sat, _ = await hello(hub)
+    assert "Nightstand: bedroom." in hub._context(sat)               # a nightstand (no board said) stays one
+    sat.board = "satellite1"
+    line = hub._context(sat)
+    assert "This device: the bedroom Satellite1, in the bedroom." in line and "Nightstand:" not in line
+    assert "never 'the nightstand'" in line
+    sat.cfg.label = "Office speaker"
+    assert "This device: Office speaker, in the bedroom." in hub._context(sat)

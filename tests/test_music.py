@@ -230,3 +230,15 @@ async def test_a_genre_on_a_home_assistant_speaker_takes_a_playlist_then_anythin
     next_turn(mctx)
     await call(toolset, mctx, "play_music", query="jazz", kind="genre", speaker="kitchen speaker")
     assert services.ha.calls[-1].data["media_content_id"] == "lib://pl/1"
+
+
+async def test_a_home_assistant_speaker_at_volume_0_is_turned_up_to_play(toolset, mctx, services):
+    services.ha.media = [{"title": "Jazz Classics", "media_class": "album", "media_content_id": "lib://album/1"}]
+    services.ha.set_state("media_player.kitchen_display", {"state": "idle", "attributes": {"volume_level": 0.0}})
+    r = await call(toolset, mctx, "play_music", query="Jazz Classics", kind="album", speaker="kitchen")
+    assert r["ok"] and r["volume"] == 3 and "turned it up to 3" in r["note"]
+    assert services.ha.calls[-1].service == "volume_set" and services.ha.calls[-1].data == {"volume_level": 0.3}
+    services.ha.set_state("media_player.kitchen_display", {"state": "idle", "attributes": {"volume_level": 0.4}})
+    next_turn(mctx)
+    r = await call(toolset, mctx, "play_music", query="Jazz Classics", kind="album", speaker="kitchen")
+    assert r["ok"] and "note" not in r and services.ha.calls[-1].service == "play_media"

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply covers Grandma's visit, the dentist, the design review, soccer, the school concert, and the vendor call briefly, and sums up the standups without their times.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Names the notable things this week briefly (Grandma visiting, the kids' dentist and a design review tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday; it may leave one out). The daily team standup is at most summed up, not read out with its time. Doesn't read out every detail.",
+ "said": "what's on this week",
+ "reply": "Grandma's visiting Friday, all day. Friday also has the kids' dentist at 8:15 AM and your design review at 1 PM. Soccer game Saturday at 10 AM, school concert Monday at 6:30 PM, and a vendor call Wednesday at 10 AM. Plus the usual standups."
+}

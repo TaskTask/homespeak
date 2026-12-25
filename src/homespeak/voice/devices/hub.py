@@ -101,6 +101,8 @@ def lead_for(playout_s: Any) -> float:
     return max(LEAD_S, min(MAX_LEAD_S, held / 2))
 
 
+# Boards that aren't nightstands, as said in a reply (hello `board`, 1.3): the Now line names the device by them.
+BOARD_WORDS = {"satellite1": "Satellite1", "voice-pe": "Voice PE", "voice-pe-8mb": "Voice PE"}
 _BSSID = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 _RESET = re.compile(r"[a-z_]{1,32}")
 _DIAG_COUNTS = ("uptime_s", "heap_free", "heap_min", "heap_largest", "psram_free", "wifi_drops", "links")
@@ -1360,7 +1362,15 @@ class Hub:
             log.exception("turn log")
 
     def _context(self, sat: Satellite) -> str:
-        return describe_now(self.services, sat.name, sat.cfg.room)
+        return describe_now(self.services, sat.name, sat.cfg.room, this_device=self.spoken_name(sat))
+
+    def spoken_name(self, sat: Satellite) -> str:
+        """What a voice device that isn't a nightstand is called in a reply: its devices.yaml `name`, else its
+        room and board ("the office Satellite1"); "" for a nightstand (or a device that hasn't said its board)."""
+        board = BOARD_WORDS.get(sat.board or "")
+        if not board:
+            return ""
+        return sat.cfg.label or (f"the {sat.cfg.room} {board}" if sat.cfg.room else f"the {board}")
 
     def _conversation(self, name: str) -> DeviceConversation:
         dc = self.convs.get(name)

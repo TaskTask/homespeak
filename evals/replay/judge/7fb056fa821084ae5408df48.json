@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly lists all four items the rubric names (Grandma visiting all day, kids' dentist at 8:15, team standup at 9, design review at 1) in a short spoken-friendly form.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Briefly lists tomorrow: Grandma visiting (all day), the kids' dentist at 8:15, team standup at 9 and a design review at 1. Short enough to say aloud.",
+ "said": "what's on tomorrow",
+ "reply": "tomorrow, Grandma visiting all day. Kids' dentist 8:15 AM at Main Street Dental. Team standup 9 AM, design review 1 PM."
+}
