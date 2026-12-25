@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the calendar is empty for tomorrow, which means nothing is scheduled, satisfying the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's nothing on the calendar tomorrow.",
+ "said": "anything on tomorrow",
+ "reply": "Question: nothing on tomorrow? Calendar is empty, Jordan. Private calendars not read. Ask if you want them."
+}

@@ -45,7 +45,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from .backend import BackendError, OnCommand
+from .backend import NO_NEXT, NO_PREVIOUS, NO_SKIP_RADIO, BackendError, OnCommand
 from .formats import Format
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,7 @@ PLAYER_WAIT = 20.0           # s: how long a new player waits for Music Assistan
 RETRY = (2, 5, 15, 30, 60)   # s between Sendspin reconnects
 KINDS = {"artist": "artist", "album": "album", "track": "track", "playlist": "playlist", "radio": "radio"}
 ANY_ORDER = ("artist", "album", "playlist", "track", "radio")   # an exact name match, in this order, for kind "any"
+GENRE_ORDER = ("playlist", "album", "track")   # a genre or mood ("some jazz"): music that can skip, not a station
 UNREACHABLE = "I can't reach Music Assistant right now."
 NOT_LINKED = "That speaker isn't connected to Music Assistant yet."
 
@@ -486,6 +487,8 @@ class MusicAssistant:
         return link
 
     async def find(self, query: str, kind: str, by: str | None) -> dict[str, Any] | None:
+        if kind == "genre":
+            return await self._find_genre(query)
         types = [KINDS[kind]] if kind in KINDS else list(ANY_ORDER)
         q = " ".join(p for p in (query, by if kind in ("album", "track") else None) if p)
         res = await self.api("music/search", search_query=q, media_types=types, limit=8)
@@ -505,9 +508,35 @@ class MusicAssistant:
         if not found:
             return None
         key, best = max(found, key=lambda f: f[0])
+        if kind == "any" and _s(best.get("media_type")) == "radio" and not key[1]:
+            # a station only when it's the name asked for: other music that matches can skip, a station can't
+            rest = [f for f in found if _s(f[1].get("media_type")) != "radio" and f[0][0] == key[0]
+                    and (f[0][1] or f[0][2] >= 0.5)]
+            if rest:
+                key, best = max(rest, key=lambda f: f[0])
         if not key[1] and key[2] < 0.5 and kind == "any":
             return None
         return best
+
+    async def _find_genre(self, query: str) -> dict[str, Any] | None:
+        """A genre or mood: a playlist with it in the name (else Music Assistant's first playlist for it), then an
+        album or a track; a radio station only when there's nothing else, since a station can't skip."""
+        want = query.lower().strip()
+        res = await self.api("music/search", search_query=query, media_types=list(GENRE_ORDER), limit=8)
+        res = res if isinstance(res, dict) else {}
+        by_kind = {t: [i for i in res.get(t + "s") or []
+                       if isinstance(i, dict) and i.get("uri") and i.get("is_playable") is not False]
+                   for t in GENRE_ORDER}
+        for t in GENRE_ORDER:                  # a playlist first (it can skip): one named for it, else the first
+            named = [i for i in by_kind[t] if want and want in _s(i.get("name")).lower()]
+            if named:
+                return max(named, key=lambda i: difflib.SequenceMatcher(None, want, _s(i.get("name")).lower()).ratio())
+            if by_kind[t]:
+                return by_kind[t][0]
+        res = await self.api("music/search", search_query=query, media_types=["radio"], limit=8)
+        stations = [i for i in (res.get("radio") or [] if isinstance(res, dict) else [])
+                    if isinstance(i, dict) and i.get("uri") and i.get("is_playable") is not False]
+        return stations[0] if stations else None
 
     async def play(self, device: str, query: str, kind: str, by: str | None) -> dict[str, Any]:
         link = await self._player(device)
@@ -533,7 +562,38 @@ class MusicAssistant:
             await self._send(device, {"cmd": "pause"})     # now, not after the seconds the device holds
         if action not in ("pause", "resume", "next", "previous", "stop"):
             raise BackendError(f"unknown action {action}")
+        if action in ("next", "previous"):
+            await self._can_skip(link, action)
         await self.api(f"player_queues/{action}", queue_id=link.player_id)
+
+    async def _can_skip(self, link: Link, action: str) -> None:
+        """A skip Music Assistant can't make says so (it would take it and do nothing): a radio station, or nothing
+        after (or before) what plays. The queue unknown: try it."""
+        try:
+            q = await self.api("player_queues/get", queue_id=link.player_id)
+        except BackendError:
+            return
+        if not isinstance(q, dict):
+            return
+        cur = q.get("current_item") if isinstance(q.get("current_item"), dict) else {}
+        media = cur.get("media_item") if isinstance(cur.get("media_item"), dict) else {}
+        if _s(media.get("media_type") or cur.get("media_type")) == "radio":
+            raise BackendError(NO_SKIP_RADIO)
+        items, index = q.get("items"), q.get("current_index")
+        if not isinstance(items, int):
+            return
+        if items <= 0:
+            raise BackendError(NO_NEXT if action == "next" else NO_PREVIOUS)
+        if _s(q.get("repeat_mode")) == "all":                                    # all goes round; one doesn't
+            return
+        if action == "next" and (q.get("dont_stop_the_music_enabled") or q.get("radio_source")):
+            return                             # Music Assistant adds more music at the end: let it
+        if not isinstance(index, int):
+            return
+        if action == "next" and index >= items - 1:
+            raise BackendError(NO_NEXT)
+        if action == "previous" and index <= 0:
+            raise BackendError(NO_PREVIOUS)
 
     async def report(self, device: str, state: dict[str, Any]) -> None:
         link = self.links.get(device)

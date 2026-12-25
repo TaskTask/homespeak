@@ -43,8 +43,9 @@ from ..ha.entities import Exposed, normalize
 from ..sounds.controller import SoundError
 from .base import Tool, ToolContext, web_tainted
 
-KINDS = ["artist", "album", "track", "playlist", "radio", "any"]
+KINDS = ["artist", "album", "track", "playlist", "radio", "genre", "any"]
 NO_HA = "I can't reach Home Assistant right now."
+STATIONS = ("channel", "radio")      # Home Assistant's media classes for a station
 CONTROL = {"pause": "media_pause", "resume": "media_play", "next": "media_next_track",
            "previous": "media_previous_track", "stop": "media_stop", "louder": "volume_up",
            "quieter": "volume_down", "volume": "volume_set"}
@@ -221,7 +222,10 @@ def _label(ctx: ToolContext, name: str) -> str:
 
 def best_match(results: list[dict[str, Any]], query: str, kind: str) -> dict[str, Any] | None:
     playable = [r for r in results if r.get("can_play", True) and r.get("media_content_id")]
-    if kind not in ("any", "radio"):
+    if kind == "genre":       # a playlist for it, else anything but a station (a station can't skip)
+        playable = ([r for r in playable if r.get("media_class") == "playlist"]
+                    or [r for r in playable if r.get("media_class") not in STATIONS] or playable)
+    elif kind not in ("any", "radio"):
         playable = [r for r in playable if r.get("media_class") == kind] or playable
     if not playable:
         return None
@@ -263,7 +267,7 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     try:
         if provider == "music_assistant":
             data: dict[str, Any] = {"media_id": query, "enqueue": "replace"}
-            if kind not in ("any",):
+            if kind not in ("any", "genre"):       # a genre: Music Assistant's own pick for it
                 data["media_type"] = kind
             if args.get("by"):
                 data["artist"] = str(args["by"])
@@ -272,9 +276,14 @@ async def play_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         else:
             search = {"search_query": query}
             if kind not in ("any", "radio"):
-                search["media_filter_classes"] = [kind]
+                search["media_filter_classes"] = ["playlist" if kind == "genre" else kind]
             r = await ha.call_service("media_player", "search_media", search, target, return_response=True)
             results = list(((r or {}).get(spk.entity_id) or {}).get("result") or [])
+            if kind == "genre" and not any(x.get("can_play", True) and x.get("media_content_id") for x in results):
+                # no playlist for it that plays: anything that matches
+                r = await ha.call_service("media_player", "search_media", {"search_query": query}, target,
+                                          return_response=True)
+                results = list(((r or {}).get(spk.entity_id) or {}).get("result") or [])
             if args.get("by"):
                 by = str(args["by"]).lower()
                 results = [x for x in results if by in str(x).lower()] or results
@@ -347,6 +356,12 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     if not ctx.services.ha.connected:
         return {"error": NO_HA}
     data: dict[str, Any] = {}
+    vol = ((ctx.services.ha.state(spk.entity_id) or {}).get("attributes") or {}).get("volume_level")
+    if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
+        # its lowest step you can hear: not down to 0 (silent while it plays), and say so
+        return {"ok": True, "action": action, "speaker": spk.names[0], "volume": 0 if vol <= 1e-6 else max(1, round(vol * 10)),
+                "note": "The music is off (volume 0)." if vol <= 1e-6 else
+                "It's already at the lowest level; 'volume 0' turns it off."}
     if action == "volume":
         if args.get("level") is None:
             return {"error": "volume needs a level from 0 to 10"}
@@ -381,7 +396,8 @@ async def _control_device(ctx: ToolContext, name: str, action: str, level: Any, 
     r = await m.control(name, action, None if level is None else float(level))
     if r.get("error"):
         return {**r, "speaker": where}
-    return {"ok": True, "action": action, "speaker": where, **({"volume": r["volume"]} if "volume" in r else {})}
+    return {"ok": True, "action": action, "speaker": where, **({"volume": r["volume"]} if "volume" in r else {}),
+            **({"note": r["note"]} if r.get("note") else {})}
 
 
 def local_stop_target(services: Any, device: str, room: str) -> str:
@@ -497,8 +513,10 @@ def tools() -> list[Tool]:
     return [
         Tool("play_music", "Play music on one of the house's speakers (not the nightstand's own sleep-sound "
              "speaker): 'play Norah Jones on the kitchen speaker' (query='Norah Jones', kind=artist), 'play the "
-             "album Kind of Blue in the bedroom' (kind=album). by: the artist, when a song or album is named with "
-             "one ('Come Away With Me by Norah Jones').",
+             "album Kind of Blue in the bedroom' (kind=album), 'play some jazz' or 'something relaxing' (a genre or mood: "
+             "kind=genre, query='jazz'). kind=radio only when a radio station is asked for ('play KEXP', 'jazz "
+             "radio'): a station can't skip. by: the artist, when a song or album is named with one ('Come Away "
+             "With Me by Norah Jones').",
              {"type": "object", "properties": {"query": {"type": "string"}, "kind": {"type": "string", "enum": KINDS},
                                                "by": {"type": "string"}, "speaker": SPEAKER},
               "required": ["query"], "additionalProperties": False},
