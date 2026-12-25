@@ -348,9 +348,11 @@ class MediaController:
         return out
 
     async def close(self) -> None:
-        if self.backend is not None and hasattr(self.backend, "close"):
-            try:
-                await self.backend.close()
-            except Exception as e:  # noqa: BLE001 - shutting down anyway
-                log.info("music backend close: %s", e)
-        await self.relay.close()
+        try:
+            if self.backend is not None and hasattr(self.backend, "close"):
+                try:
+                    await self.backend.close()
+                except Exception as e:  # noqa: BLE001 - shutting down anyway
+                    log.info("music backend close: %s", e)
+        finally:
+            await self.relay.close()      # the device's /media streams end, even if the backend's close was cut
