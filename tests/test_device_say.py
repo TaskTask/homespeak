@@ -465,9 +465,10 @@ async def test_a_turn_the_device_ends_while_its_reply_plays_says_why(hub_factory
     ok=false with nothing in the server's log or the turn log about why. The row is written before the reply has
     finished playing; the device's stop word (or button) ended the turn in that wait. Now the device says what
     ended it (1.14), the server logs it, and the row gets it."""
-    long_reply = " ".join(["quieter"] * 60)          # 1.2 s of reply: some of it is still playing once it's all sent
+    long_reply = " ".join(["quieter"] * 300)         # 6 s of reply
     hub = hub_factory([[text(long_reply), DONE]])
     sat, link = await connect(hub)
+    sat.lead_s = 30.0           # it all goes out at once, so all of it is still playing when the row is written
     saved = asyncio.Event()
     save = hub.turnlog.save
 
@@ -478,7 +479,7 @@ async def test_a_turn_the_device_ends_while_its_reply_plays_says_why(hub_factory
     hub.turnlog.save = spy
     caplog.set_level("INFO", logger="homespeak.voice.devices.hub")
     task = asyncio.create_task(hub.text_turn("voice-left", "turn it down"))
-    await asyncio.wait_for(saved.wait(), 5)        # the row is in; the reply's last 400 ms are still on the device
+    await asyncio.wait_for(saved.wait(), 5)        # the row is in; the reply is still playing on the device
     turn = sat.turn.number
     await hub.satellite_message(sat, {"t": "turn_end", "turn": turn, "reason": "cancelled", "by": "stop_word"})
     out = await asyncio.wait_for(task, 5)
@@ -492,10 +493,51 @@ async def test_a_device_turn_end_from_before_1_14_or_with_a_bad_by(hub_factory, 
     hub = hub_factory([])
     sat, link = await connect(hub)
     caplog.set_level("INFO", logger="homespeak.voice.devices.hub")
-    for by in (None, "Stop Word!", 7):
-        await hub.start_turn(sat, wake={"word": "hey_jarvis"})
-        turn = sat.turn.number
-        m = {"t": "turn_end", "turn": turn, "reason": "cancelled", **({"by": by} if by is not None else {})}
+    for by, reason in ((None, "cancelled"), ("Stop Word!", "cancelled"), (7, "x\nforged line"), ("button", 7)):
+        at = await hub.start_turn(sat, wake={"word": "hey_jarvis"})
+        turn = at.number
+        m = {"t": "turn_end", "turn": turn, "reason": reason, **({"by": by} if by is not None else {})}
         await hub.satellite_message(sat, m)
-        assert sat.turn is None
-        assert f"voice-left: the device ended turn {turn} (cancelled)" in caplog.text
+        assert sat.turn is None and at.end_reason == "cancelled"      # a bad reason is taken as cancelled
+        said = "" if by != "button" else ", button"
+        assert f"voice-left: the device ended turn {turn} (cancelled{said})" in caplog.text
+    assert "forged" not in caplog.text
+
+
+async def test_a_fallback_reply_the_device_ends_while_it_plays_says_why_too(cfg, services, toolset):
+    """agy on #204: the fallback's own wait for its reply to play out puts the end in its row as well."""
+    cfg.fallback_brain = "other"
+    long_reply = " ".join(["quieter"] * 300)
+
+    class Boom(ChainBrain):
+        async def run_turn(self, turn):
+            raise RuntimeError("connect failed")
+
+    class TextOnly(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": turn.text}))
+            await turn.emit(TurnEvent("reply_text", {"delta": long_reply}))
+            await turn.emit(TurnEvent("reply_done", {"text": long_reply}))
+            return []
+
+    brains = {"test": Boom("test", "S", ScriptedLLM([]), None, None),
+              "other": TextOnly("other", "S", ScriptedLLM([]), None, None)}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    hub._tts = lambda name: FakeTTS()
+    sat, link = await connect(hub)
+    sat.lead_s = 30.0
+    saved = asyncio.Event()
+    save = hub.turnlog.save
+
+    def spy(rec, *a, **k):
+        save(rec, *a, **k)
+        if rec.brain == "other" and not k.get("progress"):
+            saved.set()
+    hub.turnlog.save = spy
+    task = asyncio.create_task(hub.text_turn("voice-left", "turn it down"))
+    await asyncio.wait_for(saved.wait(), 5)
+    await hub.satellite_message(sat, {"t": "turn_end", "turn": sat.turn.number, "reason": "cancelled", "by": "button"})
+    out = await asyncio.wait_for(task, 5)
+    assert out["ok"] is False and out["ended"] == "cancelled"
+    rec = next(r for r in hub.turnlog.recent(5) if r.brain == "other")
+    assert rec.ended == "cancelled (device: button)" and rec.status == "cancelled"
