@@ -46,9 +46,10 @@ def test_a_devices_name_is_its_label(tmp_path):
         "brain: t\nbrains:\n  t: { kind: chain, llm: { vendor: openrouter, model: m } }\n")
     (tmp_path / "devices.yaml").write_text(
         "default_agent: default\ndevices:\n  satellite1-c41db4: { capabilities: [voice], room: office, "
-        "name: '  Office   speaker ' }\n  voice-left: { capabilities: [voice], room: bedroom }\n")
-    cfg = load_home(tmp_path, env={})
-    assert cfg.devices["satellite1-c41db4"].label == "Office speaker" and cfg.devices["voice-left"].label == ""
+        "name: '  Office   speaker ' }\n  voice-left: { capabilities: [voice], room: bedroom, name: '${SECRET}' }\n")
+    cfg = load_home(tmp_path, env={"SECRET": "hunter2"})
+    assert cfg.devices["satellite1-c41db4"].label == "Office speaker"
+    assert cfg.devices["voice-left"].label == "${SECRET}"            # outside text: never env-expanded
 
 
 def test_repo_voice_yaml_loads():

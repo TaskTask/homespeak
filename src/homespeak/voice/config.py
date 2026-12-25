@@ -741,11 +741,21 @@ def load_home(config_dir: str | Path, env: dict[str, str] | None = None) -> Conf
     return load_config(cd / VOICE_FILE, env, raw=home_raw(cd))
 
 
+def _label(v: Any) -> str:
+    """A device's devices.yaml `name` as a reply says it: printable, one line, at most 40 characters, "" if none."""
+    if not isinstance(v, str):
+        return ""
+    return " ".join("".join(c for c in v if c.isprintable()).split())[:40]
+
+
 def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[str, Any] | None = None) -> Config:
     path = Path(path).resolve()
     if raw is None:
         raw = yaml.safe_load(path.read_text()) or {}
     data = expand_env(raw, env)
+    # a device's label is outside text (the web page, a pairing device): never ${VAR}-expanded, so it can't pull a
+    # secret into the prompt
+    raw_devices = raw.get("devices") if isinstance(raw.get("devices"), dict) else {}
     base = path.parent
 
     def rel(p: str) -> Path:
@@ -781,7 +791,7 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
                            wake_priority=parse_wake_priority(d.get("wake_priority"), f"device {name}"),
                            wake_bias_db=_wake_bias(d.get("wake_bias_db"), name),
                            earshot=str(d.get("earshot") or "").strip(), off=parse_off(d.get("off"), name),
-                           label=" ".join(str(d.get("label") or "").split())[:40])
+                           label=_label((raw_devices.get(name) or {}).get("label")))
         devices[name] = dev
         if dev.screen:
             screens[dev.screen] = name
