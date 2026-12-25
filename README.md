@@ -153,7 +153,9 @@ Dec 17 2026:
   link ended (protocol 1.13 `diag.drop`: the client's error, internal RAM then and what was going on;
   `diag.heap_min_during`), with sends on their own task so a slow socket doesn't drop the link (#203): server **live**
   since Dec 24 2026 20:09 (`sha-4bbd1af`), the Satellite1 on `satellite1-4bbd1af` (its hello at that relink); no drop
-  seen since
+  seen since. A turn the device ends while its reply plays says why (#204: the server logs "the device
+  ended turn N (cancelled, stop_word)" and the saved turn row gets the reason; protocol 1.14 `turn_end.by`, optional):
+  server **live** since Dec 24 2026 20:59 (`sha-32df343`); the Satellite1's `by` is not on the board yet
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
