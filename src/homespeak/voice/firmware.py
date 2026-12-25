@@ -69,6 +69,7 @@ class FirmwareRelay:
     clock: Callable[[], float] = time.time
     offers: dict[str, Offer] = field(default_factory=dict)
     states: dict[str, dict[str, Any]] = field(default_factory=dict)   # "kind name" -> the device's last fw.state
+    sending: set[tuple[str, str]] = field(default_factory=set)        # (kind, device): an offer on its way
 
     def active(self, kind: str, device: str) -> Offer | None:
         """The device's standing offer: offered or downloading, and not past its TTL (an abandoned offer, one
@@ -98,10 +99,14 @@ class FirmwareRelay:
         now = self.clock()
         o = Offer(id=secrets.token_urlsafe(24), kind=kind, device=device, path=path, size=size, sha256=sha256,
                   version=version, created=now, job=job)
-        sent = await self.send(kind, device, {
-            "t": "fw.offer", "id": o.id, "version": version, "path": f"/v1/firmware/{o.id}.bin", "size": size,
-            "sha256": sha256, "board": board, "variant": variant,
-            "manifest": base64.b64encode(manifest).decode(), "sig": sig.strip()})
+        self.sending.add((kind, device))
+        try:
+            sent = await self.send(kind, device, {
+                "t": "fw.offer", "id": o.id, "version": version, "path": f"/v1/firmware/{o.id}.bin", "size": size,
+                "sha256": sha256, "board": board, "variant": variant,
+                "manifest": base64.b64encode(manifest).decode(), "sig": sig.strip()})
+        finally:
+            self.sending.discard((kind, device))
         if not sent:
             raise FirmwareOfferError(f"{device} isn't connected")
         self.offers[o.id] = o
@@ -124,6 +129,13 @@ class FirmwareRelay:
             if o.state in ("offered", "downloading") and (
                     (o.kind == "voice" and o.device == satellite) or (o.kind == "screen" and screen and o.device == screen)):
                 await self.cancel(o.id, "a voice turn started")
+
+    def updating(self, satellite: str, screen: str = "") -> bool:
+        """An update is on its way to, offered to or downloading on the device (or its screen), within the offer's
+        TTL as active() counts it: what turn_started would stop."""
+        if ("voice", satellite) in self.sending or (screen and ("screen", screen) in self.sending):
+            return True
+        return self.active("voice", satellite) is not None or bool(screen and self.active("screen", screen))
 
     def on_message(self, kind: str, device: str, m: dict[str, Any]) -> bool:
         """A device's fw.* message; True if it was one."""

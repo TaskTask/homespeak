@@ -177,6 +177,11 @@ class Session:
         if self.text_mode:
             self.heard = (t.text or "").strip()
             await t.emit(TurnEvent("heard_final", {"text": self.heard}))
+            if not self.heard or t.cancelled.is_set():
+                # nothing to say, or the server handled it ("stop", "never mind", a ring's "OK"): as the chain brain
+                # does, the model is never asked (D134)
+                await t.emit(TurnEvent("reply_done", {"empty": True}))
+                return []
             t.conversation.user_text = self.heard
             await self.send({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": self.heard}]}})
