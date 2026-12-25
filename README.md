@@ -159,7 +159,10 @@ Dec 17 2026:
   (`sha-8f04fbf`, `MUSIC_ASSISTANT_URL` and `MUSIC_ASSISTANT_TOKEN` in the deploy): the Satellite1's Sendspin player
   connected at its relink and Music Assistant made its universal player 16 s later. On Music Assistant 2.11 the
   player is found by its native Sendspin player and the voice server stops at once (#199): **live** since Dec 24 2026
-  16:36 (`sha-d225a50`), the Satellite1's player found at its relink. A skip no longer stops after
+  16:36 (`sha-d225a50`), the Satellite1's player found at its relink. From the typed run on the Satellite1 (#201):
+  a skip on a radio station or past the end of the queue says it can't skip, "turn it down" stops at 1 and "turn
+  it up" at 10, and a genre ("play some jazz") plays a playlist before an album, a track or a station: **live**
+  since Dec 24 2026 17:35 (`sha-5c45568`), **not tried** on the device yet. A skip no longer stops after
   15 s (#192: a new stream while music plays is `media.stop` then `media.play`; media state logged at INFO): server
   **live** since Dec 24 2026 01:03 (`sha-1373f97`); its firmware half is not on the board yet. A skip plays the next
   track (#194: no `media.stop` before the new `media.play`, the old stream kept 1 s so the player stops it itself; the
