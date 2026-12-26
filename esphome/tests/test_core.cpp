@@ -1732,8 +1732,16 @@ static void test_media() {
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
   sat.media_state(MediaState::STOPPED, 1001.5);  // the player's idle while the stream opens: still buffering
   CHECK_EQ(io.count("media.state"), 1);
+  CHECK(sat.strict_stop_word());  // buffering: on a skip the old track can still be heard
+  const uint32_t before_play = sat.revision();
   sat.media_state(MediaState::PLAYING, 1002);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("playing"));
+  // over the music the stop word needs 0.85, ducked under a reply or not; the YAML hears of the change
+  CHECK(sat.strict_stop_word());
+  CHECK(sat.revision() != before_play);
+  CHECK_EQ(int(Satellite::stop_word_cutoff(sat.strict_stop_word(), 127)), int(Satellite::kStrictStopCutoff));
+  CHECK_EQ(int(Satellite::stop_word_cutoff(true, 240)), 240);  // never lower than the model's own
+  CHECK_EQ(int(Satellite::stop_word_cutoff(false, 127)), 127);
   sat.media_state(MediaState::PLAYING, 1002.5);  // no change: nothing sent
   CHECK_EQ(io.count("media.state"), 2);
   const uint32_t rev = sat.revision();
@@ -1749,12 +1757,15 @@ static void test_media() {
   // a turn ducks the music by 20 dB more, on top of its volume (it isn't paused)
   sat.handle_text(R"({"t":"turn_start","turn":1})", 1003);
   CHECK_EQ(sat.media_duck_db(1003), Satellite::kMediaDuckDb);
+  sat.handle_text(R"({"t":"speaking"})", 1003);
+  CHECK(sat.wants_stop_word(1003) && sat.strict_stop_word());  // the reply over the music: on, and strict
   CHECK(io.media.back() != std::string("pause"));
   sat.handle_text(R"({"t":"turn_end","turn":1,"reason":"done"})", 1003.5);
   CHECK_EQ(sat.media_duck_db(1004), 0);
   sat.handle_text(R"({"t":"media.pause"})", 1004);
   CHECK_EQ(io.media.back(), std::string("pause"));
   sat.media_state(MediaState::PAUSED, 1004);
+  CHECK(!sat.strict_stop_word());  // paused: no music to mistake for it
   sat.handle_text(R"({"t":"media.pause"})", 1004);  // already paused: not told twice
   CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("pause")), 1);
   sat.handle_text(R"({"t":"media.resume"})", 1005);
@@ -1764,12 +1775,16 @@ static void test_media() {
   sat.handle_text(R"({"t":"media.volume","level":4})", 1099);
   sat.media_state(MediaState::STOPPED, 1100);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("stopped"));
+  CHECK(!sat.strict_stop_word());
   CHECK_EQ(sat.media_duck_db(1100), 0);
   // a stream that never starts is an error after kMediaStartS, and the player is stopped
   sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/b"})", 1200);
   sat.tick(1200 + Satellite::kMediaStartS - 1);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
+  CHECK(sat.strict_stop_word());
+  const uint32_t before_error = sat.revision();
   sat.tick(1200 + Satellite::kMediaStartS + 1);
+  CHECK(sat.revision() != before_error && !sat.strict_stop_word());  // the error: back to the model's own cutoff
   JsonDocument e = io.last("media.state");
   CHECK_EQ(std::string(e["state"] | ""), std::string("error"));
   CHECK_EQ(std::string(e["error"] | ""), std::string("the stream didn't start"));
@@ -1823,7 +1838,9 @@ static void test_media() {
   sat.media_state(MediaState::STOPPED, 1810.2);   // the old one ends, and nothing starts
   sat.tick(1810.2 + Satellite::kMediaRetryS - 0.1);
   CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 1);
+  const uint32_t before_retry = sat.revision();
   sat.tick(1810.2 + Satellite::kMediaRetryS + 0.1);
+  CHECK(sat.revision() != before_retry);  // the YAML hears of the retry's buffering (the stop word's cutoff)
   CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 2);
   CHECK(sat.media() == MediaState::BUFFERING);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));

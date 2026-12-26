@@ -260,6 +260,17 @@ class Satellite {
   Phase phase() const { return this->phase_; }
   bool ringing(double now) const { return !this->ringing_ids(now).empty() || this->mixer_.ringing(now); }
   bool wants_stop_word(double now) const;
+  // While Homespeak's music plays (ducked under a reply or not), the stop word needs a clearly higher confidence: at
+  // its own 0.5 a song, or the reply over it, set it off about once in 25 turns (Dec 25 2026). The YAML sets the
+  // stop model's probability cutoff from this: stop_word_cutoff(its default).
+  // Buffering counts: on a skip the old track can still be heard until the new one plays.
+  bool strict_stop_word() const {
+    return this->media_ == MediaState::PLAYING || this->media_ == MediaState::BUFFERING;
+  }
+  static uint8_t stop_word_cutoff(bool strict, uint8_t normal) {
+    return strict && normal < kStrictStopCutoff ? kStrictStopCutoff : normal;
+  }
+  static constexpr uint8_t kStrictStopCutoff = 217;  // 0.85 (of 255), Okay Nabu's own; the stop model's is 0.5
   bool wants_duck(double now) const;
   bool timer_active(double now) const;
   LedTimer first_timer(double now) const;
