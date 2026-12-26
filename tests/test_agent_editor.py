@@ -26,7 +26,7 @@ from homespeak.voice.reminders.store import ReminderStore
 from homespeak.voice.speech.fake import FakeSTT, FakeTTS
 from homespeak.voice.turnlog.store import TurnLog
 
-from test_homespeak import ENV, H, T, cfgdir, signin, web_client  # noqa: F401 (fixtures)
+from test_homespeak import ENV, H, S, T, cfgdir, signin, web_client  # noqa: F401 (fixtures)
 
 ROOT = Path(__file__).parent.parent
 UI_DIR = ROOT / "src" / "homespeak" / "core" / "ui"
@@ -171,8 +171,9 @@ async def test_web_api_agent_options_tts_voices_and_legacy_map_screen_strip(web_
     # Unauthenticated -> 401
     assert (await c.get("/api/settings/tts-voices")).status == 401
     assert (await c.get("/api/tts-voices")).status == 401
-    # API token -> /api/settings/tts-voices is 403, /api/tts-voices is 200
-    assert (await c.get("/api/settings/tts-voices", headers=T)).status == 403
+    # a scoped token -> /api/settings/tts-voices is 403 (a whole-API token may, D137), /api/tts-voices is 200
+    assert (await c.get("/api/settings/tts-voices", headers=S)).status == 403
+    assert (await c.get("/api/settings/tts-voices", headers=T)).status == 200
     r_tok = await c.get("/api/tts-voices", headers=T)
     assert r_tok.status == 200
     tok_body = await r_tok.json()

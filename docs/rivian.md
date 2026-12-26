@@ -65,8 +65,8 @@ secrets list doesn't show them.
 
 ## Sign in (the owner)
 
-Until the page has a form for it, the sign-in is the page's API, signed in on the page (an API token can't reach
-it):
+Until the page has a form for it, the sign-in is the page's API, signed in on the page or with a whole-API token
+(D137; a scoped token can't reach it):
 
 1. Add the car to `voice/voice.yaml` (below), with `dry_run` on (the default), and reload.
 2. `POST /api/settings/cars/rivian/sign-in` with `{"email": …, "password": …}`. With two-factor it answers

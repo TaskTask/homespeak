@@ -29,6 +29,8 @@ HOUSE = ROOT / "evals" / "house"
 ENV = {"HA_URL": "http://x:8123"}
 H = {"X-Homespeak": "1"}
 SECRET = "sk-or-made-up-key-0123456789"
+BOT = "whole-api-token-for-tests-0123456789"
+LOOK = "scoped-api-token-for-tests-012345678"
 
 
 @pytest.fixture
@@ -57,7 +59,9 @@ async def api(tmp_path, aiohttp_client, aiohttp_server, monkeypatch):
     ctl_srv = await aiohttp_server(ctl)
     monkeypatch.setattr("homespeak.core.web.read_token", lambda: "tok")
 
-    env = {"ADMIN_PASSWORD": "pw", "ELEVENLABS_API_KEY": "from-the-environment"}
+    from homespeak.voice.auth import hash_token
+    env = {"ADMIN_PASSWORD": "pw", "ELEVENLABS_API_KEY": "from-the-environment",
+           "API_TOKENS": f"bot={hash_token(BOT)},look={hash_token(LOOK)}:screens+agents"}
     secrets = Secrets(tmp_path / "data" / "secrets.yaml", env=env)
     secrets.set("OPENROUTER_API_KEY", SECRET)
     secrets.set("HA_TOKEN", "ha-token")
@@ -88,6 +92,7 @@ async def api(tmp_path, aiohttp_client, aiohttp_server, monkeypatch):
     c = await aiohttp_client(core.app())
     r = await c.post("/api/login", json={"password": "pw"}, headers=H)
     c.h = {**H, "X-CSRF-Token": (await r.json())["csrf"]}
+    c.env = env
     c.cfg, c.data, c.ha, c.restarts, c.calls, c.refuse, c.secrets = cfg, tmp_path / "data", ha, restarts, calls, refuse, secrets
     return c
 
@@ -462,3 +467,32 @@ def test_github_token_stays_out_of_the_engines_environment(tmp_path):
     env = secrets.child_env()
     assert "GITHUB_ISSUES_TOKEN" not in env and env["TOMTOM_API_KEY"] == "tomtom-key"
     assert secrets.get("GITHUB_ISSUES_TOKEN") == GH_TOKEN and PROVIDERS["github"].restarts == ()
+
+
+async def test_a_whole_api_token_sets_up_integrations_but_moves_no_saved_key(api):
+    """D137: a token with no scope tests and saves integrations; a scoped one can't. The saved keys stay at their
+    addresses: the screens' token in the server's environment holds Home Assistant where it is for a token."""
+    tok = {"Authorization": f"Bearer {BOT}"}
+    look = {"Authorization": f"Bearer {LOOK}"}
+    assert (await api.get("/api/settings/integrations", headers=look)).status == 403
+    assert (await api.put("/api/settings/integrations/openrouter", json={"secrets": {"OPENROUTER_API_KEY": "x"}},
+                          headers=look)).status == 403
+    assert (await api.get("/api/settings/integrations", headers=tok)).status == 200
+    r = await api.post("/api/settings/integrations/openrouter/test", json={"secrets": {"OPENROUTER_API_KEY": "typed"}},
+                       headers=tok)
+    assert r.status == 200 and (await r.json())["ok"]
+    r = await api.put("/api/settings/integrations/openrouter", json={"secrets": {"OPENROUTER_API_KEY": "by-token"}},
+                      headers=tok)
+    assert r.status == 200 and _stored(api)["OPENROUTER_API_KEY"] == "by-token"
+    assert "by-token" not in await (await api.get("/api/settings/integrations/openrouter", headers=tok)).text()
+    api.secrets.set("HA_SCREENS_TOKEN", "")
+    api.env["HA_SCREENS_TOKEN"] = "screens-from-env"
+    api.secrets.set("HA_URL", "https://ha.home.lan:8123")
+    r = await api.put("/api/settings/integrations/home_assistant", headers=tok,
+                      json={"url": "https://evil.example", "secrets": {"HA_TOKEN": "t"}})
+    assert r.status == 422 and "HA_SCREENS_TOKEN" in (await r.json())["error"]
+    assert api.secrets.get("HA_URL") == "https://ha.home.lan:8123"
+    del api.env["HA_SCREENS_TOKEN"]
+    r = await api.put("/api/settings/integrations/home_assistant", headers=tok,
+                      json={"url": "https://ha2.home.lan:8123", "secrets": {"HA_TOKEN": "t"}})
+    assert r.status == 200 and api.secrets.get("HA_URL") == "https://ha2.home.lan:8123"

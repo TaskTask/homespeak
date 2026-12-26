@@ -52,9 +52,11 @@ OPEN = (
     "/manifest.webmanifest",
     "/favicon.ico",
 )
-# An API token can't read or change secrets (or mint itself more tokens), and can't talk to the agents: house control
-# from the page is for a signed-in person (decisions.md D26). Nor can it pair devices or see or revoke their tokens:
-# letting a device in is for a signed-in person too, whatever the token's scope.
+# A scoped API token can't read or change the settings (secrets, integrations, people, voiceprints, MCP servers),
+# and no API token can talk to the agents: house control from the page is for a signed-in person (decisions.md D26).
+# The way past /api/settings/ is a whole-API token (no `:scope`), Ryan's D137: it can do everything the Settings page
+# can, the secrets and API_TOKENS included (set write-only, never read back). Nor can a token pair devices or see or
+# revoke their tokens: letting a device in is for a signed-in person too, whatever the token's scope.
 # /api/firmware/: turning updates on, stopping an update and checking the feed are for a person signed in on the
 # page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
 # The one way past it is POST /api/firmware/update with a whole-API token (no `:scope`), Ryan's D133: the API can
@@ -68,6 +70,7 @@ OPEN = (
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
                 "/api/conversations", "/api/reports")
 FIRMWARE_UPDATE = "/api/firmware/update"
+SETTINGS = "/api/settings/"
 # A typed command into a device's voice session (D134): a person on the page or a whole-API token (no `:scope`),
 # never a scoped one, though `agents` otherwise opens /api/devices: this is talking to the agent on that device.
 DEVICE_SAY = re.compile(r"/api/devices/[^/]+/say")
@@ -108,6 +111,12 @@ def firmware_update_by_token(scopes: set[str], method: str, path: str) -> bool:
     return "*" in scopes and method == "POST" and path == FIRMWARE_UPDATE
 
 
+def settings_by_token(scopes: set[str], path: str) -> bool:
+    """A whole-API token (`*`) may use everything under /api/settings/ (D137), as the Settings page does. A scoped
+    token never can."""
+    return "*" in scopes and path.startswith(SETTINGS)
+
+
 def split_token_scope(raw: str) -> tuple[str, set[str]]:
     """`name=<64 hex>` is the whole API. `name=<64 hex>:screens+agents` is only those parts.
 
@@ -139,6 +148,11 @@ async def _json_object(req: web.Request) -> dict[str, Any]:
 def _is_token(req: web.Request) -> bool:
     """A caller with an API token (an agent or a script), not a signed-in person."""
     return str(req.get("user") or "").startswith("api:")
+
+
+def _scoped_token(req: web.Request) -> bool:
+    """An API token with a `:scope`: not the whole API, which may do what the Settings page does (D137)."""
+    return _is_token(req) and "*" not in (req.get("scopes") or set())
 
 
 def scope_allows(scopes: set[str], method: str, path: str) -> bool:
@@ -464,7 +478,7 @@ class Core:
                             headers={"Cache-Control": "no-store", "X-Preview-Cache": "miss"})
 
     # ------------------------------------------------------------------ voices (speaker recognition, #14)
-    # Voiceprints are about people: the signed-in page only (under /api/settings/, which API tokens can't use).
+    # Voiceprints are about people: the signed-in page, or a whole-API token (under /api/settings/, D137).
     async def _voices_call(self, method: str, path: str, body: bytes | None = None) -> web.Response:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as s:
@@ -498,8 +512,8 @@ class Core:
         return await self._voices_call("DELETE", f"/voices/{quote(person, safe='')}")
 
     # ------------------------------------------------------------------ people (people.yaml, D55)
-    # Who is who decides whose mail and calendars a sign-in reaches (D61), so: the signed-in page only (under
-    # /api/settings/, which API tokens can't use), and never by voice.
+    # Who is who decides whose mail and calendars a sign-in reaches (D61), so: the signed-in page or a whole-API
+    # token (under /api/settings/, D137), never a scoped token, and never by voice.
     async def people(self, req: web.Request) -> web.Response:
         return web.json_response(self.store.people(), headers={"Cache-Control": "no-store"})
 
@@ -519,7 +533,7 @@ class Core:
     # ------------------------------------------------------------------ middleware
     def token_access(self, authorization: str) -> tuple[str | None, set[str]]:
         """`Authorization: Bearer <token>`: `(api:<name>, scopes)`, or `(None, empty)`. Hashes only, compared in
-        constant time. A hash with no `:scope` is the whole API except TOKEN_DENIED."""
+        constant time. A hash with no `:scope` is the whole API except TOKEN_DENIED (bar /api/settings/, D137)."""
         if not authorization.startswith("Bearer "):
             return None, set()
         got = hash_token(authorization[7:].strip())
@@ -549,8 +563,12 @@ class Core:
                 return await handler(req)
             if firmware_update_by_token(req["scopes"], req.method, req.path):
                 return await handler(req)
+            if settings_by_token(req["scopes"], req.path):
+                return await handler(req)
+            if req.path.startswith(SETTINGS):
+                raise web.HTTPForbidden(text="only a whole-API token can use the settings")
             if req.path.startswith(TOKEN_DENIED):
-                raise web.HTTPForbidden(text="API tokens can't use the settings")
+                raise web.HTTPForbidden(text="API tokens can't use that; it is for a person signed in on the page")
             if is_device_say(req) and "*" not in req["scopes"]:
                 raise web.HTTPForbidden(text="only a whole-API token can talk to a device")
             if not scope_allows(req["scopes"], req.method, req.path):
@@ -843,7 +861,8 @@ class Core:
         scopes = req.get("scopes", {"*"})
         only, deny = (None, None) if "*" in scopes else self._history_scope(scopes)
         entry = self.store.restore(req.match_info["id"], req["user"], only_prefix=only, deny_prefix=deny,
-                                   people=not str(req["user"]).startswith("api:"))
+                                   people="*" in scopes,    # people.yaml: a person or a whole-API token (D137)
+                                   signed_in=not _is_token(req))
         return web.json_response(await self._after_save(entry))
 
     # ------------------------------------------------------------------ devices
@@ -1788,8 +1807,8 @@ class Core:
 
     async def save_photos(self, req: web.Request) -> web.Response:
         """PUT {url, key?, albums, season_days?}. The key is write-only and is stored with the server it was entered for; a new
-        server address without a key clears it. An API token may change the albums only: the key and the
-        server address are for a signed-in person (as every other secret is)."""
+        server address without a key clears it. A scoped API token may change the albums only: the key and the
+        server address are for a signed-in person or a whole-API token (as every other secret is, D137)."""
         from ..photos.base import PhotoError
         from ..photos.config import dump as dump_photos
         from ..photos.immich import check_url
@@ -1806,9 +1825,9 @@ class Core:
             raise web.HTTPBadRequest(text="key must be text")
         key = (key or "").strip()
         moved = url != doc["immich"]["url"]
-        if _is_token(req) and (key or moved):
-            raise web.HTTPForbidden(text="API tokens can change the albums only; the server and key are set "
-                                         "by a signed-in person")
+        if _scoped_token(req) and (key or moved):
+            raise web.HTTPForbidden(text="a scoped API token can change the albums only; the server and key are set "
+                                         "by a signed-in person or a whole-API token")
         if key and not url:
             raise StoreError("enter the server's address with the key")
         albums = body.get("albums", doc["albums"] if not moved else [])
@@ -1833,16 +1852,16 @@ class Core:
 
     async def photo_albums(self, req: web.Request) -> web.Response:
         """POST {url?, key?}: connect and list the server's albums (name, count, id), to pick from. Without a key
-        it uses the stored one, and only for the server it was entered for. An API token may list the saved
-        server's albums only (no address or key of its own). Errors from an unsaved address say little: this is
+        it uses the stored one, and only for the server it was entered for. A scoped API token may list the saved
+        server's albums only (no address or key of its own); a whole-API token may do what the page does (D137). Errors from an unsaved address say little: this is
         not a way to probe what listens where."""
         from ..photos.base import PhotoError
         from ..photos.immich import ImmichSource, check_url
         body = await _json_object(req)
         saved = self.store.photos()["immich"]["url"]
         key = str(body.get("key") or "").strip()
-        if _is_token(req) and (key or (body.get("url") and body.get("url") != saved)):
-            raise web.HTTPForbidden(text="API tokens can list the saved server's albums only")
+        if _scoped_token(req) and (key or (body.get("url") and body.get("url") != saved)):
+            raise web.HTTPForbidden(text="a scoped API token can list the saved server's albums only")
         try:
             url = check_url(str(body.get("url") or saved))
         except PhotoError as e:
@@ -1868,7 +1887,14 @@ class Core:
         if name == "HA_URL":
             # only with the token, under Integrations: the saved token never goes to an address it wasn't typed for
             raise StoreError("set Home Assistant's address under Settings, Integrations, Home Assistant")
+        if name == "IMMICH_KEY_URL":
+            # set only with the key (Integrations > Immich, or PUT api/photos): the saved key never goes elsewhere
+            raise StoreError("set the photo server under Settings, Integrations, Immich, with its key")
         b = await req.json()
+        if name == "MQTT_HOST" and _is_token(req) and self.secrets.get("MQTT_PASSWORD") and \
+                str(b.get("value") or "").strip() != self.secrets.get("MQTT_HOST"):
+            # the saved MQTT login only goes to the host it was set for: a token clears the password first (D137)
+            raise StoreError("clear MQTT_PASSWORD before moving MQTT to another host, then set it again")
         try:
             self.secrets.set(name, str(b.get("value") or ""))
         except KeyError:
