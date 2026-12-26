@@ -1327,13 +1327,17 @@ class TimedSTT(RecordingSTT):
     frame it read, as an STT's VAD does. The test's frames are all queued before it reads, so it reads them in one
     burst, as Scribe does with the frames queued while it connects."""
 
+    word_timings = True
+
     def __init__(self, texts, reads, words_end=()):
         super().__init__(texts)
         self.reads = list(reads)
         self.words_end = list(words_end)     # the STT's word timings per answer (None: it gives none)
+        self.asked: list[bool] = []          # whether each listen asked for word timings
 
-    async def transcribe(self, audio, on_partial):
+    async def transcribe(self, audio, on_partial, timings=False):
         from homespeak.voice.speech.base import Transcript
+        self.asked.append(timings)
         self.n = self.reads.pop(0) if self.reads else None
         tr = await super().transcribe(audio, on_partial)
         return Transcript(tr.text, end_of_speech=time.monotonic(),
@@ -1397,10 +1401,10 @@ async def test_listening_again_gets_its_own_no_words_time(cfg, services, toolset
     class SlowTail(TimedSTT):
         partials = True
 
-        async def transcribe(self, audio, on_partial):
+        async def transcribe(self, audio, on_partial, timings=False):
             if not self.got:
                 await on_partial("Yes")
-                tr = await super().transcribe(audio, on_partial)
+                tr = await super().transcribe(audio, on_partial, timings)
                 await asyncio.sleep(0.4)                    # the commit comes after the first no-words time
                 return tr
             from homespeak.voice.speech.base import Transcript
@@ -1436,7 +1440,7 @@ async def test_the_word_timings_decide_over_a_noisy_vad(cfg, services, toolset):
     sat, link = await connect(hub)
     await wake_turn(hub, sat)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
-    assert len(stt.got) == 2
+    assert len(stt.got) == 2 and stt.asked == [True, False]          # only the first listen waits for timings
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Play some jazz.")
 
 
@@ -1492,7 +1496,7 @@ async def test_a_quick_commit_without_a_preroll_is_the_request(cfg, services, to
     await hub.start_turn(sat, tap=True)
     await feed(hub, sat, [speech_frame()] * 12)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
-    assert len(stt.got) == 1
+    assert len(stt.got) == 1 and stt.asked == [False]
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Yes.")
 
 

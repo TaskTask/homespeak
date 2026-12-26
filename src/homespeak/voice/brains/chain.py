@@ -170,7 +170,8 @@ class ChainBrain:
             meters: list[dict[str, Any]] = []      # each STT session's meter, logged after heard_final
             try:
                 audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
-                tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial)
+                tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial,
+                                            timings=audio is not None and turn.wake_lead)
                 text = tr.text
                 if audio is not None:
                     text = turn.clean_text(text)
@@ -183,7 +184,7 @@ class ChainBrain:
                     if text and turn.wake_lead:
                         log.info("%s: the first words (%d characters) end %s s into the audio%s", turn.device.name,
                                  len(text), "?" if at_s is None else f"{at_s:.2f}",
-                                 ": the wake word, listening again" if tail else "")
+                                 ", inside the wake word's time" if tail else "")
                     if (tail or not text) and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
                         # only the wake word ("Hey Jarvis." and a pause, or its end heard as a word inside the
                         # wake's own time): what comes next is the request
@@ -341,7 +342,7 @@ class ChainBrain:
         await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts), **({"quiet": True} if quiet else {})}))
         return added
 
-    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial):
+    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
         whether a keyterm list was set (the premium is on all of it), for the turn's cost (turnlog/cost.py)."""
         m = {"model": getattr(self.stt, "name", ""), "seconds": 0.0,
@@ -357,6 +358,8 @@ class ChainBrain:
                 aclose = getattr(frames, "aclose", None)
                 if aclose is not None:
                     await aclose()
+        if timings and getattr(self.stt, "word_timings", False):
+            return await self.stt.transcribe(counted(), partial, timings=True)
         return await self.stt.transcribe(counted(), partial)
 
     async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
