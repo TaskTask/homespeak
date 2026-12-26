@@ -31,8 +31,8 @@ people.yaml           the household's people, one record each (written by the we
 ```
 
 **People** (`people.yaml`, D55, D67; [design/people.md](design/people.md)): one record per person, added and changed
-on the web page only (Settings > People: Add a person, Edit, Remove, and each person's voice; signed in; never an
-API token, never by voice). Until the page first saves
+on the web page only (Settings > People: Add a person, Edit, Remove, and each person's voice; signed in, or a whole-API token (D137); never a
+scoped token, never by voice). Until the page first saves
 a person, people are voice.yaml's `phones: people:`; that first save writes them all to `people.yaml`, which wins
 from then on (voice.yaml's `phones: devices:` still applies). The voice engine picks a save up between turns.
 
@@ -621,7 +621,9 @@ store by the voice engine at each use and never put in an environment ([MCP serv
 made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Integrations > Immich
 (`PUT api/photos`, signed in or with a whole-API token), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the
 screen engine reads it at once (the store first, then the environment, where both must be set). A new server address
-without a key clears both (D75).
+without a key clears both (D75). `IMMICH_KEY_URL` is never set on its own (`PUT api/settings/secrets/IMMICH_KEY_URL`
+is refused, as `HA_URL` is). An API token can't move `MQTT_HOST` while `MQTT_PASSWORD` is set: clear the password,
+move the host, set it again (D137).
 `HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
 `homespeak-screens`. The MQTT values are
 the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). They start nothing on their

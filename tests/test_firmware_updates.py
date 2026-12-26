@@ -393,7 +393,7 @@ def test_a_token_restore_cannot_turn_updates_on(tmp_path):
     first = st.set_device_firmware("voice-left", "ryan", updates=True)
     st.set_device_firmware("voice-left", "ryan", updates=False)
     with pytest.raises(StoreError, match="firmware settings"):
-        st.restore(first["id"], "api:agent", people=False)
+        st.restore(first["id"], "api:agent", people=False, signed_in=False)
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
     assert row["firmware_settings"] == {"updates": False}
     st.restore(first["id"], "ryan")   # signed in: allowed
@@ -435,7 +435,7 @@ def test_a_token_restore_cannot_move_an_opted_in_device_to_other_hardware(tmp_pa
     doc["devices"]["voice-left"].pop("voice_id")
     st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "voice-left back on its own board, updates on")
     with pytest.raises(StoreError, match="firmware settings"):
-        st.restore(old["id"], "api:agent", people=False)
+        st.restore(old["id"], "api:agent", people=False, signed_in=False)
     st.restore(old["id"], "ryan")   # signed in: allowed
 
 
@@ -450,7 +450,7 @@ def test_a_leftover_lock_alone_does_not_stop_a_token_restore(tmp_path):
     doc["devices"]["voice-left"]["firmware"] = {"updates": False, "locked": True}
     old = st.commit({str(DEVICES_FILE): yaml.safe_dump(doc)}, "ryan", "an old devices.yaml with a lock")
     st.set_device_firmware("voice-left", "ryan", updates=False)   # today's: the same, without the lock
-    st.restore(old["id"], "api:agent", people=False)
+    st.restore(old["id"], "api:agent", people=False, signed_in=False)
     row = next(r for r in st.logical_devices() if r["id"] == "voice-left")
     assert row["firmware_settings"] == {"updates": False}
 

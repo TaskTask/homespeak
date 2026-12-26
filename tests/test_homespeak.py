@@ -432,7 +432,7 @@ async def test_web_agent_token(web_client, cfgdir):
     assert r.status == 200
     hist = (await (await c.get("/api/history?path=voice/voice.yaml", headers=T)).json())["history"]
     assert hist[0]["who"] == "api:bot"
-    # no ../ way from the settings to a person's path
+    # dot segments land on the person-only path (403) or on nothing (404), never past the guard
     assert (await c.post("/api/settings/../chat", json={"text": "hi"}, headers=T)).status in (403, 404)
     assert (await c.post("/api/settings/%2E%2E/chat", json={"text": "hi"}, headers=T)).status in (403, 404)
     # the whole API sets the tokens too (here the server's environment holds them, and it still wins)
@@ -599,3 +599,23 @@ def test_agents_ui_omits_device_usage_labels_but_keeps_delete_guard():
     assert "No device uses it yet" not in js
     assert '"no device"' not in js
     assert "disabled: a.default || a.used_by.length > 0" in js
+
+
+async def test_a_whole_api_token_can_not_restore_firmware_settings_or_set_a_key_s_server(web_client, cfgdir):
+    """D137 opens the settings, not the rules that keep a saved key at its address or updates off (D133)."""
+    c = web_client
+    st = Store(cfgdir)
+    first = st.set_device_firmware("voice-jordan", "ryan", updates=True)
+    st.set_device_firmware("voice-jordan", "ryan", updates=False)
+    r = await c.post(f"/api/history/{first['id']}/restore", headers=T)
+    assert r.status == 422 and "firmware" in (await r.json())["error"]
+    r = await c.put("/api/settings/secrets/IMMICH_KEY_URL", json={"value": "https://evil.example"}, headers=T)
+    assert r.status == 422
+    H = await signin(c)
+    assert (await c.put("/api/settings/secrets/MQTT_HOST", json={"value": "mqtt.lan"}, headers=H)).status == 200
+    assert (await c.put("/api/settings/secrets/MQTT_PASSWORD", json={"value": "pw"}, headers=H)).status == 200
+    r = await c.put("/api/settings/secrets/MQTT_HOST", json={"value": "evil.example"}, headers=T)
+    assert r.status == 422 and "MQTT_PASSWORD" in (await r.json())["error"]
+    assert (await c.put("/api/settings/secrets/MQTT_HOST", json={"value": "mqtt.lan"}, headers=T)).status == 200
+    assert (await c.put("/api/settings/secrets/MQTT_PASSWORD", json={"value": ""}, headers=T)).status == 200
+    assert (await c.put("/api/settings/secrets/MQTT_HOST", json={"value": "mqtt2.lan"}, headers=T)).status == 200

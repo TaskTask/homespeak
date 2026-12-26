@@ -1364,10 +1364,12 @@ class Store:
         return self.commit(dict(json.loads(p.read_text())["before"]), who, what)
 
     def restore(self, hid: str, who: str, only_prefix: str | None = None,
-               deny_prefix: str | None = None, people: bool = True) -> dict[str, Any]:
+               deny_prefix: str | None = None, people: bool = True, signed_in: bool = True) -> dict[str, Any]:
         """Put back the files as that save left them (itself a new save, so it can be undone the same way).
 
         `only_prefix` limits a screens token to `screens/`. `deny_prefix` stops an agents token restoring those.
+        `people` is false for a scoped token (people.yaml, D137); `signed_in` is false for any API token: the photo
+        server and a device's firmware settings are not put back by a token (D75, D98, D133).
         """
         if not re.fullmatch(r"[0-9T]{15,40}", hid or ""):
             raise StoreError("no such version")
@@ -1386,9 +1388,9 @@ class Store:
                 raise StoreError(f"this token cannot restore files under {deny_prefix}")
         if not people and str(PEOPLE_FILE) in after:
             raise StoreError("people are changed on the web page only, signed in")
-        if not people and "photos.yaml" in after:
+        if not signed_in and "photos.yaml" in after:
             raise StoreError("the photo server is changed on the web page only, signed in")
-        if not people and str(DEVICES_FILE) in after and \
+        if not signed_in and str(DEVICES_FILE) in after and \
                 _firmware_blocks(after[str(DEVICES_FILE)]) != _firmware_blocks(self._read(DEVICES_FILE)):
             # Updates on or off are set signed in only (D98): an older devices.yaml put back by a token must not turn
             # a device's updates on.

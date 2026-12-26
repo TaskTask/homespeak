@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""People (design/people.md, D55): one record per person in people.yaml, added and changed on the web page only
-(signed in, never an API token, never by voice); it replaces voice.yaml's `phones: people:` once the page saves a
+"""People (design/people.md, D55): one record per person in people.yaml, added and changed on the web page (signed
+in) or with a whole-API token (D137), never a scoped token, never by voice; it replaces voice.yaml's `phones: people:` once the page saves a
 person, and the voice engine picks it up on reload."""
 import asyncio
 

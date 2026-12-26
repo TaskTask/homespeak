@@ -861,7 +861,8 @@ class Core:
         scopes = req.get("scopes", {"*"})
         only, deny = (None, None) if "*" in scopes else self._history_scope(scopes)
         entry = self.store.restore(req.match_info["id"], req["user"], only_prefix=only, deny_prefix=deny,
-                                   people="*" in scopes)    # people.yaml: a person or a whole-API token (D137)
+                                   people="*" in scopes,    # people.yaml: a person or a whole-API token (D137)
+                                   signed_in=not _is_token(req))
         return web.json_response(await self._after_save(entry))
 
     # ------------------------------------------------------------------ devices
@@ -1886,7 +1887,14 @@ class Core:
         if name == "HA_URL":
             # only with the token, under Integrations: the saved token never goes to an address it wasn't typed for
             raise StoreError("set Home Assistant's address under Settings, Integrations, Home Assistant")
+        if name == "IMMICH_KEY_URL":
+            # set only with the key (Integrations > Immich, or PUT api/photos): the saved key never goes elsewhere
+            raise StoreError("set the photo server under Settings, Integrations, Immich, with its key")
         b = await req.json()
+        if name == "MQTT_HOST" and _is_token(req) and self.secrets.get("MQTT_PASSWORD") and \
+                str(b.get("value") or "").strip() != self.secrets.get("MQTT_HOST"):
+            # the saved MQTT login only goes to the host it was set for: a token clears the password first (D137)
+            raise StoreError("clear MQTT_PASSWORD before moving MQTT to another host, then set it again")
         try:
             self.secrets.set(name, str(b.get("value") or ""))
         except KeyError:
