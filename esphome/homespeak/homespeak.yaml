@@ -4,6 +4,14 @@
 # Homespeak on the Satellite1 (esphome/satellite1.yaml): the homespeak component, where its audio goes, and the
 # automations strip_ha_voice.yaml emptied (wake word, Action button, LED ring, ducking), now driven by Homespeak.
 
+esp32:
+  framework:
+    sdkconfig_options:
+      # Wi-Fi's dynamic RX/TX buffers and lwIP's pbufs and sockets from PSRAM first (#166). Without it every frame of
+      # a music stream or a sound download waits in internal RAM until lwIP takes it, and with the link's TLS and a
+      # reply arriving too the internal low point fell to 6 kB (the esp-aes and send failures of #137 came at 9 kB).
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
+
 globals:
   # The "Timer Tick" LED effect reads seconds_left and total_seconds of this; homespeak fills it.
   - id: !extend first_active_timer
@@ -54,14 +62,24 @@ light:
 
 # Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), already mixed by the component at
 # 16 kHz mono, goes into the board's mixer as one more input beside FutureProofHomes' announcement and media inputs.
+# Every audio task's stack is in PSRAM (#166): a resampler's task is made when its stream starts, so music starting
+# as a sleep sound stops took the internal low point to 1 kB on Dec 26.
 speaker:
   - platform: resampler
     id: homespeak_resampling_speaker
     output_speaker: homespeak_mixing_input
     sample_rate: 48000
     bits_per_sample: 16
+    task_stack_in_psram: true
+  - platform: resampler
+    id: !extend announcement_resampling_speaker
+    task_stack_in_psram: true
+  - platform: resampler
+    id: !extend media_resampling_speaker
+    task_stack_in_psram: true
   - platform: mixer
     id: !extend mixing_speaker
+    task_stack_in_psram: true
     source_speakers:
       - id: homespeak_mixing_input
         timeout: never

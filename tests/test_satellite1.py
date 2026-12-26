@@ -120,6 +120,18 @@ def test_the_satellite1_keeps_wifi_out_of_modem_sleep():
     assert str(conf["wifi"]["power_save_mode"]).lower() == "none"
 
 
+def test_the_satellite1_keeps_network_buffers_and_audio_stacks_out_of_internal_ram():
+    """#166: music starting as a sleep sound stopped took free internal RAM to 1 kB (the #137 failures came at 9 kB).
+    Wi-Fi's and lwIP's buffers go to PSRAM first, and so does every audio task's stack."""
+    conf = yaml.safe_load((ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text().replace("!", ""))
+    assert conf["esp32"]["framework"]["sdkconfig_options"]["CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP"] == "y"
+    stacks = {s["id"].replace("extend ", ""): s.get("task_stack_in_psram") for s in conf["speaker"]}
+    assert stacks == {"homespeak_resampling_speaker": True, "announcement_resampling_speaker": True,
+                      "media_resampling_speaker": True, "mixing_speaker": True}
+    media = {s["id"].replace("extend ", ""): s for s in conf["media_source"]}
+    assert media["http_media_source"]["task_stack_in_psram"] is True
+
+
 def test_the_device_queue_depth_matches_the_firmware():
     """DEVICE_EVENT_QUEUE is the firmware's kMaxEvents: change one, change both."""
     from homespeak.voice.devices.hub import DEVICE_EVENT_QUEUE
