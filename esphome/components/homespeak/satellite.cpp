@@ -983,6 +983,7 @@ void Satellite::tick(double now) {
     this->io_.log(1, "media: the player didn't take the stream; asking again");
     this->media_ = MediaState::BUFFERING;
     this->media_since_ = now;
+    this->changed_();  // the YAML follows every change of the music's state (its level, the stop word's cutoff)
     this->io_.media_play(this->media_url_);
     if (this->media_ == MediaState::BUFFERING)
       this->report_media_();
@@ -990,6 +991,7 @@ void Satellite::tick(double now) {
   if (this->media_ == MediaState::BUFFERING && now - this->media_since_ > kMediaStartS) {
     this->io_.media_stop();
     this->media_ = MediaState::ERROR;
+    this->changed_();
     this->report_media_("the stream didn't start");
   }
   const double n = now + this->clock_offset_;

@@ -1732,7 +1732,7 @@ static void test_media() {
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
   sat.media_state(MediaState::STOPPED, 1001.5);  // the player's idle while the stream opens: still buffering
   CHECK_EQ(io.count("media.state"), 1);
-  CHECK(!sat.strict_stop_word());  // nothing audible yet: the stop word at its own cutoff
+  CHECK(sat.strict_stop_word());  // buffering: on a skip the old track can still be heard
   const uint32_t before_play = sat.revision();
   sat.media_state(MediaState::PLAYING, 1002);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("playing"));
@@ -1781,7 +1781,10 @@ static void test_media() {
   sat.handle_text(R"({"t":"media.play","url":"http://h:8765/media/b"})", 1200);
   sat.tick(1200 + Satellite::kMediaStartS - 1);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));
+  CHECK(sat.strict_stop_word());
+  const uint32_t before_error = sat.revision();
   sat.tick(1200 + Satellite::kMediaStartS + 1);
+  CHECK(sat.revision() != before_error && !sat.strict_stop_word());  // the error: back to the model's own cutoff
   JsonDocument e = io.last("media.state");
   CHECK_EQ(std::string(e["state"] | ""), std::string("error"));
   CHECK_EQ(std::string(e["error"] | ""), std::string("the stream didn't start"));
@@ -1835,7 +1838,9 @@ static void test_media() {
   sat.media_state(MediaState::STOPPED, 1810.2);   // the old one ends, and nothing starts
   sat.tick(1810.2 + Satellite::kMediaRetryS - 0.1);
   CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 1);
+  const uint32_t before_retry = sat.revision();
   sat.tick(1810.2 + Satellite::kMediaRetryS + 0.1);
+  CHECK(sat.revision() != before_retry);  // the YAML hears of the retry's buffering (the stop word's cutoff)
   CHECK_EQ(std::count(io.media.begin(), io.media.end(), std::string("play http://h:8765/media/i")), 2);
   CHECK(sat.media() == MediaState::BUFFERING);
   CHECK_EQ(std::string(io.last("media.state")["state"] | ""), std::string("buffering"));

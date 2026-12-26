@@ -263,7 +263,10 @@ class Satellite {
   // While Homespeak's music plays (ducked under a reply or not), the stop word needs a clearly higher confidence: at
   // its own 0.5 a song, or the reply over it, set it off about once in 25 turns (Dec 25 2026). The YAML sets the
   // stop model's probability cutoff from this: stop_word_cutoff(its default).
-  bool strict_stop_word() const { return this->media_ == MediaState::PLAYING; }
+  // Buffering counts: on a skip the old track can still be heard until the new one plays.
+  bool strict_stop_word() const {
+    return this->media_ == MediaState::PLAYING || this->media_ == MediaState::BUFFERING;
+  }
   static uint8_t stop_word_cutoff(bool strict, uint8_t normal) {
     return strict && normal < kStrictStopCutoff ? kStrictStopCutoff : normal;
   }

@@ -89,7 +89,7 @@ class HomespeakComponent : public Component, public ::hs_core::SatelliteIO {
   bool wants_stop_word();
   // The stop model's probability cutoff now: `normal` (its default), or higher while Homespeak's music plays.
   uint8_t stop_word_cutoff(uint8_t normal) {
-    return hs_core::Satellite::stop_word_cutoff(this->sat_.strict_stop_word(), normal);
+    return ::hs_core::Satellite::stop_word_cutoff(this->sat_.strict_stop_word(), normal);
   }
   bool wants_duck();
   bool timer_active();
