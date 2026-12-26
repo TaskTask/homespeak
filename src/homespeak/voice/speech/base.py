@@ -13,6 +13,8 @@ OnPartial = Callable[[str], Awaitable[None]]
 class Transcript:
     text: str
     end_of_speech: float | None = None      # monotonic time the speech ended (VAD), if known
+    words_end_s: float | None = None        # where the last word ended in the audio sent (s), from the STT's own
+                                            # word timings, if it gives them (Scribe realtime does)
 
 
 class STT(Protocol):

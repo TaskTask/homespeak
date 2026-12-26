@@ -125,3 +125,50 @@ async def test_no_answer_to_the_closing_commit_still_ends_it(monkeypatch):
                                       ("", False)])
 def test_cut_off(text, cut):
     assert elevenlabs._cut_off(text) is cut
+
+
+def stamps(*words):
+    """committed_transcript_with_timestamps: (text, start, end) words, with the spacing Scribe puts between them."""
+    out = []
+    for i, (t, a, b) in enumerate(words):
+        if i:
+            out.append({"text": " ", "start": a, "end": a, "type": "spacing"})
+        out.append({"text": t, "start": a, "end": b, "type": "word"})
+    return {"message_type": "committed_transcript_with_timestamps", "text": " ".join(w[0] for w in words),
+            "words": out}
+
+
+async def test_the_word_timings_say_where_the_words_ended(monkeypatch):
+    """Dec 26 2026: the energy VAD called a noisy room speech throughout, so the end of speech said nothing about
+    where "Yes." (the wake word's end) was. Scribe's word timings do: include_timestamps is asked for, and the
+    commit that ends the words waits for its timings."""
+    tr, _, ws = await run(monkeypatch, [(2, commit("Yes.")), (2, stamps(("Yes.", 0.05, 0.21)))])
+    assert tr.text == "Yes." and tr.words_end_s == pytest.approx(0.21)
+    assert not any(m.get("commit") for m in ws.sent)
+
+
+async def test_a_carried_commit_takes_the_last_words_timings(monkeypatch):
+    tr, _, _ = await run(monkeypatch, [(1, commit("S-")), (1, stamps(("S-", 0.1, 0.2))),
+                                       (4, commit("stop the sound.")),
+                                       (4, stamps(("stop", 0.9, 1.1), ("the", 1.1, 1.2), ("sound.", 1.2, 1.6)))])
+    assert tr.text == "S- stop the sound." and tr.words_end_s == pytest.approx(1.6)
+
+
+async def test_no_word_timings_ends_soon_without_them(monkeypatch):
+    monkeypatch.setattr(elevenlabs, "STAMPS_WAIT_S", 0.1)
+    tr, _, _ = await run(monkeypatch, [(2, commit("Yes."))])
+    assert tr.text == "Yes." and tr.words_end_s is None
+
+
+def test_word_timings_are_asked_for(monkeypatch):
+    seen = {}
+
+    class S(FakeSession):
+        def ws_connect(self, url, **kw):
+            seen["url"] = url
+            return self.ws
+
+    monkeypatch.setattr(elevenlabs, "_key", lambda: "k")
+    monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession", lambda: S(FakeWS([(1, commit("Hi."))])))
+    asyncio.run(elevenlabs.ScribeRealtimeSTT().transcribe(audio(3), lambda t: asyncio.sleep(0)))
+    assert "include_timestamps=true" in seen["url"]

@@ -1327,15 +1327,17 @@ class TimedSTT(RecordingSTT):
     frame it read, as an STT's VAD does. The test's frames are all queued before it reads, so it reads them in one
     burst, as Scribe does with the frames queued while it connects."""
 
-    def __init__(self, texts, reads):
+    def __init__(self, texts, reads, words_end=()):
         super().__init__(texts)
         self.reads = list(reads)
+        self.words_end = list(words_end)     # the STT's word timings per answer (None: it gives none)
 
     async def transcribe(self, audio, on_partial):
         from homespeak.voice.speech.base import Transcript
         self.n = self.reads.pop(0) if self.reads else None
         tr = await super().transcribe(audio, on_partial)
-        return Transcript(tr.text, end_of_speech=time.monotonic())
+        return Transcript(tr.text, end_of_speech=time.monotonic(),
+                          words_end_s=self.words_end.pop(0) if self.words_end else None)
 
 
 async def wake_turn(hub, sat, frames=100, **wake):
@@ -1422,6 +1424,31 @@ async def test_listening_again_gets_its_own_no_words_time(cfg, services, toolset
     sat.turn.queue.put_nowait(None)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert len(stt.got) == 2 and len(stt.got[1]) >= 5
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Pause.")
+
+
+async def test_the_word_timings_decide_over_a_noisy_vad(cfg, services, toolset):
+    """Dec 26 2026 on sha-105bad3: the energy VAD called the room speech until Scribe committed "This.", so the end
+    of speech fell past WAKE_TAIL_S and the second listen never ran. Scribe's word timings put "This." inside the
+    wake word's time: it listens again."""
+    stt = TimedSTT(["This.", "Play some jazz."], [40, 0], [0.22, 1.9])     # read 0.8 s, words ended at 0.22 s
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Playing."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Play some jazz.")
+
+
+async def test_word_timings_past_the_wake_time_are_the_request(cfg, services, toolset):
+    """A request said straight after the wake word, read before the VAD's end of speech moved on: its words end
+    after WAKE_TAIL_S, so it is the request."""
+    stt = TimedSTT(["Pause.", "never asked"], [5], [0.7])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Paused."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 1
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Pause.")
 
 
