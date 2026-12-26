@@ -155,7 +155,11 @@ Dec 17 2026:
   since Dec 24 2026 20:09 (`sha-4bbd1af`), the Satellite1 on `satellite1-4bbd1af` (its hello at that relink); no drop
   seen since. A turn the device ends while its reply plays says why (#204: the server logs "the device
   ended turn N (cancelled, stop_word)" and the saved turn row gets the reason; protocol 1.14 `turn_end.by`, optional):
-  server **live** since Dec 24 2026 20:59 (`sha-32df343`); the Satellite1's `by` is not on the board yet
+  server **live** since Dec 24 2026 20:59 (`sha-32df343`); the Satellite1's `by` is not on the board yet. A Scribe commit
+  that ends in a cut-off word ("S-") carries on into the next instead of ending the words (#206): server **live** since
+  Dec 26 2026 13:28 (`sha-2984e42`); the stop word listening while the Satellite1 thinks (#206) is firmware, not on
+  the board yet (it runs `satellite1-0c75c11`, which has the 0.85 stop-word cutoff over music, #205). Saving the GitHub
+  token under Settings > Integrations restarts nothing (#207, D125): **live** since the same deploy
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
