@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 from typing import AsyncIterator
 from urllib.parse import urlencode
@@ -28,11 +29,36 @@ def _key() -> str:
 
 
 FINAL_COMMIT_S = 2.0     # once the audio has ended, the longest wait for Scribe's answer to the closing commit
+STAMPS_WAIT_S = 0.3      # after the commit that ends the words, the longest wait for its word timings
 
 
 def _cut_off(text: str) -> bool:
     """Scribe marks a word it heard only the start of with a trailing hyphen ("S-", "turn on the-")."""
     return text.rstrip().endswith("-")
+
+
+def _words_end(d: dict) -> float | None:
+    """The end (s into the audio sent) of the last word of a committed_transcript_with_timestamps."""
+    ends = [w.get("end") for w in d.get("words") or [] if isinstance(w, dict) and w.get("type", "word") == "word"]
+    ends = [e for e in ends if isinstance(e, (int, float)) and not isinstance(e, bool)]
+    return float(max(ends)) if ends else None
+
+
+def _words(text: str) -> list[str]:
+    """The words of a transcript for matching: no audio-event tags ("(noise)"), punctuation, spacing or case."""
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
+
+
+def _same_words(stamped: dict, committed: str) -> bool:
+    """Whether a committed_transcript_with_timestamps is the commit with text `committed`: by its text, or by its
+    words' own tokens (agy on #212: the two may differ in punctuation, spacing or an audio-event tag)."""
+    want = _words(committed)
+    text = str(stamped.get("text") or "")
+    tokens = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
+                      if isinstance(w, dict) and w.get("type", "word") == "word")
+    if _cut_off(text) or _cut_off(tokens):
+        return False                 # a cut-off commit's ("Stop-"): never the words that ended the listen
+    return bool(want) and want in (_words(text), _words(tokens))
 
 
 def _join(before: str, after: str) -> str:
@@ -44,6 +70,7 @@ class ScribeRealtimeSTT:
     """Streams 16 kHz PCM to Scribe; the first committed transcript with text ends the utterance."""
 
     partials = True        # partial transcripts stream as words are heard (the hub's no-words cap relies on it)
+    word_timings = True    # transcribe(timings=True) gives where the words ended in the audio (words_end_s)
 
     def __init__(self, model: str = "scribe_v3_live", silence_s: float = 0.5, language: str | None = "en",
                  keyterms: list[str] | None = None):
@@ -53,9 +80,14 @@ class ScribeRealtimeSTT:
         self.language = language
         self.keyterms = keyterms or []
 
-    async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial) -> Transcript:
+    async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial,
+                         timings: bool = False) -> Transcript:
+        """`timings`: ask for word timings and wait (up to STAMPS_WAIT_S) for the final words' ones. Only the
+        chain brain's first listen of a wake needs them, so no other turn waits."""
         q = {"model_id": self.model, "audio_format": "pcm_16000", "commit_strategy": "vad",
              "vad_silence_threshold_secs": self.silence_s}
+        if timings:
+            q["include_timestamps"] = "true"
         if self.language:
             q["language_code"] = self.language
         url = f"wss://api.elevenlabs.io/v1/speech-to-text/realtime?{urlencode(q)}"
@@ -97,22 +129,42 @@ class ScribeRealtimeSTT:
                 reader = asyncio.create_task(read())
                 text = ""
                 ended_at = None                      # when the audio ran out (pump sent the closing commit)
+                # Word timings (committed_transcript_with_timestamps, sent with each commit): where the words ended
+                # in the audio itself, which the chain brain needs to tell the wake word's end from a request
+                # (#209 timed it with the energy VAD, which calls a noisy room speech throughout, Dec 26 2026)
+                # Only the timings sent with the commit that ended the words count, matched by its text: an
+                # earlier (cut-off) commit's, or a later one from audio already sent, would place other words.
+                words_end = None
+                final = ""                           # the last commit's own words, whose timings are wanted
+                done_at = None                       # the words are complete: waiting only for their timings
                 try:
                     while True:
-                        if sender.done() and ended_at is None:
+                        if done_at is None and sender.done() and ended_at is None:
                             ended_at = time.monotonic()
+                        wait = 0.2
+                        if done_at is not None:
+                            wait = STAMPS_WAIT_S - (time.monotonic() - done_at)
+                            if wait <= 0:
+                                break
                         try:
-                            m = await asyncio.wait_for(inbox.get(), 0.2)
+                            m = await asyncio.wait_for(inbox.get(), wait)
                         except asyncio.TimeoutError:
                             # the audio is over and Scribe hasn't answered its closing commit: what it has is it
-                            if ended_at is not None and time.monotonic() - ended_at >= FINAL_COMMIT_S:
+                            if done_at is None and ended_at is not None and \
+                                    time.monotonic() - ended_at >= FINAL_COMMIT_S:
                                 break
                             continue
                         if m is None or m.type != aiohttp.WSMsgType.TEXT:
                             break
                         d = json.loads(m.data)
                         mt = d.get("message_type")
-                        if mt == "partial_transcript" and d.get("text"):
+                        if mt == "committed_transcript_with_timestamps":
+                            if done_at is not None and _same_words(d, final):
+                                words_end = _words_end(d)
+                                break
+                        elif done_at is not None:
+                            continue                 # the words are complete: nothing else changes them
+                        elif mt == "partial_transcript" and d.get("text"):
                             await on_partial(_join(text, d["text"]))
                         elif mt == "committed_transcript":
                             got = (d.get("text") or "").strip()
@@ -122,7 +174,11 @@ class ScribeRealtimeSTT:
                             # ocean sound came back as "S-" after 0.63 s). The next commit carries on from it; the
                             # hub's quiet cap ends the audio (and so forces a commit) if nothing more comes.
                             if text and not _cut_off(text):
-                                break
+                                if not timings or not _words(got):
+                                    break                # ("(noise)" has no words whose timings could count)
+                                final, done_at = got, time.monotonic()
+                                sender.cancel()      # no more of the turn's audio is read (a frame it waits
+                                continue             # for stays for the next reader: chain._Resumable)
                             if got:
                                 await on_partial(text)   # words were heard: the hub keeps listening for the rest
                             if sender.done():
@@ -134,7 +190,7 @@ class ScribeRealtimeSTT:
                         done.set_result(True)
                     sender.cancel()
                     reader.cancel()
-        return Transcript(text=text, end_of_speech=last_speech)
+        return Transcript(text=text, end_of_speech=last_speech, words_end_s=words_end)
 
 
 class ScribeBatchSTT:

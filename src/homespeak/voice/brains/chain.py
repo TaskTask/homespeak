@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import logging
 import time
 from typing import Any, Callable
 
@@ -20,6 +21,8 @@ from ..speech.base import STT, TTS, Transcript, tts_usage
 from .base import (LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, quiet_round, run_tool_calls, split_sentences,
                    strip_tags)
 from .llm import LLM
+
+log = logging.getLogger(__name__)
 
 MAX_ROUNDS = 5
 # The last round runs with tools off and this note on the system prompt, so a request that needs more steps than
@@ -30,11 +33,13 @@ LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can 
 # much fetched audio is left to play (or the reply is all written). Well above a TTS's time to first audio
 # (~200 ms, spikes to ~800 ms), so the device doesn't run dry waiting for it.
 KEEP_AHEAD_S = 1.0
-# A first commit whose speech ended this soon after the audio began is the wake word's end coming through the
-# pre-roll margin, however Scribe spells it: Piper's "Hey Jarvis" came back as "Yes.", "This." and "Brown." when the
-# speaker paused before the request (Dec 26 2026: every such miss ended 124-466 ms in, every real request 1.6 s or
-# more). Only on a wake's first exchange with a pre-roll (Turn.wake_lead).
-WAKE_TAIL_S = 0.6
+# A first commit whose words ended this soon into the audio is the wake word's end coming through the pre-roll
+# margin, however Scribe spells it: Piper's "Hey Jarvis" came back as "Yes.", "This." and "Brown." when the speaker
+# paused before the request (Dec 26 2026). The STT's audio starts PREROLL_MARGIN_FRAMES (300 ms) before the
+# detection, which comes after the wake word ends, so its end lies inside the first 300 ms; this allows Scribe's
+# word timings some slack. A short request said with no pause that ends inside it waits for the second listen,
+# then is the request. Only on a wake's first exchange with a pre-roll (Turn.wake_lead).
+WAKE_TAIL_S = 0.45
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
 # Said in the agent's voice when a tool round is slow and the model said nothing before it (#59), or when nothing
@@ -165,12 +170,21 @@ class ChainBrain:
             meters: list[dict[str, Any]] = []      # each STT session's meter, logged after heard_final
             try:
                 audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
-                tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial)
+                tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial,
+                                            timings=audio is not None and turn.wake_lead)
                 text = tr.text
                 if audio is not None:
                     text = turn.clean_text(text)
-                    tail = bool(text) and turn.wake_lead and tr.end_of_speech is not None and \
-                        audio.heard_by(tr.end_of_speech) < WAKE_TAIL_S
+                    # where the words ended in the audio: the STT's word timings, else the frames read by its end
+                    # of speech (an energy VAD, which a noisy room keeps calling speech: Dec 26 2026, #209 never
+                    # listened again on the Satellite1)
+                    at_s = tr.words_end_s if tr.words_end_s is not None else (
+                        audio.heard_by(tr.end_of_speech) if tr.end_of_speech is not None else None)
+                    tail = bool(text) and turn.wake_lead and at_s is not None and at_s < WAKE_TAIL_S
+                    if text and turn.wake_lead:
+                        log.info("%s: the first words (%d characters) end %s s into the audio%s", turn.device.name,
+                                 len(text), "?" if at_s is None else f"{at_s:.2f}",
+                                 ", inside the wake word's time" if tail else "")
                     if (tail or not text) and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
                         # only the wake word ("Hey Jarvis." and a pause, or its end heard as a word inside the
                         # wake's own time): what comes next is the request
@@ -328,7 +342,7 @@ class ChainBrain:
         await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts), **({"quiet": True} if quiet else {})}))
         return added
 
-    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial):
+    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
         whether a keyterm list was set (the premium is on all of it), for the turn's cost (turnlog/cost.py)."""
         m = {"model": getattr(self.stt, "name", ""), "seconds": 0.0,
@@ -344,6 +358,8 @@ class ChainBrain:
                 aclose = getattr(frames, "aclose", None)
                 if aclose is not None:
                     await aclose()
+        if timings and getattr(self.stt, "word_timings", False):
+            return await self.stt.transcribe(counted(), partial, timings=True)
         return await self.stt.transcribe(counted(), partial)
 
     async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
