@@ -205,7 +205,8 @@ FutureProofHomes' effects, mapped from Homespeak's state (`control_leds` in `hom
   starts or stops or a sound download ends, so the server's log shows where internal RAM goes.
 - **Why a link ended** (protocol 1.13, Dec 25 2026): the next hello's `diag.drop` has the reason (the WebSocket client's error type, the socket's errno and the TLS error, or `wifi`, `server <code>`, `silent`), internal RAM at that moment and what was going on (a turn, a reply, music, a sleep sound). `diag.heap_min_during` says what was going on when internal RAM hit its lowest since boot.
 - **Network buffers and audio stacks in PSRAM** (#166, Dec 26 2026): `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, so
-  Wi-Fi's dynamic buffers and lwIP's pbufs come from PSRAM first, and `task_stack_in_psram` on the mixer and the three
+  Wi-Fi's dynamic RX buffers and lwIP's pbufs come from PSRAM first (with Wi-Fi's static pools kept small: 10 RX, a BA
+  window of 6, 8 TX; the option's own defaults would put about 36 kB more in internal RAM for good), and `task_stack_in_psram` on the mixer and the three
   resamplers (FutureProofHomes' two and ours). Typed on the bench, music starting as a sleep sound stopped took internal
   RAM's low point to 1 kB (`heap_min_during` `turn,music`); the #137 TLS and send failures came at 9 kB.
 - **What ended a turn** (protocol 1.14, Dec 25 2026): the device's `turn_end` says `by`, `stop_word` (the stop word heard while a reply played) or `button`, so the server's log and the turn log say why a turn was cut short. A typed `turn it down` came back `ok: false` with its reply played and no reason anywhere: the turn had ended while the reply's last part still played.

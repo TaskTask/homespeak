@@ -122,14 +122,22 @@ def test_the_satellite1_keeps_wifi_out_of_modem_sleep():
 
 def test_the_satellite1_keeps_network_buffers_and_audio_stacks_out_of_internal_ram():
     """#166: music starting as a sleep sound stopped took free internal RAM to 1 kB (the #137 failures came at 9 kB).
-    Wi-Fi's and lwIP's buffers go to PSRAM first, and so does every audio task's stack."""
-    conf = yaml.safe_load((ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text().replace("!", ""))
-    assert conf["esp32"]["framework"]["sdkconfig_options"]["CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP"] == "y"
-    stacks = {s["id"].replace("extend ", ""): s.get("task_stack_in_psram") for s in conf["speaker"]}
-    assert stacks == {"homespeak_resampling_speaker": True, "announcement_resampling_speaker": True,
-                      "media_resampling_speaker": True, "mixing_speaker": True}
-    media = {s["id"].replace("extend ", ""): s for s in conf["media_source"]}
-    assert media["http_media_source"]["task_stack_in_psram"] is True
+    Wi-Fi's and lwIP's buffers go to PSRAM first, without the bigger static Wi-Fi pools in internal RAM that option
+    would bring by default, and the mixer's and resamplers' task stacks go to PSRAM."""
+    text = (ROOT / "esphome" / "homespeak" / "homespeak.yaml").read_text()
+    conf = yaml.safe_load(text.replace("!extend ", "EXTEND ").replace("!", ""))
+    opts = conf["esp32"]["framework"]["sdkconfig_options"]
+    assert opts["CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP"] == "y"
+    # IDF's defaults with it: 16 static RX, a BA window of 16, 16 static TX (about 36 kB more, for good)
+    assert int(opts["CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM"]) == 10
+    assert int(opts["CONFIG_ESP_WIFI_RX_BA_WIN"]) <= int(opts["CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM"])
+    assert int(opts["CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM"]) <= 8
+    # FutureProofHomes' speakers are extended (their ids), ours is new
+    stacks = {s["id"]: s.get("task_stack_in_psram") for s in conf["speaker"]}
+    assert stacks == {"homespeak_resampling_speaker": True, "EXTEND announcement_resampling_speaker": True,
+                      "EXTEND media_resampling_speaker": True, "EXTEND mixing_speaker": True}
+    media = {s["id"]: s for s in conf["media_source"]}
+    assert media["EXTEND http_media_source"]["task_stack_in_psram"] is True
 
 
 def test_the_device_queue_depth_matches_the_firmware():
