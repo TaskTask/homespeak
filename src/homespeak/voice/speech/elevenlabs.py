@@ -27,6 +27,16 @@ def _key() -> str:
     return k
 
 
+def _cut_off(text: str) -> bool:
+    """Scribe marks a word it heard only the start of with a trailing hyphen ("S-", "turn on the-")."""
+    return text.rstrip().endswith("-")
+
+
+def _join(before: str, after: str) -> str:
+    """The words so far and what came next, in one line."""
+    return f"{before} {after}".strip() if before else after
+
+
 class ScribeRealtimeSTT:
     """Streams 16 kHz PCM to Scribe; the first committed transcript with text ends the utterance."""
 
@@ -80,10 +90,14 @@ class ScribeRealtimeSTT:
                         d = json.loads(m.data)
                         mt = d.get("message_type")
                         if mt == "partial_transcript" and d.get("text"):
-                            await on_partial(d["text"])
+                            await on_partial(_join(text, d["text"]))
                         elif mt == "committed_transcript":
-                            text = (d.get("text") or "").strip()
-                            if text or sender.done():
+                            text = _join(text, (d.get("text") or "").strip())
+                            # a commit that ends in a cut-off word ("S-") is the start of the words, not all of
+                            # them: Scribe's VAD committed on a short gap (Dec 26 2026, "stop the sound" over the
+                            # ocean sound came back as "S-" after 0.63 s). The next commit carries on from it; the
+                            # hub's quiet cap ends the audio (and so forces a commit) if nothing more comes.
+                            if (text and not _cut_off(text)) or sender.done():
                                 break
                         elif mt and mt.endswith("error"):
                             raise RuntimeError(f"scribe: {d}")

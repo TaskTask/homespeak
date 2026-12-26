@@ -1265,7 +1265,9 @@ LedState Satellite::led_state(double now) const {
 }
 
 bool Satellite::wants_stop_word(double now) const {
-  return this->ringing(now) || (this->turn_ && this->phase_ == Phase::SPEAKING);
+  // thinking too: a "stop" said before the reply starts cancels the turn as one during it does (wake() takes both).
+  // On Dec 26 2026 a bare "stop" 0.3 s before the reply's first audio went unheard: the model was off.
+  return this->ringing(now) || (this->turn_ && (this->phase_ == Phase::SPEAKING || this->phase_ == Phase::THINKING));
 }
 
 bool Satellite::wants_duck(double now) const {

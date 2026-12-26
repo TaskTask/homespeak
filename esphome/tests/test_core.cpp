@@ -653,8 +653,10 @@ static void test_satellite() {
   CHECK(mixer.speech_pending_s() > 0.0);
   spk[1] = 0;  // turn 0 (a reminder) always plays
   sat.handle_audio(spk, sizeof(spk));
+  CHECK(!sat.wants_stop_word(1003));  // listening: the words are the request, not a stop
   sat.handle_text(R"({"t":"thinking"})", 1003);
   CHECK(sat.led_state(1003) == LedState::THINKING);
+  CHECK(sat.wants_stop_word(1003));  // before the reply starts, a "stop" cancels it too
   sat.handle_text(R"({"t":"speaking"})", 1003);
   CHECK(sat.led_state(1003) == LedState::SPEAKING);
   CHECK(sat.wants_stop_word(1003));
@@ -740,6 +742,15 @@ static void test_satellite() {
   te = io.last("turn_end");
   CHECK_EQ(te["turn"].as<int>(), 5);
   CHECK_EQ(std::string(te["reason"] | ""), std::string("cancelled"));
+  CHECK_EQ(std::string(te["by"] | ""), std::string("stop_word"));
+  CHECK(!sat.turn_open());
+  // and while it thinks, before the reply's first audio (Dec 26 2026: such a "stop" went unheard)
+  sat.handle_text(R"({"t":"turn_start","turn":6})", 1014);
+  sat.handle_text(R"({"t":"thinking"})", 1014);
+  CHECK(sat.wants_stop_word(1014));
+  sat.wake("Stop", 1014.5);
+  te = io.last("turn_end");
+  CHECK_EQ(te["turn"].as<int>(), 6);
   CHECK_EQ(std::string(te["by"] | ""), std::string("stop_word"));
   CHECK(!sat.turn_open());
 
