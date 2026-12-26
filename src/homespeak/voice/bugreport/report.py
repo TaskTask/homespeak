@@ -32,8 +32,11 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
 
 from ... import __version__
 from .github import GitHubIssues, Issue, IssueError
@@ -42,7 +45,7 @@ from .redact import env_secrets, redact, strip_secrets
 
 log = logging.getLogger(__name__)
 
-TOKEN_ENV = "GITHUB_ISSUES_TOKEN"        # set under Settings > Integrations, GitHub (restarts the voice engine)
+TOKEN_ENV = "GITHUB_ISSUES_TOKEN"        # set under Settings > Integrations, GitHub; read at each report
 NOT_SET_UP = "Bug reports aren't set up yet. Add GitHub under Settings, Integrations."
 TOOL_NAME = "report_bug"            # how the report shows in the turn log (a server-handled tool call)
 TRANSCRIPTS = ("private", "redacted")
@@ -356,11 +359,14 @@ class BugReporter:
 
     def __init__(self, cfg: Callable[[], BugReportsConfig], turnlog: Any, logs: LogRing | None = None,
                  env: dict[str, str] | None = None, api: str | None = None,
-                 now: Callable[[], float] = time.time, build: str | None = None):
+                 now: Callable[[], float] = time.time, build: str | None = None, secrets: Path | None = None):
         self._cfg = cfg
         self.turnlog = turnlog
         self.logs = logs
         self.env = os.environ if env is None else env
+        # core's secrets store (data/secrets.yaml): the token is read from it at each report, so one saved or removed
+        # under Settings > Integrations counts at once with no restart; the server's own environment wins
+        self.secrets = secrets
         self.api = api
         self.now = now
         self.build = build
@@ -375,8 +381,19 @@ class BugReporter:
         cfg = self._cfg()
         return bool(cfg is not None and cfg.enabled)
 
+    def token(self) -> str:
+        """The environment's GITHUB_ISSUES_TOKEN, else the store's, read now. Never logged."""
+        value = (self.env.get(TOKEN_ENV) or "").strip()
+        if value or self.secrets is None:
+            return value
+        try:
+            d = yaml.safe_load(Path(self.secrets).read_text()) or {}
+        except (OSError, yaml.YAMLError):
+            return ""
+        return str(d.get(TOKEN_ENV) or "").strip() if isinstance(d, dict) else ""
+
     def configured(self) -> bool:
-        return self.enabled() and bool((self.env.get(TOKEN_ENV) or "").strip())
+        return self.enabled() and bool(self.token())
 
     def _recent(self, within_s: float) -> list[dict[str, Any]]:
         t = self.now()
@@ -400,9 +417,9 @@ class BugReporter:
     async def _file(self, desc: str, device: str, device_name: str, room: str, fw: str, tz: str,
                     current: Any) -> Filed:
         cfg = self._cfg()
-        token = (self.env.get(TOKEN_ENV) or "").strip()
         if cfg is None or not cfg.enabled:
             return Filed("Bug reports are off.", {"ok": False, "off": True})
+        token = self.token()
         if not token:
             return Filed(NOT_SET_UP, {"ok": False, "not_set_up": True})
         now = self.now()
@@ -421,7 +438,7 @@ class BugReporter:
                         cfg.per_hour, cfg.per_day)
             return Filed("Too many bug reports just now. Try again later.", {"ok": False, "limited": True,
                                                                              "reported_turn": prior_id})
-        known = env_secrets(self.env)
+        known = sorted({*env_secrets(self.env), token}, key=len, reverse=True)
         since = (prior.started_at if prior is not None else now) - LOG_BEFORE_S
         lines = self.logs.between(since, now, cfg.log_lines) if self.logs is not None else []
         try:        # every turn in the log's window, on any device: an announcement elsewhere is logged too

@@ -7,6 +7,7 @@ import asyncio
 import logging
 
 import pytest
+import yaml
 from aiohttp import web
 
 from homespeak.voice.brains.chain import ChainBrain
@@ -519,3 +520,22 @@ async def test_check_access_proves_issue_writes_without_filing_one(gh_check):
     with pytest.raises(AccessError) as e:
         await check_access(TOKEN, "TaskTask/homespeak", api="http://127.0.0.1:9", timeout_s=2)
     assert e.value.kind == "unreachable"
+
+
+async def test_the_token_is_read_from_the_store_at_each_report(github, tmp_path):
+    """Saved or removed under Settings > Integrations, it counts at the next report: no restart."""
+    store = tmp_path / "secrets.yaml"
+    r = BugReporter(lambda: BugReportsConfig(), TurnLog(None), env={}, api=str(github.make_url("")),
+                    now=lambda: 1_766_513_760.0, build="sha-test", secrets=store)
+    assert not r.configured() and (await file(r)).result.get("not_set_up") and not github.seen
+    store.write_text(yaml.safe_dump({"GITHUB_ISSUES_TOKEN": TOKEN}))
+    assert r.configured()
+    f = await file(r, current="cur2")
+    assert f.say == "Filed bug 150." and github.seen[-1]["auth"] == f"Bearer {TOKEN}"
+    assert TOKEN not in repr(r) and TOKEN not in str(f.result)
+    store.write_text(yaml.safe_dump({}))
+    assert not r.configured() and (await file(r, current="cur3")).result.get("not_set_up")
+    # the server's own environment wins over the store
+    r.env = {"GITHUB_ISSUES_TOKEN": "from-the-environment"}
+    store.write_text(yaml.safe_dump({"GITHUB_ISSUES_TOKEN": TOKEN}))
+    assert r.token() == "from-the-environment"
