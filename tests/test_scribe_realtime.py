@@ -210,6 +210,16 @@ def test_word_timings_are_asked_for(monkeypatch):
     ("Stop the  sound.", {"text": "", "words": [{"text": "Stop", "type": "word"}, {"text": " ", "type": "spacing"},
                                                {"text": "the", "type": "word"}, {"text": "sound.", "type": "word"}]},
      True),
-    ("Yes.", {"text": "Pause."}, False), ("stop the sound.", {"text": "S-"}, False), ("", {"text": ""}, False)])
+    ("Yes.", {"text": "Pause."}, False), ("stop the sound.", {"text": "S-"}, False), ("", {"text": ""}, False),
+    ("はい", {"text": "はい"}, True), ("Café", {"text": "Caf"}, False), ("Stop.", {"text": "Stop-"}, False),
+    ("Stop.", {"text": "", "words": [{"text": "Stop-", "type": "word"}]}, False),
+    ("(noise)", {"text": "(noise)"}, False)])
 def test_the_timings_match_their_commit_by_its_words(committed, stamped, same):
     assert elevenlabs._same_words(stamped, committed) is same
+
+
+async def test_a_commit_with_no_words_does_not_wait_for_timings(monkeypatch):
+    """agy on #212: "(noise)" has no words, so no timings could match it: it ends at once."""
+    monkeypatch.setattr(elevenlabs, "STAMPS_WAIT_S", 3.0)
+    tr, _, _ = await asyncio.wait_for(run(monkeypatch, [(2, commit("(noise)"))], timings=True), 1.5)
+    assert tr.text == "(noise)" and tr.words_end_s is None

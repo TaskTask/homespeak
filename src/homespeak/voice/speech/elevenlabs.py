@@ -46,16 +46,19 @@ def _words_end(d: dict) -> float | None:
 
 def _words(text: str) -> list[str]:
     """The words of a transcript for matching: no audio-event tags ("(noise)"), punctuation, spacing or case."""
-    return re.findall(r"[a-z0-9']+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
 
 
 def _same_words(stamped: dict, committed: str) -> bool:
     """Whether a committed_transcript_with_timestamps is the commit with text `committed`: by its text, or by its
     words' own tokens (agy on #212: the two may differ in punctuation, spacing or an audio-event tag)."""
     want = _words(committed)
+    text = str(stamped.get("text") or "")
     tokens = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
                       if isinstance(w, dict) and w.get("type", "word") == "word")
-    return bool(want) and want in (_words(str(stamped.get("text") or "")), _words(tokens))
+    if _cut_off(text) or _cut_off(tokens):
+        return False                 # a cut-off commit's ("Stop-"): never the words that ended the listen
+    return bool(want) and want in (_words(text), _words(tokens))
 
 
 def _join(before: str, after: str) -> str:
@@ -171,8 +174,8 @@ class ScribeRealtimeSTT:
                             # ocean sound came back as "S-" after 0.63 s). The next commit carries on from it; the
                             # hub's quiet cap ends the audio (and so forces a commit) if nothing more comes.
                             if text and not _cut_off(text):
-                                if not timings or not got:
-                                    break
+                                if not timings or not _words(got):
+                                    break                # ("(noise)" has no words whose timings could count)
                                 final, done_at = got, time.monotonic()
                                 sender.cancel()      # no more of the turn's audio is read (a frame it waits
                                 continue             # for stays for the next reader: chain._Resumable)
