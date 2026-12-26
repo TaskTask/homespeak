@@ -1,6 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""The page's API for Settings > Integrations (under /api/settings/, so a signed-in person only, never an API token).
+"""The page's API for Settings > Integrations (under /api/settings/: a signed-in person
+or a whole-API token, never a scoped one, D137).
 
     GET    /api/settings/integrations             the catalogue and the integrations set up, each with a status
     GET    /api/settings/integrations/{id}        one integration's page: keys (set or not, never the value), its

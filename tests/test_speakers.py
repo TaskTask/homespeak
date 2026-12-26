@@ -478,10 +478,11 @@ async def test_control_api_voices(tmp_path, aiohttp_client, two_phones):
     assert (await c.get("/voices")).status == 401
 
 
-async def test_web_voices_are_for_the_signed_in_page_only(web_client):
-    from test_homespeak import T, signin
-    assert (await web_client.get("/api/settings/voices", headers=T)).status == 403      # API tokens: never
-    assert (await web_client.delete("/api/settings/voices/alex", headers=T)).status == 403
+async def test_web_voices_are_for_the_page_or_the_whole_api(web_client):
+    from test_homespeak import S, T, signin
+    assert (await web_client.get("/api/settings/voices", headers=S)).status == 403      # a scoped token: never
+    assert (await web_client.delete("/api/settings/voices/alex", headers=S)).status == 403
+    assert (await web_client.get("/api/settings/voices", headers=T)).status != 403      # the whole API (D137)
     assert (await web_client.get("/api/settings/voices")).status == 401
     h = await signin(web_client)
     r = await web_client.post("/api/settings/voices/alex/enroll?clips=3", data=b"abc", headers=h)

@@ -805,6 +805,23 @@ async def test_a_token_chooses_albums_but_never_the_server_or_the_key(device_api
     assert r.status == 422 and "key" in (await r.json())["error"]
 
 
+async def test_a_whole_api_token_sets_the_server_and_the_key(device_api):
+    """D137: the whole API does what the page does; the key is still bound to the server it was typed for."""
+    c = device_api
+    headers = await _signin(c)
+    r = await c.put("/api/photos", json={"url": "https://photos.example.lan", "key": KEY, "albums": ["a1"]},
+                    headers=headers)
+    assert r.status == 200
+    full = {"Authorization": f"Bearer {c.full_token}"}
+    r = await c.put("/api/photos", json={"url": "https://elsewhere.example.lan"}, headers=full)
+    assert r.status == 200
+    body = await (await c.get("/api/photos", headers=headers)).json()
+    assert body["url"] == "https://elsewhere.example.lan" and body["key"] != "store"      # a new server drops the key
+    r = await c.put("/api/photos", json={"url": "https://elsewhere.example.lan", "key": "another"}, headers=full)
+    assert r.status == 200
+    assert (await (await c.get("/api/photos", headers=headers)).json())["key"] == "store"
+
+
 async def test_an_unsaved_address_answers_one_plain_error(device_api, unused_tcp_port):
     c = device_api
     headers = await _signin(c)

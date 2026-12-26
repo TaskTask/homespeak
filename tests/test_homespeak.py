@@ -243,7 +243,8 @@ async def web_client(cfgdir, tmp_path, aiohttp_client, monkeypatch):
     monkeypatch.setattr("homespeak.core.web.read_token", lambda: "tok")
     from homespeak.voice.auth import hash_token
     secrets = Secrets(tmp_path / "data" / "secrets.yaml",
-                      env={"ADMIN_PASSWORD": "pw", "API_TOKENS": f"bot={hash_token(AGENT_TOKEN)},other={'0' * 64}"})
+                      env={"ADMIN_PASSWORD": "pw", "API_TOKENS": f"bot={hash_token(AGENT_TOKEN)},other={'0' * 64},"
+                                                         f"scoped={hash_token(SCOPED_TOKEN)}:screens+agents+events+timers"})
     core = Core(Store(cfgdir), secrets, Sessions(tmp_path / "data" / "key", lambda: secrets.get("ADMIN_PASSWORD")),
                 control_url=str(ctl_client.make_url("")).rstrip("/"))
     client = await aiohttp_client(core.app())
@@ -265,6 +266,8 @@ async def signin(c) -> dict:
 
 AGENT_TOKEN = "agent-token-for-tests-0123456789"
 T = {"Authorization": f"Bearer {AGENT_TOKEN}"}
+SCOPED_TOKEN = "scoped-token-for-tests-0123456789"
+S = {"Authorization": f"Bearer {SCOPED_TOKEN}"}    # every scope but conversations: still not the settings (D137)
 
 
 async def test_web_login_and_csrf(web_client):
@@ -388,7 +391,8 @@ async def test_web_save_agent_reloads_voice(web_client, cfgdir):
 
 async def test_web_agent_token(web_client, cfgdir):
     """An agent with an API token reads, validates and saves agents and device agents with no cookie and no
-    X-Homespeak header; a wrong token is refused outright; a token never reaches the settings (secrets)."""
+    X-Homespeak header; a wrong token is refused outright. A whole-API token also uses the settings (D137): it sets
+    secrets (never reads them back), API_TOKENS too; a scoped token never reaches them."""
     c = web_client
     assert (await c.get("/api/agents", headers={"Authorization": "Bearer nope"})).status == 401
     assert (await c.get("/api/agents", headers={"Authorization": "Bearer " + "x" * 40})).status == 401
@@ -412,8 +416,29 @@ async def test_web_agent_token(web_client, cfgdir):
     assert r.status == 200 and load_home(cfgdir, env=ENV).agents.devices["voice-mac"] == "rocky"
     hist = (await (await c.get("/api/history?path=devices.yaml", headers=T)).json())["history"]
     assert hist[0]["who"] == "api:bot"
-    assert (await c.get("/api/settings/secrets", headers=T)).status == 403
-    assert (await c.put("/api/settings/secrets/API_TOKENS", json={"value": "x=y"}, headers=T)).status == 403
+    assert (await c.get("/api/settings/secrets", headers=S)).status == 403
+    assert (await c.put("/api/settings/secrets/OPENROUTER_API_KEY", json={"value": "x"}, headers=S)).status == 403
+    assert (await c.put("/api/settings/night", json={"start": "22:00", "end": "07:00"}, headers=S)).status == 403
+    assert (await c.post("/api/settings/integrations/openrouter/test", json={}, headers=S)).status == 403
+    assert (await c.post("/api/chat", json={"text": "hi"}, headers=T)).status == 403      # still a person's (D26)
+    assert (await c.get("/api/pairing", headers=T)).status == 403
+    r = await c.put("/api/settings/secrets/OPENROUTER_API_KEY", json={"value": "sk-tok-secret"}, headers=T)
+    assert r.status == 200 and (await r.json())["ok"]
+    s = await (await c.get("/api/settings/secrets", headers=T)).json()
+    assert s["secrets"]["OPENROUTER_API_KEY"]["from"] == "store" and "sk-tok-secret" not in json.dumps(s)
+    assert (await c.get("/api/settings/integrations", headers=T)).status == 200
+    assert (await c.get("/api/settings/household", headers=T)).status == 200
+    r = await c.put("/api/settings/night", json={"start": "22:30", "end": "06:45"}, headers=T)
+    assert r.status == 200
+    hist = (await (await c.get("/api/history?path=voice/voice.yaml", headers=T)).json())["history"]
+    assert hist[0]["who"] == "api:bot"
+    # no ../ way from the settings to a person's path
+    assert (await c.post("/api/settings/../chat", json={"text": "hi"}, headers=T)).status in (403, 404)
+    assert (await c.post("/api/settings/%2E%2E/chat", json={"text": "hi"}, headers=T)).status in (403, 404)
+    # the whole API sets the tokens too (here the server's environment holds them, and it still wins)
+    r = await c.put("/api/settings/secrets/API_TOKENS", json={"value": f"next={'1' * 64}"}, headers=T)
+    assert r.status == 200
+    assert (await c.get("/api/agents", headers=T)).status == 200
 
 
 async def test_web_locked_without_password(cfgdir, tmp_path, aiohttp_client):

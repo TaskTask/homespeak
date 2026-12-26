@@ -138,6 +138,9 @@ Dec 17 2026:
   offline, muted or in a conversation), for a person on the page or a whole-API token only. **Live** since Dec 24 2026
   15:28 (`sha-7607603`), with the review fixes holding it to D134 (#198) live since Dec 24 2026 16:36 (`sha-d225a50`);
   **not tried** on the live server yet
+- The settings by API (D137): a whole-API token (no `:scope`) can use everything under `/api/settings/`
+  (Integrations' save and test, the secrets write-only, `API_TOKENS` too, people, voiceprints, MCP servers, cars) and
+  set the photo server and key; a scoped token still can't. **Not live**
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech

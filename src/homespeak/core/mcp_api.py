@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
 """Settings > MCP servers (#84, D113): the remote MCP servers agents may call. Under /api/settings/, so the
-signed-in page only (API tokens can't reach it).
+signed-in page or a whole-API token (D137), never a scoped token.
 
     GET    /api/settings/mcp               every server in voice.yaml (`mcp: servers:`): its URL, name, the tools
                                            each agent may use, its writes, and whether its token is set; never

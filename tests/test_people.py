@@ -10,7 +10,7 @@ import yaml
 
 from homespeak.core.store import Store, StoreError
 from homespeak.voice.config import ConfigError, load_home, people_file
-from test_homespeak import ENV, T, _server, cfgdir, signin, web_client  # noqa: F401 (fixtures)
+from test_homespeak import ENV, S, T, _server, cfgdir, signin, web_client  # noqa: F401 (fixtures)
 
 PHONES = """
 phones:
@@ -108,8 +108,8 @@ async def test_reload_takes_the_people(cfgdir):
 async def test_web_people_signed_in_only(web_client, cfgdir):
     with_phones(cfgdir)
     c = web_client
-    assert (await c.get("/api/settings/people", headers=T)).status == 403            # never an API token
-    assert (await c.put("/api/settings/people/sam", json={"say": "Sam"}, headers=T)).status == 403
+    assert (await c.get("/api/settings/people", headers=S)).status == 403            # never a scoped token
+    assert (await c.put("/api/settings/people/sam", json={"say": "Sam"}, headers=S)).status == 403
     H = await signin(c)
     d = await (await c.get("/api/settings/people")).json()
     assert [p["say"] for p in d["people"]] == ["Alex"]
@@ -120,8 +120,17 @@ async def test_web_people_signed_in_only(web_client, cfgdir):
     assert r.status == 422 and "role" in (await r.json())["error"]
     hist = (await (await c.get("/api/history?path=people.yaml")).json())["history"]
     assert len(hist) == 1
-    r = await c.post(f"/api/history/{hist[0]['id']}/restore", headers=T)              # a token can't put it back
+    r = await c.post(f"/api/history/{hist[0]['id']}/restore", headers=S)              # a scoped token can't put it back
     assert r.status in (403, 422)
     r = await c.delete("/api/settings/people/sam", headers=H)
+    assert r.status == 200 and [p["key"] for p in (await (await c.get("/api/settings/people")).json())["people"]] \
+        == ["alex"]
+    # a whole-API token does what the page does (D137): people, and putting people.yaml back
+    assert [p["key"] for p in (await (await c.get("/api/settings/people", headers=T)).json())["people"]] == ["alex"]
+    r = await c.put("/api/settings/people/sam", json={"say": "Sam", "role": "guest"}, headers=T)
+    assert r.status == 200
+    hist = (await (await c.get("/api/history?path=people.yaml", headers=T)).json())["history"]
+    assert hist[0]["who"] == "api:bot"
+    r = await c.post(f"/api/history/{hist[1]['id']}/restore", headers=T)
     assert r.status == 200 and [p["key"] for p in (await (await c.get("/api/settings/people")).json())["people"]] \
         == ["alex"]

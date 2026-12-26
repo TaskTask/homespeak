@@ -489,7 +489,8 @@ Two ways in, same API:
   server keeps only SHA-256 hashes, in the secret `API_TOKENS="name=<sha256>,..."` (an environment variable, like
   `DEVICE_TOKENS`). Make one with `homespeak api-token NAME` (prints the token and its entry), or hash a token you
   made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
-  limit it (`name=<sha256>:screens`); a token with no scope is the whole API except settings; it can start a firmware update
+  limit it (`name=<sha256>:screens`); a token with no scope is the whole API, the settings included (`api/settings/`: integrations, their tests, secrets and
+  `API_TOKENS`, people, voiceprints, MCP servers, cars; D137), while a scoped token never reaches them. It can start a firmware update
   (`POST /api/firmware/update`, D133) when the device has Updates from Homespeak on, but not change that setting,
   stop an update or check the feed. It can also send a typed command into a device's voice session, as if said
   there, with the reply spoken on the device: `POST /api/devices/<id>/say {"text": "play white noise"}` (D134).
@@ -505,8 +506,9 @@ Two ways in, same API:
   `/api/conversations/<id>`, `/api/conversations/turns`, `/api/conversations/timers` and `/api/conversations/export`
   (JSON lines, each turn with its `wake`), for an agent investigating a device. It gets no turn audio, no reports and
   nothing else, and a token with no scope still can't read the turn log. History records the
-  save as `api:NAME`. A token can't reach `api/settings/` (secrets). A wrong token is a 401 at once; it never
-  falls back to the cookie.
+  save as `api:NAME`. Secrets stay write-only for a token as for the page (status only, never a value). A token with no
+  scope still can't use the chat, pairing, the voice engine's restart or the rest of `api/firmware/`. A wrong token is
+  a 401 at once; it never falls back to the cookie.
 * **The page's session cookie**, from `POST api/login {"password": ...}` (with `X-Homespeak: 1`; the answer has
   the session's `csrf`); changing requests need the headers `X-Homespeak: 1` and `X-CSRF-Token: <csrf>`.
   `POST api/logout` ends the session.
@@ -553,10 +555,10 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `GET api/voice-access` | voice access (D69): every HA entity (`entity_id`, `name`, `domain`, `area_id`, `device_id`, `on`, `room`, `names`, `via` `listed`/`area`, `security` (safe-mode class), `category`, `hidden`, `aliases`, `missing`), HA's `areas` and `devices`, the file's `rooms`, `missing` (lights, switches and covers in an area voice already uses that it can't use) and `problems`. HA's registries come from the voice engine (read now, at most every 30 s; `source: ha`), else its saved snapshot (`saved`) |
 | `PUT api/voice-access` `{changes: [{entity_id, on, names?, room?}]}` | turn entities on or off for voice and set their spoken names: written into entities.yaml (comments kept), checked, kept in the history, then the voice engine reloads it between turns. Accepts `dry_run`. An `agents`-scoped token can call it, but can't turn on a script. Never changes safe mode or a `security:` |
 | `GET api/voice-access/import` | Home Assistant's "Exposed to Assist" list as a proposal: `add` (exposed there, not used by voice, with HA's aliases as names), `already`, `only_here`. Nothing is applied |
-| `GET api/settings/home-assistant`, `POST api/settings/home-assistant/test` | the page only: the link's state (`connected`, `version`, `url`, `ha_entities`, `voice_entities`, `entity_error`, `token`: `environment`/`store`/`missing`, never the value), and a fresh round trip |
-| `GET api/settings/secrets`, `PUT api/settings/secrets/<NAME>` `{value}` | secrets: status only; set (the page only, not a token) |
-| `GET api/settings/people`, `PUT api/settings/people/<key>` `{say, aliases, role, phone: {notify, platform}, logins}`, `DELETE api/settings/people/<key>` | the household's people (people.yaml): the page only, not a token. A save is checked like any config save, kept in the history and reloads the voice engine; a token can't restore a people.yaml version either |
-| `GET api/settings/voices`, `POST api/settings/voices/<person>/enroll?clips=<bytes,...>` (16 kHz PCM16, back to back), `DELETE api/settings/voices/<person>` | speaker recognition: who is enrolled; enroll from recordings; delete (the page only, not a token) |
+| `GET api/settings/home-assistant`, `POST api/settings/home-assistant/test` | the page or a whole-API token (D137): the link's state (`connected`, `version`, `url`, `ha_entities`, `voice_entities`, `entity_error`, `token`: `environment`/`store`/`missing`, never the value), and a fresh round trip |
+| `GET api/settings/secrets`, `PUT api/settings/secrets/<NAME>` `{value}` | secrets: status only; set (the page or a whole-API token, D137; never a scoped one) |
+| `GET api/settings/people`, `PUT api/settings/people/<key>` `{say, aliases, role, phone: {notify, platform}, logins}`, `DELETE api/settings/people/<key>` | the household's people (people.yaml): the page or a whole-API token (D137), never a scoped one. A save is checked like any config save, kept in the history and reloads the voice engine; a scoped token can't restore a people.yaml version either |
+| `GET api/settings/voices`, `POST api/settings/voices/<person>/enroll?clips=<bytes,...>` (16 kHz PCM16, back to back), `DELETE api/settings/voices/<person>` | speaker recognition: who is enrolled; enroll from recordings; delete (the page or a whole-API token, D137) |
 | `GET api/screens` | each screen: enabled, topic, pages, whether the screen engine has seen it |
 | `GET api/screens/<name>`, `PUT api/screens/<name>` `{doc}` | one screen. `?dry_run=1` (or `"dry_run": true`) checks and writes nothing |
 | `POST api/screens/<name>/validate` `{doc}` | the same checks, nothing written: 200 `{ok}` or 422 `{error}` |
@@ -605,7 +607,7 @@ API: `GET api/photos` (the server, the album ids, `season_days`, and where the k
 `{url, key?, albums, season_days?}`, `POST api/photos/albums` `{url?, key?}` (connects and lists the server's albums
 with their names and counts, to pick from; without a key it uses the stored one, and only for the server it was
 entered for). A screens-scoped API token may read, change `albums` and `season_days`, and list the saved server's
-albums; the server and the key are for a signed-in person (D75).
+albums; the server and the key are for a signed-in person or a whole-API token (D75, D137).
 
 ## Secrets
 
@@ -617,7 +619,7 @@ Environment first, then `data/secrets.yaml` (mode 600). Known names: `ADMIN_PASS
 store by the voice engine at each use and never put in an environment ([MCP servers](#mcp-servers)).
 `IMMICH_API_KEY` is Homespeak's own read-only Immich key (`album.read`, `person.read`, `asset.read`, `asset.view`;
 made in Immich for Homespeak alone, so it can be revoked alone). It is set with the server under Settings > Integrations > Immich
-(`PUT api/photos`, signed in), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the
+(`PUT api/photos`, signed in or with a whole-API token), stored with `IMMICH_KEY_URL`, the server it was entered for, and sent only there; the
 screen engine reads it at once (the store first, then the environment, where both must be set). A new server address
 without a key clears both (D75).
 `HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
