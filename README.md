@@ -140,7 +140,8 @@ Dec 17 2026:
   **not tried** on the live server yet
 - The settings by API (#208, D137): a whole-API token (no `:scope`) can use everything under `/api/settings/`
   (Integrations' save and test, the secrets write-only, `API_TOKENS` too, people, voiceprints, MCP servers, cars) and
-  set the photo server and key; a scoped token still can't. **Not live**
+  set the photo server and key; a scoped token still can't. **Live** since Dec 26 2026 14:33 (`sha-105bad3`), not used
+  by a token yet
 - The FutureProofHomes Satellite1 as a voice device ([esphome/README.md](esphome/README.md)): firmware built in CI
   (pairing with a spoken code, the pin built in, wake words on the device, timers, the chime, sleep sounds, the LED
   ring); on Ryan's dev kit since Dec 20 2026 and being tuned in the room: the mic boosted x4 with a limiter (speech
@@ -164,7 +165,10 @@ Dec 17 2026:
   the board yet (it runs `satellite1-0c75c11`, which has the 0.85 stop-word cutoff over music, #205). Saving the GitHub
   token under Settings > Integrations restarts nothing (#207, D125): **live** since the same deploy. Wi-Fi's and
   lwIP's buffers and the mixer's and resamplers' task stacks in PSRAM (#166: music starting as a sleep sound stopped took internal
-  RAM's low point to 1 kB on Dec 26 2026): firmware, **not on the board yet**
+  RAM's low point to 1 kB on Dec 26 2026): firmware, **not on the board yet**. The wake word's end heard as a
+  word (Piper's "Hey Jarvis" as "Yes." or "This." when the speaker paused) listens again on the same audio, and
+  "resume" while the music plays says it is already playing (#209): server **live** since Dec 26 2026 14:33
+  (`sha-105bad3`); the Satellite1 relinked on `satellite1-2984e42`
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
