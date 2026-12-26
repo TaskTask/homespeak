@@ -1782,6 +1782,8 @@ class Hub:
             k = ev.kind
             if k == "end_of_speech":
                 endpointed.set()
+            elif k == "listen_again":
+                words.clear()                   # the wake word's words don't hold the mic open for the request
             elif k == "heard_partial":
                 if (ev.data.get("text") or "").strip():
                     words.set()
@@ -1965,7 +1967,9 @@ class Hub:
                     text=typed, history=[] if typed is not None else list(dc.history), context=self._context(sat),
                     cancelled=cancel,
                     clean_text=None if typed is not None else (lambda t: strip_wake(t, sat.wake_words or None)),
-                    wake_lead=typed is None and index == 0 and at.preroll,
+                    # a push-to-talk or an empty pre-roll has no wake word in its audio
+                    wake_lead=typed is None and index == 0 and at.preroll and at.pre_total > 0 and
+                    at.wake.get("word") != "push_to_talk",
                     cue_pcm=self._night_cue(sat.name))
         if typed is not None:
             # who is talking goes in before the brain starts (the realtime one sends its session first): nobody

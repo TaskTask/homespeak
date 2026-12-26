@@ -368,7 +368,7 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
         return {"error": NO_HA}
     data: dict[str, Any] = {}
     st = ctx.services.ha.state(spk.entity_id) or {}
-    if action == "resume" and st.get("state") == "playing":
+    if action == "resume" and st.get("state") in ("playing", "buffering"):
         return {"ok": True, "action": action, "speaker": spk.names[0], "note": ALREADY_PLAYING}
     vol = (st.get("attributes") or {}).get("volume_level")
     if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
