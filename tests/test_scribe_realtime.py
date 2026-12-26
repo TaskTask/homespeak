@@ -1,0 +1,127 @@
+# Copyright (c) 2026 TaskTask LLC
+# SPDX-License-Identifier: MIT
+"""ScribeRealtimeSTT's reading of Scribe's messages: what ends the utterance (no network: a scripted socket)."""
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import aiohttp
+import pytest
+
+from homespeak.voice.speech import elevenlabs
+
+SILENT = b"\x00" * 640
+
+
+class FakeWS:
+    """Scribe's side: each message waits for its cue (a number of audio chunks in, or the closing commit)."""
+
+    def __init__(self, script):
+        self.script = script
+        self.sent = []
+        self.changed = asyncio.Event()
+
+    async def send_json(self, m):
+        self.sent.append(m)
+        self.changed.set()
+
+    def _ready(self, cue) -> bool:
+        if cue == "end":
+            return any(m.get("commit") for m in self.sent)
+        return len(self.sent) >= cue
+
+    def __aiter__(self):
+        return self._gen()
+
+    async def _gen(self):
+        for cue, d in self.script:
+            while not self._ready(cue):
+                self.changed.clear()
+                await asyncio.wait_for(self.changed.wait(), 5)
+            yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(d))
+        await asyncio.Event().wait()         # a real socket stays open (heartbeats) after its last message
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class FakeSession:
+    def __init__(self, ws):
+        self.ws = ws
+
+    def ws_connect(self, url, **kw):
+        return self.ws
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+async def audio(chunks: int):
+    for _ in range(chunks * 5):              # 5 frames of 20 ms: one 100 ms chunk
+        await asyncio.sleep(0)
+        yield SILENT
+
+
+async def run(monkeypatch, script, chunks=20):
+    ws = FakeWS(script)
+    monkeypatch.setattr(elevenlabs, "_key", lambda: "k")
+    monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession", lambda: FakeSession(ws))
+    partials = []
+
+    async def on_partial(t):
+        partials.append(t)
+    tr = await asyncio.wait_for(elevenlabs.ScribeRealtimeSTT().transcribe(audio(chunks), on_partial), 5)
+    return tr, partials, ws
+
+
+def partial(t):
+    return {"message_type": "partial_transcript", "text": t}
+
+
+def commit(t):
+    return {"message_type": "committed_transcript", "text": t}
+
+
+async def test_the_first_whole_commit_ends_the_utterance(monkeypatch):
+    tr, partials, ws = await run(monkeypatch, [(1, partial("Turn on")), (2, commit("Turn on the lights.")),
+                                               (3, commit("never read"))])
+    assert tr.text == "Turn on the lights." and partials == ["Turn on"]
+    assert not any(m.get("commit") for m in ws.sent)       # it stopped reading the audio there
+
+
+async def test_a_cut_off_commit_carries_on_into_the_next(monkeypatch):
+    """Dec 26 2026: "stop the sound" over the ocean sound was committed as "S-" after 0.63 s and the turn ended."""
+    tr, partials, _ = await run(monkeypatch, [(1, partial("S")), (2, commit("S-")), (3, commit("")),
+                                              (4, partial("stop the")), (5, commit("stop the sound."))])
+    assert tr.text == "S- stop the sound."
+    # the screen shows the words so far; the cut-off commit counts as words heard (the hub keeps listening)
+    assert partials == ["S", "S-", "S- stop the"]
+
+
+async def test_a_cut_off_word_and_nothing_more_ends_with_the_audio(monkeypatch):
+    tr, _, ws = await run(monkeypatch, [(1, commit("S-")), ("end", commit(""))], chunks=3)
+    assert tr.text == "S-" and ws.sent[-1]["commit"] is True
+
+
+async def test_no_answer_to_the_closing_commit_still_ends_it(monkeypatch):
+    """agy on #206: after a cut-off commit, a Scribe that never answers the closing commit (or answers it before the
+    sender has finished) must not hold the turn open: once the audio is over, FINAL_COMMIT_S is the most it waits."""
+    monkeypatch.setattr(elevenlabs, "FINAL_COMMIT_S", 0.3)
+    tr, _, ws = await run(monkeypatch, [(1, commit("S-"))], chunks=3)
+    assert tr.text == "S-" and ws.sent[-1]["commit"] is True
+    tr, _, _ = await run(monkeypatch, [(1, partial("what"))], chunks=3)      # no commit at all
+    assert tr.text == ""
+
+
+@pytest.mark.parametrize("text,cut", [("S-", True), ("turn on the-", True), ("Stop.", False), ("x-ray", False),
+                                      ("", False)])
+def test_cut_off(text, cut):
+    assert elevenlabs._cut_off(text) is cut

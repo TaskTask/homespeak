@@ -89,6 +89,7 @@ class _Resumable:
     def __init__(self, source):
         self._it = source.__aiter__()
         self._next: asyncio.Future | None = None
+        self.ended = False           # the turn's audio has run out: another frames() would hear nothing
 
     async def frames(self):
         while True:
@@ -97,6 +98,7 @@ class _Resumable:
             try:
                 f = await asyncio.shield(self._next)
             except StopAsyncIteration:
+                self.ended = True
                 return
             self._next = None
             yield f
@@ -150,7 +152,7 @@ class ChainBrain:
                 text = tr.text
                 if audio is not None:
                     text = turn.clean_text(text)
-                    if not text and tr.text.strip() and not turn.cancelled.is_set():
+                    if not text and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
                         # only the wake word ("Hey Jarvis." and a pause): what comes next is the request
                         tr = await self._transcribe(meters, audio.frames(), partial)
                         text = turn.clean_text(tr.text)
