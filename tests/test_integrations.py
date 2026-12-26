@@ -383,7 +383,7 @@ async def gh(aiohttp_server, monkeypatch):
     return srv
 
 
-async def test_github_token_is_tested_saved_write_only_and_restarts_only_voice(api, gh, caplog):
+async def test_github_token_is_tested_saved_write_only_and_restarts_nothing(api, gh, caplog):
     caplog.set_level("DEBUG")
     body = await (await api.get("/api/settings/integrations", headers=api.h)).json()
     prov = {p["id"]: p for p in body["providers"]}["github"]
@@ -401,12 +401,12 @@ async def test_github_token_is_tested_saved_write_only_and_restarts_only_voice(a
                        headers=api.h)
     assert r.status == 200 and "can create issues on TaskTask/homespeak" in (await r.json())["text"]
     assert "GITHUB_ISSUES_TOKEN" not in _stored(api)
-    # saving it: tested, stored, and just the voice engine restarts (it reads the token at start)
+    # saving it: tested and stored; nothing restarts (the voice engine reads it from the store at each report)
     r = await api.put("/api/settings/integrations/github", json={"secrets": {"GITHUB_ISSUES_TOKEN": GH_TOKEN}},
                       headers=api.h)
     assert r.status == 200, await r.text()
     out = await r.json()
-    assert out["added"] is True and out["restarted"] == ["voice"] and api.restarts == [("voice",)]
+    assert out["added"] is True and out["restarted"] == [] and api.restarts == [()]
     assert _stored(api)["GITHUB_ISSUES_TOKEN"] == GH_TOKEN
     assert gh.state["posts"] and all(p == {} for p in gh.state["posts"])        # no issue was ever made
     # the page: set (never its value), works, and how to make it
@@ -428,11 +428,11 @@ async def test_github_token_is_tested_saved_write_only_and_restarts_only_voice(a
     assert r.status == 422 and "rejected" in (await r.json())["error"]
     page = await (await api.get("/api/settings/integrations/github", headers=api.h)).json()
     assert page["status"] == {"level": "bad", "text": "Token rejected"}
-    # Remove: the token goes and the voice engine restarts, so "report a bug" turns off
+    # Remove: the token goes, nothing restarts, and "report a bug" turns off at its next use
     api.restarts.clear()
     r = await api.delete("/api/settings/integrations/github", headers=api.h)
     assert r.status == 200 and (await r.json())["removed"] == ["github"]
-    assert "GITHUB_ISSUES_TOKEN" not in _stored(api) and api.restarts == [("voice",)]
+    assert "GITHUB_ISSUES_TOKEN" not in _stored(api) and api.restarts == [()]
     assert (await api.get("/api/settings/integrations/github", headers=api.h)).status == 404
     assert GH_TOKEN not in caplog.text
 
@@ -452,3 +452,13 @@ def test_the_settings_page_lists_github_s_token_once():
     app = (ROOT / "src/homespeak/core/ui/app.js").read_text()
     keys = app.split("const INTEGRATION_KEYS = [", 1)[1].split("];", 1)[0]
     assert '"GITHUB_ISSUES_TOKEN"' in keys      # on GitHub's integration page, not again under Advanced
+
+
+def test_github_token_stays_out_of_the_engines_environment(tmp_path):
+    """Read from the store at each report (secretstore.LIVE), so it isn't frozen into a process at start."""
+    secrets = Secrets(tmp_path / "secrets.yaml", env={})
+    secrets.set("GITHUB_ISSUES_TOKEN", GH_TOKEN)
+    secrets.set("TOMTOM_API_KEY", "tomtom-key")
+    env = secrets.child_env()
+    assert "GITHUB_ISSUES_TOKEN" not in env and env["TOMTOM_API_KEY"] == "tomtom-key"
+    assert secrets.get("GITHUB_ISSUES_TOKEN") == GH_TOKEN and PROVIDERS["github"].restarts == ()

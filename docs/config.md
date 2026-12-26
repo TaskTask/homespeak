@@ -354,8 +354,9 @@ bug_reports:               # all optional; these are the defaults (false turns i
   nothing else. To make it, on github.com: your picture, Settings, Developer settings, Personal access tokens,
   Fine-grained tokens, Generate new token; resource owner TaskTask; Repository access, Only select repositories,
   TaskTask/homespeak; Repository permissions, Issues, Read and write (Metadata, Read-only, comes with it); everything
-  else No access. Saving it on the page tests it first and restarts just the voice engine (between turns; devices
-  relink), so "report a bug" works straight away; Remove deletes it and restarts the voice engine, so it stops.
+  else No access. Saving it on the page tests it first and restarts nothing: the voice engine reads it from the secrets
+  store at each report (it is never put in the engine's environment), so "report a bug" works at the next report,
+  and after Remove it stops at the next one.
   **Test** (and the status on Settings, checked when the page opens) reads the repository and then asks GitHub to
   make an issue with no title, which it turns away (422) only after checking the token may write issues: so it
   proves the token works without filing anything. The status says Works, Token rejected (wrong, revoked or

@@ -79,7 +79,7 @@ PROVIDERS: dict[str, Provider] = {p.id: p for p in (
              (Secret("IMMICH_API_KEY", "API key"),),
              help="In Immich: Account settings, API keys, with only album.read, person.read, asset.read and "
                   "asset.view.", restarts=(), extra_secrets=("IMMICH_KEY_URL",)),
-    # the voice engine reads GITHUB_ISSUES_TOKEN when it starts: saving or removing it restarts just the voice engine
+    # the voice engine reads GITHUB_ISSUES_TOKEN from the store at each report (secretstore.LIVE): no restart
     Provider("github", "bugs", "GitHub", "\"Report a bug\" by voice files an issue on TaskTask/homespeak.",
              (Secret("GITHUB_ISSUES_TOKEN", "Fine-grained token"),),
              help="A fine-grained personal access token for TaskTask/homespeak only, with Issues read and write and "
@@ -92,7 +92,8 @@ PROVIDERS: dict[str, Provider] = {p.id: p for p in (
                     "Permissions, Repository permissions: Issues, Read and write. Leave everything else at No access "
                     "(Metadata, Read-only, is added on its own).",
                     "Generate token, copy it (it starts with github_pat_) and paste it here. GitHub shows it once.",
-                    "If TaskTask needs to approve tokens, an owner approves it before it works.")),
+                    "If TaskTask needs to approve tokens, an owner approves it before it works."),
+             restarts=()),
 )}
 
 DEFAULT_VOICE = "elevenlabs"

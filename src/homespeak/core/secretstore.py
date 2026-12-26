@@ -5,8 +5,8 @@ Environment variables keep working; the store is for values set from the web pag
 
 The supervisor puts the store's values into each process's environment when it starts it (an environment value of
 the same name still wins), so the voice engine reads its keys as it always has. Car logins (`CAR_LOGIN_<CAR>`,
-sealed: voice/cars/login.py) and MCP servers' tokens (`MCP_TOKEN_<SERVER>`, voice/mcp/) are the exceptions: never
-put in an environment, read from the file at each use."""
+sealed: voice/cars/login.py), MCP servers' tokens (`MCP_TOKEN_<SERVER>`, voice/mcp/) and the names in LIVE are the
+exceptions: never put in an environment, read from the file at each use, so a new value counts without a restart."""
 from __future__ import annotations
 
 import os
@@ -38,7 +38,8 @@ KNOWN = {
     "FASTMAIL_CALDAV_USERNAME": "calendar login (CalDAV)",
     "FASTMAIL_CALDAV_PASSWORD": "calendar app password (CalDAV)",
     "GITHUB_ISSUES_TOKEN": "bug reports by voice: a fine-grained GitHub token that may only create issues on the "
-                           "bug_reports repository (TaskTask/homespeak); set it under Settings, Integrations, GitHub",
+                           "bug_reports repository (TaskTask/homespeak); set it under Settings, Integrations, GitHub "
+                           "(read at each report: no restart)",
     "IMMICH_API_KEY": "Immich API key for the photo screensaver (read-only: album.read, person.read, asset.read, "
                       "asset.view); set it with the server under Settings, Photos",
     "IMMICH_KEY_URL": "the Immich server IMMICH_API_KEY was entered for; the key is sent only there (set with it)",
@@ -48,6 +49,11 @@ KNOWN = {
 # Settings kept here only so each process gets them in its environment like the keys; not secret, so the page may
 # show them back.
 PLAIN = {"HA_URL"}
+
+# Keys the voice engine reads from the file at each use (voice/bugreport/report.py), never from its environment: the
+# supervisor leaves them out of a process's environment, so a saved or removed value counts at once, with no restart.
+# A value in the server's own environment still wins.
+LIVE = {"GITHUB_ISSUES_TOKEN"}
 
 
 class Secrets:
@@ -91,4 +97,4 @@ class Secrets:
     def child_env(self) -> dict[str, str]:
         """The store's values for a process's environment, where the environment doesn't already set them."""
         return {k: v for k, v in self._file().items()
-                if not self.env.get(k) and not is_login_name(k) and not is_mcp_token(k)}
+                if not self.env.get(k) and k not in LIVE and not is_login_name(k) and not is_mcp_token(k)}

@@ -22,8 +22,8 @@ sign-in needs no restart. The email and password are used once and never kept, l
 
 Keys are read by the voice and screen engines when they start (the supervisor puts the store into their
 environment), so a change of key restarts the engines that use it; devices and screens relink on their own. GitHub's
-token (GITHUB_ISSUES_TOKEN, "report a bug" by voice) restarts just the voice engine, between turns, so saving it
-turns bug reports on and removing it turns them off."""
+token (GITHUB_ISSUES_TOKEN, "report a bug" by voice) restarts nothing: the voice engine reads it from the store at
+each report (secretstore.LIVE), so saving it turns bug reports on and removing it turns them off at once."""
 from __future__ import annotations
 
 import asyncio

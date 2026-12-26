@@ -1104,7 +1104,9 @@ async def build(cfg: Config) -> Server:
     hub = Hub(cfg, services, toolset, brains, turnlog, barge_in=bool(cfg.raw.get("turns", {}).get("barge_in")))
     from .bugreport import logring
     from .bugreport.report import BugReporter
-    hub.bugs = BugReporter(lambda: hub.cfg.bug_reports, turnlog, logs=logring.install())    # "report a bug" (#160)
+    from ..paths import data_dir
+    hub.bugs = BugReporter(lambda: hub.cfg.bug_reports, turnlog, logs=logring.install(),    # "report a bug" (#160)
+                           secrets=data_dir() / "secrets.yaml")         # the token, read at each report (no restart)
     timers.start()
     services.reminders.start()
     from .pairing import Pairing, TokenStore
