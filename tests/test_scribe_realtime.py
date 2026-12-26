@@ -41,6 +41,7 @@ class FakeWS:
                 self.changed.clear()
                 await asyncio.wait_for(self.changed.wait(), 5)
             yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(d))
+        await asyncio.Event().wait()         # a real socket stays open (heartbeats) after its last message
 
     async def __aenter__(self):
         return self
@@ -101,12 +102,23 @@ async def test_a_cut_off_commit_carries_on_into_the_next(monkeypatch):
     tr, partials, _ = await run(monkeypatch, [(1, partial("S")), (2, commit("S-")), (3, commit("")),
                                               (4, partial("stop the")), (5, commit("stop the sound."))])
     assert tr.text == "S- stop the sound."
-    assert partials == ["S", "S- stop the"]                 # the screen shows the words so far
+    # the screen shows the words so far; the cut-off commit counts as words heard (the hub keeps listening)
+    assert partials == ["S", "S-", "S- stop the"]
 
 
 async def test_a_cut_off_word_and_nothing_more_ends_with_the_audio(monkeypatch):
     tr, _, ws = await run(monkeypatch, [(1, commit("S-")), ("end", commit(""))], chunks=3)
     assert tr.text == "S-" and ws.sent[-1]["commit"] is True
+
+
+async def test_no_answer_to_the_closing_commit_still_ends_it(monkeypatch):
+    """agy on #206: after a cut-off commit, a Scribe that never answers the closing commit (or answers it before the
+    sender has finished) must not hold the turn open: once the audio is over, FINAL_COMMIT_S is the most it waits."""
+    monkeypatch.setattr(elevenlabs, "FINAL_COMMIT_S", 0.3)
+    tr, _, ws = await run(monkeypatch, [(1, commit("S-"))], chunks=3)
+    assert tr.text == "S-" and ws.sent[-1]["commit"] is True
+    tr, _, _ = await run(monkeypatch, [(1, partial("what"))], chunks=3)      # no commit at all
+    assert tr.text == ""
 
 
 @pytest.mark.parametrize("text,cut", [("S-", True), ("turn on the-", True), ("Stop.", False), ("x-ray", False),

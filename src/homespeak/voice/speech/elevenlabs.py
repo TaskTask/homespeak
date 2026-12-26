@@ -27,6 +27,9 @@ def _key() -> str:
     return k
 
 
+FINAL_COMMIT_S = 2.0     # once the audio has ended, the longest wait for Scribe's answer to the closing commit
+
+
 def _cut_off(text: str) -> bool:
     """Scribe marks a word it heard only the start of with a trailing hyphen ("S-", "turn on the-")."""
     return text.rstrip().endswith("-")
@@ -82,22 +85,47 @@ class ScribeRealtimeSTT:
                                         "audio_base_64": base64.b64encode(buf).decode(), "commit": True})
 
                 sender = asyncio.create_task(pump())
+                inbox: asyncio.Queue = asyncio.Queue()
+
+                async def read():
+                    try:
+                        async for m in ws:
+                            await inbox.put(m)
+                    finally:
+                        inbox.put_nowait(None)       # the socket closed (or this read was stopped)
+
+                reader = asyncio.create_task(read())
                 text = ""
+                ended_at = None                      # when the audio ran out (pump sent the closing commit)
                 try:
-                    async for m in ws:
-                        if m.type != aiohttp.WSMsgType.TEXT:
+                    while True:
+                        if sender.done() and ended_at is None:
+                            ended_at = time.monotonic()
+                        try:
+                            m = await asyncio.wait_for(inbox.get(), 0.2)
+                        except asyncio.TimeoutError:
+                            # the audio is over and Scribe hasn't answered its closing commit: what it has is it
+                            if ended_at is not None and time.monotonic() - ended_at >= FINAL_COMMIT_S:
+                                break
+                            continue
+                        if m is None or m.type != aiohttp.WSMsgType.TEXT:
                             break
                         d = json.loads(m.data)
                         mt = d.get("message_type")
                         if mt == "partial_transcript" and d.get("text"):
                             await on_partial(_join(text, d["text"]))
                         elif mt == "committed_transcript":
-                            text = _join(text, (d.get("text") or "").strip())
+                            got = (d.get("text") or "").strip()
+                            text = _join(text, got)
                             # a commit that ends in a cut-off word ("S-") is the start of the words, not all of
                             # them: Scribe's VAD committed on a short gap (Dec 26 2026, "stop the sound" over the
                             # ocean sound came back as "S-" after 0.63 s). The next commit carries on from it; the
                             # hub's quiet cap ends the audio (and so forces a commit) if nothing more comes.
-                            if (text and not _cut_off(text)) or sender.done():
+                            if text and not _cut_off(text):
+                                break
+                            if got:
+                                await on_partial(text)   # words were heard: the hub keeps listening for the rest
+                            if sender.done():
                                 break
                         elif mt and mt.endswith("error"):
                             raise RuntimeError(f"scribe: {d}")
@@ -105,6 +133,7 @@ class ScribeRealtimeSTT:
                     if not done.done():
                         done.set_result(True)
                     sender.cancel()
+                    reader.cancel()
         return Transcript(text=text, end_of_speech=last_speech)
 
 

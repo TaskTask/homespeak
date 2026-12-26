@@ -1306,6 +1306,21 @@ async def test_wake_word_only_listens_again(cfg, services, toolset):
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("What time is it?")
 
 
+async def test_wake_word_only_with_the_audio_over_does_not_listen_again(cfg, services, toolset, monkeypatch):
+    """agy on #206: when the STT read the turn's audio to its end (a cut-off "Hey Jarvis-" waits for more words
+    that never come), there is nothing left to hear: no second STT session on no audio."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "QUIET_END_S", 0.2)
+    stt = RecordingSTT(["Hey, Jarvis-", "never asked"])     # n=None: reads until the audio ends
+    hub = preroll_hub(cfg, services, toolset, stt, [])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "hello", "fw": "t", "caps": {"wake_words": ["hey_jarvis"]}, "mute": False})
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 5)
+    assert len(stt.got) == 1 and hub.llm.requests == []
+
+
 async def test_held_wake_audio_never_reaches_a_later_turn(hub_factory):
     """A wake's held audio is dropped when the device mutes, and a new wake never starts with an old wake's audio
     (security review of #82)."""
