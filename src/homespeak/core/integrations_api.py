@@ -496,6 +496,12 @@ class IntegrationsAPI:
             url = _ha_url(url)
             if (secrets.get("HA_URL") or {}).get("from") == "environment" and url != self.core.secrets.get("HA_URL"):
                 raise StoreError("Home Assistant's address is set on the server (HA_URL), which wins over the page")
+            if (url != self.core.secrets.get("HA_URL") and str(who).startswith("api:")
+                    and (secrets.get("HA_SCREENS_TOKEN") or {}).get("from") == "environment"):
+                # the screens' token can't be cleared from here, and the screen engine would take it to the new
+                # address: a token moves Home Assistant only once it is out of the environment (D137)
+                raise StoreError("the screens' Home Assistant token is set on the server (HA_SCREENS_TOKEN): "
+                                 "a token can't move Home Assistant while it is")
         if p.id == "immich" and url:
             from ..photos.base import PhotoError
             from ..photos.immich import check_url

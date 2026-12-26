@@ -623,7 +623,7 @@ made in Immich for Homespeak alone, so it can be revoked alone). It is set with 
 screen engine reads it at once (the store first, then the environment, where both must be set). A new server address
 without a key clears both (D75). `IMMICH_KEY_URL` is never set on its own (`PUT api/settings/secrets/IMMICH_KEY_URL`
 is refused, as `HA_URL` is). An API token can't move `MQTT_HOST` while `MQTT_PASSWORD` is set: clear the password,
-move the host, set it again (D137).
+move the host, set it again; nor Home Assistant's address while `HA_SCREENS_TOKEN` is in the server's environment (D137).
 `HA_SCREENS_TOKEN` is the screens' Home Assistant token: for now the voice user's (D33), later the user
 `homespeak-screens`. The MQTT values are
 the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). They start nothing on their
