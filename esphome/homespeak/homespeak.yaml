@@ -4,6 +4,21 @@
 # Homespeak on the Satellite1 (esphome/satellite1.yaml): the homespeak component, where its audio goes, and the
 # automations strip_ha_voice.yaml emptied (wake word, Action button, LED ring, ducking), now driven by Homespeak.
 
+esp32:
+  framework:
+    sdkconfig_options:
+      # Wi-Fi's dynamic RX buffers and lwIP's pbufs and sockets from PSRAM first (#166). Without it every frame of a
+      # music stream or a sound download waits in internal RAM until lwIP takes it; music starting as a sleep sound
+      # stopped took the internal low point to 1 kB on Dec 26 (the esp-aes and send failures of #137 came at 9 kB).
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
+      # That option also moves IDF's defaults: TX buffers become static (dynamic TX is not allowed with it), 16 of
+      # them, and 16 static RX buffers with a BA window of 16, all in internal RAM for good: about 36 kB more than
+      # before. Keep RX as it was (10, window 6) and 8 static TX (ESPHome's own PSRAM preset); bursts queue in the 32
+      # cache TX buffers, which are in PSRAM. Uplink is mic audio at 32 kB/s.
+      CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: "10"
+      CONFIG_ESP_WIFI_RX_BA_WIN: "6"
+      CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM: "8"
+
 globals:
   # The "Timer Tick" LED effect reads seconds_left and total_seconds of this; homespeak fills it.
   - id: !extend first_active_timer
@@ -54,14 +69,25 @@ light:
 
 # Homespeak's audio (replies, chimes, the ring, sleep sounds, the pairing code), already mixed by the component at
 # 16 kHz mono, goes into the board's mixer as one more input beside FutureProofHomes' announcement and media inputs.
+# The mixer's and the resamplers' task stacks are in PSRAM (#166): a resampler's task is made when its stream starts,
+# and music starting as a sleep sound stopped took the internal low point to 1 kB on Dec 26. (Still internal: the
+# music's HTTP reader, 6 kB, which micro_decoder makes there; the I2S speaker's; the wake word's; our audio task's.)
 speaker:
   - platform: resampler
     id: homespeak_resampling_speaker
     output_speaker: homespeak_mixing_input
     sample_rate: 48000
     bits_per_sample: 16
+    task_stack_in_psram: true
+  - platform: resampler
+    id: !extend announcement_resampling_speaker
+    task_stack_in_psram: true
+  - platform: resampler
+    id: !extend media_resampling_speaker
+    task_stack_in_psram: true
   - platform: mixer
     id: !extend mixing_speaker
+    task_stack_in_psram: true
     source_speakers:
       - id: homespeak_mixing_input
         timeout: never
