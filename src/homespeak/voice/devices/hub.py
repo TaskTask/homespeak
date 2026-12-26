@@ -1965,6 +1965,7 @@ class Hub:
                     text=typed, history=[] if typed is not None else list(dc.history), context=self._context(sat),
                     cancelled=cancel,
                     clean_text=None if typed is not None else (lambda t: strip_wake(t, sat.wake_words or None)),
+                    wake_lead=typed is None and index == 0 and at.preroll,
                     cue_pcm=self._night_cue(sat.name))
         if typed is not None:
             # who is talking goes in before the brain starts (the realtime one sends its session first): nobody

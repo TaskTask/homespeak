@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 import asyncio
 import json
+import time
 
 import numpy as np
 import pytest
@@ -1319,6 +1320,85 @@ async def test_wake_word_only_with_the_audio_over_does_not_listen_again(cfg, ser
     await feed(hub, sat, [speech_frame()] * 12)
     await asyncio.wait_for(hub.turn_done.wait(), 5)
     assert len(stt.got) == 1 and hub.llm.requests == []
+
+
+class TimedSTT(RecordingSTT):
+    """RecordingSTT whose answers carry when the speech ended: `late` (in s after the read ended) per answer, None
+    for right when it stopped reading (a commit inside the wake word's own time)."""
+
+    def __init__(self, texts, late, n=None):
+        super().__init__(texts, n)
+        self.late = list(late)
+
+    async def transcribe(self, audio, on_partial):
+        from homespeak.voice.speech.base import Transcript
+        tr = await super().transcribe(audio, on_partial)
+        late = self.late.pop(0) if self.late else None
+        return Transcript(tr.text, end_of_speech=time.monotonic() + (late or 0.0))
+
+
+async def wake_turn(hub, sat, frames=55):
+    """A wake with 1 s of pre-roll and then live turn-0 frames: the turn opens on them, then the audio ends."""
+    await hub.satellite_message(sat, {"t": "hello", "fw": "t", "caps": {"wake_words": ["hey_jarvis"]}, "mute": False})
+    await hub.satellite_message(sat, {"t": "wake", "score": 0.9, "pre_ms": 1000})
+    for i in range(frames):
+        hub.satellite_audio(sat, 0, numbered_frame(i))
+    await asyncio.sleep(0.06)
+    at = sat.turn
+    assert at is not None and at.preroll
+    return at
+
+
+async def test_wake_tail_heard_as_a_word_listens_again(cfg, services, toolset):
+    """Dec 26 2026, Piper's "Hey Jarvis" then a pause: Scribe committed its end as "Yes." 137 ms in and "pause" was
+    never heard. A first commit inside the wake word's own time is the wake word: the brain listens on."""
+    stt = TimedSTT(["Yes.", "Pause."], [None, None], n=5)
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Paused."), DONE]])
+    sat, link = await connect(hub)
+    at = await wake_turn(hub, sat)
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Pause.")
+
+
+async def test_wake_tail_with_nothing_after_it_keeps_what_was_heard(cfg, services, toolset):
+    """A short request said straight after the wake word ("Hey Jarvis, yes") is inside that time too: when the
+    second listen hears nothing, the first words are the request."""
+    stt = TimedSTT(["Yes.", ""], [None, None], n=5)
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Okay."), DONE]])
+    sat, link = await connect(hub)
+    at = await wake_turn(hub, sat)
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Yes.")
+
+
+async def test_a_commit_after_the_wake_time_is_the_request(cfg, services, toolset):
+    """Speech that ended later than WAKE_TAIL_S into the audio is the request: no second listen."""
+    from homespeak.voice.brains.chain import WAKE_TAIL_S
+    stt = TimedSTT(["Pause.", "never asked"], [WAKE_TAIL_S + 0.5], n=5)
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Paused."), DONE]])
+    sat, link = await connect(hub)
+    at = await wake_turn(hub, sat)
+    at.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 1
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Pause.")
+
+
+async def test_a_quick_commit_without_a_preroll_is_the_request(cfg, services, toolset):
+    """A tap has no wake word in its audio (and a follow-up starts after the reply): a quick "Yes." is an answer."""
+    stt = TimedSTT(["Yes.", "never asked"], [None], n=5)
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Okay."), DONE]])
+    sat, link = await connect(hub)
+    await hub.satellite_message(sat, {"t": "hello", "fw": "t", "caps": {"wake_words": ["hey_jarvis"]}, "mute": False})
+    await hub.start_turn(sat, tap=True)
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 1
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Yes.")
 
 
 async def test_held_wake_audio_never_reaches_a_later_turn(hub_factory):

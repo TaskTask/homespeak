@@ -29,6 +29,11 @@ LAST_ROUND_NOTE = ("[This is your last step for this request: no more tools can 
 # much fetched audio is left to play (or the reply is all written). Well above a TTS's time to first audio
 # (~200 ms, spikes to ~800 ms), so the device doesn't run dry waiting for it.
 KEEP_AHEAD_S = 1.0
+# A first commit whose speech ended this soon after the audio began is the wake word's end coming through the
+# pre-roll margin, however Scribe spells it: Piper's "Hey Jarvis" came back as "Yes.", "This." and "Brown." when the
+# speaker paused before the request (Dec 26 2026: every such miss ended 124-466 ms in, every real request 1.6 s or
+# more). Only on a wake's first exchange with a pre-roll (Turn.wake_lead).
+WAKE_TAIL_S = 0.6
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
 # Said in the agent's voice when a tool round is slow and the model said nothing before it (#59), or when nothing
@@ -90,6 +95,7 @@ class _Resumable:
         self._it = source.__aiter__()
         self._next: asyncio.Future | None = None
         self.ended = False           # the turn's audio has run out: another frames() would hear nothing
+        self.started: float | None = None    # monotonic time the first frame was read
 
     async def frames(self):
         while True:
@@ -101,6 +107,8 @@ class _Resumable:
                 self.ended = True
                 return
             self._next = None
+            if self.started is None:
+                self.started = time.monotonic()
             yield f
 
     def close(self) -> None:
@@ -152,10 +160,16 @@ class ChainBrain:
                 text = tr.text
                 if audio is not None:
                     text = turn.clean_text(text)
-                    if not text and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
-                        # only the wake word ("Hey Jarvis." and a pause): what comes next is the request
+                    tail = bool(text) and turn.wake_lead and tr.end_of_speech is not None and \
+                        audio.started is not None and tr.end_of_speech - audio.started < WAKE_TAIL_S
+                    if (tail or not text) and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
+                        # only the wake word ("Hey Jarvis." and a pause, or its end heard as a word inside the
+                        # wake's own time): what comes next is the request
+                        first = (tr, text)
                         tr = await self._transcribe(meters, audio.frames(), partial)
                         text = turn.clean_text(tr.text)
+                        if not text and tail:
+                            tr, text = first     # nothing more was said: it was a short request after all
                     audio.close()
                 t_heard = tr.end_of_speech or time.monotonic()
                 await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
