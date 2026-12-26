@@ -55,6 +55,9 @@ class Turn:
     # What was heard without a leading wake word (#82; devices/wakewords.py). A brain with its own STT applies it;
     # heard as only the wake word, it listens once more on the same audio.
     clean_text: Callable[[str], str] | None = None
+    # The first exchange of a wake with a pre-roll: its audio starts at the wake word's end, so a commit inside the
+    # wake's own time is the wake word whatever it was heard as (chain.WAKE_TAIL_S).
+    wake_lead: bool = False
 
     @property
     def conversation(self) -> Conversation:

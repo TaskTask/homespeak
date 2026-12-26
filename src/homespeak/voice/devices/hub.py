@@ -1701,22 +1701,26 @@ class Hub:
             samples += len(f) // 2
 
     async def _audio_iter(self, at: ActiveTurn, q: asyncio.Queue, endpointed: asyncio.Event | None = None,
-                          words: asyncio.Event | None = None, follow_up_end: float | None = None):
+                          words: asyncio.Event | None = None, follow_up_end: float | None = None,
+                          again: dict[str, float] | None = None):
         """The exchange's audio for the brain. Ends at max_turn_seconds, or after QUIET_END_S without speech while
         the brain hasn't found the end of speech itself: noise its STT never commits doesn't keep the mic open.
         Room noise the VAD keeps calling speech is caught by words: with `words` (set when the brain's STT streams
         a partial transcript with text) the audio also ends after NO_WORDS_S without a word, and in a follow-up at
         `follow_up_end` (follow_up_max_seconds after the reply) unless a word has been heard by then. Once someone
-        is talking only the quiet cap and max_turn_seconds apply, so nobody is cut off mid-sentence."""
+        is talking only the quiet cap and max_turn_seconds apply, so nobody is cut off mid-sentence. `again["at"]`
+        (the brain heard only the wake word and listens once more) starts the quiet and no-words caps over from
+        then, and the follow-up window no longer applies: the wake word was said in time."""
         start = time.monotonic()
         limit = start + self.cfg.turns.max_turn_seconds
         while True:
             end = limit
+            since = max(start, (again or {}).get("at", start))
             if endpointed is None or not endpointed.is_set():
-                end = min(limit, max(at.last_speech, start) + QUIET_END_S)
+                end = min(limit, max(at.last_speech, since) + QUIET_END_S)
             if words is not None and not words.is_set():
-                end = min(end, start + NO_WORDS_S)
-            if follow_up_end is not None and (words is None or not words.is_set()) and \
+                end = min(end, since + NO_WORDS_S)
+            if follow_up_end is not None and (words is None or not words.is_set()) and not again and \
                     (endpointed is None or not endpointed.is_set()):
                 end = min(end, follow_up_end)
             if time.monotonic() >= end:
@@ -1758,6 +1762,7 @@ class Hub:
         calls: dict[Any, dict[str, Any]] = {}  # tool calls of this exchange by id (show_recipe's arguments)
         endpointed = asyncio.Event()     # the brain heard the end of speech: its own endpointing takes over
         words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
+        again: dict[str, float] = {}     # when the brain started listening once more after only the wake word
         at.closing = False
         heard_pcm = bytearray()          # what the STT heard (the pre-roll too): who is talking, enrollment
         voice_act: dict[str, Any] = {}   # "learn my voice", an enrollment phrase, "who am I?" (speakers/commands.py)
@@ -1782,6 +1787,10 @@ class Hub:
             k = ev.kind
             if k == "end_of_speech":
                 endpointed.set()
+            elif k == "listen_again":
+                # the wake word's words don't hold the mic open for the request; its caps count from now
+                again["at"] = time.monotonic()
+                words.clear()
             elif k == "heard_partial":
                 if (ev.data.get("text") or "").strip():
                     words.set()
@@ -1960,11 +1969,15 @@ class Hub:
         turn = Turn(id=rec.id, device=dev, tools=tools,
                     tool_ctx=ToolContext(self.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=None if typed is not None else tee(self._audio_iter(
-                        at, q, endpointed, words if getattr(brain, "partials", False) else None, follow_up_end)),
+                        at, q, endpointed, words if getattr(brain, "partials", False) else None, follow_up_end,
+                        again)),
                     # a typed turn starts from no history: the token gets nothing of what was said there before
                     text=typed, history=[] if typed is not None else list(dc.history), context=self._context(sat),
                     cancelled=cancel,
                     clean_text=None if typed is not None else (lambda t: strip_wake(t, sat.wake_words or None)),
+                    # a push-to-talk or an empty pre-roll has no wake word in its audio
+                    wake_lead=typed is None and index == 0 and at.preroll and at.pre_total > 0 and
+                    at.wake.get("word") != "push_to_talk",
                     cue_pcm=self._night_cue(sat.name))
         if typed is not None:
             # who is talking goes in before the brain starts (the realtime one sends its session first): nobody

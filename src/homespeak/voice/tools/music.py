@@ -47,6 +47,7 @@ from .base import Tool, ToolContext, web_tainted
 KINDS = ["artist", "album", "track", "playlist", "radio", "genre", "any"]
 NO_HA = "I can't reach Home Assistant right now."
 STATIONS = ("channel", "radio")      # Home Assistant's media classes for a station
+ALREADY_PLAYING = "It's already playing: nothing was paused."
 CONTROL = {"pause": "media_pause", "resume": "media_play", "next": "media_next_track",
            "previous": "media_previous_track", "stop": "media_stop", "louder": "volume_up",
            "quieter": "volume_down", "volume": "volume_set"}
@@ -366,7 +367,10 @@ async def music_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     if not ctx.services.ha.connected:
         return {"error": NO_HA}
     data: dict[str, Any] = {}
-    vol = ((ctx.services.ha.state(spk.entity_id) or {}).get("attributes") or {}).get("volume_level")
+    st = ctx.services.ha.state(spk.entity_id) or {}
+    if action == "resume" and st.get("state") in ("playing", "buffering"):
+        return {"ok": True, "action": action, "speaker": spk.names[0], "note": ALREADY_PLAYING}
+    vol = (st.get("attributes") or {}).get("volume_level")
     if action == "quieter" and isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol <= 0.1 + 1e-6:
         # its lowest step you can hear: not down to 0 (silent while it plays), and say so
         return {"ok": True, "action": action, "speaker": spk.names[0], "volume": 0 if vol <= 1e-6 else max(1, round(vol * 10)),
@@ -399,6 +403,9 @@ async def _control_device(ctx: ToolContext, name: str, action: str, level: Any, 
         except SoundError as e:
             return {"error": str(e)}
         return {**r, "what": "sleep sound"}
+    if action == "resume" and d.sounding:
+        # nothing is paused (Dec 26 2026: "resume" while it played restarted the stream): say so, change nothing
+        return {"ok": True, "action": action, "speaker": where, "note": ALREADY_PLAYING}
     if action in ("pause", "next", "previous", "stop") and not d.active:
         return {"error": "No music is playing here." if not named else f"No music is playing on the {where}.",
                 "speaker": where}
@@ -440,7 +447,7 @@ async def local_stop(services: Any, toolset: Any, ctx: ToolContext) -> tuple[str
 
 
 def _playing(ctx: ToolContext) -> list[Exposed]:
-    return [e for e in speakers(ctx) if (ctx.services.ha.state(e.entity_id) or {}).get("state") in ("playing", "paused")]
+    return [e for e in speakers(ctx) if (ctx.services.ha.state(e.entity_id) or {}).get("state") in ("playing", "buffering", "paused")]
 
 
 async def move_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:

@@ -411,6 +411,35 @@ async def test_stop_the_music_acts_only_here(toolset, mctx, media, media_dev, se
     assert services.ha.state("media_player.kitchen_display")["state"] == "playing"
 
 
+async def test_resume_while_it_plays_says_so_and_changes_nothing(toolset, mctx, media, media_dev, services):
+    """Dec 26 2026: "resume" with nothing paused sent a new play. Now it says it is already playing."""
+    from homespeak.voice.tools.music import ALREADY_PLAYING
+    await link(media)
+    await media.play("voice-left", "Norah Jones")
+    sent = list(media_dev.types("voice-left"))
+    r = await call(toolset, mctx, "music_control", action="resume")
+    assert r == {"ok": True, "action": "resume", "speaker": "this device", "note": ALREADY_PLAYING}
+    assert media_dev.types("voice-left") == sent and media.dev("voice-left").state == "playing"
+    await call(toolset, mctx, "music_control", action="pause")
+    r = await call(toolset, mctx, "music_control", action="resume")       # paused: it resumes
+    assert r.get("note") is None and r["ok"] and media.dev("voice-left").state == "playing"
+
+
+async def test_resume_on_a_playing_ha_speaker_says_so(toolset, mctx, services):
+    from homespeak.voice.tools.music import ALREADY_PLAYING
+    services.ha.set_state("media_player.bedroom_display", "playing")
+    r = await call(toolset, mctx, "music_control", action="resume")
+    assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
+    services.ha.set_state("media_player.bedroom_display", "buffering")              # starting
+    r = await call(toolset, mctx, "music_control", action="resume")
+    assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
+    r = await call(toolset, mctx, "music_control", action="resume", speaker="bedroom display")
+    assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
+    services.ha.set_state("media_player.bedroom_display", "paused")
+    r = await call(toolset, mctx, "music_control", action="resume")      # paused: it resumes
+    assert r["ok"] and "note" not in r and services.ha.calls[-1].service == "media_play"
+
+
 async def test_a_device_without_music_stops_its_rooms_speaker_only(toolset, mctx, services):
     # no caps.media here: its music is its room's HA speaker, never another room's
     services.ha.set_state("media_player.kitchen_display", "playing")
