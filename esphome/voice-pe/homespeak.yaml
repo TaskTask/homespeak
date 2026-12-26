@@ -93,6 +93,8 @@ homespeak:
     - lambda: |-
         // The stop word stops a ringing timer, or a reply, without the wake word.
         if (id(hs).wants_stop_word()) id(stop).enable(); else id(stop).disable();
+        // over Homespeak's music it needs a clearly higher confidence (a song set it off at its own 0.5)
+        id(stop).set_probability_cutoff(id(hs).stop_word_cutoff(id(stop).get_default_probability_cutoff()));
     - if:
         condition:
           lambda: return id(hs).wants_duck();
