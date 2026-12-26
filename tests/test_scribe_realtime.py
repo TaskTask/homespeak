@@ -203,3 +203,13 @@ def test_word_timings_are_asked_for(monkeypatch):
     monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession", lambda: S(FakeWS([(1, commit("Hi."))])))
     asyncio.run(elevenlabs.ScribeRealtimeSTT().transcribe(audio(3), lambda t: asyncio.sleep(0)))
     assert "include_timestamps" not in seen["url"]
+
+
+@pytest.mark.parametrize("committed,stamped,same", [
+    ("Yes.", {"text": "Yes"}, True), ("Yes.", {"text": "(noise) yes ."}, True),
+    ("Stop the  sound.", {"text": "", "words": [{"text": "Stop", "type": "word"}, {"text": " ", "type": "spacing"},
+                                               {"text": "the", "type": "word"}, {"text": "sound.", "type": "word"}]},
+     True),
+    ("Yes.", {"text": "Pause."}, False), ("stop the sound.", {"text": "S-"}, False), ("", {"text": ""}, False)])
+def test_the_timings_match_their_commit_by_its_words(committed, stamped, same):
+    assert elevenlabs._same_words(stamped, committed) is same

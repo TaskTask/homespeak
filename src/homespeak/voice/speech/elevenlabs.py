@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 from typing import AsyncIterator
 from urllib.parse import urlencode
@@ -41,6 +42,20 @@ def _words_end(d: dict) -> float | None:
     ends = [w.get("end") for w in d.get("words") or [] if isinstance(w, dict) and w.get("type", "word") == "word"]
     ends = [e for e in ends if isinstance(e, (int, float)) and not isinstance(e, bool)]
     return float(max(ends)) if ends else None
+
+
+def _words(text: str) -> list[str]:
+    """The words of a transcript for matching: no audio-event tags ("(noise)"), punctuation, spacing or case."""
+    return re.findall(r"[a-z0-9']+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
+
+
+def _same_words(stamped: dict, committed: str) -> bool:
+    """Whether a committed_transcript_with_timestamps is the commit with text `committed`: by its text, or by its
+    words' own tokens (agy on #212: the two may differ in punctuation, spacing or an audio-event tag)."""
+    want = _words(committed)
+    tokens = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
+                      if isinstance(w, dict) and w.get("type", "word") == "word")
+    return bool(want) and want in (_words(str(stamped.get("text") or "")), _words(tokens))
 
 
 def _join(before: str, after: str) -> str:
@@ -141,7 +156,7 @@ class ScribeRealtimeSTT:
                         d = json.loads(m.data)
                         mt = d.get("message_type")
                         if mt == "committed_transcript_with_timestamps":
-                            if done_at is not None and (d.get("text") or "").strip() == final:
+                            if done_at is not None and _same_words(d, final):
                                 words_end = _words_end(d)
                                 break
                         elif done_at is not None:
