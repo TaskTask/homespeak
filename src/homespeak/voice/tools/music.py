@@ -447,7 +447,7 @@ async def local_stop(services: Any, toolset: Any, ctx: ToolContext) -> tuple[str
 
 
 def _playing(ctx: ToolContext) -> list[Exposed]:
-    return [e for e in speakers(ctx) if (ctx.services.ha.state(e.entity_id) or {}).get("state") in ("playing", "paused")]
+    return [e for e in speakers(ctx) if (ctx.services.ha.state(e.entity_id) or {}).get("state") in ("playing", "buffering", "paused")]
 
 
 async def move_music(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:

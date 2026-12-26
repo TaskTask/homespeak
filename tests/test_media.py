@@ -430,7 +430,9 @@ async def test_resume_on_a_playing_ha_speaker_says_so(toolset, mctx, services):
     services.ha.set_state("media_player.bedroom_display", "playing")
     r = await call(toolset, mctx, "music_control", action="resume")
     assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
-    services.ha.set_state("media_player.bedroom_display", "buffering")              # starting: named
+    services.ha.set_state("media_player.bedroom_display", "buffering")              # starting
+    r = await call(toolset, mctx, "music_control", action="resume")
+    assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
     r = await call(toolset, mctx, "music_control", action="resume", speaker="bedroom display")
     assert r["note"] == ALREADY_PLAYING and services.ha.calls == []
     services.ha.set_state("media_player.bedroom_display", "paused")
