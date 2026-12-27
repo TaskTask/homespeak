@@ -165,10 +165,13 @@ Dec 17 2026:
   the board yet (it runs `satellite1-0c75c11`, which has the 0.85 stop-word cutoff over music, #205). Saving the GitHub
   token under Settings > Integrations restarts nothing (#207, D125): **live** since the same deploy. Wi-Fi's and
   lwIP's buffers and the mixer's and resamplers' task stacks in PSRAM (#166: music starting as a sleep sound stopped took internal
-  RAM's low point to 1 kB on Dec 26 2026): firmware, **not on the board yet**. The wake word's end heard as a
+  RAM's low point to 1 kB on Dec 26 2026; #211): firmware, on the Satellite1 (`satellite1-9f4ecc6`, its hello at the
+  Dec 26 2026 21:59 relink). The wake word's end heard as a
   word (Piper's "Hey Jarvis" as "Yes." or "This." when the speaker paused) listens again on the same audio, and
   "resume" while the music plays says it is already playing (#209): server **live** since Dec 26 2026 14:33
-  (`sha-105bad3`); the Satellite1 relinked on `satellite1-2984e42`
+  (`sha-105bad3`). Where the words started is now taken from Scribe's word timings (`include_timestamps`, up to 0.3 s
+  wait after the commit), not the energy VAD, which never saw quiet in a room above -50 dB, with the wake word's tail
+  at 0.45 s of audio (#212): server **live** since Dec 26 2026 21:59 (`sha-8677839`), **not tried** in the room yet
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds
