@@ -32,10 +32,12 @@ Text alerts on the screens, as the [screen built-ins](../ux/2026-12-20-screen-bu
 - Not yet: the rules below (every alert goes where its `to` says), quiet hours for alerts (the night rules), sounds,
   1.0 screens (the picture pop-up path), voice devices without a screen, the doorbell as an event of its own.
 
-Home Assistant can also publish a banner on MQTT topic `homespeak/alert` with `mqtt.publish`, no token needed
-([deploy.md](../deploy.md#banners-from-home-assistant-by-mqtt-189-d130), #189, D130); it goes through the same
-`parse_event`. There, `"to": {"screens": "all"}` (or `MQTT_ALERT_TO=all`) is every screen that can show it now (D135):
-enabled, out of its alert quiet hours (`alert_quiet` in its screen file, D136), not a `quiet: always` screen at night, linked now
+Home Assistant sends its alerts on MQTT topic `homespeak/alert` with `mqtt.publish`, on Homespeak's own login and with
+no token ([deploy.md](../deploy.md#alerts-from-home-assistant-by-mqtt-189-d130-d141), #189, D130, D141); it goes
+through the same `parse_event`. With no `show` a message is a banner; `"show": "card"` is a text alert with every
+field above (urgent, expiry, `ack`), and `"to": "all"` for one is every screen, as on the API.
+`homespeak/alert/clear` takes one down by its `dedupe` key. For a banner, `"to": {"screens": "all"}` (or
+`MQTT_ALERT_TO=all`) is every screen that can show it now (D135): enabled, out of its alert quiet hours (`alert_quiet` in its screen file, D136), not a `quiet: always` screen at night, linked now
 and on firmware that draws banners (homespeak-hardware release build 38 on, or a hello that says 1.12 or
 `caps.banner`). The screens process picks the first three and posts the names with `reach: banner_now`; the voice
 engine keeps the linked banner screens out of their quiet hours and sets `to` to exactly those, so an offline one
@@ -47,23 +49,28 @@ room, so it doesn't skip them; the firmware doesn't draw a banner in a dark room
 one (a sleeping screen at its dim level shows the strip without brightening), so a banner never lights a dark room,
 after a reboot too.
 
-From Home Assistant (a token made with `homespeak api-token home-assistant --scope events`; a banner, such as the
-office frame's BirdNET line, adds `"show": "banner", "show_s": 15, "to": {"screens": ["pi-60fbc6"]}`):
+In a screen's alert quiet hours (`alert_quiet`, D136) a normal text alert is only a chip there: its `notice` says
+`severity: info`, so it doesn't take over the screen or light the room, and it stays a chip until it goes; urgent ones
+break through (D105) and info ones are chips anyway (D141).
+
+From Home Assistant, a weather warning (no rest_command and no API token: the broker's ACL lets only Homespeak's and
+Home Assistant's logins write `homespeak/#`):
 
 ```yaml
-rest_command:
-  homespeak_alert:
-    url: "https://homespeak.lan:8780/api/events"
-    method: POST
-    headers:
-      Authorization: !secret homespeak_events_auth   # "Bearer ..."
-    verify_ssl: false   # or trust Homespeak's own certificate
-    content_type: "application/json"
-    payload: >-
-      {"kind": "alert", "severity": "{{ severity }}", "title": {{ title | tojson }},
-       "text": {{ text | tojson }}, "category": "weather", "source_label": "National Weather Service",
-       "expires_at": "{{ expires }}", "dedupe": "{{ key }}"}
+action: mqtt.publish
+data:
+  topic: homespeak/alert
+  qos: 1
+  retain: false
+  payload: >-
+    {{ {"show": "card", "severity": severity, "title": title, "text": text, "category": "weather",
+        "source_label": "National Weather Service", "expires_at": expires, "dedupe": key,
+        "to": {"screens": "all"}} | to_json }}
 ```
+
+and `{{ {"dedupe": key} | to_json }}` on `homespeak/alert/clear` when it is over. A banner, such as the office frame's
+BirdNET line, leaves out `show` and gives `"show_s": 15, "to": {"screens": ["pi-60fbc6"]}`. Other callers (a script,
+another service) can still `POST /api/events` with a token of scope `events`.
 
 ## Goals
 
@@ -101,7 +108,7 @@ expires_s: 120
 
 | Source | How | When |
 |---|---|---|
-| HA automations | `POST /api/events` on core (8780) with an API token of scope `events` (an HA `rest_command`, D54); later a `notify.homespeak_*` entity from the Homespeak HA integration ([screen-protocol-2-only.md](../screen-protocol-2-only.md) step 5) | First |
+| HA automations | `mqtt.publish` on `homespeak/alert` (D130, D141; no token), or `POST /api/events` on core (8780) with an API token of scope `events` (D54); later a `notify.homespeak_*` entity from the Homespeak HA integration ([screen-protocol-2-only.md](../screen-protocol-2-only.md) step 5) | First |
 | Doorbell | Today the screen engine's doorbell page (HA binary sensor + camera proxy). It becomes an event `doorbell` with a `photo`, so voice devices chime too | With the doorbell work |
 | Cameras | `cameras/` providers: Frigate (its MQTT or API events), UniFi Protect | With the doorbell work |
 | Weather warnings | `weather/` alerts: NWS first | With Events |
@@ -190,6 +197,6 @@ rules:
 2. **Quiet hours scope**: (a) one for the house; (b) per device (a nightstand vs the kitchen). *Recommend (a)* with
    the per-device `quiet: always` override above.
 
-Decided: HA sends events now with a `rest_command` to `/api/events`, the integration's `notify` entities later
-(D54); calendar reminders follow their calendar's level (D48), and an `owner` one goes to the owner's phone only
+Decided: HA sends events now by MQTT on `homespeak/alert` (D141; first with a `rest_command` to `/api/events`, D54),
+the integration's `notify` entities later; calendar reminders follow their calendar's level (D48), and an `owner` one goes to the owner's phone only
 (D52).

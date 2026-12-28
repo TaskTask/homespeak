@@ -241,6 +241,7 @@ class Satellite:
     notices_cap: bool = False    # hello caps.notices (1.7): alerts and the doorbell, for its LED ring (#95)
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
+    notices_chip: set[str] = field(default_factory=set)   # of those, normal ones it took as a chip (quiet hours, D141)
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
@@ -286,6 +287,7 @@ class Screen:
     views: set[str] = field(default_factory=set)   # built-in views up on it (`view{name, on}`): "close" closes them
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
+    notices_chip: set[str] = field(default_factory=set)   # of those, normal ones it took as a chip (quiet hours, D141)
     proto: tuple[int, int] | None = None   # its hello's protocol (screens from before versions send none)
     fw: str = ""                 # its hello's firmware version, `board` and caps: whether it draws banners (D135)
     board: str = ""
@@ -493,7 +495,7 @@ class Hub:
 
     def banner_quiet(self, name: str) -> bool:
         """Is this screen in its alert quiet hours now (`alert_quiet` in its screen file, the house's time zone,
-        D135)? Then no banner is shown on it, whoever it was sent to."""
+        D136)? Then no banner is shown on it, whoever it was sent to, and a normal alert is only a chip (D141)."""
         from ...events.quiet import quiet_now, window_for
         from ...paths import config_dir
         return quiet_now(window_for(self.quiet_root or config_dir(), name), self.services.now(), self.cfg.timezone)
@@ -501,6 +503,15 @@ class Hub:
     def shows(self, ev: Event, name: str) -> bool:
         """Does this event go to this display now: its `to`, and for a banner not in the screen's quiet hours."""
         return self.event_for_screen(ev, name) and not (ev.show == "banner" and self.banner_quiet(name))
+
+    def notice_for(self, ev: Event, name: str) -> dict[str, Any]:
+        """The `notice` this display gets. In its alert quiet hours a normal text alert comes as info, a chip with no
+        takeover, so nothing lights the room for it; urgent still breaks through (D105) and info is a chip anyway
+        (D141). It stays a chip on that screen after the quiet hours end, until it goes."""
+        fields = ev.notice()
+        if ev.show != "banner" and ev.severity == "normal" and self.banner_quiet(name):
+            fields["severity"] = "info"
+        return fields
 
     def banner_now(self, names: list[str]) -> tuple[list[str], dict[str, list[str]]]:
         """Of these screens, the ones a banner for every screen goes to (D135): out of their alert quiet hours, linked
@@ -528,7 +539,8 @@ class Hub:
         scr = self.display_screen_for(device)
         link = self.displays().get(scr) if scr else None
         if link is not None:
-            shown |= link.notices_shown
+            # a normal alert its screen shows only as a chip (quiet hours, D141) is never taken by an "OK" there
+            shown |= link.notices_shown - link.notices_chip
         sat = self.satellites.get(device)
         ring: set[str] = set()
         if sat is not None and sat.notices:      # its own LED ring shows urgent alerts (#95), and only those
@@ -560,10 +572,15 @@ class Hub:
                         NOTICE_SEND_S)
             return False
 
-    async def _show_notice(self, link: Any, ev: Event) -> bool:
-        ok = await self._send_notice(link, msg("notice", **ev.notice()))
+    async def _show_notice(self, link: Any, ev: Event, name: str) -> bool:
+        fields = self.notice_for(ev, name)
+        ok = await self._send_notice(link, msg("notice", **fields))
         if ok:
             link.notices_shown.add(ev.id)
+            if fields["severity"] != ev.severity:
+                link.notices_chip.add(ev.id)
+            else:
+                link.notices_chip.discard(ev.id)
         return ok
 
     async def _replay_notices(self, name: str, link: Any) -> None:
@@ -571,8 +588,9 @@ class Hub:
         one closed meanwhile is never sent again."""
         async with self.events.lock:
             link.notices_shown.clear()
+            link.notices_chip.clear()
             for ev in self.events.active():
-                if self.shows(ev, name) and not await self._show_notice(link, ev):
+                if self.shows(ev, name) and not await self._show_notice(link, ev, name):
                     return   # stalled: it gets them all when it links again
 
     def known_screens(self) -> list[str]:
@@ -586,7 +604,7 @@ class Hub:
             await self._events_closed([replaced])
         # to every display at once, so stalled ones cost 2 s in all, not 2 s each (core gives the call 10 s)
         to = [(name, link) for name, link in self.displays().items() if self.shows(ev, name)]
-        took = await asyncio.gather(*(self._show_notice(link, ev) for _, link in to))
+        took = await asyncio.gather(*(self._show_notice(link, ev, name) for name, link in to))
         sent = [name for (name, _), ok in zip(to, took) if ok]
         failed = [name for (name, _), ok in zip(to, took) if not ok]
         log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",
@@ -599,6 +617,7 @@ class Hub:
             for ev in gone:
                 if ev.id in link.notices_shown:
                     link.notices_shown.discard(ev.id)
+                    link.notices_chip.discard(ev.id)
                     await self._send_notice(link, msg("notice.close", id=ev.id))
         await asyncio.gather(*(close_on(link) for link in list(self.displays().values())))
 

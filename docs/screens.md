@@ -75,9 +75,10 @@ protocol 2 it takes over that panel's Home Assistant entities and their history 
 `alert_quiet: {start: "20:00", end: "07:00"}` (optional; none by default): the screen's alert quiet hours (D136). In
 the house's time zone (voice.yaml `timezone`), not the screen's; the range may cross midnight, and the same time
 twice is all day. While they last no banner is shown on this screen, whether Home Assistant sent it to every screen
-(MQTT `"to": {"screens": "all"}`, D135, [deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130)) or names
-this one, by MQTT or by `POST /api/events`; alerts that aren't banners (with Got it, or a chip) still show. A banner
-that comes in the quiet hours isn't kept for later. The device page's **No banners from** / **Until**, and a screen
+(MQTT `"to": {"screens": "all"}`, D135, [deploy.md](deploy.md#alerts-from-home-assistant-by-mqtt-189-d130-d141)) or names
+this one, by MQTT or by `POST /api/events`. Text alerts still go, but a normal one is only a chip on this screen
+(no takeover, nothing lit; it stays a chip until it goes, D141); urgent ones break through and info ones are chips anyway. A banner
+that comes in the quiet hours isn't kept for later. The device page's **Quiet for alerts from** / **Until**, and a screen
 setting (`PUT api/screens/<name>/settings` with `{"alert_quiet": {...}}`, or `null` to clear it). Saving it saves the
 screen file, so the screen engine reloads that screen's pages; the voice engine reads the key again when the file
 changes. Write the times quoted (`"20:00"`): unquoted, YAML reads 20:00 as a number (it is taken back as 20:00).

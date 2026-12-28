@@ -4,6 +4,7 @@
 outside: kept as they are (trimmed and cut to length), shown on screens, never handed to a model with tools."""
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -84,7 +85,10 @@ def _expiry(body: dict[str, Any], now: float) -> float:
         if isinstance(at, bool):
             raise EventError("expires_at must be an ISO 8601 time or epoch seconds")
         if isinstance(at, (int, float)):
-            when = float(at)
+            try:
+                when = float(at)
+            except OverflowError:       # an integer too large for a float
+                raise EventError("expires_at must be a time") from None
         elif isinstance(at, str):
             try:
                 d = datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
@@ -95,13 +99,15 @@ def _expiry(body: dict[str, Any], now: float) -> float:
             when = d.timestamp()
         else:
             raise EventError("expires_at must be an ISO 8601 time or epoch seconds")
+        if not math.isfinite(when):
+            raise EventError("expires_at must be a time")
         if when <= now:
             raise EventError("expires_at is in the past")
         return min(when, now + MAX_EXPIRES_S)
     s = body.get("expires_s")
     if s is None:
         return now + DEFAULT_EXPIRES_S
-    if isinstance(s, bool) or not isinstance(s, (int, float)) or not 1 <= s <= MAX_EXPIRES_S:
+    if isinstance(s, bool) or not isinstance(s, (int, float)) or not 1 <= s <= MAX_EXPIRES_S:   # NaN fails this too
         raise EventError(f"expires_s must be 1 to {MAX_EXPIRES_S} seconds")
     return now + float(s)
 

@@ -295,7 +295,7 @@ async def test_the_ha_publisher_alone_never_drives_a_1_0_screen(tmp_path, monkey
                 break
             await asyncio.sleep(0.01)
         assert eng.bus is bus and isinstance(bus, MemoryBus)       # the 1.0 driver kept its own (here, test) bus
-        assert record["subs"] == ["homeassistant/status", "homespeak/alert"]   # not tele/+/RESULT
+        assert record["subs"] == ["homeassistant/status", "homespeak/alert", "homespeak/alert/clear"]  # no tele/+
         will = record["kw"]["will"]
         assert (will.topic, will.payload, will.retain) == ("homespeak/status", "offline", True)
         pub = record["pub"]
@@ -310,6 +310,22 @@ async def test_the_ha_publisher_alone_never_drives_a_1_0_screen(tmp_path, monkey
             await asyncio.sleep(0.01)
         assert "homeassistant/device/homespeak_voice_dev/config" in [t for t, _p, _r in record["pub"][n:]]
         assert not bus.out                                          # nothing for a 1.0 screen
+        # an alert and a clear from Home Assistant go to their handlers (D141)
+        got = []
+
+        async def on_alert(payload, retain):
+            got.append(("alert", payload, retain))
+
+        async def on_clear(payload, retain):
+            got.append(("clear", payload, retain))
+        control._on_mqtt_alert, control._on_mqtt_clear = on_alert, on_clear
+        await record["client"].queue.put(FakeMessage("homespeak/alert", b"{}"))
+        await record["client"].queue.put(FakeMessage("homespeak/alert/clear", b"nws-wind"))
+        for _ in range(100):
+            if len(got) == 2:
+                break
+            await asyncio.sleep(0.01)
+        assert got == [("alert", b"{}", False), ("clear", b"nws-wind", False)]
     finally:
         task.cancel()
         try:

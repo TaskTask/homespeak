@@ -351,11 +351,14 @@ class Control:
                             publisher = self.ha_publisher = ha_mqtt.HAPublisher(publish, sleep=asyncio.sleep)
                         publisher.publish = publish
                         await client.subscribe(ha_mqtt.HA_STATUS_TOPIC)
-                        await client.subscribe(mqtt_alerts.TOPIC, qos=1)   # banners from HA (#189)
+                        await client.subscribe(mqtt_alerts.TOPIC, qos=1)   # alerts from HA (#189, D141)
+                        await client.subscribe(mqtt_alerts.CLEAR_TOPIC, qos=1)
                         feeder = asyncio.create_task(self._ha_publish_loop(publisher), name="screens-ha-mqtt")
                     async for message in client.messages:
                         if ha and str(message.topic) == mqtt_alerts.TOPIC:
                             await self._on_mqtt_alert(message.payload, bool(getattr(message, "retain", False)))
+                        elif ha and str(message.topic) == mqtt_alerts.CLEAR_TOPIC:
+                            await self._on_mqtt_clear(message.payload, bool(getattr(message, "retain", False)))
                         elif ha and str(message.topic) == ha_mqtt.HA_STATUS_TOPIC:
                             if _text(message.payload).strip() == "online" and publisher is not None:
                                 log.info("Home Assistant came online: publishing the devices again")
@@ -378,9 +381,43 @@ class Control:
                 if feeder is not None:
                     feeder.cancel()
 
+    async def _on_mqtt_clear(self, payload: Any, retain: bool) -> None:
+        """`homespeak/alert/clear` (D141): the alert up with this `dedupe` key goes, as `DELETE /api/events?dedupe=`.
+        Shares the alerts' rate limit; bad ones and keys with nothing up are logged and dropped."""
+        if not self._alert_rate.allow(time.monotonic()):
+            log.warning("MQTT alert clear dropped: more than %d a minute", mqtt_alerts.RATE_MAX)
+            return
+        try:
+            key = mqtt_alerts.parse_clear(payload if isinstance(payload, (bytes, bytearray, str)) else b"", retain)
+        except mqtt_alerts.Refused as e:
+            log.warning("MQTT alert clear on %s dropped: %s", mqtt_alerts.CLEAR_TOPIC, e)
+            return
+        except Exception:  # noqa: BLE001 - never let a payload take the client down
+            log.exception("MQTT alert clear on %s dropped: unreadable", mqtt_alerts.CLEAR_TOPIC)
+            return
+        url = f"http://127.0.0.1:{control_port()}/events"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.delete(url, params={"dedupe": key},
+                                          headers={"Authorization": f"Bearer {read_token()}"}) as resp:
+                    data = await resp.json(content_type=None)
+                    if resp.status == 404:
+                        log.info("MQTT alert clear %r: nothing up with that dedupe key", key)
+                    elif resp.status >= 300:
+                        log.warning("MQTT alert clear refused (%s): %s", resp.status,
+                                    (data or {}).get("error") if isinstance(data, dict) else data)
+                    else:
+                        closed = (data or {}).get("closed") if isinstance(data, dict) else None
+                        log.info("MQTT alert clear %r: closed %s", key, ", ".join(map(str, closed or [])) or "none")
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+            log.warning("MQTT alert clear: the voice engine didn't take it: %s", e)
+        except Exception:  # noqa: BLE001 - one bad message must never close the broker connection
+            log.exception("MQTT alert clear: dropped after an unexpected error")
+
     async def _on_mqtt_alert(self, payload: Any, retain: bool) -> None:
-        """A banner Home Assistant published on `homespeak/alert` (#189): checked here for shape and size, then given
-        to the voice engine like `POST /api/events` (which checks every field). Bad ones are logged and dropped."""
+        """An alert Home Assistant published on `homespeak/alert` (#189, D141): a banner, or a text alert with
+        `show: card`. Checked here for shape and size, then given to the voice engine like `POST /api/events` (which
+        checks every field). Bad ones are logged and dropped."""
         if not self._alert_rate.allow(time.monotonic()):
             log.warning("MQTT alert dropped: more than %d a minute", mqtt_alerts.RATE_MAX)
             return
