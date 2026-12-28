@@ -477,6 +477,19 @@ async def test_the_dead_band_holds_small_and_quick_changes():
     assert (s["lux"], s["backlight"], s["rssi"]) == (0.3, 1, -75)
 
 
+async def test_a_screen_switched_back_to_1_0_keeps_no_readings():
+    broker = Broker()
+    pub = HAPublisher(broker.publish)
+    await pub.connected(devices_from(None, with_sensors(bedroom(legacy=""), lux=5.0, backlight=30)))
+    doc = with_sensors(bedroom(legacy=""), lux=5.0, backlight=30)     # what the engine still had
+    doc["screens"][0].update(protocol="1.0", wanted_protocol="1.0")
+    await pub.update(devices_from(None, doc))
+    state = json.loads(broker.last("homespeak/nightstand_6cafc0/state"))
+    assert "lux" not in state and "backlight" not in state
+    cmps = json.loads(broker.last("homeassistant/device/homespeak_nightstand_6cafc0/config"))["cmps"]
+    assert "illuminance" not in cmps and "backlight" not in cmps
+
+
 def test_readings_count_only_while_protocol_2_is_wanted():
     doc = with_sensors(screens(protocol="1.0", wanted="1.0"), lux=5.0, backlight=30, rssi=-80)
     d = devices_from(VOICE, doc)[0]

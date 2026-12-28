@@ -266,8 +266,9 @@ class HAPublisher:
                 d.board = d.board or old.board
                 d.rssi = d.rssi if d.rssi is not None else old.rssi
                 d.reset = d.reset or old.reset
-                d.lux = d.lux if d.lux is not None else old.lux
-                d.backlight = d.backlight if d.backlight is not None else old.backlight
+                if d.p2 or not d.screen:     # a screen back on 1.0: its protocol 2 readings are gone
+                    d.lux = d.lux if d.lux is not None else old.lux
+                    d.backlight = d.backlight if d.backlight is not None else old.backlight
             for key in DAMP:
                 setattr(d, key, self._damp(d.name, key, getattr(d, key)))
             self._known[d.name] = d
