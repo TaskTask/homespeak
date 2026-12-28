@@ -161,6 +161,10 @@ def test_nan_and_odd_values_never_make_an_alert(monkeypatch):
             parse_event({"title": "x", "expires_at": v}, "x", NOW)
         with pytest.raises(EventError, match="expires_s"):
             parse_event({"title": "x", "expires_s": v}, "x", NOW)
+    with pytest.raises(EventError, match="expires_s must be"):      # too large for a float: still a 422
+        parse_event({"title": "x", "expires_s": 10 ** 400}, "x", NOW)
+    with pytest.raises(EventError, match="expires_at must be a time"):
+        parse_event({"title": "x", "expires_at": 10 ** 400}, "x", NOW)
     for show in (False, 0, [], {}):
         with pytest.raises(Refused, match="show must be banner or card"):
             parse(json.dumps({**BIRD, "show": show}))

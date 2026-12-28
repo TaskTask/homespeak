@@ -85,7 +85,10 @@ def _expiry(body: dict[str, Any], now: float) -> float:
         if isinstance(at, bool):
             raise EventError("expires_at must be an ISO 8601 time or epoch seconds")
         if isinstance(at, (int, float)):
-            when = float(at)
+            try:
+                when = float(at)
+            except OverflowError:       # an integer too large for a float
+                raise EventError("expires_at must be a time") from None
         elif isinstance(at, str):
             try:
                 d = datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
@@ -104,7 +107,7 @@ def _expiry(body: dict[str, Any], now: float) -> float:
     s = body.get("expires_s")
     if s is None:
         return now + DEFAULT_EXPIRES_S
-    if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s) or not 1 <= s <= MAX_EXPIRES_S:
+    if isinstance(s, bool) or not isinstance(s, (int, float)) or not 1 <= s <= MAX_EXPIRES_S:   # NaN fails this too
         raise EventError(f"expires_s must be 1 to {MAX_EXPIRES_S} seconds")
     return now + float(s)
 
