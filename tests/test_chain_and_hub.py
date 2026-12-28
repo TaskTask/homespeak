@@ -1477,7 +1477,9 @@ async def test_dec_27_20_42_a_misheard_request_tells_the_model_it_may_be_mishear
     """Item 264, Satellite1 Dec 27 2026 20:42:24 UTC, the ocean sound playing: partials "Brown", "Top"; the first
     listen committed "Top." (the start of "stop", its "s" lost) ending 0.22 s in, inside the wake word's time, and
     the second heard "Tap for sound." The model got just that, said nothing, and the missed cue played. Now it is
-    told the words were unsure, which ones, and what was heard before them."""
+    told the words were unsure, which ones, and what was heard before them. And the second listen starts 0.25 s
+    after the first words' end, not where the first STT stopped reading: that STT had read 0.8 s (its burst) and
+    the "s" of "stop" was in what it read past its commit."""
     stt = TimedSTT(["Top.", "Tap for sound."], [40, 0], [0.22, 1.4],
                    [[("Top.", -1.6)], [("Tap", -2.3), ("for", -0.9), ("sound.", -0.4)]])
     hub = preroll_hub(cfg, services, toolset, stt, [[text("Stop the sound?"), DONE]])
@@ -1493,6 +1495,25 @@ async def test_dec_27_20_42_a_misheard_request_tells_the_model_it_may_be_mishear
     assert rec.hearing == [{"words": [["Tap", -2.3], ["for", -0.9], ["sound.", -0.4]], "mean": -1.2,
                             "unsure": ["Tap"], "weak": True, "dropped": "Top."}]
     assert not rec.wake.get("missed_cue")                       # a short question, not the missed cue
+    assert_second_listen_from(stt, 0.22)
+
+
+def first_sample(f):
+    return int.from_bytes(f[0:2], "little", signed=True)
+
+
+def assert_second_listen_from(stt, words_end_s):
+    """The second listen began at the frame holding words_end_s + REWIND_S of the STT's audio (which starts at
+    wake_turn's frame 35: its 1 s pre-roll less the margin), heard again what the first read past it, and went on
+    with the rest of the audio."""
+    from homespeak.voice.brains.chain import REWIND_S
+    from homespeak.voice.devices.hub import PREROLL_MARGIN_FRAMES
+    start = 50 - PREROLL_MARGIN_FRAMES
+    first = [first_sample(f) for f in stt.got[0]]
+    again = [first_sample(f) for f in stt.got[1]]
+    assert first == list(range(start, start + len(first)))
+    at = start + int((words_end_s + REWIND_S) / 0.02)
+    assert at < first[-1] and again == list(range(at, 100))   # 0.22 s + 0.25 s: frame 23 of the STT's audio
 
 
 async def test_dec_27_20_46_a_sure_request_after_the_wake_tail_is_sent_as_it_was(cfg, services, toolset):
@@ -1507,6 +1528,58 @@ async def test_dec_27_20_46_a_sure_request_after_the_wake_tail_is_sent_as_it_was
     msg = hub.llm.requests[0]["messages"][-1]["text"]
     assert msg.endswith("Stop the sound.") and "Speech recognition" not in msg and "Top" not in msg
     assert hub.turnlog.recent(1)[0].hearing[0]["weak"] is False
+    assert_second_listen_from(stt, 0.22)
+
+
+async def test_without_word_timings_the_second_listen_goes_on_where_the_first_stopped(cfg, services, toolset):
+    """No timings for the first words (none came within STAMPS_WAIT_S): nothing says where they ended, so nothing
+    is heard again."""
+    stt = TimedSTT(["Hey, Jarvis.", "Stop the sound."], [40, 0])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stopped."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert [first_sample(f) for f in stt.got[1]] == list(range(75, 100))
+
+
+async def test_a_kept_command_word_is_not_heard_twice(cfg, services, toolset):
+    """#213's "Stop." straight after the wake word, then "the sound": the second listen starts after "Stop."
+    ended, so the joined request has it once."""
+    stt = TimedSTT(["Stop.", "The sound."], [40, 0], [0.3, 1.2],
+                   [[("Stop.", -0.1)], [("The", -0.1), ("sound.", -0.2)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stopped."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Stop. The sound.")
+    assert_second_listen_from(stt, 0.3)
+
+
+async def test_resumable_starts_again_from_a_point_already_read():
+    from homespeak.voice.brains.chain import _Resumable
+
+    async def source():
+        for i in range(10):
+            yield numbered_frame(i)
+
+    audio = _Resumable(source())
+    got = []
+    async for f in audio.frames():
+        got.append(first_sample(f))
+        if len(got) == 6:
+            break
+    assert got == list(range(6)) and audio.read_s == 6 * 0.02
+    # from 0.05 s: the frame holding it (frame 2) and on, then the source's frames after the kept ones
+    again = []
+    async for f in audio.frames(from_s=0.05):
+        again.append(first_sample(f))
+        if len(again) == 3:
+            break
+    assert again == [2, 3, 4]
+    # a plain frames() goes on from there; a point past what was read never skips ahead
+    rest = [first_sample(f) async for f in audio.frames(from_s=5.0)]
+    assert rest == [5, 6, 7, 8, 9] and audio.ended
+    assert audio.heard_by(time.monotonic()) == 10 * 0.02      # frames given again don't count twice
 
 
 async def test_a_command_said_straight_after_the_wake_word_is_kept(cfg, services, toolset):
