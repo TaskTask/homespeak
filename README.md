@@ -182,7 +182,7 @@ Dec 17 2026:
   (366/366 for both agents).
   The second listen starts again just after the wake word's end (its word timings plus 0.25 s) and hears again what
   the first Scribe session read past its commit, so a request said after a pause keeps its first sound ("stop" had
-  come back as "Top", D139, item 264): **not live**.
+  come back as "Top", D139, item 264): server **live** since Dec 27 2026 19:46 (`sha-2c37dca`), **not tried** in the room.
   The note goes only into a turn opened by the wake word, a tap or the web page's mic, never a follow-up window or an
   alert's open mic
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
