@@ -595,6 +595,30 @@ static void test_mixer() {
   for (int i = 0; i < 25; i++)  // 0.5 s: a quarter of the 2 s fade-in
     q.render(out, 320, 310 + i * 0.02);
   CHECK(std::abs(out[319] - 2000) < 100);
+  // stopped as the hush lifts (a stop from the page as the turn ends): gone at once, and the hush is not left half
+  // way for the next sound
+  for (int i = 0; i < 150; i++)
+    q.render(out, 320, 310.5 + i * 0.02);
+  q.set_hush(true);
+  for (int i = 0; i < 10; i++)
+    q.render(out, 320, 313.5 + i * 0.02);
+  q.set_hush(false);
+  q.render(out, 320, 313.7);
+  q.stop();
+  CHECK(!q.playing());
+  for (int i = 0; i < 10; i++)
+    q.render(out, 320, 313.72 + i * 0.02);
+  CHECK_EQ(out[0], 0);
+  q.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, std::nullopt, 314);
+  for (int i = 0; i < 25; i++)
+    q.render(out, 320, 314 + i * 0.02);
+  CHECK(std::abs(out[319] - 2000) < 100);
+  // played, hushed and stopped before the audio task ran a frame: dropped, nothing left behind
+  Mixer r(16000, 1);
+  r.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, std::nullopt, 400);
+  r.set_hush(true);
+  r.stop();
+  CHECK(!r.playing() && !r.active(400));
 }
 
 static void test_satellite() {

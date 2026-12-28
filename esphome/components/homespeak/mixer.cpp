@@ -90,13 +90,13 @@ void Mixer::stop() {
   std::lock_guard<std::mutex> g(this->lock_);
   // hushed (a turn said "stop the sound"): it is already silent, so its fade is short too, or it would swell back
   // in with the hush's end while still fading out (agy on #217)
-  if (this->hush_.value == 0.0f) {
-    this->fade_ = Ramp(0.0f);  // silent already: gone now, no click
+  if (this->hush_.value == 0.0f || this->fade_.value == 0.0f) {
+    this->fade_ = Ramp(0.0f);  // silent already (or never heard yet): gone now, no click
     this->loop_.reset();
     this->sound_id_.clear();
     this->hush_.value = this->hush_.target;
   } else {
-    // going silent or coming back: fade with the hush, so the two never swell it back up
+    // going silent or coming back: fade with the hush, so it never swells back up past a trace
     const bool hushing = this->hush_.target == 0.0f || this->hush_.value < 1.0f;
     this->fade_.go(0.0f, hushing ? MixerConst::kHushS : MixerConst::kFadeOutS);
   }
