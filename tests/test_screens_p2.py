@@ -682,3 +682,41 @@ async def test_a_swipe_on_protocol_2_moves_through_a_page_group(tmp_path):
     up, _right = [m for m in link.msgs() if m[0] == p2.LAYOUT][-1][5]
     await eng.p2_message("voice_dev", p2.cbor([p2.TAP, scr.page_id, up[0], "button"]))
     assert eng.live["voice_dev"]["page"] == "home"
+
+
+# ---------------------------------------------------------------- sensor readings (#163)
+async def test_sensor_readings_reach_the_engines_status(tmp_path):
+    eng, bus, link = await linked(tmp_path)
+    assert eng.status()["screens"][0]["sensors"] == {}
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_LUX, 1235]))
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_BACKLIGHT, 40]))
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_RSSI, -61]))
+    assert eng.status()["screens"][0]["sensors"] == {"lux": 12.35, "backlight": 40, "rssi": -61}
+    # the last of each kind
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_LUX, 0]))
+    assert eng.status()["screens"][0]["sensors"]["lux"] == 0
+    # an unknown kind, a value out of range, a short message: ignored, nothing else changes
+    for m in ([p2.SENSOR, 99, 5], [p2.SENSOR, p2.SENSOR_BACKLIGHT, 101], [p2.SENSOR, p2.SENSOR_RSSI, 3],
+              [p2.SENSOR, p2.SENSOR_LUX, -1], [p2.SENSOR, p2.SENSOR_LUX], [p2.SENSOR, p2.SENSOR_LUX, "12"]):
+        await eng.p2_message("voice_dev", p2.cbor(m))
+    assert eng.status()["screens"][0]["sensors"] == {"lux": 0, "backlight": 40, "rssi": -61}
+
+
+async def test_sensor_readings_from_a_screen_not_on_protocol_2_are_ignored(tmp_path):
+    eng, bus, link = await linked(tmp_path, protocol="1.0")
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_BACKLIGHT, 40]))
+    assert eng.status()["screens"][0]["sensors"] == {}
+
+
+async def test_a_release_drops_the_readings(tmp_path):
+    eng, bus, link = await linked(tmp_path)
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_BACKLIGHT, 40]))
+    await eng.p2_release("voice_dev")
+    assert eng.status()["screens"][0]["sensors"] == {}
+
+
+def test_sensor_reading_kinds():
+    assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_LUX, 12000000]) == ("lux", 120000.0)
+    assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_UPTIME, 42]) == ("uptime", 42)
+    assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_RSSI, -128]) is None
+    assert p2.sensor_reading([p2.SENSOR, True, True]) is None

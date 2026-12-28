@@ -247,7 +247,7 @@ a feature it doesn't say it has (music, alerts on the ring) it hasn't, since its
   `caps.timers`: `true` when it shows countdowns itself, `false` when it doesn't (absent: it does when it shows the
   screen).
 - **Screen protocol 2 hello:** its `w` and `h`, its `board`, and the caps names `cardData`, `touch`, `doorbell`,
-  `lux` (a light sensor was found at boot), `voice`, `photo`, `layout`, `cache` (an SD card it can use), and, from
+  `lux` (a light sensor was found at boot; its readings come in `sensor` messages, D142), `voice`, `photo`, `layout`, `cache` (an SD card it can use), and, from
   the homespeak-hardware build that adds them (D124), `swipe` (a nav tap that was a swipe says so, D118),
   `backlight-pwm` (the backlight dims; without it, on or off) and `ota` (it takes `fw.offer`). A name the server
   doesn't know is ignored. A screen without `swipe`, `backlight-pwm` or `ota` is described from its board, never

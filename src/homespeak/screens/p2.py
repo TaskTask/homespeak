@@ -603,7 +603,27 @@ FIXTURES = ["grid_bedroom", "grid_bathroom", "entities_shades", "thermo_ac", "th
 
 # ---------------------------------------------------------------- from the screen
 
-SENSOR = 40  # reserved
+SENSOR = 40
+# `sensor` kinds ([40, kind, value]): lux in hundredths (the subset has no floats; only a screen with a light sensor
+# sends it), backlight 0-100 % as applied, Wi-Fi RSSI in dBm (live), uptime in seconds (reserved, not sent yet).
+SENSOR_LUX, SENSOR_BACKLIGHT, SENSOR_RSSI, SENSOR_UPTIME = 1, 2, 3, 4
+
+
+def sensor_reading(msg):
+    """`[40, kind, value]` as (our key, value), or None for a kind this server doesn't know or a value out of range
+    (ignored, so firmware can add kinds)."""
+    if len(msg) < 3 or any(not isinstance(x, int) or isinstance(x, bool) for x in msg[1:3]):
+        return None
+    kind, v = msg[1], msg[2]
+    if kind == SENSOR_LUX and 0 <= v <= 20_000_000:          # the VEML7700 reads up to about 120 klx
+        return "lux", round(v / 100, 2)
+    if kind == SENSOR_BACKLIGHT and 0 <= v <= 100:
+        return "backlight", v
+    if kind == SENSOR_RSSI and -127 <= v < 0:
+        return "rssi", v
+    if kind == SENSOR_UPTIME and v >= 0:
+        return "uptime", v
+    return None
 
 
 class P2Error(ValueError):
