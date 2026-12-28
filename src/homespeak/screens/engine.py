@@ -231,6 +231,7 @@ class ScreenEngine:
                         "protocol": driver_for(doc, self._p2(name) is not None), "wanted_protocol": doc["protocol"],
                         "doorbell": _is_doorbell(doc, live.get("page")),
                         "reported": self._reported(name, live),
+                        "sensors": dict(live.get("sensors") or {}),
                         "note": self._p2_note(name, doc), **self._p2_status(name), **self._photo_status(name, doc),
                         **(self.cards.status(name) if self.cards is not None else {})})
         return {"ok": True, "screens": out, "doorbell_at": getattr(self, "doorbell_at", None), "ha": bool(self.ha and getattr(self.ha, "connected", False)),
@@ -1268,6 +1269,12 @@ class ScreenEngine:
             if isinstance(waiter, asyncio.Event) and msg[1] == live.get("frame_seq"):
                 live["frame_missed"] = True
                 waiter.set()
+        elif kind == p2.SENSOR:
+            # The screen's readings, for Home Assistant (#163, screens/ha_mqtt.py): the last of each kind. Kept
+            # across a reconnect, which sends them all again.
+            reading = p2.sensor_reading(msg)
+            if reading is not None:
+                live.setdefault("sensors", {})[reading[0]] = reading[1]
         elif kind == p2.FRAME_ACK and len(msg) >= 2 and isinstance(msg[1], int):
             live["acked"] = msg[1]
             waiter = live.get("frame_wait")

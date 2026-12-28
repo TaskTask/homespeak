@@ -123,11 +123,15 @@ broker.
    `{"settings": {"ha_legacy_panel": "<panel>"}}`, the panel's MQTT name as HA has it (`nightstand_dev` for
    `sensor.nightstand_dev_firmware`). The publisher sends `{"migrate_discovery": true}` to the old
    `homeassistant/sensor/<panel>_<what>/config` topics it takes over, waits, publishes the device, and after 30 s
-   clears those topics; HA logs the migration. Firmware moves now, Illuminance and Backlight with #163; Last restart
-   and Firmware update stay as they were. If its firmware still connects to the broker itself (an MQTT login in its
+   clears those topics; HA logs the migration. Firmware moves at once; Illuminance and Backlight move when the screen
+   first sends that reading (a second migration then); Last restart and Firmware update stay as they were. If its firmware still connects to the broker itself (an MQTT login in its
    setup portal), it publishes that discovery again: clear its MQTT settings first.
 
-Light and backlight readings need the protocol 2 `sensor` message in firmware (#163).
+A protocol 2 screen's light sensor, backlight and live Wi-Fi signal come in its `sensor` message (#163, D142), from
+the homespeak-hardware build that sends it: Illuminance (`sensor.<screen>_illuminance`, only a screen with a light
+sensor) and Backlight (`sensor.<screen>_backlight`) appear on its device with the first reading. The publisher
+holds small or quick changes (at most one change every 30 s per reading; lux 10 %, backlight a point, RSSI 3 dB,
+anything after 5 min), so HA's recorder isn't filled by a flickering room. Same login, same topics: no ACL change.
 
 ### Alerts from Home Assistant by MQTT (#189, D130, D141)
 

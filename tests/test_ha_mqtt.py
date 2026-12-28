@@ -373,3 +373,93 @@ def test_ha_legacy_panel_is_a_screen_setting(tmp_path):
     store = Store(cfg)
     store.save_screen_settings("voice_dev", {"ha_legacy_panel": "voice_dev"}, "test")
     assert store.screen("voice_dev")["ha_legacy_panel"] == "voice_dev"
+
+
+# ---------------------------------------------------------------- readings (#163)
+def with_sensors(doc, **sensors):
+    doc["screens"][0]["sensors"] = sensors
+    return doc
+
+
+def test_a_screens_readings_become_illuminance_and_backlight_entities():
+    d = devices_from(None, with_sensors(bedroom(legacy=""), lux=12.35, backlight=40, rssi=-58))[0]
+    assert (d.lux, d.backlight, d.rssi) == (12.35, 40, -58)
+    c = discovery(d)[1]["cmps"]
+    assert c["illuminance"]["default_entity_id"] == "sensor.nightstand_6cafc0_illuminance"
+    assert (c["illuminance"]["device_class"], c["illuminance"]["unit_of_measurement"],
+            c["illuminance"]["state_class"]) == ("illuminance", "lx", "measurement")
+    assert c["illuminance"]["value_template"] == "{{ value_json.lux }}"
+    assert c["backlight"]["default_entity_id"] == "sensor.nightstand_6cafc0_backlight"
+    assert c["backlight"]["unit_of_measurement"] == "%"
+    # a screen that isn't a voice device gets Wi-Fi signal once it sends one
+    assert c["wifi_signal"]["unit_of_measurement"] == "dBm"
+    assert ha_mqtt.state(d)["lux"] == 12.35 and ha_mqtt.state(d)["backlight"] == 40
+    # none sent: no entity, nothing in the state
+    bare = devices_from(None, bedroom(legacy=""))[0]
+    c = discovery(bare)[1]["cmps"]
+    assert not {"illuminance", "backlight", "wifi_signal"} & set(c)
+    assert "lux" not in ha_mqtt.state(bare) and "backlight" not in ha_mqtt.state(bare)
+
+
+def test_the_screens_live_rssi_wins_over_the_voice_hellos():
+    d = devices_from(VOICE, with_sensors(screens(), rssi=-70))[0]
+    assert d.rssi == -70
+
+
+def test_the_readings_take_over_the_old_panels_entities():
+    # unique IDs nightstand_dev_lux / nightstand_dev_brightness, entities sensor.nightstand_dev_illuminance and
+    # sensor.nightstand_dev_backlight (D127)
+    devs = devices_from(None, with_sensors(bedroom(), lux=3.5, backlight=20))
+    assert legacy_topics(devs) == ["homeassistant/sensor/nightstand_dev_firmware/config",
+                                   "homeassistant/sensor/nightstand_dev_lux/config",
+                                   "homeassistant/sensor/nightstand_dev_brightness/config"]
+    c = discovery(devs[0])[1]["cmps"]
+    assert (c["nightstand_dev_lux"]["unique_id"], c["nightstand_dev_lux"]["default_entity_id"]) == \
+        ("nightstand_dev_lux", "sensor.nightstand_dev_illuminance")
+    assert (c["nightstand_dev_brightness"]["unique_id"], c["nightstand_dev_brightness"]["default_entity_id"]) == \
+        ("nightstand_dev_brightness", "sensor.nightstand_dev_backlight")
+    assert c["illuminance"] == {"p": "sensor"} and c["backlight"] == {"p": "sensor"}
+
+
+async def test_a_reading_arriving_later_is_migrated_then():
+    broker = Broker()
+
+    async def sleep(s):
+        pass
+
+    pub = HAPublisher(broker.publish, sleep=sleep)
+    await pub.connected(devices_from(None, bedroom()))
+    n = len(broker.out)
+    await pub.update(devices_from(None, with_sensors(bedroom(), lux=3.5)))
+    later = [(t, p) for t, p, _r in broker.out[n:] if t.startswith("homeassistant/sensor/")]
+    assert later == [("homeassistant/sensor/nightstand_dev_lux/config", '{"migrate_discovery": true}'),
+                     ("homeassistant/sensor/nightstand_dev_lux/config", "")]
+    assert json.loads(broker.last("homespeak/nightstand_6cafc0/state"))["lux"] == 3.5
+
+
+async def test_the_dead_band_holds_small_and_quick_changes():
+    broker, clock = Broker(), Clock()
+    pub = HAPublisher(broker.publish, mono=clock)
+
+    async def at(dt, **sensors):
+        clock.t += dt
+        await pub.update(devices_from(None, with_sensors(bedroom(legacy=""), **sensors)))
+        return json.loads(broker.last("homespeak/nightstand_6cafc0/state"))
+
+    s = await at(0, lux=100.0, backlight=40, rssi=-60)
+    assert (s["lux"], s["backlight"], s["rssi"]) == (100.0, 40, -60)            # the first goes at once
+    s = await at(10, lux=150.0, backlight=80, rssi=-70)
+    assert (s["lux"], s["backlight"], s["rssi"]) == (100.0, 40, -60)            # big, but within 30 s
+    s = await at(25, lux=150.0, backlight=80, rssi=-70)
+    assert (s["lux"], s["backlight"], s["rssi"]) == (150.0, 80, -70)            # 35 s on: they go
+    s = await at(60, lux=160.0, backlight=80, rssi=-72)
+    assert (s["lux"], s["rssi"]) == (150.0, -70)                                # under 10 %, under 3 dB: held
+    s = await at(ha_mqtt.DAMP_REFRESH_S, lux=160.0, backlight=80, rssi=-72)
+    assert (s["lux"], s["rssi"]) == (160.0, -72)                                # 5 min on, any change goes
+    s = await at(40, lux=0.0, backlight=0)
+    assert (s["lux"], s["backlight"]) == (0.0, 0)                               # going dark
+    # the screen drops: its last readings stay
+    clock.t += 1
+    await pub.update(devices_from(None, bedroom(legacy="")))
+    s = json.loads(broker.last("homespeak/nightstand_6cafc0/state"))
+    assert (s["lux"], s["backlight"], s["rssi"]) == (0.0, 0, -72)
