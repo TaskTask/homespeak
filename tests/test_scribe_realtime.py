@@ -203,6 +203,15 @@ async def test_timings_that_come_before_their_commit_still_count(monkeypatch):
     assert tr.text == "Stop." and tr.words_end_s == pytest.approx(0.4) and tr.words == [Word("Stop.", -0.2)]
 
 
+@pytest.mark.parametrize("stamped,same", [
+    ({"text": "Turn on the-"}, True), ({"text": "Turn on the- (noise)", "words": [
+        {"text": "Turn", "type": "word"}, {"text": "on", "type": "word"}, {"text": "the-", "type": "word"}]}, True),
+    ({"text": "Turn on the lamp."}, False), ({"text": "Turn on-"}, False)])
+def test_a_cut_off_commit_matches_only_its_own_cut_off_timings(stamped, same):
+    """agy on #213: by its text or its words' own tokens, as for a whole commit."""
+    assert elevenlabs._same_cut(stamped, "Turn on the-") is same
+
+
 def test_scored_words_skip_spacing_and_bad_scores():
     d = {"words": [{"text": "Stop", "type": "word", "logprob": -0.1}, {"text": " ", "type": "spacing"},
                    {"text": "the", "type": "word", "logprob": True}, {"text": "(noise)", "type": "audio_event"},

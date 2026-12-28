@@ -557,7 +557,8 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         turn = Turn(id=rec.id, device=dctx, tools=toolset, tool_ctx=ToolContext(services, dctx, conv, rec.id),
                     emit=emit, audio_in=audio_in, text=text, history=list(history),
                     context=_describe_web(services) if on_page else describe_now(services, case.device, dev_cfg.room),
-                    speak=ctx.speech == "live" and audio_in is not None)
+                    speak=ctx.speech == "live" and audio_in is not None,
+                    woken=audio_in is not None)       # a spoken case is a request made on purpose (hearing_note)
         if ident:
             apply_identity(turn, ident, ctx.cfg, services.features)
         err = ""

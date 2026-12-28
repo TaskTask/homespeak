@@ -151,4 +151,4 @@
         silent, as before; the hub plays the missed cue.
   text: Tap for sound.
   sound: { playing: true, sound: ocean, volume: 6 }
-  expect: { no_ha: true, no_device: true, not_tools: [play_sound] }
+  expect: { silent: true, no_ha: true, no_device: true, no_tools: true }

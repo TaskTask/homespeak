@@ -89,7 +89,10 @@ def _same_cut(stamped: dict, committed: str) -> bool:
     """A cut-off commit's own timings ("Turn on the-"), for its words' scores only, never for where the words
     ended: both cut off, the same words."""
     text = str(stamped.get("text") or "")
-    return _cut_off(committed) and _cut_off(text) and bool(_words(committed)) and _words(text) == _words(committed)
+    said = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
+                    if isinstance(w, dict) and w.get("type", "word") == "word")
+    want = _words(committed)
+    return _cut_off(committed) and bool(want) and any(_cut_off(t) and _words(t) == want for t in (text, said))
 
 
 def _join(before: str, after: str) -> str:

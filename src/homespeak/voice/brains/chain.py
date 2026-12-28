@@ -392,7 +392,7 @@ class ChainBrain:
         if not t or len(t) > 3 or not all(w in COMMAND_WORDS for w in t):
             return False
         words = words_of(tr.words, first)
-        return any(w.logprob is not None for w in words) and not unsure(words, *self._floors()).weak
+        return bool(words) and all(w.logprob is not None for w in words) and not unsure(words, *self._floors()).weak
 
     async def _scores(self, turn: Turn, tr: Transcript, text: str, dropped: str) -> str:
         """How sure the STT was of the words the model gets: into the turn log (the words and their logprobs, with
