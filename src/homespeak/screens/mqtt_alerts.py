@@ -23,8 +23,9 @@ assumed. It reaches only the screens that can show it now: enabled in their scre
 screen too), linked now, and drawing banners (firmware build 38 or later, or a hello that says protocol 1.12 or
 `caps.banner`). The rest are skipped and counted in one log line. A screen whose room is dark gets it and draws
 nothing (the firmware's rule: a banner never lights a dark room). A text alert to "all" means what it means on the
-API (every screen, kept for one offline until it links, D141): it must not be missed, and the screens' own rules
-(alert quiet hours, a nightstand at night) apply as they do to the API's.
+API (every screen, kept for one offline until it links, D141): it must not be missed. A screen's alert quiet hours
+apply as they do to the API's (a normal one is only a chip there); a `quiet: always` nightstand at night is not
+skipped for a text alert, as from the API.
 """
 from __future__ import annotations
 
@@ -49,6 +50,11 @@ class Refused(ValueError):
     """Why a message is dropped (for the log line)."""
 
 
+def _no_constant(name: str) -> Any:
+    """NaN and Infinity aren't JSON (Python's json takes them): an expiry of NaN would never come."""
+    raise ValueError(f"{name} isn't JSON")
+
+
 def default_targets() -> list[str]:
     """`MQTT_ALERT_TO`: where a message with no `to` goes (device IDs or areas, comma separated); empty: nowhere."""
     return [t.strip() for t in (os.environ.get("MQTT_ALERT_TO") or "").split(",") if t.strip()]
@@ -62,12 +68,14 @@ def parse(payload: bytes | bytearray | str, retain: bool = False, default_to: li
     if len(raw) > MAX_BYTES:
         raise Refused(f"over {MAX_BYTES} bytes")
     try:
-        body = json.loads(raw.decode("utf-8"))
+        body = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refused("not JSON") from None
     if not isinstance(body, dict):
         raise Refused("not a JSON object")
-    show = body.get("show") or "banner"     # no show: a banner, D130's form
+    show = body.get("show")
+    if show in (None, ""):
+        show = "banner"                     # no show: a banner, D130's form
     if show not in ("banner", "card"):
         raise Refused("show must be banner or card")
     unknown = sorted(set(body) - (CARD_FIELDS if show == "card" else BANNER_FIELDS))
@@ -123,7 +131,7 @@ def parse_clear(payload: bytes | bytearray | str, retain: bool = False) -> str:
     key: Any = text
     if text.startswith(("{", '"')):
         try:
-            body = json.loads(text)
+            body = json.loads(text, parse_constant=_no_constant)
         except (ValueError, RecursionError):
             raise Refused("not JSON") from None
         if isinstance(body, dict):

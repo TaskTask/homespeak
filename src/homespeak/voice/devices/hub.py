@@ -241,6 +241,7 @@ class Satellite:
     notices_cap: bool = False    # hello caps.notices (1.7): alerts and the doorbell, for its LED ring (#95)
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
+    notices_chip: set[str] = field(default_factory=set)   # of those, normal ones it took as a chip (quiet hours, D141)
     helloed: bool = False        # hello came; nothing else is accepted before it
     proto: tuple[int, int] | None = None   # the device's protocol version from hello (None: from before versions)
     secure: bool = False         # on wss:// (TLS), not plain ws://
@@ -286,6 +287,7 @@ class Screen:
     views: set[str] = field(default_factory=set)   # built-in views up on it (`view{name, on}`): "close" closes them
     notice_stalled: bool = False  # it didn't take an alert message in time: skipped until it links again
     notices_shown: set[str] = field(default_factory=set)  # alert ids it took on this link (what "got it" can ack)
+    notices_chip: set[str] = field(default_factory=set)   # of those, normal ones it took as a chip (quiet hours, D141)
     proto: tuple[int, int] | None = None   # its hello's protocol (screens from before versions send none)
     fw: str = ""                 # its hello's firmware version, `board` and caps: whether it draws banners (D135)
     board: str = ""
@@ -537,7 +539,8 @@ class Hub:
         scr = self.display_screen_for(device)
         link = self.displays().get(scr) if scr else None
         if link is not None:
-            shown |= link.notices_shown
+            # a normal alert its screen shows only as a chip (quiet hours, D141) is never taken by an "OK" there
+            shown |= link.notices_shown - link.notices_chip
         sat = self.satellites.get(device)
         ring: set[str] = set()
         if sat is not None and sat.notices:      # its own LED ring shows urgent alerts (#95), and only those
@@ -570,9 +573,14 @@ class Hub:
             return False
 
     async def _show_notice(self, link: Any, ev: Event, name: str) -> bool:
-        ok = await self._send_notice(link, msg("notice", **self.notice_for(ev, name)))
+        fields = self.notice_for(ev, name)
+        ok = await self._send_notice(link, msg("notice", **fields))
         if ok:
             link.notices_shown.add(ev.id)
+            if fields["severity"] != ev.severity:
+                link.notices_chip.add(ev.id)
+            else:
+                link.notices_chip.discard(ev.id)
         return ok
 
     async def _replay_notices(self, name: str, link: Any) -> None:
@@ -580,6 +588,7 @@ class Hub:
         one closed meanwhile is never sent again."""
         async with self.events.lock:
             link.notices_shown.clear()
+            link.notices_chip.clear()
             for ev in self.events.active():
                 if self.shows(ev, name) and not await self._show_notice(link, ev, name):
                     return   # stalled: it gets them all when it links again
@@ -608,6 +617,7 @@ class Hub:
             for ev in gone:
                 if ev.id in link.notices_shown:
                     link.notices_shown.discard(ev.id)
+                    link.notices_chip.discard(ev.id)
                     await self._send_notice(link, msg("notice.close", id=ev.id))
         await asyncio.gather(*(close_on(link) for link in list(self.displays().values())))
 

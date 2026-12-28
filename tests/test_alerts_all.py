@@ -247,6 +247,8 @@ async def test_quiet_hours_hold_for_a_banner_to_all_and_one_that_names_the_scree
     # linking again in the quiet hours: the normal one is still a chip
     relinked = await linked(hub, "nightstand-left", fw=BANNER_FW)
     assert {m["id"]: m["severity"] for m in banners(relinked)} == {card.id: "info", urgent.id: "urgent"}
+    # "OK" said to its voice device takes the urgent one, never the normal one it shows only as a chip
+    assert [e.id for e in hub.alerts_for_device("voice-left")] == [urgent.id]
     # in the morning the bedroom gets banners again
     services.now.t = la(7, 30)
     keep, _ = hub.banner_now(["nightstand-left", "nightstand-right"])
@@ -255,6 +257,12 @@ async def test_quiet_hours_hold_for_a_banner_to_all_and_one_that_names_the_scree
                        services.now())
     await hub.events.add(late)
     assert banners(relinked)[-1]["id"] == late.id
+    # a normal alert after the quiet hours takes over as normal, and "OK" can take it
+    morning = parse_event({"title": "Garage door open", "to": {"screens": ["nightstand-left"]}}, "x", services.now())
+    await hub.events.add(morning)
+    assert (banners(relinked)[-1]["id"], banners(relinked)[-1]["severity"]) == (morning.id, "normal")
+    assert morning.id in [e.id for e in hub.alerts_for_device("voice-left")]
+    assert card.id not in [e.id for e in hub.alerts_for_device("voice-left")]   # still a chip there until it goes
 
 
 # ---------------------------------------------------------------- the whole MQTT path

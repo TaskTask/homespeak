@@ -392,6 +392,9 @@ class Control:
         except mqtt_alerts.Refused as e:
             log.warning("MQTT alert clear on %s dropped: %s", mqtt_alerts.CLEAR_TOPIC, e)
             return
+        except Exception:  # noqa: BLE001 - never let a payload take the client down
+            log.exception("MQTT alert clear on %s dropped: unreadable", mqtt_alerts.CLEAR_TOPIC)
+            return
         url = f"http://127.0.0.1:{control_port()}/events"
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:

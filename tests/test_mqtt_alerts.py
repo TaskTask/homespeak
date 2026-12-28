@@ -148,6 +148,29 @@ def test_a_card_still_needs_a_to_and_parse_event_checks_it(monkeypatch):
         parse_event(parse(json.dumps({**WIND, "expires_s": 60})), mqtt_alerts.VIA, NOW)
 
 
+def test_nan_and_odd_values_never_make_an_alert(monkeypatch):
+    from homespeak.events import EventError
+    for odd in (b'{"show": "card", "title": "x", "expires_at": NaN, "to": "kitchen"}',
+                b'{"show": "card", "title": "x", "expires_s": Infinity, "to": "kitchen"}'):
+        with pytest.raises(Refused, match="not JSON"):
+            parse(odd)
+    with pytest.raises(Refused, match="not JSON"):
+        mqtt_alerts.parse_clear(b'{"dedupe": NaN}')
+    for v in (float("nan"), float("inf")):          # the API's own path (core reads JSON with Python's json)
+        with pytest.raises(EventError, match="expires_at must be a time"):
+            parse_event({"title": "x", "expires_at": v}, "x", NOW)
+        with pytest.raises(EventError, match="expires_s"):
+            parse_event({"title": "x", "expires_s": v}, "x", NOW)
+    for show in (False, 0, [], {}):
+        with pytest.raises(Refused, match="show must be banner or card"):
+            parse(json.dumps({**BIRD, "show": show}))
+    with pytest.raises(EventError, match="expires_s must be"):
+        parse_event(parse(json.dumps({**WIND, "expires_at": None, "expires_s": "9999999"})), mqtt_alerts.VIA, NOW)
+    monkeypatch.setenv("MQTT_ALERT_TO", "all")      # a card with no to and MQTT_ALERT_TO=all: every screen, API-style
+    card = parse(json.dumps({k: v for k, v in WIND.items() if k != "to"}))
+    assert card["to"] == {"screens": "all"} and not mqtt_alerts.is_all(card)
+
+
 @pytest.mark.parametrize("payload,key", [
     (b'{"dedupe": "nws-wind"}', "nws-wind"), (b"nws-wind", "nws-wind"), (b' "nws-wind" ', "nws-wind"),
 ])
@@ -159,6 +182,8 @@ def test_clear_takes_a_dedupe_key(payload, key):
     (b'{"dedupe": "x"}', True, "retained"), (b"", False, "no dedupe key"), (b'{"id": "e1"}', False, "unknown field id"),
     (b'{"dedupe": 5}', False, "no dedupe key"), (b"{nope", False, "not JSON"), (b"x" * 600, False, "over 512"),
     (("k" * 65).encode(), False, "dedupe over 64"), (b"\xff", False, "not UTF-8"),
+    (b"{}", False, "no dedupe key"), (b'{"dedupe": ""}', False, "no dedupe key"),
+    (b'{"dedupe": null}', False, "no dedupe key"),
 ])
 def test_bad_clears_are_refused(payload, retain, why):
     with pytest.raises(Refused, match=why):
@@ -193,3 +218,10 @@ async def test_a_card_and_a_clear_reach_the_voice_engine(tmp_path, monkeypatch, 
     await ctl._on_mqtt_clear(b"gone", False)
     await ctl._on_mqtt_clear(b"nws-wind", True)                       # retained: dropped
     assert deleted == ["nws-wind", "gone"]
+    # clears and alerts share the one rate limit
+    ctl._alert_rate = RateLimit(limit=2)
+    await ctl._on_mqtt_alert(json.dumps(WIND).encode(), False)
+    await ctl._on_mqtt_clear(b"nws-wind", False)
+    await ctl._on_mqtt_clear(b"nws-wind", False)                      # over the rate: dropped
+    await ctl._on_mqtt_alert(json.dumps(WIND).encode(), False)        # and so is this
+    assert len(posted) == 2 and deleted == ["nws-wind", "gone", "nws-wind"]
