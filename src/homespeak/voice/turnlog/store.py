@@ -134,7 +134,7 @@ class Recorder:
     """Collects a turn's events into a TurnRecord and derives per-stage latencies (ms)."""
 
     # events after which the row is written again at once; partial transcripts at most every PARTIAL_FLUSH_S
-    FLUSH_ON = {"heard_final", "llm_response", "tool_call", "tool_result", "reply_done", "error"}
+    FLUSH_ON = {"heard_final", "heard_scores", "llm_response", "tool_call", "tool_result", "reply_done", "error"}
     PARTIAL_FLUSH_S = 1.0
 
     def __init__(self, rec: TurnRecord, t0: float | None = None, log: "TurnLog | None" = None):

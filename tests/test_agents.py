@@ -30,7 +30,7 @@ def test_default_agent_prompt_hash_is_pinned():
     (ask instead of silence, item 264, Dec 27; the re-record waits on Ryan's approval)."""
     c = load_config(ROOT / "evals/house/voice.yaml", env=ENV)
     assert c.agents.default == "default" and c.agents.devices == {}
-    assert c.prompt_hash == "88ec9c4b6d2a"
+    assert c.prompt_hash == "93210f9ab036"
     assert c.prompt_text.startswith("You are the voice assistant on a bedside nightstand")
 
 

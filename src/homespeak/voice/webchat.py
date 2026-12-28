@@ -334,7 +334,7 @@ class WebChat:
                     tool_ctx=ToolContext(self.hub.services, dev, dc.conv, rec.id), emit=emit,
                     audio_in=audio_in, text=text,
                     history=list(dc.history), context=describe_web(self.hub.services), cancelled=cancel, speak=False,
-                    waited=waited)
+                    waited=waited, woken=audio_in is not None)
         if heard_by is not None:
             dev.speaker_task = heard_by
             m = await speaker_of_match(dev)

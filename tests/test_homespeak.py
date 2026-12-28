@@ -42,7 +42,7 @@ def test_import_keeps_every_agents_prompt_voice_and_device(cfgdir):
     for a in old.agents.agents:
         assert new.prompt_for(a) == old.prompt_for(a)
         assert new.agent(a).tts == old.agent(a).tts and new.agent(a).lines == old.agent(a).lines
-    assert new.prompt_hash == "88ec9c4b6d2a"                      # the default agent's, as the evals were recorded
+    assert new.prompt_hash == "93210f9ab036"                      # the default agent's, as the evals were recorded
     assert new.agents.devices == {"voice-jordan": "rocky"} and new.agents.default == "default"
     assert {n: (d.room, d.screen) for n, d in new.devices.items()} == \
         {n: (d.room, d.screen) for n, d in old.devices.items()}

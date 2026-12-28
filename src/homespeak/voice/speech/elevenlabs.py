@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -57,7 +58,7 @@ def _scored(d: dict) -> list[Word]:
         if not isinstance(w, dict) or w.get("type", "word") != "word" or not _words(str(w.get("text") or "")):
             continue
         lp = w.get("logprob")
-        ok = isinstance(lp, (int, float)) and not isinstance(lp, bool) and lp == lp
+        ok = isinstance(lp, (int, float)) and not isinstance(lp, bool) and math.isfinite(lp)
         out.append(Word(text=str(w["text"]), logprob=float(lp) if ok else None))
     return out
 
@@ -82,6 +83,13 @@ def _same_words(stamped: dict, committed: str) -> bool:
     if _cut_off(text) or _cut_off(said):
         return False                 # a cut-off commit's ("Stop-"): never the words that ended the listen
     return bool(want) and want in (_words(text), _words(said))
+
+
+def _same_cut(stamped: dict, committed: str) -> bool:
+    """A cut-off commit's own timings ("Turn on the-"), for its words' scores only, never for where the words
+    ended: both cut off, the same words."""
+    text = str(stamped.get("text") or "")
+    return _cut_off(committed) and _cut_off(text) and bool(_words(committed)) and _words(text) == _words(committed)
 
 
 def _join(before: str, after: str) -> str:
@@ -168,9 +176,11 @@ class ScribeRealtimeSTT:
                 early: list[dict] = []
 
                 def stamp(d: dict) -> bool:
-                    """Give timings to the first commit still waiting for them that they match; False if none."""
+                    """Give timings to the first commit still waiting for them that they match; False if none. A
+                    cut-off commit takes only its own cut-off ones, so it never takes the next commit's (agy on
+                    #213: "Stop-", then "Stop."'s timings before its commit)."""
                     for c in commits:
-                        if c[1] is None and _same_words(d, c[0]):
+                        if c[1] is None and (_same_cut(d, c[0]) if _cut_off(c[0]) else _same_words(d, c[0])):
                             c[1] = _scored(d)
                             _log_scores(c[1])
                             return True

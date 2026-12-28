@@ -42,15 +42,21 @@ def mean_logprob(words: list[Word]) -> float | None:
     return sum(s) / len(s) if s else None
 
 
+def _letters(text: str) -> int:
+    """How many letters and digits: what a word and the text it is part of have in common, however each splits
+    words ("Don" "'t" against "Don't") or writes an apostrophe."""
+    return sum(len(t) for t in re.findall(r"[^\W_]+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)))
+
+
 def words_of(words: list[Word], text: str) -> list[Word]:
     """The scored words that make up `text`, the end of what they transcribe (a wake word taken off its start)."""
-    want = len(tokens(text))
+    want = _letters(text)
     out: list[Word] = []
     n = 0
     for w in reversed(words):
         if n >= want:
             break
-        k = len(tokens(w.text))
+        k = _letters(w.text)
         if not k:
             continue
         out.append(w)

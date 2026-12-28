@@ -166,8 +166,8 @@ async def test_every_session_waits_for_its_words_scores(monkeypatch):
 
 
 async def test_the_words_of_every_commit_keep_their_scores(monkeypatch, caplog):
-    """The log has each commit's logprobs and their mean, never the words. A cut-off commit's words have no
-    timings that could count (never matched): the transcript's scored words are the next commit's."""
+    """The log has each commit's logprobs and their mean, never the words. A cut-off commit's own timings score
+    its words (agy on #213: a garbled "Turn on the-" counts), though they never say where the words ended."""
     caplog.set_level("INFO", logger="homespeak.voice.speech.elevenlabs")
     tr, _, _ = await run(monkeypatch, [(1, commit("Tap for sound.")),
                                        (1, stamps(("Tap", 0.1, 0.3, -2.4), ("for", 0.4, 0.6, -0.9),
@@ -180,9 +180,20 @@ async def test_the_words_of_every_commit_keep_their_scores(monkeypatch, caplog):
                                        (4, stamps(("stop", 0.9, 1.1, -0.2), ("the", 1.1, 1.2, -0.1),
                                                   ("sound.", 1.2, 1.6)))])
     assert tr.text == "S- stop the sound." and tr.words_end_s == pytest.approx(1.6)
-    assert tr.words == [Word("stop", -0.2), Word("the", -0.1), Word("sound.", None)]
-    assert caplog.records[-1].getMessage() == "scribe: a commit of 3 words, logprobs -0.20 -0.10, mean -0.15"
+    assert tr.words == [Word("S-", -3.0), Word("stop", -0.2), Word("the", -0.1), Word("sound.", None)]
+    assert [r.getMessage() for r in caplog.records][-2:] == [
+        "scribe: a commit of 1 words, logprobs -3.00, mean -3.00",
+        "scribe: a commit of 3 words, logprobs -0.20 -0.10, mean -0.15"]
     assert not any("sound" in r.getMessage() or "Tap" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_cut_off_commit_never_takes_the_next_commits_timings(monkeypatch):
+    """agy on #213: "Stop-" is still waiting for timings when "Stop."'s come, before its commit. They are
+    "Stop."'s: the words' end is found at once, with no wait."""
+    monkeypatch.setattr(elevenlabs, "STAMPS_WAIT_S", 3.0)
+    tr, _, _ = await asyncio.wait_for(run(monkeypatch, [(1, commit("Stop-")), (3, stamps(("Stop.", 0.4, 1.2, -0.1))),
+                                                        (3, commit("Stop."))]), 1.5)
+    assert tr.text == "Stop- Stop." and tr.words_end_s == pytest.approx(1.2) and tr.words == [Word("Stop.", -0.1)]
 
 
 async def test_timings_that_come_before_their_commit_still_count(monkeypatch):
@@ -196,8 +207,9 @@ def test_scored_words_skip_spacing_and_bad_scores():
     d = {"words": [{"text": "Stop", "type": "word", "logprob": -0.1}, {"text": " ", "type": "spacing"},
                    {"text": "the", "type": "word", "logprob": True}, {"text": "(noise)", "type": "audio_event"},
                    {"text": "sound", "type": "word", "logprob": float("nan")}, {"text": ".", "type": "word"},
+                   {"text": "now", "type": "word", "logprob": float("-inf")},
                    "junk"]}
-    assert elevenlabs._scored(d) == [Word("Stop", -0.1), Word("the", None), Word("sound", None)]
+    assert elevenlabs._scored(d) == [Word("Stop", -0.1), Word("the", None), Word("sound", None), Word("now", None)]
 
 
 async def test_a_carried_commit_takes_the_last_words_timings(monkeypatch):
@@ -274,6 +286,10 @@ def test_the_scored_words_of_a_message_with_the_wake_word_taken_off():
     assert words_of(words, "tap for sound.") == words[2:]
     assert words_of(words, "") == []
     assert words_of(words[:2], "Stop the sound and the music") == words[:2]     # fewer words than the text: all
+    # agy on #213: Scribe may split a word ("Don" "'t") or write another apostrophe than the text: nothing is lost
+    split = [Word("Don", -2.4), Word("'t", -0.1), Word("stop", -0.1), Word("the", -0.1), Word("sound.", -0.1)]
+    assert words_of(split, "Don't stop the sound.") == split
+    assert words_of(split, "Don\u2019t stop the sound.") == split
 
 
 @pytest.mark.parametrize("scores,weak,low", [

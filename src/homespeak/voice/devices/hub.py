@@ -1978,6 +1978,7 @@ class Hub:
                     # a push-to-talk or an empty pre-roll has no wake word in its audio
                     wake_lead=typed is None and index == 0 and at.preroll and at.pre_total > 0 and
                     at.wake.get("word") != "push_to_talk",
+                    woken=typed is None and index == 0 and not at.alert,
                     cue_pcm=self._night_cue(sat.name))
         if typed is not None:
             # who is talking goes in before the brain starts (the realtime one sends its session first): nobody

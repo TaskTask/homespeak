@@ -223,8 +223,12 @@ class ChainBrain:
                             # "Stop." said straight after the wake word, then "the sound": one request (item 264)
                             log.info("%s: the first words are a command, not the wake word's end: kept",
                                      turn.device.name)
-                            words = words_of(first_tr.words, first) + words_of(tr.words, text)
-                            text = f"{first} {text}".strip()
+                            words = words_of(first_tr.words, first)
+                            if tokens(text):             # not "(noise)", which would hide a bare "stop"
+                                words += words_of(tr.words, text)
+                                text = f"{first} {text}"
+                            else:
+                                text = first
                             tr = Transcript(text, end_of_speech=tr.end_of_speech, words_end_s=tr.words_end_s,
                                             words=words)
                         elif tail:
@@ -382,15 +386,19 @@ class ChainBrain:
                 float(getattr(self.stt, "unsure_mean_logprob", UNSURE_MEAN_LOGPROB)))
 
     def _command(self, first: str, tr: Transcript) -> bool:
-        """The first words are only command words ("Stop.", "Pause, pause"), and not heard unsurely."""
+        """The first words are only command words ("Stop.", "Pause, pause"), heard surely: with no scores (the
+        timings never came) nothing says it wasn't the wake word's end misheard, so it stays the tail."""
         t = tokens(first)
         if not t or len(t) > 3 or not all(w in COMMAND_WORDS for w in t):
             return False
-        return not unsure(words_of(tr.words, first), *self._floors()).weak
+        words = words_of(tr.words, first)
+        return any(w.logprob is not None for w in words) and not unsure(words, *self._floors()).weak
 
     async def _scores(self, turn: Turn, tr: Transcript, text: str, dropped: str) -> str:
         """How sure the STT was of the words the model gets: into the turn log (the words and their logprobs, with
-        the transcript's other text), and the note the model reads before them when they are weak."""
+        the transcript's other text), and the note the model reads before them when they are weak, only in an
+        exchange someone started (Turn.woken): in a follow-up window or an alert's open mic, noise heard as a word
+        would be answered, and that answer would open another window (agy on #213)."""
         words: list[Word] = words_of(tr.words, text) if text else []
         u = unsure(words, *self._floors())
         if words or dropped:
@@ -398,10 +406,12 @@ class ChainBrain:
                 "words": [[w.text, None if w.logprob is None else round(w.logprob, 3)] for w in words],
                 "mean": None if u.mean is None else round(u.mean, 3), "unsure": u.words, "weak": u.weak,
                 **({"dropped": dropped} if dropped else {})}))
-        if u.weak:
-            log.info("%s: the words heard are unsure (mean %s, %d under the floor): the model is told",
-                     turn.device.name, "?" if u.mean is None else f"{u.mean:.2f}", len(u.words))
-        return hearing_note(u, dropped)
+        if not u.weak:
+            return ""
+        log.info("%s: the words heard are unsure (mean %s, %d under the floor)%s", turn.device.name,
+                 "?" if u.mean is None else f"{u.mean:.2f}", len(u.words),
+                 ": the model is told" if turn.woken else "")
+        return hearing_note(u, dropped) if turn.woken else ""
 
     async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
