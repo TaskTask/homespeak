@@ -88,7 +88,18 @@ void Mixer::play(const std::string &id, std::shared_ptr<LoopSource> loop, std::o
 
 void Mixer::stop() {
   std::lock_guard<std::mutex> g(this->lock_);
-  this->fade_.go(0.0f, MixerConst::kFadeOutS);
+  // hushed (a turn said "stop the sound"): it is already silent, so its fade is short too, or it would swell back
+  // in with the hush's end while still fading out (agy on #217)
+  if (this->hush_.value == 0.0f || this->fade_.value == 0.0f) {
+    this->fade_ = Ramp(0.0f);  // silent already (or never heard yet): gone now, no click
+    this->loop_.reset();
+    this->sound_id_.clear();
+    this->hush_.value = this->hush_.target;
+  } else {
+    // going silent or coming back: fade with the hush, so it never swells back up past a trace
+    const bool hushing = this->hush_.target == 0.0f || this->hush_.value < 1.0f;
+    this->fade_.go(0.0f, hushing ? MixerConst::kHushS : MixerConst::kFadeOutS);
+  }
   this->ends_at_.reset();
 }
 
@@ -126,6 +137,23 @@ void Mixer::set_duck(bool on, double now) {
   std::lock_guard<std::mutex> g(this->lock_);
   this->duck_on_ = on;
   this->duck_.go(this->duck_target_(now), MixerConst::kDuckS);
+}
+
+void Mixer::set_hush(bool on) {
+  std::lock_guard<std::mutex> g(this->lock_);
+  if (on && this->hush_.target != 0.0f)
+    this->hush_.go(0.0f, MixerConst::kHushS);
+  else if (!on && this->hush_.target != 1.0f)
+    this->hush_.go(1.0f, MixerConst::kUnhushS);
+  // no sleep sound: nothing to ramp, and render() may not run (an idle mixer), so the hush is where it is going: a
+  // sound started in a turn starts silent, one started after it with its own fade-in only (agy on #217)
+  if (!this->loop_ || (this->fade_.value == 0.0f && this->fade_.target == 0.0f))
+    this->hush_.value = this->hush_.target;
+}
+
+bool Mixer::hushed() {
+  std::lock_guard<std::mutex> g(this->lock_);
+  return this->hush_.target == 0.0f;
 }
 
 void Mixer::set_duck_db(float db) {
@@ -225,7 +253,7 @@ void Mixer::render(int16_t *out, size_t n, double now) {
     if (c.pos >= c.pcm.size())
       this->cues_.pop_front();
   }
-  // the sleep sound, ducked during a turn and while a timer rings
+  // the sleep sound, ducked during a turn and while a timer rings, hushed while someone may be talking
   const bool ring_on = now < this->ring_until_;
   const float want = this->duck_target_(now);
   if (want != this->duck_.target)
@@ -238,14 +266,18 @@ void Mixer::render(int16_t *out, size_t n, double now) {
     this->loop_->read(this->scratch_.data(), n);
     const float vg = volume_gain(this->volume_);
     for (size_t j = 0; j < n; j++)
-      mix[j] += this->scratch_[j] * this->fade_.step(this->rate_) * this->duck_.step(this->rate_) * vg;
+      mix[j] += this->scratch_[j] * this->fade_.step(this->rate_) * this->duck_.step(this->rate_) *
+                this->hush_.step(this->rate_) * vg;
     if (this->fade_.value == 0.0f && this->fade_.target == 0.0f) {
       this->loop_.reset();
       this->sound_id_.clear();
+      this->hush_.value = this->hush_.target;  // nothing left to ramp: no hush left half way (agy on #217)
     }
   } else {
-    for (size_t j = 0; j < n; j++)
+    for (size_t j = 0; j < n; j++) {
       this->duck_.step(this->rate_);
+      this->hush_.step(this->rate_);
+    }
   }
   // the ring keeps its rhythm while held quiet
   if (ring_on) {

@@ -303,6 +303,7 @@ class Satellite {
   void play_sound_(const std::string &id, std::optional<int> volume, std::optional<double> minutes, double now);
   void chime_();
   void update_mic_();
+  void update_hush_(double now);
   void stop_pre_();
   void send_mic_(const int16_t *pcm, size_t n, uint8_t turn);
   void drain_pre_(size_t most);
