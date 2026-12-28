@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import logging
+import math
 import time
 from typing import Any, Callable
 
@@ -41,6 +42,14 @@ KEEP_AHEAD_S = 1.0
 # word timings some slack. A short request said with no pause that ends inside it waits for the second listen,
 # then is the request. Only on a wake's first exchange with a pre-roll (Turn.wake_lead).
 WAKE_TAIL_S = 0.45
+# The second listen starts this long after the first words' end (Scribe's word timings), with the audio from there
+# heard again: the first STT reads on past its commit point (a burst of the audio queued while it connected, then
+# live) until its commit comes back, so where it stopped can be inside the request (item 264: "stop the sound" after
+# a 1 s pause lost its "s" and came back as "Tap for sound"). Scribe commits only after its silence_s (0.5 s) of
+# silence, so this point is in that silence: the wake word's end is not heard twice, the request's first sound is
+# (half the STT's silence_s when that is set below 0.5 s).
+# Without word timings the second listen goes on from where the first stopped, as before.
+REWIND_S = 0.25
 # A first commit inside the wake's time that is only these words, heard surely, is a request said straight after
 # the wake word, not the wake word's end ("Stop.", item 264): the second listen still runs, for the rest of it
 # ("... the sound"), and what it hears is joined on. The wake word's end came back as "Yes.", "This.", "Brown.",
@@ -115,17 +124,28 @@ def take_speak_in(result: Any) -> tuple[dict[str, Any], dict[str, str] | None]:
 
 class _Resumable:
     """The turn's audio, readable again after an STT stopped reading it: an STT cancels its sender when it commits,
-    which would close the turn's audio generator. Each frames() continues where the last one stopped."""
+    which would close the turn's audio generator. Each frames() continues where the last one stopped, or, given
+    `from_s`, from that point of the audio already read: the frames read are kept for that (32 kB/s)."""
 
     def __init__(self, source):
         self._it = source.__aiter__()
         self._next: asyncio.Future | None = None
-        self.ended = False           # the turn's audio has run out: another frames() would hear nothing
+        self.ended = False           # the turn's audio has run out: a frames() hears only what is kept
         self._read_at: list[float] = []      # monotonic time each frame was read
         self._read_bytes: list[int] = []     # the audio read by then, in bytes
+        self._kept: list[bytes] = []         # every frame read, in order
+        self._pos = 0                        # the next frame to give out: kept ones first, then the source's
 
-    async def frames(self):
+    async def frames(self, from_s: float | None = None):
+        """The audio from where the last reader stopped. `from_s` (s into the audio) starts earlier, at the frame
+        holding that point, giving again what was read since; never later than where the last reader stopped."""
+        if from_s is not None:
+            self._pos = min(self._pos, bisect.bisect_right(self._read_bytes, max(0, int(from_s * BYTES_PER_S))))
         while True:
+            if self._pos < len(self._kept):
+                self._pos += 1
+                yield self._kept[self._pos - 1]
+                continue
             if self._next is None:
                 self._next = asyncio.ensure_future(self._it.__anext__())
             try:
@@ -136,7 +156,14 @@ class _Resumable:
             self._next = None
             self._read_at.append(time.monotonic())
             self._read_bytes.append((self._read_bytes[-1] if self._read_bytes else 0) + len(f))
+            self._kept.append(f)
+            self._pos += 1
             yield f
+
+    @property
+    def read_s(self) -> float:
+        """How far into the audio (s) the frames given out so far reach."""
+        return (self._read_bytes[self._pos - 1] if self._pos else 0) / BYTES_PER_S
 
     def heard_by(self, t: float) -> float:
         """How far into the audio (s) the frames read by monotonic time `t` reach: where speech an STT timed at `t`
@@ -146,6 +173,8 @@ class _Resumable:
         return (self._read_bytes[i - 1] if i else 0) / BYTES_PER_S
 
     def close(self) -> None:
+        self._kept.clear()                   # nothing reads it again
+        self._pos = 0
         if self._next is not None:
             nxt, self._next = self._next, None
             nxt.add_done_callback(lambda t: t.cancelled() or t.exception())   # retrieved: no warning
@@ -189,8 +218,8 @@ class ChainBrain:
                 await turn.emit(TurnEvent("heard_partial", {"text": t}))
 
             meters: list[dict[str, Any]] = []      # each STT session's meter, logged after heard_final
+            audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
             try:
-                audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
                 tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial,
                                             timings=audio is not None and turn.wake_lead)
                 text = tr.text
@@ -207,13 +236,23 @@ class ChainBrain:
                         log.info("%s: the first words (%d characters) end %s s into the audio%s", turn.device.name,
                                  len(text), "?" if at_s is None else f"{at_s:.2f}",
                                  ", inside the wake word's time" if tail else "")
-                    if (tail or not text) and tr.text.strip() and not turn.cancelled.is_set() and not audio.ended:
+                    # a second listen starts just after the first words, not where the first STT stopped reading:
+                    # it read on past its commit point until the commit came back, and that audio would be lost
+                    # (item 264, "stop the sound" after a 1 s pause came back as "Tap for sound", its "s" read by
+                    # the first STT). The audio read is kept, so it can run on that even when the audio has ended.
+                    rewind = self._rewind(tr)
+                    heard_again = rewind is not None and rewind < audio.read_s
+                    if (tail or not text) and tr.text.strip() and not turn.cancelled.is_set() and \
+                            (not audio.ended or heard_again):
                         # only the wake word ("Hey Jarvis." and a pause, or its end heard as a word inside the
                         # wake's own time): what comes next is the request
                         first = text
                         await turn.emit(TurnEvent("listen_again", {}))     # the hub's no-words cap starts over
                         first_tr = tr
-                        tr = await self._transcribe(meters, audio.frames(), partial)
+                        if heard_again:
+                            log.info("%s: listening again from %.2f s into the audio (%.2f s heard again)",
+                                     turn.device.name, rewind, audio.read_s - rewind)
+                        tr = await self._transcribe(meters, audio.frames(from_s=rewind), partial)
                         text = turn.clean_text(tr.text)
                         if tail and not tr.text.strip():
                             # nothing more was said: it was a short request after all ("Hey Jarvis, yes"); its
@@ -233,12 +272,13 @@ class ChainBrain:
                                             words=words)
                         elif tail:
                             dropped = first
-                    audio.close()
                 t_heard = tr.end_of_speech or time.monotonic()
                 await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
                 await turn.emit(TurnEvent("heard_final", {"text": text}))
                 note = await self._scores(turn, tr, text, dropped)
             finally:
+                if audio is not None:
+                    audio.close()                # also on an STT error or a cancelled turn
                 for m in meters:
                     try:
                         await turn.emit(TurnEvent("stt_usage", m))
@@ -412,6 +452,18 @@ class ChainBrain:
                  "?" if u.mean is None else f"{u.mean:.2f}", len(u.words),
                  ": the model is told" if turn.woken else "")
         return hearing_note(u, dropped) if turn.woken else ""
+
+    def _rewind(self, tr: Transcript) -> float | None:
+        """Where a second listen starts (s into the audio): REWIND_S after the first words' end by the STT's word
+        timings (at most half the silence its VAD commits after), or None without timings."""
+        end = tr.words_end_s
+        if not isinstance(end, (int, float)) or isinstance(end, bool) or not math.isfinite(end):
+            return None
+        quiet = getattr(self.stt, "silence_s", None)
+        after = REWIND_S
+        if isinstance(quiet, (int, float)) and not isinstance(quiet, bool) and math.isfinite(quiet) and quiet > 0:
+            after = min(REWIND_S, quiet / 2)
+        return max(0.0, end) + after
 
     async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
