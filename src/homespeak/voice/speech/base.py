@@ -3,10 +3,29 @@
 """STT and TTS adapters for the chain brain."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable, Protocol
 
 OnPartial = Callable[[str], Awaitable[None]]
+
+# Where a heard word, or a transcript's words on average, count as unsure (item 264): Scribe's per-word logprob,
+# the log of the probability it gives the word (0 is sure; -1.0 is about 37 %). A first guess until the logged
+# scores show where misheard turns fall; a chain brain's stt block can set its own (unsure_word_logprob,
+# unsure_mean_logprob).
+UNSURE_WORD_LOGPROB = -1.0
+UNSURE_MEAN_LOGPROB = -0.7
+
+
+def tokens(text: str) -> list[str]:
+    """The words of a transcript for matching: no audio-event tags ("(noise)"), punctuation, spacing or case."""
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
+
+
+@dataclass
+class Word:
+    text: str
+    logprob: float | None = None            # the STT's log probability for it, if it gives one
 
 
 @dataclass
@@ -15,6 +34,50 @@ class Transcript:
     end_of_speech: float | None = None      # monotonic time the speech ended (VAD), if known
     words_end_s: float | None = None        # where the last word ended in the audio sent (s), from the STT's own
                                             # word timings, if it gives them (Scribe realtime does)
+    words: list[Word] = field(default_factory=list)     # the words of `text` with their scores, where known
+
+
+def mean_logprob(words: list[Word]) -> float | None:
+    s = [w.logprob for w in words if w.logprob is not None]
+    return sum(s) / len(s) if s else None
+
+
+def _letters(text: str) -> int:
+    """How many letters and digits: what a word and the text it is part of have in common, however each splits
+    words ("Don" "'t" against "Don't") or writes an apostrophe."""
+    return sum(len(t) for t in re.findall(r"[^\W_]+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)))
+
+
+def words_of(words: list[Word], text: str) -> list[Word]:
+    """The scored words that make up `text`, the end of what they transcribe (a wake word taken off its start)."""
+    want = _letters(text)
+    out: list[Word] = []
+    n = 0
+    for w in reversed(words):
+        if n >= want:
+            break
+        k = _letters(w.text)
+        if not k:
+            continue
+        out.append(w)
+        n += k
+    return out[::-1]
+
+
+@dataclass
+class Unsure:
+    """How sure the STT was of a message: its mean logprob and the words under the word floor."""
+    mean: float | None
+    words: list[str]
+    weak: bool                              # under either floor: the brain is told it may be misheard
+
+
+def unsure(words: list[Word], word_floor: float = UNSURE_WORD_LOGPROB,
+           mean_floor: float = UNSURE_MEAN_LOGPROB) -> Unsure:
+    """No scores at all is not unsure: nothing is known either way."""
+    m = mean_logprob(words)
+    low = [w.text for w in words if w.logprob is not None and w.logprob < word_floor]
+    return Unsure(mean=m, words=low, weak=bool(low) or (m is not None and m < mean_floor))
 
 
 class STT(Protocol):

@@ -26,10 +26,11 @@ def test_default_agent_prompt_hash_is_pinned():
     cache). It was the old prompts/system.md byte for byte (1aa0bb6a07a3) until the screen and recipe lines (04e24ed54130, Dec 14), then the endings
     and named-speaker lines from the Dec 14 eval re-record, then the travel rule (#30, Dec 16), then the phone rule (send_to_phone, Dec 16), then the car rule (send_to_car, Dec 16), then "my lamp" without a side of the bed (Dec 17, cache re-keyed),
     then extend_timer and "act only on the newest message" (#90, #71, Dec 21; the re-record waits on G1), then the
-    translation rule (say_translation, #36, Dec 21; the re-record waits on G1)."""
+    translation rule (say_translation, #36, Dec 21; the re-record waits on G1), then the misheard-request rule
+    (ask instead of silence, item 264, Dec 27; the re-record waits on Ryan's approval)."""
     c = load_config(ROOT / "evals/house/voice.yaml", env=ENV)
     assert c.agents.default == "default" and c.agents.devices == {}
-    assert c.prompt_hash == "8fabe0602c29"
+    assert c.prompt_hash == "93210f9ab036"
     assert c.prompt_text.startswith("You are the voice assistant on a bedside nightstand")
 
 

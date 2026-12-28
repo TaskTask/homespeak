@@ -42,6 +42,7 @@ def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None
     if not cfg:
         return None
     from ..speech import elevenlabs
+    from ..speech.base import UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB
     v, model = cfg.get("vendor", "elevenlabs"), cfg.get("model", "scribe_v3_live")
     if v != "elevenlabs":
         raise ValueError(f"unknown stt vendor {v}")
@@ -50,7 +51,11 @@ def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None
     return elevenlabs.ScribeRealtimeSTT(model=model, silence_s=float(cfg.get("silence_s", 0.5)),
                                         keyterms=merge_keyterms(cfg.get("keyterms"),
                                                                 None if cfg.get("sound_keyterms") is False
-                                                                else extra_keyterms))
+                                                                else extra_keyterms),
+                                        unsure_word_logprob=float(cfg.get("unsure_word_logprob",
+                                                                          UNSURE_WORD_LOGPROB)),
+                                        unsure_mean_logprob=float(cfg.get("unsure_mean_logprob",
+                                                                          UNSURE_MEAN_LOGPROB)))
 
 
 def make_tts(cfg: dict[str, Any] | None) -> TTS | None:

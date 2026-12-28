@@ -58,6 +58,10 @@ class Turn:
     # The first exchange of a wake with a pre-roll: its audio starts at the wake word's end, so a commit inside the
     # wake's own time is the wake word whatever it was heard as (chain.WAKE_TAIL_S).
     wake_lead: bool = False
+    # Someone started this exchange on purpose (a wake's or a tap's first exchange, a press of the web page's mic),
+    # not a follow-up window or an alert's open mic: only then does a message the STT was unsure of come with a
+    # note asking the model to check (chain.hearing_note), so room noise in an open mic is never answered.
+    woken: bool = False
 
     @property
     def conversation(self) -> Conversation:

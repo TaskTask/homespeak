@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1329,19 +1330,21 @@ class TimedSTT(RecordingSTT):
 
     word_timings = True
 
-    def __init__(self, texts, reads, words_end=()):
+    def __init__(self, texts, reads, words_end=(), scores=()):
         super().__init__(texts)
         self.reads = list(reads)
         self.words_end = list(words_end)     # the STT's word timings per answer (None: it gives none)
+        self.scores = list(scores)           # each answer's words and their logprobs: [(text, logprob)]
         self.asked: list[bool] = []          # whether each listen asked for word timings
 
     async def transcribe(self, audio, on_partial, timings=False):
-        from homespeak.voice.speech.base import Transcript
+        from homespeak.voice.speech.base import Transcript, Word
         self.asked.append(timings)
         self.n = self.reads.pop(0) if self.reads else None
         tr = await super().transcribe(audio, on_partial)
         return Transcript(tr.text, end_of_speech=time.monotonic(),
-                          words_end_s=self.words_end.pop(0) if self.words_end else None)
+                          words_end_s=self.words_end.pop(0) if self.words_end else None,
+                          words=[Word(t, lp) for t, lp in (self.scores.pop(0) if self.scores else [])])
 
 
 async def wake_turn(hub, sat, frames=100, **wake):
@@ -1440,7 +1443,7 @@ async def test_the_word_timings_decide_over_a_noisy_vad(cfg, services, toolset):
     sat, link = await connect(hub)
     await wake_turn(hub, sat)
     await asyncio.wait_for(hub.turn_done.wait(), 3)
-    assert len(stt.got) == 2 and stt.asked == [True, False]          # only the first listen waits for timings
+    assert len(stt.got) == 2 and stt.asked == [True, False]          # the first listen needs where its words ended
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Play some jazz.")
 
 
@@ -1468,6 +1471,138 @@ async def test_a_request_read_in_a_burst_is_not_the_wake_tail(cfg, services, too
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert len(stt.got) == 1
     assert hub.llm.requests[0]["messages"][-1]["text"].endswith("Pause.")
+
+
+async def test_dec_27_20_42_a_misheard_request_tells_the_model_it_may_be_misheard(cfg, services, toolset):
+    """Item 264, Satellite1 Dec 27 2026 20:42:24 UTC, the ocean sound playing: partials "Brown", "Top"; the first
+    listen committed "Top." (the start of "stop", its "s" lost) ending 0.22 s in, inside the wake word's time, and
+    the second heard "Tap for sound." The model got just that, said nothing, and the missed cue played. Now it is
+    told the words were unsure, which ones, and what was heard before them."""
+    stt = TimedSTT(["Top.", "Tap for sound."], [40, 0], [0.22, 1.4],
+                   [[("Top.", -1.6)], [("Tap", -2.3), ("for", -0.9), ("sound.", -0.4)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stop the sound?"), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2
+    msg = hub.llm.requests[0]["messages"][-1]["text"]
+    assert msg.endswith('[Speech recognition was unsure of this message, so it may be misheard; least sure of: '
+                        '"Tap"; just before it, it heard "Top.", taken as the end of the wake word.]\nTap for sound.')
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.heard == "Tap for sound." and rec.reply == "Stop the sound?"
+    assert rec.hearing == [{"words": [["Tap", -2.3], ["for", -0.9], ["sound.", -0.4]], "mean": -1.2,
+                            "unsure": ["Tap"], "weak": True, "dropped": "Top."}]
+    assert not rec.wake.get("missed_cue")                       # a short question, not the missed cue
+
+
+async def test_dec_27_20_46_a_sure_request_after_the_wake_tail_is_sent_as_it_was(cfg, services, toolset):
+    """Item 264, 20:46:17 UTC: the same "Top." inside the wake word's time, then "Stop the sound." heard surely:
+    the model gets the request alone, as before (the first words dropped, no note)."""
+    stt = TimedSTT(["Top.", "Stop the sound."], [40, 0], [0.22, 1.5],
+                   [[("Top.", -1.6)], [("Stop", -0.05), ("the", -0.02), ("sound.", -0.1)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stopped."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    msg = hub.llm.requests[0]["messages"][-1]["text"]
+    assert msg.endswith("Stop the sound.") and "Speech recognition" not in msg and "Top" not in msg
+    assert hub.turnlog.recent(1)[0].hearing[0]["weak"] is False
+
+
+async def test_a_command_said_straight_after_the_wake_word_is_kept(cfg, services, toolset):
+    """Item 264: "Stop." heard surely inside the wake word's time is the request's start, not the wake word's end
+    (which came back as "Yes.", "This.", "Brown.", "Top."): the second listen's words are joined on."""
+    stt = TimedSTT(["Stop.", "The sound."], [40, 0], [0.22, 1.2],
+                   [[("Stop.", -0.1)], [("The", -0.1), ("sound.", -0.2)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stopped."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(stt.got) == 2
+    assert hub.llm.requests[0]["messages"][-1]["text"].endswith("\n\nStop. The sound.")
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.heard == "Stop. The sound." and rec.hearing[0]["words"] == [["Stop.", -0.1], ["The", -0.1],
+                                                                             ["sound.", -0.2]]
+
+
+async def test_a_kept_command_word_and_only_noise_after_it_is_a_bare_stop(cfg, services, toolset):
+    """agy on #213: "Stop." kept, then the second listen hears only "(noise)": the request is "Stop.", which the
+    hub ends itself (stopping the sound), not "Stop. (noise)" sent to the model."""
+    stt = TimedSTT(["Stop.", "(noise)"], [40, 0], [0.22, None], [[("Stop.", -0.1)], []])
+    hub = preroll_hub(cfg, services, toolset, stt, [])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert hub.turnlog.recent(1)[0].heard == "Stop." and hub.llm.requests == []
+
+
+async def test_a_command_word_without_scores_stays_the_wake_tail(cfg, services, toolset):
+    """agy on #213: with no logprobs (the timings never came) nothing says "Stop." was heard surely."""
+    stt = TimedSTT(["Stop.", "Play some jazz."], [40, 0], [0.22, 1.9])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Playing."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    msg = hub.llm.requests[0]["messages"][-1]["text"]
+    assert msg.endswith("\n\nPlay some jazz.") and "Stop" not in msg
+
+
+async def test_a_command_after_the_wake_word_in_one_commit_is_scored_on_its_own(cfg, services, toolset):
+    """"Hey Jarvis, stop." in one commit inside the wake's time: the wake word's words, unsure, are not the
+    command's; "stop." heard surely is kept."""
+    stt = TimedSTT(["Hey Jarvis, stop.", "The sound."], [40, 0], [0.22, 1.2],
+                   [[("Hey", -2.5), ("Jarvis,", -2.0), ("stop.", -0.1)], [("The", -0.1), ("sound.", -0.2)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Stopped."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    msg = hub.llm.requests[0]["messages"][-1]["text"]
+    assert msg.endswith("\n\nStop. The sound.") and "Speech recognition" not in msg
+
+
+async def test_an_open_mic_gets_no_hearing_note(cfg, services, toolset):
+    """agy on #213: in a follow-up window (or an alert's open mic) room noise heard as a word, unsure, is not
+    answered with "Sorry, what was that?", which would open another window: the scores are kept, no note."""
+    from homespeak.voice.brains.base import Turn
+    from homespeak.voice.speech.base import Transcript, Word
+
+    class OneSTT:
+        name = "one"
+
+        async def transcribe(self, audio, on_partial, timings=False):
+            async for _ in audio:
+                pass
+            return Transcript("Tap.", words=[Word("Tap.", -2.2)])
+
+    async def frames():
+        yield speech_frame()
+
+    llm = ScriptedLLM([[DONE], [DONE]])
+    brain = ChainBrain("t", "S", llm, OneSTT(), None)
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+    for woken in (False, True):
+        turn = Turn(id="t", device=SimpleNamespace(name="d"), tools=toolset, tool_ctx=SimpleNamespace(
+            conversation=SimpleNamespace(user_text="")), emit=emit, audio_in=frames(), speak=False, woken=woken)
+        await brain.run_turn(turn)
+    texts = [r["messages"][-1]["text"] for r in llm.requests]
+    assert texts[0] == "Tap." and texts[1].startswith("[Speech recognition was unsure")
+    assert [e.data["weak"] for e in events if e.kind == "heard_scores"] == [True, True]
+
+
+async def test_an_unsure_command_word_in_the_wake_time_is_still_the_wake_tail(cfg, services, toolset):
+    """A "Stop." Scribe was unsure of may be the wake word's end misheard: dropped, as before."""
+    stt = TimedSTT(["Stop.", "Play some jazz."], [40, 0], [0.22, 1.9],
+                   [[("Stop.", -1.8)], [("Play", -0.1), ("some", -0.1), ("jazz.", -0.2)]])
+    hub = preroll_hub(cfg, services, toolset, stt, [[text("Playing."), DONE]])
+    sat, link = await connect(hub)
+    await wake_turn(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    msg = hub.llm.requests[0]["messages"][-1]["text"]
+    assert msg.endswith("\n\nPlay some jazz.") and "Stop" not in msg
+    assert hub.turnlog.recent(1)[0].hearing[0]["dropped"] == "Stop."
 
 
 async def test_push_to_talk_has_no_wake_tail(cfg, services, toolset):

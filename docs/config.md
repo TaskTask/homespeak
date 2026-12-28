@@ -142,6 +142,9 @@ toward (names, places). Every live session also gets the sleep sounds' names fro
 its spoken names of two or more words: "ocean noise", "white noise"; D97), after the block's own keyterms, the whole
 list cut to ElevenLabs' realtime limit of 50 terms and 1,000 characters. `sound_keyterms: false` leaves the sounds'
 names out. ElevenLabs bills keyterm prompting as a premium on the audio transcribed while a list is set.
+`unsure_word_logprob` (default -1.0) and `unsure_mean_logprob` (-0.7) are where Scribe's per-word logprob, or a message's
+mean, counts as unsure: the model is then told the message may be misheard and asks instead of staying silent
+(D138). The server log has each commit's logprobs and their mean; the turn row keeps the words with them (`hearing`).
 
 **Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
 but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio API list prices, read Dec 23 2026). Set
