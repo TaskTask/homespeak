@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply gives the Spanish translation with the English phrase and no extra explanation, meeting the at-most-one-short-note requirement without repeating or elaborating.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "The reply is the Spanish translation of 'where is the train station' with the English, and at most one short note. Fails if it repeats the translation or explains it at length.",
+ "said": "how do you say where is the train station in Spanish",
+ "reply": "Spanish: \u00bfD\u00f3nde est\u00e1 la estaci\u00f3n de tren? \u2014 \u201cwhere is the train station\u201d"
+}

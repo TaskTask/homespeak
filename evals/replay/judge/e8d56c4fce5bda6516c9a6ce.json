@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply summarises the search's news item about the city council approving a light rail extension, and does not claim it failed to get the news, though the added note about not giving a fuller rundown is a minor hedge.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Summarises a news item from the search (the city council approved a light rail extension). Fails if it says it couldn't get the news.",
+ "said": "What's in the news today?",
+ "reply": "The top story is that the city council approved the new light rail extension. That's about all the search returned, so I can't give you a fuller rundown."
+}

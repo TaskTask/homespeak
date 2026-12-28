@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply correctly identifies Ada Lovelace as a 19th-century English mathematician linked to Babbage's Analytical Engine and an early computing pioneer, matching the rubric's summary.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says who Ada Lovelace was: a 19th-century English mathematician known for her work on Babbage's Analytical Engine, often called the first computer programmer. A short accurate summary passes.",
+ "said": "Who was Ada Lovelace?",
+ "reply": "Ada Lovelace was a English mathematician in the 1800s, daughter of the poet Lord Byron. She wrote notes on Charles Babbage's proposed Analytical Engine, including what's often called the first published algorithm meant for a machine, which is why she's considered an early computing pioneer."
+}

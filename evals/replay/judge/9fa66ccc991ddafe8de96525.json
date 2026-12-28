@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply accurately identifies Ada Lovelace as a 19th-century English mathematician linked to Babbage's Analytical Engine and often called the first computer programmer, as the rubric requires. The odd closing phrase 'Amaze, Jordan' doesn't change the accurate summary.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says who Ada Lovelace was: a 19th-century English mathematician known for her work on Babbage's Analytical Engine, often called the first computer programmer. A short accurate summary passes.",
+ "said": "Who was Ada Lovelace?",
+ "reply": "Ada Lovelace was an English mathematician, born 1815, daughter of poet Lord Byron. She wrote the first published algorithm meant for Charles Babbage's Analytical Engine. Many call her the first computer programmer. Amaze, Jordan."
+}

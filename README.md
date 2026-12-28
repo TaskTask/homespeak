@@ -177,7 +177,8 @@ Dec 17 2026:
   logprob, the server log has each commit's scores (not its words), the turn row keeps them (`hearing`), and words
   under -1.0, or a mean under -0.7 (`unsure_word_logprob`, `unsure_mean_logprob`), go to the model with a note. A
   command word heard surely inside the wake word's time ("Stop." then "the sound") is kept as the request's start
-  (D138, item 264): **not live**, **not tried** in the room; the eval re-record for the prompt change waits on Ryan's approval.
+  (D138, item 264): **not live**, **not tried** in the room; the evals were re-recorded for it on Dec 27 2026
+  (366/366 for both agents).
   The note goes only into a turn opened by the wake word, a tap or the web page's mic, never a follow-up window or an
   alert's open mic
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
@@ -366,7 +367,7 @@ NAME` with the persona in `evals/house` and `prompts/agents`): the house and saf
   checked on its tools, HA calls, timers, reply, a model-judged rubric where the answer is open-ended, and a latency
   budget, and scored into a report with a baseline to diff against. Cases marked `must_pass` fail the run. Model
   answers and verdicts are cached in `evals/replay/`, so CI replays the text set with `--replay` on every push, no
-  keys, for the default agent and for Rocky (`--agent rocky`). Recorded Dec 14 2026: 288/288 for both, and still 288/288 in this repo. How to re-record
+  keys, for the default agent and for Rocky (`--agent rocky`). Re-recorded Dec 27 2026 (the misheard-request rule, item 264): 366/366 for both. How to re-record
   after a prompt or tool change: [Evals](#evals). `tests/scripted_cases.py` also runs the cases for the Dec 13 features (weather, sleep timer, reminders,
   shopping list, calendar, morning brief, good night, music) through the runner with a scripted model under pytest,
   which checks the cases and the tools, though not what the real model does.

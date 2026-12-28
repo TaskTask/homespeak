@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the Seahawks won 24 to 17, matching the rubric, and does not claim it couldn't find out the result; the extra note about tonight's game is minor.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the Seahawks won, 24 to 17. Fails if it says it couldn't find out.",
+ "said": "did the Seahawks win",
+ "reply": "The Seahawks won 24 to 17 on Sunday. I didn't find a game result for tonight."
+}
