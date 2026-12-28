@@ -332,6 +332,25 @@ async def test_a_whole_api_token_turns_updates_back_on_after_a_move(tmp_path, mo
     r = await api.put("/api/firmware/settings", json={"device": "no-such-device", "updates": True},
                       headers={"Authorization": f"Bearer {whole}"})
     assert r.status == 404
+    for bad in ({"device": "voice-left"}, {"device": "voice-left", "updates": "true"},
+                {"device": "voice-left", "updates": 1}, {"device": "voice-left", "update": True}):
+        r = await api.put("/api/firmware/settings", json=bad, headers={"Authorization": f"Bearer {whole}"})
+        assert r.status == 400, bad
+    assert updates() == {"updates": False} and st.history(str(DEVICES_FILE))[0]["who"] == "api:ci"
+    for method in ("GET", "POST", "DELETE"):                 # only PUT, as the page does
+        r = await api.request(method, "/api/firmware/settings", json=on, headers={"Authorization": f"Bearer {whole}"})
+        assert r.status == 403, method
+    assert updates() == {"updates": False}
+
+    # A person signed in on the page: the same call, with the page's CSRF token, and refused without it.
+    r = await api.post("/api/login", json={"password": "pw"}, headers={"X-Homespeak": "1"})
+    assert r.status == 200
+    page = {"X-Homespeak": "1", "X-CSRF-Token": (await r.json())["csrf"]}
+    r = await api.put("/api/firmware/settings", json=on, headers={"X-Homespeak": "1"})
+    assert r.status == 403 and updates() == {"updates": False}
+    r = await api.put("/api/firmware/settings", json=on, headers=page)
+    assert r.status == 200 and updates() == {"updates": True}
+    assert st.history(str(DEVICES_FILE))[0]["who"] == "admin"
 
 
 async def test_a_job_waits_for_quiet_then_follows_the_device_to_confirmed(jobs, tmp_path):

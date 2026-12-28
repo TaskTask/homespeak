@@ -978,10 +978,14 @@ class Core:
         who = str(req.get("user") or "")
         if not who:
             raise web.HTTPUnauthorized(text="sign in")
+        if who.startswith("api:") and "*" not in (req.get("scopes") or set()):
+            raise web.HTTPForbidden(text="only a whole-API token can change firmware settings")   # the guard's too
         b = await _json_object(req)
         device = str(b.get("device") or "")
         self._device_or_404(device)
-        updates = b.get("updates") if isinstance(b.get("updates"), bool) else None
+        updates = b.get("updates")
+        if not isinstance(updates, bool):
+            raise web.HTTPBadRequest(text='"updates" must be true or false')
         entry = self.store.set_device_firmware(device, who, updates=updates)
         log.info("firmware settings for %s by %s: updates %s", device, who, updates)
         return web.json_response({"ok": True, "saved": entry})
@@ -1049,6 +1053,7 @@ class Core:
 
     async def firmware_check(self, req: web.Request) -> web.Response:
         """Check now: poll the releases (at most once a minute; the poller does it hourly anyway)."""
+        self._people_only(req)
         if time.time() - (self.firmware.checked_at or 0) >= 60:
             await self.firmware.refresh()
         return web.json_response({"ok": not self.firmware.error, **self.firmware.status()})

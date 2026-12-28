@@ -244,8 +244,8 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
   - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
     new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
   - `PUT /api/firmware/settings {device, updates}` sets the device's `firmware:` block in devices.yaml.
-    A whole-API token can call it too (D133, Dec 28 2026); API tokens can't reach any other `/api/firmware/` path
-    (`TOKEN_DENIED`). Saving a device onto another voice id or screen turns its updates off (D133) until a person
+    A whole-API token can call it too (D133, Dec 28 2026). Besides it and `POST /api/firmware/update`, API tokens
+    can't reach any `/api/firmware/` path (`TOKEN_DENIED`). Saving a device onto another voice id or screen turns its updates off (D133) until a person
     or a whole-API token turns them on again here, and a token can't restore a devices.yaml that changes a device's
     updates.
 - **Homespeak, voice** (`voice/firmware.py`).
