@@ -388,11 +388,13 @@ def test_a_screens_readings_become_illuminance_and_backlight_entities():
     assert c["illuminance"]["default_entity_id"] == "sensor.nightstand_6cafc0_illuminance"
     assert (c["illuminance"]["device_class"], c["illuminance"]["unit_of_measurement"],
             c["illuminance"]["state_class"]) == ("illuminance", "lx", "measurement")
-    assert c["illuminance"]["value_template"] == "{{ value_json.lux }}"
+    # a state without the key (after a restart, before the first reading) renders as None, not a template error
+    assert c["illuminance"]["value_template"] == "{{ value_json.get('lux') }}"
     assert c["backlight"]["default_entity_id"] == "sensor.nightstand_6cafc0_backlight"
     assert c["backlight"]["unit_of_measurement"] == "%"
-    # a screen that isn't a voice device gets Wi-Fi signal once it sends one
+    # a screen that isn't a voice device gets Wi-Fi signal once it sends one, but still no Last restart
     assert c["wifi_signal"]["unit_of_measurement"] == "dBm"
+    assert "last_restart" not in c
     assert ha_mqtt.state(d)["lux"] == 12.35 and ha_mqtt.state(d)["backlight"] == 40
     # none sent: no entity, nothing in the state
     bare = devices_from(None, bedroom(legacy=""))[0]
@@ -409,7 +411,7 @@ def test_the_screens_live_rssi_wins_over_the_voice_hellos():
 def test_the_readings_take_over_the_old_panels_entities():
     # unique IDs nightstand_dev_lux / nightstand_dev_brightness, entities sensor.nightstand_dev_illuminance and
     # sensor.nightstand_dev_backlight (D127)
-    devs = devices_from(None, with_sensors(bedroom(), lux=3.5, backlight=20))
+    devs = devices_from(None, with_sensors(bedroom(), lux=3.5, backlight=20, rssi=-60))
     assert legacy_topics(devs) == ["homeassistant/sensor/nightstand_dev_firmware/config",
                                    "homeassistant/sensor/nightstand_dev_lux/config",
                                    "homeassistant/sensor/nightstand_dev_brightness/config"]
@@ -431,9 +433,12 @@ async def test_a_reading_arriving_later_is_migrated_then():
     await pub.connected(devices_from(None, bedroom()))
     n = len(broker.out)
     await pub.update(devices_from(None, with_sensors(bedroom(), lux=3.5)))
-    later = [(t, p) for t, p, _r in broker.out[n:] if t.startswith("homeassistant/sensor/")]
-    assert later == [("homeassistant/sensor/nightstand_dev_lux/config", '{"migrate_discovery": true}'),
-                     ("homeassistant/sensor/nightstand_dev_lux/config", "")]
+    later = [(t, p) for t, p, _r in broker.out[n:] if t.startswith("homeassistant/")]
+    assert [t for t, _p in later] == ["homeassistant/sensor/nightstand_dev_lux/config",
+                                      "homeassistant/device/homespeak_nightstand_6cafc0/config",
+                                      "homeassistant/sensor/nightstand_dev_lux/config"]
+    assert later[0][1] == '{"migrate_discovery": true}' and later[2][1] == ""
+    assert "nightstand_dev_lux" in json.loads(later[1][1])["cmps"]       # migrate, the device with it, then clear
     assert json.loads(broker.last("homespeak/nightstand_6cafc0/state"))["lux"] == 3.5
 
 
@@ -458,8 +463,21 @@ async def test_the_dead_band_holds_small_and_quick_changes():
     assert (s["lux"], s["rssi"]) == (160.0, -72)                                # 5 min on, any change goes
     s = await at(40, lux=0.0, backlight=0)
     assert (s["lux"], s["backlight"]) == (0.0, 0)                               # going dark
+    s = await at(40, lux=0.05, backlight=1, rssi=-75)
+    assert (s["lux"], s["backlight"], s["rssi"]) == (0.0, 1, -75)               # under 0.1 lx held; a point, 3 dB go
+    s = await at(40, lux=0.1)
+    assert s["lux"] == 0.1
+    s = await at(40, lux=0.2)
+    s = await at(40, lux=0.3)
+    assert s["lux"] == 0.3                                                      # 0.3 - 0.2 is a whole 0.1 lx
     # the screen drops: its last readings stay
     clock.t += 1
     await pub.update(devices_from(None, bedroom(legacy="")))
     s = json.loads(broker.last("homespeak/nightstand_6cafc0/state"))
-    assert (s["lux"], s["backlight"], s["rssi"]) == (0.0, 0, -72)
+    assert (s["lux"], s["backlight"], s["rssi"]) == (0.3, 1, -75)
+
+
+def test_readings_count_only_while_protocol_2_is_wanted():
+    doc = with_sensors(screens(protocol="1.0", wanted="1.0"), lux=5.0, backlight=30, rssi=-80)
+    d = devices_from(VOICE, doc)[0]
+    assert (d.lux, d.backlight, d.rssi) == (None, None, -61)       # the voice hello's RSSI, not a stale one

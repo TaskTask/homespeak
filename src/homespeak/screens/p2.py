@@ -612,7 +612,7 @@ SENSOR_LUX, SENSOR_BACKLIGHT, SENSOR_RSSI, SENSOR_UPTIME = 1, 2, 3, 4
 def sensor_reading(msg):
     """`[40, kind, value]` as (our key, value), or None for a kind this server doesn't know or a value out of range
     (ignored, so firmware can add kinds)."""
-    if len(msg) < 3 or not isinstance(msg[1], int) or not isinstance(msg[2], int):
+    if len(msg) < 3 or any(not isinstance(x, int) or isinstance(x, bool) for x in msg[1:3]):
         return None
     kind, v = msg[1], msg[2]
     if kind == SENSOR_LUX and 0 <= v <= 20_000_000:          # the VEML7700 reads up to about 120 klx

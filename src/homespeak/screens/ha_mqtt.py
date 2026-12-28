@@ -57,7 +57,7 @@ MIGRATE_SETTLE_S = 30.0      # after the new discovery, before clearing the old 
 MIGRATE = json.dumps({"migrate_discovery": True})
 DAMP_MIN_S = 30.0            # a reading changes in HA at most this often
 DAMP_REFRESH_S = 300.0       # and after this long any change goes, however small
-# The readings held by the dead band: (relative step, absolute step); a change smaller than both is held.
+# The readings held by the dead band: (relative step, absolute step); a change smaller than either is held.
 DAMP = {"lux": (0.10, 0.1), "backlight": (0.0, 1), "rssi": (0.0, 3)}
 # The entities protocol 1.0 firmware published for itself (homespeak-hardware board/net.cpp), by our component key:
 # (its unique ID and discovery topic suffix after `<panel>_`, the entity ID suffix HA gave it from its name).
@@ -135,7 +135,8 @@ def devices_from(voice: dict[str, Any] | None, screens: dict[str, Any] | None) -
         dev.panel = str(s.get("ha_legacy_panel") or "")
         dev.page = str(s.get("page") or "")
         dev.connected = dev.connected or up
-        sensors = s.get("sensors") if isinstance(s.get("sensors"), dict) else {}
+        # readings only while protocol 2 is wanted: on 1.0 the firmware publishes its own
+        sensors = s.get("sensors") if p2 and isinstance(s.get("sensors"), dict) else {}
         lux, backlight, srssi = sensors.get("lux"), sensors.get("backlight"), sensors.get("rssi")
         if isinstance(lux, (int, float)) and not isinstance(lux, bool):
             dev.lux = float(lux)
@@ -184,6 +185,7 @@ def _components(d: Device) -> dict[str, Any]:
                                      f"sensor.{base}_wifi_signal", device_class="signal_strength",
                                      unit_of_measurement="dBm", state_class="measurement",
                                      entity_category="diagnostic")
+    if d.voice:
         cmps["last_restart"] = entity("sensor", "last_restart", "Last restart", "{{ value_json.reset }}",
                                       f"sensor.{base}_last_reset", icon="mdi:restart-alert",
                                       entity_category="diagnostic")
@@ -191,11 +193,11 @@ def _components(d: Device) -> dict[str, Any]:
         cmps["page"] = entity("sensor", "page", "Page", "{{ value_json.page }}", f"sensor.{base}_page",
                               icon="mdi:page-layout-body")
     if d.lux is not None:
-        cmps["illuminance"] = entity("sensor", "illuminance", "Illuminance", "{{ value_json.lux }}",
+        cmps["illuminance"] = entity("sensor", "illuminance", "Illuminance", "{{ value_json.get('lux') }}",
                                      f"sensor.{base}_illuminance", device_class="illuminance",
                                      unit_of_measurement="lx", state_class="measurement")
     if d.backlight is not None:
-        cmps["backlight"] = entity("sensor", "backlight", "Backlight", "{{ value_json.backlight }}",
+        cmps["backlight"] = entity("sensor", "backlight", "Backlight", "{{ value_json.get('backlight') }}",
                                    f"sensor.{base}_backlight", unit_of_measurement="%", state_class="measurement",
                                    icon="mdi:brightness-percent")
     return cmps
@@ -285,7 +287,7 @@ class HAPublisher:
         if value == old:
             return old
         rel, step = DAMP[key]
-        moved = abs(value - old) >= max(rel * abs(old), step)
+        moved = abs(value - old) >= max(rel * abs(old), step) - 1e-9     # 0.3 - 0.2 is a whole 0.1 lx
         if since >= DAMP_MIN_S and (moved or since >= DAMP_REFRESH_S):
             self._held[(name, key)] = (value, now)
             return value

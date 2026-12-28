@@ -708,7 +708,15 @@ async def test_sensor_readings_from_a_screen_not_on_protocol_2_are_ignored(tmp_p
     assert eng.status()["screens"][0]["sensors"] == {}
 
 
+async def test_a_release_drops_the_readings(tmp_path):
+    eng, bus, link = await linked(tmp_path)
+    await eng.p2_message("voice_dev", p2.cbor([p2.SENSOR, p2.SENSOR_BACKLIGHT, 40]))
+    await eng.p2_release("voice_dev")
+    assert eng.status()["screens"][0]["sensors"] == {}
+
+
 def test_sensor_reading_kinds():
     assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_LUX, 12000000]) == ("lux", 120000.0)
     assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_UPTIME, 42]) == ("uptime", 42)
     assert p2.sensor_reading([p2.SENSOR, p2.SENSOR_RSSI, -128]) is None
+    assert p2.sensor_reading([p2.SENSOR, True, True]) is None

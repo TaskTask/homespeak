@@ -1217,6 +1217,7 @@ class ScreenEngine:
             return
         await link.send_raw(p2.msg_release())
         link.active = False
+        (self.live.get(name) or {}).pop("sensors", None)   # its readings were protocol 2's
         log.info("%s: released to protocol 1.0", name)
 
     async def p2_message(self, name: str, data: bytes) -> None:
