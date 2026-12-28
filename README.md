@@ -171,7 +171,13 @@ Dec 17 2026:
   "resume" while the music plays says it is already playing (#209): server **live** since Dec 26 2026 14:33
   (`sha-105bad3`). Where the words started is now taken from Scribe's word timings (`include_timestamps`, up to 0.3 s
   wait after the commit), not the energy VAD, which never saw quiet in a room above -50 dB, with the wake word's tail
-  at 0.45 s of audio (#212): server **live** since Dec 26 2026 21:59 (`sha-8677839`), **not tried** in the room yet
+  at 0.45 s of audio (#212): server **live** since Dec 26 2026 21:59 (`sha-8677839`), **not tried** in the room yet.
+  A request the speech to text was unsure of ("stop the sound" heard as "Tap for sound" over the ocean sound, Dec 27
+  2026) gets a short question ("Stop the sound?") instead of silence: every Scribe session asks for each word's
+  logprob, the server log has each commit's scores (not its words), the turn row keeps them (`hearing`), and words
+  under -1.0, or a mean under -0.7 (`unsure_word_logprob`, `unsure_mean_logprob`), go to the model with a note. A
+  command word heard surely inside the wake word's time ("Stop." then "the sound") is kept as the request's start
+  (D138, item 264): **not live**, **not tried** in the room; the eval re-record for the prompt change waits on Ryan's approval
 - Music on Homespeak's own devices ([plan](docs/plans/2026-12-22-music-on-every-device.md), D120): one Music
   Assistant player per device with a speaker, protocol 1.9 (`caps.media`, `media.*`), the format picked per device
   (FLAC 48 kHz, MP3 320 on a weak link), the stream passed on under Homespeak's own origin, music and sleep sounds

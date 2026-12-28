@@ -17,7 +17,8 @@ import time
 from typing import Any, Callable
 
 from ..protocol import FRAME_BYTES
-from ..speech.base import STT, TTS, Transcript, tts_usage
+from ..speech.base import (STT, TTS, UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB, Transcript, Unsure, Word, tokens,
+                           tts_usage, unsure, words_of)
 from .base import (LeadStrip, TagStrip, Turn, TurnEvent, WorkingCue, quiet_round, run_tool_calls, split_sentences,
                    strip_tags)
 from .llm import LLM
@@ -40,6 +41,25 @@ KEEP_AHEAD_S = 1.0
 # word timings some slack. A short request said with no pause that ends inside it waits for the second listen,
 # then is the request. Only on a wake's first exchange with a pre-roll (Turn.wake_lead).
 WAKE_TAIL_S = 0.45
+# A first commit inside the wake's time that is only these words, heard surely, is a request said straight after
+# the wake word, not the wake word's end ("Stop.", item 264): the second listen still runs, for the rest of it
+# ("... the sound"), and what it hears is joined on. The wake word's end came back as "Yes.", "This.", "Brown.",
+# "Top." (Dec 26-27 2026), never one of these.
+COMMAND_WORDS = frozenset({"stop", "pause", "cancel", "quiet", "silence", "enough", "snooze", "dismiss", "resume",
+                           "unpause", "skip", "next", "previous", "louder", "softer", "quieter", "mute", "unmute"})
+
+
+def hearing_note(u: Unsure, dropped: str = "") -> str:
+    """For the model, before a message the STT was unsure of (item 264): that it may be misheard, the words it was
+    least sure of, and the first words taken as the wake word's end, which may have been part of the request."""
+    if not u.weak:
+        return ""
+    note = "[Speech recognition was unsure of this message, so it may be misheard"
+    if u.words:
+        note += "; least sure of: " + ", ".join(f'"{w}"' for w in u.words)
+    if dropped:
+        note += f'; just before it, it heard "{dropped}", taken as the end of the wake word'
+    return note + ".]"
 # Spoken if the last round still gives no words (the model asked for tools anyway, or said nothing).
 OUT_OF_STEPS = "Sorry, that took more steps than I can do at once, so I couldn't finish it."
 # Said in the agent's voice when a tool round is slow and the model said nothing before it (#59), or when nothing
@@ -157,6 +177,7 @@ class ChainBrain:
     async def run_turn(self, turn: Turn) -> list[dict[str, Any]]:
         # ---- hear
         t_heard = time.monotonic()           # a text turn's "end of speech": when it came
+        note = ""                            # how sure the STT was, for the model (hearing_note)
         if turn.text is not None:
             text = turn.text.strip()
             await turn.emit(TurnEvent("heard_final", {"text": text}))
@@ -173,6 +194,7 @@ class ChainBrain:
                 tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial,
                                             timings=audio is not None and turn.wake_lead)
                 text = tr.text
+                dropped = ""                     # the first words, taken as the wake word's end
                 if audio is not None:
                     text = turn.clean_text(text)
                     # where the words ended in the audio: the STT's word timings, else the frames read by its end
@@ -190,16 +212,28 @@ class ChainBrain:
                         # wake's own time): what comes next is the request
                         first = text
                         await turn.emit(TurnEvent("listen_again", {}))     # the hub's no-words cap starts over
+                        first_tr = tr
                         tr = await self._transcribe(meters, audio.frames(), partial)
                         text = turn.clean_text(tr.text)
                         if tail and not tr.text.strip():
                             # nothing more was said: it was a short request after all ("Hey Jarvis, yes"); its
                             # end of speech is now, not before the wait (the working cue counts from it)
-                            tr, text = Transcript(first), first
+                            tr, text = Transcript(first, words=words_of(first_tr.words, first)), first
+                        elif tail and self._command(first, first_tr):
+                            # "Stop." said straight after the wake word, then "the sound": one request (item 264)
+                            log.info("%s: the first words are a command, not the wake word's end: kept",
+                                     turn.device.name)
+                            words = words_of(first_tr.words, first) + words_of(tr.words, text)
+                            text = f"{first} {text}".strip()
+                            tr = Transcript(text, end_of_speech=tr.end_of_speech, words_end_s=tr.words_end_s,
+                                            words=words)
+                        elif tail:
+                            dropped = first
                     audio.close()
                 t_heard = tr.end_of_speech or time.monotonic()
                 await turn.emit(TurnEvent("end_of_speech", {}, t=t_heard))
                 await turn.emit(TurnEvent("heard_final", {"text": text}))
+                note = await self._scores(turn, tr, text, dropped)
             finally:
                 for m in meters:
                     try:
@@ -212,7 +246,8 @@ class ChainBrain:
         turn.conversation.user_text = text
 
         # ---- think and speak
-        user_text = f"{turn.context}\n\n{text}" if turn.context else text
+        heard = f"{note}\n{text}" if note else text
+        user_text = f"{turn.context}\n\n{heard}" if turn.context else heard
         added: list[dict[str, Any]] = [{"role": "user", "text": text}]
         messages = list(turn.history) + [{"role": "user", "text": user_text}]
         tools = turn.tools.for_brain(self.name)
@@ -341,6 +376,32 @@ class ChainBrain:
                     pass
         await turn.emit(TurnEvent("reply_done", {"text": " ".join(reply_parts), **({"quiet": True} if quiet else {})}))
         return added
+
+    def _floors(self) -> tuple[float, float]:
+        return (float(getattr(self.stt, "unsure_word_logprob", UNSURE_WORD_LOGPROB)),
+                float(getattr(self.stt, "unsure_mean_logprob", UNSURE_MEAN_LOGPROB)))
+
+    def _command(self, first: str, tr: Transcript) -> bool:
+        """The first words are only command words ("Stop.", "Pause, pause"), and not heard unsurely."""
+        t = tokens(first)
+        if not t or len(t) > 3 or not all(w in COMMAND_WORDS for w in t):
+            return False
+        return not unsure(words_of(tr.words, first), *self._floors()).weak
+
+    async def _scores(self, turn: Turn, tr: Transcript, text: str, dropped: str) -> str:
+        """How sure the STT was of the words the model gets: into the turn log (the words and their logprobs, with
+        the transcript's other text), and the note the model reads before them when they are weak."""
+        words: list[Word] = words_of(tr.words, text) if text else []
+        u = unsure(words, *self._floors())
+        if words or dropped:
+            await turn.emit(TurnEvent("heard_scores", {
+                "words": [[w.text, None if w.logprob is None else round(w.logprob, 3)] for w in words],
+                "mean": None if u.mean is None else round(u.mean, 3), "unsure": u.words, "weak": u.weak,
+                **({"dropped": dropped} if dropped else {})}))
+        if u.weak:
+            log.info("%s: the words heard are unsure (mean %s, %d under the floor): the model is told",
+                     turn.device.name, "?" if u.mean is None else f"{u.mean:.2f}", len(u.words))
+        return hearing_note(u, dropped)
 
     async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and

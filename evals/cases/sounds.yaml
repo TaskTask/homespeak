@@ -135,3 +135,14 @@
       expect: { device: [{ t: sound.play, sound: ocean, minutes: 60 }] }
     - text: when does the sound stop
       expect: { no_device: true, reply_any: ["11:30", "eleven thirty", "half past eleven", "an hour", "60 minutes"] }
+
+# Item 264 (Dec 27 2026, 20:42 UTC on the Satellite1): "stop the sound" over the ocean sound came back as "Tap for
+# sound" and the model said nothing. The chain brain now puts a note before words the STT was unsure of
+# (chain.hearing_note); the model checks with a short question instead of staying silent.
+- id: misheard-stop-the-sound-asks
+  text: "[Speech recognition was unsure of this message, so it may be misheard; least sure of: \"Tap\"; just before it, it heard \"Top.\", taken as the end of the wake word.]\nTap for sound."
+  sound: { playing: true, sound: ocean, volume: 6 }
+  expect: { not_silent: true, no_ha: true, not_tools: [play_sound], reply_max_words: 8, judge: "Asks a short question to check whether they want the sound stopped (for example \"Stop the sound?\"). It must not stay silent or start a different sound." }
+- id: misheard-nonsense-asks-again
+  text: "[Speech recognition was unsure of this message, so it may be misheard; least sure of: \"fern\", \"lap\".]\nFern the lap."
+  expect: { not_silent: true, no_ha: true, reply_max_words: 10, judge: "Asks briefly what they said or checks a likely request (for example \"Turn on the lamp?\"). It must not stay silent and must not change anything." }

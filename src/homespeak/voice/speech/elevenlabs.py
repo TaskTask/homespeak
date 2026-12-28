@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import time
@@ -16,7 +17,9 @@ import aiohttp
 
 from ..audio import EnergyVAD, wav_bytes
 from ..keys import key
-from .base import OnPartial, Transcript
+from .base import UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB, OnPartial, Transcript, Word, tokens
+
+log = logging.getLogger(__name__)
 
 API = "https://api.elevenlabs.io"
 
@@ -44,9 +47,29 @@ def _words_end(d: dict) -> float | None:
     return float(max(ends)) if ends else None
 
 
-def _words(text: str) -> list[str]:
-    """The words of a transcript for matching: no audio-event tags ("(noise)"), punctuation, spacing or case."""
-    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text.lower()))
+_words = tokens
+
+
+def _scored(d: dict) -> list[Word]:
+    """A committed_transcript_with_timestamps' words with their logprobs (None where it gave none)."""
+    out = []
+    for w in d.get("words") or []:
+        if not isinstance(w, dict) or w.get("type", "word") != "word" or not _words(str(w.get("text") or "")):
+            continue
+        lp = w.get("logprob")
+        ok = isinstance(lp, (int, float)) and not isinstance(lp, bool) and lp == lp
+        out.append(Word(text=str(w["text"]), logprob=float(lp) if ok else None))
+    return out
+
+
+def _log_scores(words: list[Word]) -> None:
+    """One line per commit: each word's logprob and their mean, never the words themselves (item 264)."""
+    s = [w.logprob for w in words if w.logprob is not None]
+    if not s:
+        log.info("scribe: a commit of %d words, no logprobs", len(words))
+        return
+    log.info("scribe: a commit of %d words, logprobs %s, mean %.2f", len(words),
+             " ".join(f"{x:.2f}" for x in s), sum(s) / len(s))
 
 
 def _same_words(stamped: dict, committed: str) -> bool:
@@ -54,11 +77,11 @@ def _same_words(stamped: dict, committed: str) -> bool:
     words' own tokens (agy on #212: the two may differ in punctuation, spacing or an audio-event tag)."""
     want = _words(committed)
     text = str(stamped.get("text") or "")
-    tokens = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
-                      if isinstance(w, dict) and w.get("type", "word") == "word")
-    if _cut_off(text) or _cut_off(tokens):
+    said = " ".join(str(w.get("text") or "") for w in stamped.get("words") or []
+                   if isinstance(w, dict) and w.get("type", "word") == "word")
+    if _cut_off(text) or _cut_off(said):
         return False                 # a cut-off commit's ("Stop-"): never the words that ended the listen
-    return bool(want) and want in (_words(text), _words(tokens))
+    return bool(want) and want in (_words(text), _words(said))
 
 
 def _join(before: str, after: str) -> str:
@@ -70,24 +93,26 @@ class ScribeRealtimeSTT:
     """Streams 16 kHz PCM to Scribe; the first committed transcript with text ends the utterance."""
 
     partials = True        # partial transcripts stream as words are heard (the hub's no-words cap relies on it)
-    word_timings = True    # transcribe(timings=True) gives where the words ended in the audio (words_end_s)
+    word_timings = True    # a transcript gives where the words ended in the audio (words_end_s)
 
     def __init__(self, model: str = "scribe_v3_live", silence_s: float = 0.5, language: str | None = "en",
-                 keyterms: list[str] | None = None):
+                 keyterms: list[str] | None = None, unsure_word_logprob: float = UNSURE_WORD_LOGPROB,
+                 unsure_mean_logprob: float = UNSURE_MEAN_LOGPROB):
         self.name = f"elevenlabs/{model}"
         self.model = model
         self.silence_s = silence_s
         self.language = language
         self.keyterms = keyterms or []
+        self.unsure_word_logprob = unsure_word_logprob      # the brain reads these (speech/base.py unsure)
+        self.unsure_mean_logprob = unsure_mean_logprob
 
     async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial,
                          timings: bool = False) -> Transcript:
-        """`timings`: ask for word timings and wait (up to STAMPS_WAIT_S) for the final words' ones. Only the
-        chain brain's first listen of a wake needs them, so no other turn waits."""
+        """Every session asks for word timings, which carry each word's logprob (item 264), and after the commit
+        that ends the words waits up to STAMPS_WAIT_S for that commit's ones. `timings` is kept for the STT
+        protocol: the timings now always come."""
         q = {"model_id": self.model, "audio_format": "pcm_16000", "commit_strategy": "vad",
-             "vad_silence_threshold_secs": self.silence_s}
-        if timings:
-            q["include_timestamps"] = "true"
+             "vad_silence_threshold_secs": self.silence_s, "include_timestamps": "true"}
         if self.language:
             q["language_code"] = self.language
         url = f"wss://api.elevenlabs.io/v1/speech-to-text/realtime?{urlencode(q)}"
@@ -137,6 +162,19 @@ class ScribeRealtimeSTT:
                 words_end = None
                 final = ""                           # the last commit's own words, whose timings are wanted
                 done_at = None                       # the words are complete: waiting only for their timings
+                # each commit of the words (its text, its scored words once its timings came) and timings that
+                # came before their commit: the transcript's words are the commits' in order
+                commits: list[list] = []
+                early: list[dict] = []
+
+                def stamp(d: dict) -> bool:
+                    """Give timings to the first commit still waiting for them that they match; False if none."""
+                    for c in commits:
+                        if c[1] is None and _same_words(d, c[0]):
+                            c[1] = _scored(d)
+                            _log_scores(c[1])
+                            return True
+                    return False
                 try:
                     while True:
                         if done_at is None and sender.done() and ended_at is None:
@@ -159,7 +197,9 @@ class ScribeRealtimeSTT:
                         d = json.loads(m.data)
                         mt = d.get("message_type")
                         if mt == "committed_transcript_with_timestamps":
-                            if done_at is not None and _same_words(d, final):
+                            if not stamp(d):
+                                early.append(d)
+                            elif done_at is not None and _same_words(d, final):
                                 words_end = _words_end(d)
                                 break
                         elif done_at is not None:
@@ -169,13 +209,22 @@ class ScribeRealtimeSTT:
                         elif mt == "committed_transcript":
                             got = (d.get("text") or "").strip()
                             text = _join(text, got)
+                            came = None                      # its timings, if they were here first
+                            if _words(got):
+                                commits.append([got, None])
+                                came = next((e for e in early if stamp(e)), None)
+                                if came is not None:
+                                    early.remove(came)
                             # a commit that ends in a cut-off word ("S-") is the start of the words, not all of
                             # them: Scribe's VAD committed on a short gap (Dec 26 2026, "stop the sound" over the
                             # ocean sound came back as "S-" after 0.63 s). The next commit carries on from it; the
                             # hub's quiet cap ends the audio (and so forces a commit) if nothing more comes.
                             if text and not _cut_off(text):
-                                if not timings or not _words(got):
+                                if not _words(got):
                                     break                # ("(noise)" has no words whose timings could count)
+                                if came is not None and _same_words(came, got):
+                                    words_end = _words_end(came)
+                                    break
                                 final, done_at = got, time.monotonic()
                                 sender.cancel()      # no more of the turn's audio is read (a frame it waits
                                 continue             # for stays for the next reader: chain._Resumable)
@@ -190,7 +239,8 @@ class ScribeRealtimeSTT:
                         done.set_result(True)
                     sender.cancel()
                     reader.cancel()
-        return Transcript(text=text, end_of_speech=last_speech, words_end_s=words_end)
+        words = [w for c in commits if c[1] for w in c[1]]
+        return Transcript(text=text, end_of_speech=last_speech, words_end_s=words_end, words=words)
 
 
 class ScribeBatchSTT:

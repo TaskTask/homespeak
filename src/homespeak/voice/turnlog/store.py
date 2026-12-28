@@ -34,8 +34,8 @@ from .cost import Prices, summarize, turn_cost, user_of, zone
 COLUMNS = ["id", "started_at", "source", "device", "room", "brain", "models", "prompt_hash", "entities_hash",
            "toolset_version", "fw", "heard", "partials", "reply", "tool_calls", "llm", "latency", "audio_in",
            "audio_out", "error", "rating", "note", "promoted", "wake", "speaker", "session", "status", "ended",
-           "updated_at", "usage", "user", "cost", "cost_usd"]
-JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker", "usage", "cost"}
+           "updated_at", "usage", "user", "cost", "cost_usd", "hearing"]
+JSON_COLS = {"models", "partials", "tool_calls", "llm", "latency", "wake", "speaker", "usage", "cost", "hearing"}
 NUM_COLS = {"started_at", "rating", "promoted", "updated_at", "cost_usd"}
 # set by hand on the page, never by a save of the exchange's progress
 KEEP_ON_SAVE = {"rating", "note", "promoted"}
@@ -99,6 +99,9 @@ class TurnRecord:
     user: str = ""                # whom the turn is charged to (cost.user_of), "" if nobody is known
     cost: dict[str, Any] = field(default_factory=dict)       # cost.turn_cost: dollars by part and model
     cost_usd: float = 0.0
+    # how sure the STT was of what was heard (item 264), one entry per exchange: {words: [[text, logprob]], mean,
+    # unsure: [words under the floor], weak, dropped: first words taken as the wake word's end}; text, like heard
+    hearing: list[dict[str, Any]] = field(default_factory=list)
 
 
 def outcome(r: TurnRecord) -> str:
@@ -224,6 +227,8 @@ class Recorder:
             elif self._reply and not r.reply:
                 r.reply = "".join(self._reply).strip()
             self._reply = []
+        elif k == "heard_scores":
+            r.hearing.append(dict(ev.data))
         elif k == "stt_usage":
             r.usage.setdefault("stt", []).append(dict(ev.data))
         elif k == "tts_usage":
