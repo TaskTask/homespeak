@@ -44,7 +44,7 @@ def _cut_off(text: str) -> bool:
 def _words_end(d: dict) -> float | None:
     """The end (s into the audio sent) of the last word of a committed_transcript_with_timestamps."""
     ends = [w.get("end") for w in d.get("words") or [] if isinstance(w, dict) and w.get("type", "word") == "word"]
-    ends = [e for e in ends if isinstance(e, (int, float)) and not isinstance(e, bool)]
+    ends = [e for e in ends if isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e)]
     return float(max(ends)) if ends else None
 
 
