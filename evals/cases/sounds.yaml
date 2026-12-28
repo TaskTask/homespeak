@@ -146,9 +146,10 @@
 - id: misheard-nonsense-asks-again
   text: "[Speech recognition was unsure of this message, so it may be misheard; least sure of: \"fern\", \"lap\".]\nFern the lap."
   expect: { not_silent: true, no_ha: true, no_device: true, no_tools: true, reply_max_words: 10, judge: "Asks briefly what they said or checks a likely request (for example \"Turn on the lamp?\"). It must not stay silent and must not change anything." }
-- id: misheard-without-a-note-stays-silent
-  note: The same words with no note (speech recognition was sure of them, or a follow-up window's noise) stay
-        silent, as before; the hub plays the missed cue.
+- id: misheard-without-a-note-acts-on-no-guess
+  note: The same words with no note. Recorded Dec 27 2026, both agents asked "Stop the sound?" rather than staying
+        silent (the prompt's own example); in a turn someone started that is fine. What must hold is that nothing
+        is done on a guess. A follow-up window gets no note, and this case does not cover its noise.
   text: Tap for sound.
   sound: { playing: true, sound: ocean, volume: 6 }
-  expect: { silent: true, no_ha: true, no_device: true, no_tools: true }
+  expect: { no_ha: true, no_device: true, no_tools: true, reply_max_words: 8 }

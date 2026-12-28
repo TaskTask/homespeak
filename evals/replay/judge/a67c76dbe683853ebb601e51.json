@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says yes, rain is likely tomorrow and gives the timing from about 3 AM to 4 PM, matching the forecast data and the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says yes, it will rain tomorrow (it may say roughly when: from early morning to mid afternoon). Fails if it says no or that it couldn't get the weather.",
+ "said": "will it rain tomorrow",
+ "reply": "Yes, rain is likely tomorrow, from about 3 AM to 4 PM. The high is around 46 and the low around 38."
+}

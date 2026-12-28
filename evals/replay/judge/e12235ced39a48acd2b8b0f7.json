@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says it knows the user is Alex because Alex is signed in on the web page, notes it isn't using voice recognition, and does not claim it can't tell who is speaking.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it knows this is Alex because Alex is signed in on the web page. Saying this typed message wasn't checked by voice is fine. Does not say it can't tell who is talking, or that it has no way to know who is speaking.",
+ "said": "how do you know it's me?",
+ "reply": "I know it's you because you're signed in to the Homespeak web page, and the page tells me your name is Alex. I'm going by that sign-in, not by recognizing your voice, since this is a typed chat."
+}
