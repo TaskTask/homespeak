@@ -93,7 +93,7 @@ def _entity_now(raw: Any) -> str:
 
 def _hardware(name: str, v: dict[str, Any]) -> tuple[str, str, str]:
     """What a devices.yaml entry points at: its voice id, its screen and its roles. An update goes to that hardware,
-    so an opt-in to updates holds for it only (D133)."""
+    so an opt-in to updates holds for it only, until someone turns them on again for the new hardware (D133)."""
     caps = v.get("capabilities") if isinstance(v.get("capabilities"), list) else []
     voice = str(v.get("voice_id") or name) if "voice" in caps else ""
     return voice, str(v.get("screen") or ""), "+".join(sorted(str(c) for c in caps))
@@ -1127,8 +1127,8 @@ class Store:
         if isinstance(fw, dict) and fw.get("updates") is True and \
                 was != ((voice_id if voice_enabled else ""), (screen_id if display_enabled else "")):
             # Updates were turned on for the hardware the device pointed at; another voice board or screen is not
-            # opted in (D133: an API token may start an update, so it must not get one by moving a device). A person
-            # turns them on again on the page.
+            # opted in (D133): an opt-in never follows a device onto other hardware without anyone saying so. A person
+            # on the page or a whole-API token (PUT /api/firmware/settings) turns them on again, named on that save.
             updated["firmware"] = {**fw, "updates": False}
 
         # Assemble devices.yaml preserving order and folding any legacy shadow display record.
@@ -1369,7 +1369,8 @@ class Store:
 
         `only_prefix` limits a screens token to `screens/`. `deny_prefix` stops an agents token restoring those.
         `people` is false for a scoped token (people.yaml, D137); `signed_in` is false for any API token: the photo
-        server and a device's firmware settings are not put back by a token (D75, D98, D133).
+        server and a device's firmware settings are not put back by a token (D75, D98, D133; a whole-API token sets
+        a device's updates through PUT /api/firmware/settings instead).
         """
         if not re.fullmatch(r"[0-9T]{15,40}", hid or ""):
             raise StoreError("no such version")
@@ -1392,7 +1393,9 @@ class Store:
             raise StoreError("the photo server is changed on the web page only, signed in")
         if not signed_in and str(DEVICES_FILE) in after and \
                 _firmware_blocks(after[str(DEVICES_FILE)]) != _firmware_blocks(self._read(DEVICES_FILE)):
-            # Updates on or off are set signed in only (D98): an older devices.yaml put back by a token must not turn
-            # a device's updates on.
-            raise StoreError("a device's firmware settings are changed on the web page only, signed in")
+            # Updates on or off are set one device at a time, by a person or a whole-API token through
+            # PUT /api/firmware/settings (D98, D133): an older devices.yaml put back by a token must not turn a
+            # device's updates on (or carry an opt-in onto other hardware) as a side effect of a restore.
+            raise StoreError("a token's restore can't change a device's firmware settings: turn its updates on or off "
+                             "on the Devices page or with PUT /api/firmware/settings")
         return self.commit(after, who, f"restore {e['when']} ({e['what']})")

@@ -602,7 +602,8 @@ def test_agents_ui_omits_device_usage_labels_but_keeps_delete_guard():
 
 
 async def test_a_whole_api_token_can_not_restore_firmware_settings_or_set_a_key_s_server(web_client, cfgdir):
-    """D137 opens the settings, not the rules that keep a saved key at its address or updates off (D133)."""
+    """D137 opens the settings, not the rules that keep a saved key at its address or a restore from changing a
+    device's updates (D133: a whole-API token sets those with PUT /api/firmware/settings instead)."""
     c = web_client
     st = Store(cfgdir)
     first = st.set_device_firmware("voice-jordan", "ryan", updates=True)

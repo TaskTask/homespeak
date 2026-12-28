@@ -494,8 +494,10 @@ Two ways in, same API:
   made with `homespeak api-token NAME --hash-only < token`. Add `--scope screens` or `--scope screens+agents` to
   limit it (`name=<sha256>:screens`); a token with no scope is the whole API, the settings included (`api/settings/`: integrations, their tests, secrets and
   `API_TOKENS`, people, voiceprints, MCP servers, cars; D137), while a scoped token never reaches them. It can start a firmware update
-  (`POST /api/firmware/update`, D133) when the device has Updates from Homespeak on, but not change that setting,
-  stop an update or check the feed. It can also send a typed command into a device's voice session, as if said
+  (`POST /api/firmware/update`, D133) when the device has Updates from Homespeak on, and turn that setting on or
+  off (`PUT /api/firmware/settings {"device": "<id>", "updates": true}`, D133), as the Devices page does, also after a
+  device save moved the device to another voice id or screen and so turned its updates off. It can't stop an update
+  or check the feed, and a scoped token can do none of these. It can also send a typed command into a device's voice session, as if said
   there, with the reply spoken on the device: `POST /api/devices/<id>/say {"text": "play white noise"}` (D134).
   It answers when the turn is over with what was `heard`, the `reply`, the `tools` called (name and `ok`, never
   their results) and `ms`; it starts from no history and nobody is identified by voice. 409 when the

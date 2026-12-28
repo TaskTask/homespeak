@@ -174,13 +174,14 @@ then gives up and says so.
   - The Update button works only for a signed-in owner session on the web page (D45), with the page's CSRF check.
   - Each approval names one device and one version, and expires after 30 minutes.
   - No voice tool, chat agent, device token or CLI command can create one, and none is added. A whole-API token can
-    (D133, Dec 24 2026), through the same `POST /api/firmware/update`.
+    (D133, Dec 24 2026), through the same `POST /api/firmware/update`, and turn a device's updates on or off
+    (D133 as amended Dec 28 2026), through the same `PUT /api/firmware/settings`.
   - Each approval and result goes into `data/firmware/log.jsonl`: who, when, the device, from and to, and the
     outcome.
 - **No lock (D107).** The plan had a per-device `locked: true` that needed the device's name typed for every update.
   Ryan dropped it on 2026-12-21: **Updates from Homespeak** off is the whole protection. A device with updates off
   is never updated, by itself, by an API token or by an agent (a whole-API token can start an update on a device
-  with updates on, D133, never turn them on); nightstand_dev keeps them off until Ryan turns them
+  with updates on, and since Dec 28 2026 turn them on, D133); nightstand_dev keeps them off until Ryan turns them
   on.
 
 ## Build order and size
@@ -243,8 +244,10 @@ Asked for by Ryan on 2026-12-20 ("Yes, finish building out this mechanism"). Dec
   - A job fails after 3 minutes without word from the device, or 10 minutes without the restart. It reads the
     new `fw` and `fw.state` to tell confirmed from rolled back (8 minutes on trial at most).
   - `PUT /api/firmware/settings {device, updates}` sets the device's `firmware:` block in devices.yaml.
-    API tokens can't reach any other `/api/firmware/` path (`TOKEN_DENIED`). Saving a device onto another voice id
-    or screen turns its updates off (D133), and a token can't restore a devices.yaml that does.
+    A whole-API token can call it too (D133, Dec 28 2026). Besides it and `POST /api/firmware/update`, API tokens
+    can't reach any `/api/firmware/` path (`TOKEN_DENIED`). Saving a device onto another voice id or screen turns its updates off (D133) until a person
+    or a whole-API token turns them on again here, and a token can't restore a devices.yaml that changes a device's
+    updates.
 - **Homespeak, voice** (`voice/firmware.py`).
   - The relay sends `fw.offer` and `fw.cancel` and serves `/v1/firmware/<offer>.bin` ([protocol](../protocol.md#firmware-updates)).
   - It works out what blocks an offer: a turn, the minute after one, a ringing timer or one due within 15

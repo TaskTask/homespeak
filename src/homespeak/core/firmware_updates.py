@@ -15,7 +15,7 @@ A job goes
     failed, expired, cancelled                                                            (done)
 
 Nothing here can start a job by itself: `approve` is the only way in, and the web page calls it only for a signed-in
-person (never an API token), for a device whose updates are turned on. Updates off is the whole protection: nothing
+person or a whole-API token (D133), for a device whose updates are turned on. Updates off is the whole protection: nothing
 updates such a device, by itself or for a token or an agent (D107 took away the per-device lock).
 """
 from __future__ import annotations
