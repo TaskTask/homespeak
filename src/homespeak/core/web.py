@@ -57,10 +57,11 @@ OPEN = (
 # The way past /api/settings/ is a whole-API token (no `:scope`), Ryan's D137: it can do everything the Settings page
 # can, the secrets and API_TOKENS included (set write-only, never read back). Nor can a token pair devices or see or
 # revoke their tokens: letting a device in is for a signed-in person too, whatever the token's scope.
-# /api/firmware/: turning updates on, stopping an update and checking the feed are for a person signed in on the
-# page only, never an API token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
-# The one way past it is POST /api/firmware/update with a whole-API token (no `:scope`), Ryan's D133: the API can
-# start an update as it can any other device action. Updates from Homespeak must still be on for the device.
+# /api/firmware/: stopping an update and checking the feed are for a person signed in on the page only, never an API
+# token (docs/plans/firmware-updates.md). GET /api/firmware (the feed's status) is not under it.
+# The ways past it are POST /api/firmware/update and PUT /api/firmware/settings with a whole-API token (no `:scope`),
+# Ryan's D133: the API can start an update and turn a device's Updates from Homespeak on or off, as the Devices page
+# does. A scoped token can do neither.
 # A person on the page only: no API token, whatever its scope, reaches these (/api/voice-engine/ restarts it).
 # /api/conversations: the turn log (transcripts, tool results, bedroom audio) is for a person on the page; a script
 # reads the voice engine's own /api/turns with the admin password.
@@ -70,6 +71,7 @@ OPEN = (
 TOKEN_DENIED = ("/api/settings/", "/api/chat", "/api/pairing", "/api/firmware/", "/api/voice-engine/",
                 "/api/conversations", "/api/reports")
 FIRMWARE_UPDATE = "/api/firmware/update"
+FIRMWARE_SETTINGS = "/api/firmware/settings"
 SETTINGS = "/api/settings/"
 # A typed command into a device's voice session (D134): a person on the page or a whole-API token (no `:scope`),
 # never a scoped one, though `agents` otherwise opens /api/devices: this is talking to the agent on that device.
@@ -105,10 +107,10 @@ def is_device_say(req: web.Request) -> bool:
     return bool(DEVICE_SAY.fullmatch(req.path) or DEVICE_SAY.fullmatch(raw) or DEVICE_SAY_ANY.fullmatch(req.path))
 
 
-def firmware_update_by_token(scopes: set[str], method: str, path: str) -> bool:
-    """A whole-API token (`*`) may start a firmware update (D133): POST /api/firmware/update and nothing else under
-    /api/firmware/. A scoped token never can."""
-    return "*" in scopes and method == "POST" and path == FIRMWARE_UPDATE
+def firmware_by_token(scopes: set[str], method: str, path: str) -> bool:
+    """A whole-API token (`*`) may start a firmware update and turn a device's updates on or off (D133): POST
+    /api/firmware/update and PUT /api/firmware/settings, nothing else under /api/firmware/. A scoped token never can."""
+    return "*" in scopes and (method, path) in (("POST", FIRMWARE_UPDATE), ("PUT", FIRMWARE_SETTINGS))
 
 
 def settings_by_token(scopes: set[str], path: str) -> bool:
@@ -561,7 +563,7 @@ class Core:
                 raise web.HTTPUnauthorized(text="bad API token")
             if conversations_read(req["scopes"], req.method, req.path):
                 return await handler(req)
-            if firmware_update_by_token(req["scopes"], req.method, req.path):
+            if firmware_by_token(req["scopes"], req.method, req.path):
                 return await handler(req)
             if settings_by_token(req["scopes"], req.path):
                 return await handler(req)
@@ -963,15 +965,19 @@ class Core:
         return res if status != 503 else None
 
     def _people_only(self, req: web.Request) -> str:
-        """Firmware updates: a person signed in on the page, never an API token (TOKEN_DENIED covers the paths too)."""
+        """Stopping an update and checking the feed: a person signed in on the page, never an API token (TOKEN_DENIED
+        covers the paths too)."""
         who = str(req.get("user") or "")
         if not who or who.startswith("api:"):
             raise web.HTTPForbidden(text="only someone signed in on the page can do that")
         return who
 
     async def firmware_settings(self, req: web.Request) -> web.Response:
-        """PUT {device, updates}: turn updates from Homespeak on or off for a device."""
-        who = self._people_only(req)
+        """PUT {device, updates}: turn updates from Homespeak on or off for a device, by a person signed in on the page
+        or a whole-API token (D133); the guard has already refused anyone else. The token's name is on the save."""
+        who = str(req.get("user") or "")
+        if not who:
+            raise web.HTTPUnauthorized(text="sign in")
         b = await _json_object(req)
         device = str(b.get("device") or "")
         self._device_or_404(device)

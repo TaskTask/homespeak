@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from homespeak.core.firmware_updates import FirmwareUpdates, UpdateRefused
-from homespeak.core.web import TOKEN_DENIED, firmware_update_by_token
+from homespeak.core.web import TOKEN_DENIED, firmware_by_token
 from homespeak.voice.firmware import OFFER_TTL_S, FirmwareOfferError, FirmwareRelay, blocker
 
 IMAGE = b"\xe9NSBOARD=sunton-4.3;NSAPPROLLBACK=1;1a2b3c4" + bytes(1000)
@@ -206,19 +206,25 @@ async def test_an_api_token_can_approve_an_update_and_is_named_on_the_job(jobs):
     assert job["state"] == "waiting" and job["approved_by"] == "api:agent"
 
 
-def test_only_a_whole_api_token_and_only_to_start_an_update():
-    """D133: a whole-API token may POST /api/firmware/update; settings, stopping, checking stay a person's, and a
-    scoped token never gets past TOKEN_DENIED there."""
+def test_only_a_whole_api_token_and_only_to_start_an_update_or_set_updates():
+    """D133: a whole-API token may POST /api/firmware/update and PUT /api/firmware/settings; stopping and checking
+    stay a person's, and a scoped token never gets past TOKEN_DENIED there."""
     for p in ("/api/firmware/update", "/api/firmware/settings", "/api/firmware/jobs/x/cancel", "/api/firmware/check"):
         assert p.startswith(TOKEN_DENIED)
     assert not "/api/firmware".startswith(TOKEN_DENIED)
-    assert firmware_update_by_token({"*"}, "POST", "/api/firmware/update")
-    assert not firmware_update_by_token({"*"}, "GET", "/api/firmware/update")
-    for p in ("/api/firmware/settings", "/api/firmware/jobs/x/cancel", "/api/firmware/check", "/api/firmware/update/x"):
-        assert not firmware_update_by_token({"*"}, "POST", p), p
+    assert firmware_by_token({"*"}, "POST", "/api/firmware/update")
+    assert firmware_by_token({"*"}, "PUT", "/api/firmware/settings")
+    assert not firmware_by_token({"*"}, "GET", "/api/firmware/update")
+    assert not firmware_by_token({"*"}, "POST", "/api/firmware/settings")
+    assert not firmware_by_token({"*"}, "PUT", "/api/firmware/update")
+    for p in ("/api/firmware/jobs/x/cancel", "/api/firmware/check", "/api/firmware/update/x",
+              "/api/firmware/settings/x"):
+        assert not firmware_by_token({"*"}, "POST", p), p
+        assert not firmware_by_token({"*"}, "PUT", p), p
     for scopes in ({"screens"}, {"agents"}, {"events"}, {"timers"}, {"conversations"}, set(),
                    {"screens", "agents", "events", "timers", "conversations"}):
-        assert not firmware_update_by_token(scopes, "POST", "/api/firmware/update"), scopes
+        assert not firmware_by_token(scopes, "POST", "/api/firmware/update"), scopes
+        assert not firmware_by_token(scopes, "PUT", "/api/firmware/settings"), scopes
 
 
 async def test_the_update_endpoint_through_the_guard(tmp_path, monkeypatch, aiohttp_client):
@@ -272,11 +278,60 @@ async def test_the_update_endpoint_through_the_guard(tmp_path, monkeypatch, aioh
     assert r.status == 401
     r = await api.post("/api/firmware/update", json=body, headers={"X-Homespeak": "1"})
     assert r.status == 401                                     # no sign-in: nobody unauthenticated starts one
-    for method, path in (("PUT", "/api/firmware/settings"), ("POST", "/api/firmware/jobs/j1/cancel"),
-                         ("POST", "/api/firmware/check")):
+    for method, path in (("POST", "/api/firmware/jobs/j1/cancel"), ("POST", "/api/firmware/check")):
         r = await api.request(method, path, json=body, headers={"Authorization": f"Bearer {whole}"})
         assert r.status == 403, path
     assert len(approvals) == 1
+
+
+async def test_a_whole_api_token_turns_updates_back_on_after_a_move(tmp_path, monkeypatch, aiohttp_client):
+    """D133 as amended (Dec 28 2026): a move to other hardware still turns a device's updates off, and a whole-API
+    token turns them on again with PUT /api/firmware/settings, the Devices page's own call, named on the save. A
+    scoped token, a bad token and no sign-in can't; a whole-API token can turn them off too."""
+    from homespeak.core.auth import Sessions
+    from homespeak.core.secretstore import Secrets
+    from homespeak.core.store import DEVICES_FILE, Store
+    from homespeak.core.web import Core
+    from homespeak.voice.auth import hash_token
+    import shutil
+
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")
+    (tmp_path / "config" / "devices.yaml").write_text(
+        "devices:\n  voice-left: { capabilities: [voice], room: bedroom }\n")
+    monkeypatch.setenv("HOMESPEAK_DATA", str(tmp_path / "data"))
+    whole, scoped = "whole-api-token-for-tests-0123456", "agents-token-for-tests-0123456"
+    secrets = Secrets(tmp_path / "data" / "secrets.yaml", env={
+        "ADMIN_PASSWORD": "pw", "API_TOKENS": f"ci={hash_token(whole)},helper={hash_token(scoped)}:agents"})
+    st = Store(tmp_path / "config")
+    core = Core(st, secrets, Sessions(tmp_path / "data" / "key", lambda: "pw"),
+                control_url="http://127.0.0.1:9", screens_url="http://127.0.0.1:9")
+    api = await aiohttp_client(core.app())
+
+    def updates():
+        return next(r for r in st.logical_devices() if r["id"] == "voice-left")["firmware_settings"]
+
+    st.set_device_firmware("voice-left", "ryan", updates=True)
+    st.save_device("voice-left", {"voice": {"enabled": True, "id": "voice-elsewhere"}}, "api:ci")
+    assert updates() == {"updates": False}                   # the move still switches them off
+
+    on = {"device": "voice-left", "updates": True}
+    for headers, status in (({"Authorization": f"Bearer {scoped}"}, 403),
+                            ({"Authorization": "Bearer not-a-token"}, 401),
+                            ({"X-Homespeak": "1"}, 401)):
+        r = await api.put("/api/firmware/settings", json=on, headers=headers)
+        assert r.status == status, headers
+        assert updates() == {"updates": False}
+    r = await api.put("/api/firmware/settings", json=on, headers={"Authorization": f"Bearer {whole}"})
+    assert r.status == 200 and (await r.json())["ok"] is True
+    assert updates() == {"updates": True}
+    last = st.history(str(DEVICES_FILE))[0]
+    assert last["who"] == "api:ci" and "updates on" in last["what"]
+    r = await api.put("/api/firmware/settings", json={"device": "voice-left", "updates": False},
+                      headers={"Authorization": f"Bearer {whole}"})
+    assert r.status == 200 and updates() == {"updates": False}
+    r = await api.put("/api/firmware/settings", json={"device": "no-such-device", "updates": True},
+                      headers={"Authorization": f"Bearer {whole}"})
+    assert r.status == 404
 
 
 async def test_a_job_waits_for_quiet_then_follows_the_device_to_confirmed(jobs, tmp_path):
@@ -402,8 +457,9 @@ def test_a_token_restore_cannot_turn_updates_on(tmp_path):
 
 
 def test_moving_an_opted_in_device_to_other_hardware_turns_its_updates_off(tmp_path):
-    """D133: an API token may start an update, so it must not get one by pointing an opted-in device at another voice
-    board (or screen) through a device save. Anything else saved keeps updates on."""
+    """D133: an opt-in holds for the hardware it was made for, so pointing an opted-in device at another voice board
+    (or screen) through a device save turns its updates off until someone turns them on again. Anything else saved
+    keeps updates on."""
     import shutil
     from homespeak.core.store import Store
     shutil.copytree(Path(__file__).resolve().parents[1] / "config.example", tmp_path / "config")

@@ -258,7 +258,7 @@ const JOB_ACTIVE = ["waiting", "offered", "downloading", "restarting", "trial"];
 
 // The Firmware fact: where it stands, the device's update settings, and (when it can) the Update button. Updates are
 // off per device until turned on (nothing updates a device with them off), and every update is approved here by
-// someone signed in.
+// someone signed in, or by a whole-API token through the same two calls (D133).
 export function firmwareBox({ h, api, toast, ask, dev }) {
   const box = h("div", {});
   let fw = dev.firmware;

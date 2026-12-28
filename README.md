@@ -132,7 +132,9 @@ Dec 17 2026:
   link, the per-device lock and Ryan's approval are live since Dec 20 2026 (`sha-da00ff0`, steps 3 to 5, D98; updates
   off on every device). The rollout, spare screen first
   (step 6), is not (added Dec 20 2026). A whole-API token can start an update too (#195, D133): **live** since Dec 24
-  2026 15:28 (`sha-7607603`), not used yet
+  2026 15:28 (`sha-7607603`), not used yet. A whole-API token can turn a device's Updates from Homespeak on or off
+  (`PUT /api/firmware/settings`, D133 amended Dec 28 2026), also after a move to other hardware turned them off:
+  merged, **not deployed** yet
 - A typed command into a device's voice session by API (#196, D134): `POST /api/devices/<id>/say {"text"}` runs one
   exchange there as if it were said (its agent and conversation, the reply spoken and shown on the device; 409 when
   offline, muted or in a conversation), for a person on the page or a whole-API token only. **Live** since Dec 24 2026
