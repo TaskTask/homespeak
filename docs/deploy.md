@@ -129,11 +129,12 @@ broker.
 
 Light and backlight readings need the protocol 2 `sensor` message in firmware (#163).
 
-### Banners from Home Assistant by MQTT (#189, D130)
+### Alerts from Home Assistant by MQTT (#189, D130, D141)
 
-With `HA_MQTT=on` the same client also subscribes to `homespeak/alert` (inside the `homespeak/#` it may already
-read). Home Assistant publishes a banner there with `mqtt.publish` (its own login may write `#`): no API token and no
-rest_command. The payload is one JSON object with the fields of a `POST /api/events` banner, and is always a banner:
+With `HA_MQTT=on` the same client also subscribes to `homespeak/alert` and `homespeak/alert/clear` (inside the
+`homespeak/#` that Homespeak's own login, `home-mqtt-homespeak`, may read). Home Assistant publishes an alert there
+with `mqtt.publish` (its own login may write `#`): no API token and no rest_command. The payload is one JSON object
+with the fields of a `POST /api/events` alert. With no `show` it is a banner (D130's form):
 
 ```yaml
 action: mqtt.publish
@@ -147,20 +148,59 @@ data:
         "to": {"screens": ["pi-60fbc6"]}} | to_json }}
 ```
 
-Fields: `title` (required), `text`, `icon` (`mdi:...`), `category` (one word), `source_label`, `dedupe`, `show_s` (5
-to 60, default 15), `severity` (`info` default, or `normal`; never urgent), `to: {screens: [device IDs or areas]}`.
-They go through the voice engine's `parse_event` exactly as from the API, so dedupe, the strip's time and the history
-are the same; the source line says "BirdNET, via Home Assistant (MQTT)". A message without `to` goes to the screens
-in `MQTT_ALERT_TO` (comma separated, or `all`) or is dropped: it never goes to every screen unless asked. Dropped with a log line (`MQTT
-alert on homespeak/alert dropped: ...`), never answered: a retained message (so a banner can't come back on a
-reconnect), one over 4096 bytes, not a JSON object, an unknown field, a field `parse_event` refuses, or more than 30
-in a minute. Use `to_json` for the payload so a quote in a species name can't break the JSON.
+Banner fields: `title` (required), `text`, `icon` (`mdi:...`), `category` (one word), `source_label`, `dedupe`,
+`show_s` (5 to 60, default 15), `severity` (`info` default, or `normal`; never urgent), `to: {screens: [device IDs or
+areas]}`.
 
-**Every screen (D135).** `"to": {"screens": "all"}` (or `"to": "all"`) sends it to every screen that can show it
-now, without naming them:
+**Text alerts (D141, #92).** `"show": "card"` makes it a text alert, as from the API: urgent takes over the screen
+until Got it or expiry (and breaks quiet hours), normal for 60 s and then a chip, info a chip only. Its fields are the
+banner's without `show_s`, with `severity` (`info`, `normal` default, or `urgent`), `expires_at` (ISO 8601 with its
+offset, or epoch seconds) or `expires_s` (default 4 hours, at most 7 days), and `ack` (`required` by default for
+urgent, else `optional`). Got it on any screen, or "got it" said to the voice device paired with a screen that shows
+it, takes it down everywhere. A weather warning, from a script whose variables `headline`, `description`, `expires`
+(ISO 8601 with its offset) and `key` the automation fills in:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: homespeak/alert
+  qos: 1
+  retain: false
+  payload: >-
+    {{ {"show": "card", "severity": "urgent", "title": headline, "text": description[:500],
+        "icon": "mdi:weather-windy", "category": "weather", "source_label": "National Weather Service",
+        "expires_at": expires, "dedupe": "nws-" ~ key, "to": {"screens": "all"}} | to_json }}
+```
+
+and when it is over, take it down by its `dedupe` key:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: homespeak/alert/clear
+  qos: 1
+  retain: false
+  payload: '{{ {"dedupe": "nws-" ~ key} | to_json }}'
+```
+
+The clear takes `{"dedupe": "..."}` or the key alone, as `DELETE /api/events?dedupe=` does; a key with nothing up is
+logged and ignored. A text alert to `"all"` goes to every screen, as on the API, and one offline gets it when it links
+while it is up (a banner to all is D135's pick, below). In a screen's alert quiet hours (`alert_quiet`, D136) a normal
+alert is only a chip there (D141).
+
+Both kinds go through the voice engine's `parse_event` exactly as from the API, so dedupe, expiry, the strip's time
+and the history are the same; the source line says "BirdNET, via Home Assistant (MQTT)". A message without `to` goes
+to the screens in `MQTT_ALERT_TO` (comma separated, or `all`) or is dropped: it never goes to every screen unless
+asked. Dropped with a log line (`MQTT alert on homespeak/alert dropped: ...`), never answered: a retained message (so
+an alert can't come back on a reconnect), one over 4096 bytes, not a JSON object, an unknown field (a banner's
+`expires_s`, say: add `"show": "card"`), a field `parse_event` refuses, or more than 30 alerts and clears in a
+minute. Use `to_json` for the payload so a quote in a species name can't break the JSON.
+
+**Every screen (D135), for a banner.** `"to": {"screens": "all"}` (or `"to": "all"`) sends a banner to every screen
+that can show it now, without naming them:
 
 - a screen with a file in `screens/` that is enabled;
-- not in its alert quiet hours (`alert_quiet` in its file, the device page's **No banners from** / **Until**, D136;
+- not in its alert quiet hours (`alert_quiet` in its file, the device page's **Quiet for alerts from** / **Until**, D136;
   they hold for a banner that names the screen too, so the bedroom screen shows none from 20:00 to 07:00);
 - not a nightstand at night (a screen whose device or paired voice device has `quiet: always`, in voice.yaml's
   `night:`): it stays dark, as for the doorbell (D105);

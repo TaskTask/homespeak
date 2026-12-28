@@ -50,8 +50,9 @@ def test_the_safeguards_still_apply_to_all():
         parse(json.dumps({**BIRD, "to": "all"}), retain=True)
     with pytest.raises(mqtt_alerts.Refused, match="over 4096"):
         parse(json.dumps({**BIRD, "to": "all", "text": "x" * 5000}))
-    with pytest.raises(mqtt_alerts.Refused, match="only banners"):
-        parse(json.dumps({**BIRD, "to": "all", "show": "card"}))
+    # a text alert to all is every screen as on the API (D141), not the banner pick
+    card = parse(json.dumps({**BIRD, "to": "all", "show": "card"}))
+    assert card["to"] == {"screens": "all"} and not mqtt_alerts.is_all(card)
 
 
 def test_the_summary_line():
@@ -231,10 +232,21 @@ async def test_quiet_hours_hold_for_a_banner_to_all_and_one_that_names_the_scree
     # nor when it links again while that banner is up
     again = await linked(hub, "nightstand-left", fw=BANNER_FW)
     assert not banners(again)
-    # an alert that isn't a banner still shows (quiet hours are for banners)
-    card = parse_event({"title": "Leak under the sink", "to": {"screens": ["nightstand-left"]}}, "x", services.now())
+    # a text alert still goes, but in the quiet hours a normal one is only a chip there (D141); urgent breaks
+    # through and info is a chip anyway; the screen out of its quiet hours gets it as it is
+    card = parse_event({"title": "Leak under the sink", "to": {"screens": ["nightstand-left", "nightstand-right"]}},
+                       "x", services.now())
     await hub.events.add(card)
-    assert [m["id"] for m in banners(again)] == [card.id]
+    assert [(m["id"], m["severity"]) for m in banners(again)] == [(card.id, "info")]
+    assert banners(right)[-1]["id"] == card.id and banners(right)[-1]["severity"] == "normal"
+    assert hub.events.active()[-1].severity == "normal"                # the alert itself is unchanged
+    urgent = parse_event({"title": "Smoke in the kitchen", "severity": "urgent",
+                          "to": {"screens": ["nightstand-left"]}}, "x", services.now())
+    await hub.events.add(urgent)
+    assert banners(again)[-1]["id"] == urgent.id and banners(again)[-1]["severity"] == "urgent"
+    # linking again in the quiet hours: the normal one is still a chip
+    relinked = await linked(hub, "nightstand-left", fw=BANNER_FW)
+    assert {m["id"]: m["severity"] for m in banners(relinked)} == {card.id: "info", urgent.id: "urgent"}
     # in the morning the bedroom gets banners again
     services.now.t = la(7, 30)
     keep, _ = hub.banner_now(["nightstand-left", "nightstand-right"])
@@ -242,7 +254,7 @@ async def test_quiet_hours_hold_for_a_banner_to_all_and_one_that_names_the_scree
     late = parse_event({**BIRD, "show": "banner", "dedupe": "", "to": {"screens": ["nightstand-left"]}}, "x",
                        services.now())
     await hub.events.add(late)
-    assert banners(again)[-1]["id"] == late.id
+    assert banners(relinked)[-1]["id"] == late.id
 
 
 # ---------------------------------------------------------------- the whole MQTT path

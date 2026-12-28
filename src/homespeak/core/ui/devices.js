@@ -1346,8 +1346,9 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
     return { section, mountDesigner: null };
   }
 
-  // Alert quiet hours (`alert_quiet`, D135): no banner on this screen between these times, house time, whoever sent
-  // it (every screen, or this one by name). Both empty: none. The same time twice: all day.
+  // Alert quiet hours (`alert_quiet`, D136): no banner on this screen between these times, house time, whoever sent
+  // it (every screen, or this one by name), and a normal alert only as a chip (D141). Both empty: none. The same
+  // time twice: all day.
   function renderAlertQuiet(sdoc) {
     const q = sdoc.alert_quiet || {};
     const set = (key, value) => {
@@ -1362,8 +1363,8 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       h("input", { id: `disp-alert-quiet-${key}`, type: "time", class: "field-narrow", value: q[key] || "",
                    onchange: (e) => set(key, e.target.value) }));
     return [
-      h("div", { class: "row" }, time("start", "No banners from"), time("end", "Until")),
-      help("Banners from Home Assistant (a bird, a whale) don't show on this screen in these hours, in the house's time zone, whether they were sent to every screen or to this one. Leave both empty for none; the same time in both is all day. Alerts with Got it still show. A dark room never lights up for a banner."),
+      h("div", { class: "row" }, time("start", "Quiet for alerts from"), time("end", "Until")),
+      help("In these hours, in the house's time zone, banners from Home Assistant (a bird, a whale) don't show on this screen, whether they were sent to every screen or to this one, and a normal alert is only a chip, without taking over the screen. Urgent alerts still take over. Leave both empty for none; the same time in both is all day. A dark room never lights up for a banner."),
     ];
   }
 

@@ -174,7 +174,7 @@ def scope_allows(scopes: set[str], method: str, path: str) -> bool:
         elif path.startswith("/api/history/") and path.endswith("/restore") and method == "POST":
             allowed = True
     if "events" in scopes and (path == "/api/events" or path.startswith("/api/events/")):
-        allowed = True    # alerts for the screens (an HA rest_command, D54): post, list and take them down
+        allowed = True    # alerts for the screens (D54; Home Assistant uses MQTT since D141): post, list and take them down
     if "timers" in scopes and (path == "/api/timers" or path.startswith("/api/timers/")):
         allowed = True    # the house's timers and rings, Stop, Snooze, +1 min (a screen we don't draw, #97)
     if "agents" in scopes:

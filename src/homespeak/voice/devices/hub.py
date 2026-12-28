@@ -493,7 +493,7 @@ class Hub:
 
     def banner_quiet(self, name: str) -> bool:
         """Is this screen in its alert quiet hours now (`alert_quiet` in its screen file, the house's time zone,
-        D135)? Then no banner is shown on it, whoever it was sent to."""
+        D136)? Then no banner is shown on it, whoever it was sent to, and a normal alert is only a chip (D141)."""
         from ...events.quiet import quiet_now, window_for
         from ...paths import config_dir
         return quiet_now(window_for(self.quiet_root or config_dir(), name), self.services.now(), self.cfg.timezone)
@@ -501,6 +501,15 @@ class Hub:
     def shows(self, ev: Event, name: str) -> bool:
         """Does this event go to this display now: its `to`, and for a banner not in the screen's quiet hours."""
         return self.event_for_screen(ev, name) and not (ev.show == "banner" and self.banner_quiet(name))
+
+    def notice_for(self, ev: Event, name: str) -> dict[str, Any]:
+        """The `notice` this display gets. In its alert quiet hours a normal text alert comes as info, a chip with no
+        takeover, so nothing lights the room for it; urgent still breaks through (D105) and info is a chip anyway
+        (D141). It stays a chip on that screen after the quiet hours end, until it goes."""
+        fields = ev.notice()
+        if ev.show != "banner" and ev.severity == "normal" and self.banner_quiet(name):
+            fields["severity"] = "info"
+        return fields
 
     def banner_now(self, names: list[str]) -> tuple[list[str], dict[str, list[str]]]:
         """Of these screens, the ones a banner for every screen goes to (D135): out of their alert quiet hours, linked
@@ -560,8 +569,8 @@ class Hub:
                         NOTICE_SEND_S)
             return False
 
-    async def _show_notice(self, link: Any, ev: Event) -> bool:
-        ok = await self._send_notice(link, msg("notice", **ev.notice()))
+    async def _show_notice(self, link: Any, ev: Event, name: str) -> bool:
+        ok = await self._send_notice(link, msg("notice", **self.notice_for(ev, name)))
         if ok:
             link.notices_shown.add(ev.id)
         return ok
@@ -572,7 +581,7 @@ class Hub:
         async with self.events.lock:
             link.notices_shown.clear()
             for ev in self.events.active():
-                if self.shows(ev, name) and not await self._show_notice(link, ev):
+                if self.shows(ev, name) and not await self._show_notice(link, ev, name):
                     return   # stalled: it gets them all when it links again
 
     def known_screens(self) -> list[str]:
@@ -586,7 +595,7 @@ class Hub:
             await self._events_closed([replaced])
         # to every display at once, so stalled ones cost 2 s in all, not 2 s each (core gives the call 10 s)
         to = [(name, link) for name, link in self.displays().items() if self.shows(ev, name)]
-        took = await asyncio.gather(*(self._show_notice(link, ev) for _, link in to))
+        took = await asyncio.gather(*(self._show_notice(link, ev, name) for name, link in to))
         sent = [name for (name, _), ok in zip(to, took) if ok]
         failed = [name for (name, _), ok in zip(to, took) if not ok]
         log.info("alert %s (%s) shown on %s%s", ev.id, ev.severity, ", ".join(sent) or "no screen",

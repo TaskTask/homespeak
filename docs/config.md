@@ -501,7 +501,7 @@ Two ways in, same API:
   their results) and `ms`; it starts from no history and nobody is identified by voice. 409 when the
   device is not connected, is muted, is in a conversation, is hearing a wake or is taking a firmware update (`code`
   says which). A scoped token can't, `agents` included. `--scope events` is
-  only `/api/events` (alerts on the screens, for a Home Assistant `rest_command`; [events](design/events.md#alerts-built)):
+  only `/api/events` (alerts on the screens, for a caller that isn't Home Assistant, which uses MQTT, D141; [events](design/events.md#alerts-built)):
   name the token after the caller (`home-assistant`), since each alert's source line says "via Home Assistant".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen
   Homespeak doesn't draw: the NSPanels once they move over, #97); `--scope events+timers` for both. `--scope
@@ -631,10 +631,10 @@ move the host, set it again; nor Home Assistant's address while `HA_SCREENS_TOKE
 `homespeak-screens`. The MQTT values are
 the login `home-mqtt-homespeak` (`MQTT_PORT` defaults to 1883 and is not a secret). They start nothing on their
 own (D124): `HA_MQTT=on` in the environment publishes the devices to Home Assistant by MQTT discovery
-([deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)) and takes banners Home Assistant publishes on
-`homespeak/alert` ([deploy.md](deploy.md#banners-from-home-assistant-by-mqtt-189-d130), #189; `MQTT_ALERT_TO`,
-optional, is where one without `to` goes: device IDs or areas, comma separated, or `all` for every screen that can
-show it, D135), `SCREENS_MQTT=on` drives protocol 1.0 screens.
+([deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)) and takes the alerts Home Assistant publishes on
+`homespeak/alert` and `homespeak/alert/clear` ([deploy.md](deploy.md#alerts-from-home-assistant-by-mqtt-189-d130-d141), #189, D141; `MQTT_ALERT_TO`,
+optional, is where one without `to` goes: device IDs or areas, comma separated, or `all`: for a banner every screen that
+can show it, D135, for a text alert every screen), `SCREENS_MQTT=on` drives protocol 1.0 screens.
 Leave the screen values unset until they are approved: the screen process does not connect without them, and it never uses
 `HA_TOKEN` or another client's MQTT login. The supervisor gives each process the store's values where the
 environment has none, so a secret set on the page applies when that process next starts.
