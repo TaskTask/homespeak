@@ -535,17 +535,50 @@ static void test_mixer() {
   m.play("brown", nullptr, std::nullopt, std::nullopt, 204);
   CHECK(!m.ends_at());
   CHECK(m.playing());
-  // stopped while hushed (a turn that said "stop the sound"): it doesn't come back when the turn ends
+  // stopped while hushed (a turn that said "stop the sound" and ended at once): it doesn't swell back in as the
+  // hush ends (agy on #217: its 3 s fade-out had it back at -4 dB a second later)
   m.set_hush(true);
-  m.stop();
-  for (int i = 0; i < 200; i++)
+  for (int i = 0; i < 10; i++)
     m.render(out, 320, 205 + i * 0.02);
+  m.stop();
+  m.render(out, 320, 205.2);
   m.set_hush(false);
-  for (int i = 0; i < 100; i++)
-    m.render(out, 320, 209 + i * 0.02);
-  CHECK_EQ(out[0], 0);
+  int most = 0;
+  for (int i = 0; i < 150; i++) {
+    m.render(out, 320, 205.22 + i * 0.02);
+    for (int16_t v : out)
+      most = std::max(most, std::abs(static_cast<int>(v)));
+  }
+  CHECK_EQ(most, 0);
   CHECK(!m.playing());
   CHECK_EQ(m.sound_id(), std::string());
+
+  // started in a turn (hushed, the mixer idle before): silent until the turn ends, then up with its fade-in
+  Mixer q(16000, 1);
+  q.set_hush(true);
+  q.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, std::nullopt, 300);
+  most = 0;
+  for (int i = 0; i < 150; i++) {  // 3 s
+    q.render(out, 320, 300 + i * 0.02);
+    for (int16_t v : out)
+      most = std::max(most, std::abs(static_cast<int>(v)));
+  }
+  CHECK_EQ(most, 0);
+  q.set_hush(false);
+  for (int i = 0; i < 60; i++)
+    q.render(out, 320, 303 + i * 0.02);
+  CHECK(std::abs(out[0] - 8000) < 10);
+  // a turn with no sleep sound leaves no hush behind: a sound started after it has only its own fade-in
+  q.stop();
+  for (int i = 0; i < 200; i++)
+    q.render(out, 320, 305 + i * 0.02);
+  q.set_hush(true);
+  q.set_hush(false);
+  q.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, std::nullopt, 310);
+  q.render(out, 320, 310);
+  for (int i = 0; i < 49; i++)  // 1 s: half way through the 2 s fade-in
+    q.render(out, 320, 310.02 + i * 0.02);
+  CHECK(std::abs(out[319] - 4000) < 100);
 }
 
 static void test_satellite() {
@@ -719,6 +752,12 @@ static void test_satellite() {
   CHECK(!mixer.hushed());  // no turn_start came
   sat.mic(live.data(), live.size());
   CHECK(io.frames.empty());
+  // a mute or a lost link while a wake waits for turn_start: the sleep sound comes back
+  sat.wake("Hey Jarvis", 1006.5);
+  CHECK(mixer.hushed());
+  sat.set_mute(true, 1006.6);
+  CHECK(!mixer.hushed());
+  sat.set_mute(false, 1006.6);
   // muted: the mic is off and the ring is dropped
   sat.set_mute(true, 1007);
   CHECK(!io.mic);
@@ -793,7 +832,10 @@ static void test_satellite() {
   CHECK_EQ(lt.total_seconds, 60u);
   sat.tick(1029);
   CHECK(!sat.ringing(1029));
+  sat.wake("Hey Jarvis", 1029.5);
+  CHECK(mixer.hushed());
   sat.link_down(1030);
+  CHECK(!mixer.hushed());  // the wake that was waiting went with the link
   sat.tick(1030);
   CHECK(sat.ringing(1030));
   CHECK(sat.led_state(1030) == LedState::RINGING);  // offline, the ring still shows

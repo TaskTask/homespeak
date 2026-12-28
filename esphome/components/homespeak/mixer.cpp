@@ -88,7 +88,14 @@ void Mixer::play(const std::string &id, std::shared_ptr<LoopSource> loop, std::o
 
 void Mixer::stop() {
   std::lock_guard<std::mutex> g(this->lock_);
-  this->fade_.go(0.0f, MixerConst::kFadeOutS);
+  // hushed (a turn said "stop the sound"): it is already silent, so its fade is short too, or it would swell back
+  // in with the hush's end while still fading out (agy on #217)
+  if (this->hush_.target == 0.0f && this->hush_.value == 0.0f) {
+    this->fade_ = Ramp(0.0f);  // silent already: gone now, no click
+    this->loop_.reset();
+    this->sound_id_.clear();
+  } else
+    this->fade_.go(0.0f, this->hush_.target == 0.0f ? MixerConst::kHushS : MixerConst::kFadeOutS);
   this->ends_at_.reset();
 }
 
@@ -134,6 +141,10 @@ void Mixer::set_hush(bool on) {
     this->hush_.go(0.0f, MixerConst::kHushS);
   else if (!on && this->hush_.target != 1.0f)
     this->hush_.go(1.0f, MixerConst::kUnhushS);
+  // no sleep sound: nothing to ramp, and render() may not run (an idle mixer), so the hush is where it is going: a
+  // sound started in a turn starts silent, one started after it with its own fade-in only (agy on #217)
+  if (!this->loop_ || (this->fade_.value == 0.0f && this->fade_.target == 0.0f))
+    this->hush_.value = this->hush_.target;
 }
 
 bool Mixer::hushed() {
