@@ -128,6 +128,19 @@ void Mixer::set_duck(bool on, double now) {
   this->duck_.go(this->duck_target_(now), MixerConst::kDuckS);
 }
 
+void Mixer::set_hush(bool on) {
+  std::lock_guard<std::mutex> g(this->lock_);
+  if (on && this->hush_.target != 0.0f)
+    this->hush_.go(0.0f, MixerConst::kHushS);
+  else if (!on && this->hush_.target != 1.0f)
+    this->hush_.go(1.0f, MixerConst::kUnhushS);
+}
+
+bool Mixer::hushed() {
+  std::lock_guard<std::mutex> g(this->lock_);
+  return this->hush_.target == 0.0f;
+}
+
 void Mixer::set_duck_db(float db) {
   std::lock_guard<std::mutex> g(this->lock_);
   this->duck_db_ = std::max(0.0f, std::min(60.0f, db));
@@ -225,7 +238,7 @@ void Mixer::render(int16_t *out, size_t n, double now) {
     if (c.pos >= c.pcm.size())
       this->cues_.pop_front();
   }
-  // the sleep sound, ducked during a turn and while a timer rings
+  // the sleep sound, ducked during a turn and while a timer rings, hushed while someone may be talking
   const bool ring_on = now < this->ring_until_;
   const float want = this->duck_target_(now);
   if (want != this->duck_.target)
@@ -238,14 +251,17 @@ void Mixer::render(int16_t *out, size_t n, double now) {
     this->loop_->read(this->scratch_.data(), n);
     const float vg = volume_gain(this->volume_);
     for (size_t j = 0; j < n; j++)
-      mix[j] += this->scratch_[j] * this->fade_.step(this->rate_) * this->duck_.step(this->rate_) * vg;
+      mix[j] += this->scratch_[j] * this->fade_.step(this->rate_) * this->duck_.step(this->rate_) *
+                this->hush_.step(this->rate_) * vg;
     if (this->fade_.value == 0.0f && this->fade_.target == 0.0f) {
       this->loop_.reset();
       this->sound_id_.clear();
     }
   } else {
-    for (size_t j = 0; j < n; j++)
+    for (size_t j = 0; j < n; j++) {
       this->duck_.step(this->rate_);
+      this->hush_.step(this->rate_);
+    }
   }
   // the ring keeps its rhythm while held quiet
   if (ring_on) {

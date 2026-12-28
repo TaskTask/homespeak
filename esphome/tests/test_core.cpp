@@ -518,13 +518,32 @@ static void test_mixer() {
   for (int i = 0; i < 20; i++)
     m.render(out, 320, 203 + i * 0.02);
   CHECK(std::abs(out[0] - 800) < 10);  // 20 dB down
+  // hushed (a wake, a turn): silent within kHushS, then back over kUnhushS, still ducked
+  m.set_hush(true);
+  CHECK(m.hushed());
+  for (int i = 0; i < 10; i++)  // 0.2 s
+    m.render(out, 320, 203.4 + i * 0.02);
+  CHECK_EQ(out[0], 0);
+  CHECK(m.playing());  // hushed, not stopped
+  m.set_hush(false);
+  m.render(out, 320, 203.6);
+  CHECK(std::abs(out[0]) < 100);  // on its way back: not at once
+  for (int i = 0; i < 60; i++)  // 1.2 s
+    m.render(out, 320, 203.62 + i * 0.02);
+  CHECK(std::abs(out[0] - 800) < 10);
   // the same sound again only sets the sleep timer
   m.play("brown", nullptr, std::nullopt, std::nullopt, 204);
   CHECK(!m.ends_at());
   CHECK(m.playing());
+  // stopped while hushed (a turn that said "stop the sound"): it doesn't come back when the turn ends
+  m.set_hush(true);
   m.stop();
   for (int i = 0; i < 200; i++)
     m.render(out, 320, 205 + i * 0.02);
+  m.set_hush(false);
+  for (int i = 0; i < 100; i++)
+    m.render(out, 320, 209 + i * 0.02);
+  CHECK_EQ(out[0], 0);
   CHECK(!m.playing());
   CHECK_EQ(m.sound_id(), std::string());
 }
@@ -573,7 +592,9 @@ static void test_satellite() {
 
   // a wake: sent with the device's score and pre_ms, chimes once, the LEDs show it; the ring's last 1.5 s follows
   // as turn-0 frames (75 of 320 samples), oldest first
+  CHECK(!mixer.hushed());
   sat.wake("Hey Jarvis", 1001);
+  CHECK(mixer.hushed());  // the sleep sound goes silent from the wake (item 264)
   auto wake = io.last("wake");
   CHECK_EQ(wake["pre_ms"].as<int>(), 1500);
   CHECK(io.frames.empty());  // not from inside the wake: the main loop sends it, 5 frames (100 ms) a pass
@@ -637,6 +658,7 @@ static void test_satellite() {
 
   // a turn: mic frames are 644 bytes with the turn number; speaker frames of another turn are dropped
   sat.handle_text(R"({"t":"turn_start","turn":3})", 1002);
+  CHECK(mixer.hushed());  // and stays so through the turn
   CHECK(io.mic);
   CHECK(sat.led_state(1002) == LedState::LISTENING);
   std::vector<int16_t> mic(700, 5);
@@ -665,8 +687,10 @@ static void test_satellite() {
   CHECK_EQ(mixer.speech_pending_s(), 0.0);
   sat.handle_text(R"({"t":"turn_end","turn":2,"reason":"done"})", 1004);  // another turn's end
   CHECK(sat.turn_open());
+  CHECK(mixer.hushed());
   sat.handle_text(R"({"t":"turn_end","turn":3,"reason":"done"})", 1004);
   CHECK(!sat.turn_open());
+  CHECK(!mixer.hushed());  // back once the turn is over
   CHECK(io.mic);  // still on, for the ring
   io.frames.clear();
   sat.mic(mic.data(), mic.size());
@@ -679,7 +703,9 @@ static void test_satellite() {
   CHECK_EQ(io.last("wake")["pre_ms"].as<int>(), 143);
   sat.pump_pre();
   CHECK_EQ(io.frames.size(), 5u);
+  CHECK(mixer.hushed());
   sat.handle_text(R"({"t":"turn_reject","reason":"other_device"})", 1005.1);
+  CHECK(!mixer.hushed());  // another device took it
   io.frames.clear();
   sat.pump_pre();
   CHECK(io.frames.empty());  // the rest of the pre-roll is dropped with the turn_reject
@@ -687,8 +713,10 @@ static void test_satellite() {
   CHECK(io.frames.empty());
   // and a wake the server never answers stops sending after kWakingS
   sat.wake("Hey Jarvis", 1006);
+  CHECK(mixer.hushed());
   io.frames.clear();
   sat.tick(1006 + Satellite::kWakingS + 0.1);
+  CHECK(!mixer.hushed());  // no turn_start came
   sat.mic(live.data(), live.size());
   CHECK(io.frames.empty());
   // muted: the mic is off and the ring is dropped

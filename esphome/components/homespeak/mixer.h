@@ -24,6 +24,10 @@ struct MixerConst {
   static constexpr double kFadeOutS = 3.0;
   static constexpr double kSleepFadeS = 30.0;  // the sleep timer fades out over the last 30 s
   static constexpr double kDuckS = 0.15;
+  // The sleep sound is hushed (silent) while someone may be talking: from a wake until the turn ends (item 264).
+  // Down fast, so the words after the wake word are heard without it; back gently once the turn is over.
+  static constexpr double kHushS = 0.15;
+  static constexpr double kUnhushS = 1.0;
   static constexpr double kRingMaxS = 300.0;   // as the server: a timer nobody stops rings for 5 minutes
   static constexpr double kAlarmRingMaxS = 600.0;
   static constexpr double kRingPeriodS = 4.0;  // a burst of notes, then quiet, every 4 s
@@ -82,6 +86,11 @@ class Mixer {
   // ---- ducking: the sleep sound is lowered by duck_db during a turn and while a timer rings
   void set_duck(bool on, double now);
   void set_duck_db(float db);
+  // ---- hush: the sleep sound goes silent (it keeps its place in the loop) while on, and comes back when off,
+  // unless it was stopped meanwhile. Ducking alone (duck_db) left a broadband sound like the ocean loud enough in
+  // the mic for its noise suppression to take the "s" of "stop" with it (Dec 27-28 2026, "Top for sound").
+  void set_hush(bool on);
+  bool hushed();
 
   // ---- the ring
   void ring(double seconds, bool alarm, double now);
@@ -121,6 +130,7 @@ class Mixer {
   Ramp fade_{0.0f};
   Ramp duck_{1.0f};
   bool duck_on_ = false;
+  Ramp hush_{1.0f};
   std::vector<float> scratch_;
   // ring
   double ring_until_ = 0.0;

@@ -420,6 +420,9 @@ same way as a reminder (turn 0 audio, no chime, and `reply` to the screen).
 ### Ducking
 
 While a turn is open the device lowers its sleep sound by `duck_db` (18 dB) and restores it after `turn_end`.
+A device may hush it instead (silent, keeping its place), from the wake it sends until the turn ends, and bring it
+back after unless the turn stopped it: the ESPHome firmware does (D140), since a broadband sound like the ocean,
+ducked by 18 dB, still took the start of "stop the sound" from the speech to text.
 
 ## Screen ↔ server
 
