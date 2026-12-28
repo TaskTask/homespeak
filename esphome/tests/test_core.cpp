@@ -568,17 +568,33 @@ static void test_mixer() {
   for (int i = 0; i < 60; i++)
     q.render(out, 320, 303 + i * 0.02);
   CHECK(std::abs(out[0] - 8000) < 10);
-  // a turn with no sleep sound leaves no hush behind: a sound started after it has only its own fade-in
-  q.stop();
-  for (int i = 0; i < 200; i++)
-    q.render(out, 320, 305 + i * 0.02);
+  // stopped while still going silent: it fades with the hush and doesn't come back
   q.set_hush(true);
+  q.render(out, 320, 304.2);
+  q.render(out, 320, 304.22);  // 40 ms of the 150 ms hush
+  q.stop();
+  for (int i = 0; i < 15; i++)
+    q.render(out, 320, 304.24 + i * 0.02);
+  q.set_hush(false);
+  most = 0;
+  for (int i = 0; i < 75; i++) {
+    q.render(out, 320, 304.6 + i * 0.02);
+    for (int16_t v : out)
+      most = std::max(most, std::abs(static_cast<int>(v)));
+  }
+  CHECK_EQ(most, 0);
+  CHECK(!q.playing());
+  // a turn with no sleep sound, its chime played (the mixer ran), leaves no hush behind: a sound started after it
+  // has only its own fade-in
+  q.set_hush(true);
+  q.add_cue(Pcm(1600, 100), 1.0f);
+  for (int i = 0; i < 20; i++)
+    q.render(out, 320, 306 + i * 0.02);
   q.set_hush(false);
   q.play("brown", std::make_shared<PcmLoop>(data, dc.size()), 8, std::nullopt, 310);
-  q.render(out, 320, 310);
-  for (int i = 0; i < 49; i++)  // 1 s: half way through the 2 s fade-in
-    q.render(out, 320, 310.02 + i * 0.02);
-  CHECK(std::abs(out[319] - 4000) < 100);
+  for (int i = 0; i < 25; i++)  // 0.5 s: a quarter of the 2 s fade-in
+    q.render(out, 320, 310 + i * 0.02);
+  CHECK(std::abs(out[319] - 2000) < 100);
 }
 
 static void test_satellite() {
