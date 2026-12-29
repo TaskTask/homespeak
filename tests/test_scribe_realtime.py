@@ -328,3 +328,24 @@ def test_the_hearing_note():
     assert hearing_note(Unsure(-0.8, [], True)) == "[Speech recognition was unsure of this message, so it may be misheard.]"
     assert hearing_note(Unsure(-1.2, ["Tap", "for"], True)) == (
         '[Speech recognition was unsure of this message, so it may be misheard; least sure of: "Tap", "for".]')
+
+
+async def test_a_sessions_own_keyterms_go_first(monkeypatch):
+    """#224: an alert turn's timer words ride on the session, before the configured keyterms, each once."""
+    ws = FakeWS([(1, commit("Add a minute."))])
+    urls = []
+
+    class Session(FakeSession):
+        def ws_connect(self, url, **kw):
+            urls.append(url)
+            return self.ws
+    monkeypatch.setattr(elevenlabs, "_key", lambda: "k")
+    monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession", lambda: Session(ws))
+
+    async def on_partial(t):
+        pass
+    stt = elevenlabs.ScribeRealtimeSTT(keyterms=["ocean noise", "Minute"])
+    tr = await asyncio.wait_for(stt.transcribe(audio(3), on_partial, keyterms=["add a minute", "minute"]), 5)
+    assert tr.text == "Add a minute."
+    from urllib.parse import parse_qs, urlparse
+    assert parse_qs(urlparse(urls[0]).query)["keyterms"] == ["add a minute", "minute", "ocean noise"]

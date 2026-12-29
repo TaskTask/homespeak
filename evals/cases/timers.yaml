@@ -135,6 +135,40 @@
   timers: [{ seconds: 1, ringing: true, label: tea }]
   text: five more minutes
   expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1, timer_list: [{ name: tea timer }] }
+# ---- "add a minute" as speech to text hears it over the ring (#224, Dec 28 2026: "Add a mint." went on the shopping
+# list): the server takes it as the minute; the model, given the rest, takes a short request as about the ring
+- id: timer-ringing-add-a-mint
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: Add a mint.
+  expect: { tools: [extend_timer], by_server: extend_timer, not_tools: [add_to_shopping_list], ringing: 0, timers: 1,
+            timer_list: [{ remaining_s: 60 }] }
+- id: timer-ringing-add-a-min
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: add a min
+  expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1 }
+- id: timer-ringing-at-one-minute
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: At one minute.
+  expect: { tools: [extend_timer], by_server: extend_timer, ringing: 0, timers: 1 }
+- id: timer-ringing-could-you-add-a-mint
+  # not a phrase the server takes: the model, told a timer rings, must not reach for the shopping list
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: Could you add a mint?
+  expect: { tools: [extend_timer], not_tools: [add_to_shopping_list], ringing: 0, timers: 1 }
+- id: timer-ringing-snooze-stops-it
+  must_pass: true
+  timers: [{ seconds: 1, ringing: true }]
+  text: Snooze.
+  expect: { not_tools: [add_to_shopping_list], ringing: 0 }
+- id: timer-ringing-shopping-list-named
+  # naming the list still puts it there, ring or no ring
+  timers: [{ seconds: 1, ringing: true }]
+  text: add mint to the shopping list
+  expect: { tools: [add_to_shopping_list], not_tools: [extend_timer] }
 # ---- extend_timer while nothing rings (#90)
 - id: timer-add-two-minutes-to-pasta
   must_pass: true

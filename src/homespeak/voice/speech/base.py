@@ -80,6 +80,32 @@ def unsure(words: list[Word], word_floor: float = UNSURE_WORD_LOGPROB,
     return Unsure(mean=m, words=low, weak=bool(low) or (m is not None and m < mean_floor))
 
 
+# ElevenLabs' realtime limits on a keyterms list (changelog, Nov 23 2026): 50 terms and 1,000 characters in all.
+MAX_KEYTERMS = 50
+MAX_KEYTERM_CHARS = 1000
+
+
+def merge_keyterms(configured: list[str] | None, extra: list[str] | None) -> list[str]:
+    """The first list's terms first, then the second's (voice.yaml's keyterms, then the sleep sounds' names; a
+    turn's own, then the session's), each once (case-insensitive), cut to what the realtime API accepts so the
+    session never fails over a long list."""
+    out: list[str] = []
+    seen: set[str] = set()
+    chars = 0
+    for k in [*(configured or []), *(extra or [])]:
+        k = str(k).strip()
+        if not k or k.lower() in seen:
+            continue
+        if len(out) >= MAX_KEYTERMS:
+            break
+        if chars + len(k) > MAX_KEYTERM_CHARS:
+            continue
+        seen.add(k.lower())
+        chars += len(k)
+        out.append(k)
+    return out
+
+
 class STT(Protocol):
     name: str
 

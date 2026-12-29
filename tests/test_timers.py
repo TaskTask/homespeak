@@ -181,6 +181,9 @@ async def test_cancel_or_stop_while_ringing(toolset, ctx, services, clock):
     await services.timers.fire_due()
     assert (await call(toolset, ctx, "list_timers"))["timers"][0]["ringing"] is True
     assert "Ringing now: 20 second timer." in describe_now(services, "voice-left", "bedroom")
+    # what a short request over the ring means, for the model: the timer, not the shopping list (#224)
+    now = describe_now(services, "voice-left", "bedroom")
+    assert "add a mint" in now and "extend_timer" in now and "shopping list" in now
     assert (await call(toolset, ctx, "cancel_timer"))["cancelled"] == ["20 second timer"]   # the ringing one
     await call(toolset, ctx, "set_timer", seconds=5)
     clock.t += 5
@@ -283,7 +286,10 @@ async def test_alert_announces_and_voice_stop(alert_hub, services, clock):
 
 @pytest.mark.parametrize("text,secs", [("add a minute", 60), ("one more minute", 60), ("another minute please", 60),
                                        ("give me two more minutes", 120), ("plus 5 minutes", 300), ("+1 min", 60),
-                                       ("five more minutes", 300), ("add 10 minutes to the timer", 600)])
+                                       ("five more minutes", 300), ("add 10 minutes to the timer", 600),
+                                       # as speech to text heard it over the ring (Dec 28 2026)
+                                       ("Add a mint.", 60), ("add a min", 60), ("At a minute.", 60),
+                                       ("add two mints", 120), ("Ad one minute please", 60)])
 def test_extend_phrases(text, secs):
     from homespeak.voice.timers.alert import extend_phrase_s
     assert extend_phrase_s(text) == secs
@@ -294,7 +300,9 @@ def test_extend_phrases(text, secs):
                                   "add a minute and a half", "how many more minutes", "minute",
                                   "add 1.5 minutes", "add 0.5 minutes", "add 2,5 minutes", "add half a minute",
                                   "add 2 3 minutes", "add two or three minutes",
-                                  "add a minute to the five minute timer", "add one minute to the 2 minute timer"])
+                                  "add a minute to the five minute timer", "add one minute to the 2 minute timer",
+                                  "add mint to the shopping list", "add mints to the list", "at the minute",
+                                  "add a mint and a minute"])
 def test_not_extend_phrases(text):
     from homespeak.voice.timers.alert import extend_phrase_s
     assert extend_phrase_s(text) is None
@@ -317,6 +325,87 @@ async def test_add_a_minute_while_a_timer_rings_runs_it_again_without_the_model(
     assert hub.brain.llm.requests == []
     rec = [r for r in hub.turnlog.recent(10) if r.heard == "Add a minute."][0]
     assert rec.tool_calls[0]["name"] == "extend_timer" and rec.tool_calls[0]["result"]["added"] == "1 minute"
+
+
+async def test_add_a_mint_while_a_timer_rings_extends_it_not_the_shopping_list(alert_hub, services, clock):
+    """Dec 28 2026 (#224): over the ring "add a minute" was heard as "Add a mint." and the model put mint on the
+    shopping list. The alert turn takes it as the minute it was."""
+    hub = alert_hub("Add a mint.")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 60)
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    [t] = services.timers.list("voice-left")
+    assert not t.ringing and t.remaining(clock()) == 60
+    assert hub.brain.llm.requests == []
+
+
+class KeytermSTT(FakeSTT):
+    """A FakeSTT that takes a session's own keyterms, as Scribe's realtime one does; keeps each session's."""
+    takes_keyterms = True
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.sessions: list[list[str] | None] = []
+
+    async def transcribe(self, audio, on_partial, keyterms=None):
+        self.sessions.append(keyterms)
+        return await super().transcribe(audio, on_partial)
+
+
+async def test_alert_turn_biases_speech_to_text_toward_timer_words(cfg, services, toolset, clock):
+    """While a timer rings the alert turn's speech to text gets the timer words as keyterms; a turn without a ring
+    gets none of them."""
+    from homespeak.voice.timers.alert import ALERT_KEYTERMS
+    stt = KeytermSTT("what time is it")
+    brain = ChainBrain("test", "S", ScriptedLLM([[LLMEvent("text", text="Ten thirty."), LLMEvent("done")]] * 3),
+                       stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await say(hub, sat)
+    await until(lambda: len(stt.sessions) == 1)
+    assert stt.sessions[0] == ALERT_KEYTERMS
+    assert "add a minute" in stt.sessions[0] and "snooze" in stt.sessions[0]
+
+
+@pytest.mark.tail_guard
+async def test_quiet_alert_listens_do_not_use_up_the_alert_turn(alert_hub, services, clock, monkeypatch):
+    """#224: the ring's own notes pass the VAD now and then and open a listen that hears no word. Those don't count
+    as utterances (a five-minute ring would run out of them), and the next listen has no tail guard: nothing was
+    played, so speech right after one is heard from its start."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "ALERT_MAX_EXCHANGES", 1)
+    monkeypatch.setattr(hub_mod, "TAIL_GUARD_S", 0.3)
+    hub = alert_hub("")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await asyncio.sleep(0.35)                            # the announcement's tail guard is over
+    for _ in range(3):                                   # three listens that heard nothing
+        n = link.types().count("alert")
+        await until(lambda: sat.turn.phase == "alert")
+        for _ in range(12):
+            hub.satellite_audio(sat, sat.turn.number, speech_frame())
+        await until(lambda: sat.turn.phase == "listening")
+        hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)     # the notes ended
+        sat.turn.queue.put_nowait(None)
+        await until(lambda: link.types().count("alert") > n)
+        assert sat.turn is not None and sat.turn.alert and services.timers.ringing()
+    hub.brain.stt.text = "Stop."
+    hub.turn_done.clear()
+    await say(hub, sat)                                  # frames at once, with no tail guard to drop them
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []
 
 
 async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
