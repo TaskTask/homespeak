@@ -520,6 +520,84 @@ async def test_words_said_while_a_quiet_listen_closes_reach_the_next_one(cfg, se
     assert stt.heard[1][:12] == [marked_frame()] * 12
 
 
+async def test_a_short_word_said_and_done_while_a_quiet_listen_closes_opens_the_next(cfg, services, toolset, clock):
+    """agy on #225: "stop" said and finished while the STT closes a listen that heard nothing (silence after it,
+    past the VAD's hangover) still opens the next listen, which starts with it."""
+    stt = ClosingSTT(["", "Stop."])
+    brain = ChainBrain("test", "S", ScriptedLLM([]), stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn.phase == "listening")
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(stt.closing.wait(), 2)
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, marked_frame())
+    for _ in range(8):
+        hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)
+    await until(lambda: len(stt.heard) == 2)
+    hub.turn_done.clear()
+    await until(lambda: sat.turn.phase == "listening")
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == [] and marked_frame() in stt.heard[1]
+
+
+class FailingSTT(FakeSTT):
+    def __init__(self):
+        super().__init__("")
+        self.sessions = 0
+
+    async def transcribe(self, audio, on_partial):
+        self.sessions += 1
+        raise RuntimeError("scribe: 503")
+
+
+async def test_a_failed_alert_listen_does_not_open_the_next_on_its_own(cfg, services, toolset, clock):
+    """agy on #225: a listen whose STT fails at once keeps nothing for the next one; the alert turn waits for new
+    speech instead of failing again and again until it ends."""
+    stt = FailingSTT()
+    brain = ChainBrain("test", "S", ScriptedLLM([]), stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: stt.sessions >= 1)
+    await asyncio.sleep(0.2)
+    assert stt.sessions == 1 and sat.turn is not None and sat.turn.alert and sat.turn.phase == "alert"
+
+
+async def test_words_heard_are_not_heard_again_by_the_next_alert_listen(alert_hub, services, clock):
+    """agy on #225: a listen that heard words and played nothing (no reply) doesn't hand its own audio to the next
+    one: only new speech opens it."""
+    hub = alert_hub("la la la", [[LLMEvent("done")]])
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    n = link.types().count("alert")
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(12):                                  # still "speech" when the words are committed
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn.phase == "listening")
+    sat.turn.queue.put_nowait(None)
+    await until(lambda: link.types().count("alert") > n)
+    await asyncio.sleep(0.1)
+    assert sat.turn.phase == "alert" and len(hub.brain.llm.requests) == 1
+
+
 async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
     hub = alert_hub("OK")
     sat, link = await connect(hub)
