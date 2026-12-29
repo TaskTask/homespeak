@@ -41,7 +41,7 @@ from ..tools.music import local_stop
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
-from ..speech.base import tts_usage
+from ..speech.base import tokens, tts_usage
 from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
 
 log = logging.getLogger(__name__)
@@ -1111,6 +1111,10 @@ class Hub:
         sustained = at.speech_frames >= SPEECH_START_FRAMES      # a click or a knock is shorter than this
         if at.phase == "listening":
             at.queue.put_nowait(pcm)
+            if at.alert:
+                # the alert turn's last 500 ms, kept for the next listen if this one hears nothing: what was said
+                # while the STT closed (its final commit) never reaches it otherwise (#224, agy on #225)
+                at.ring.append(pcm)
             if sustained:
                 at.speech.set()
             if now - at.last_level >= 0.1:
@@ -1552,9 +1556,11 @@ class Hub:
                         at.ring.clear()
                         at.speech_frames = 0
                         at.guard_until = time.monotonic() + TAIL_GUARD_S     # the announcement's tail (#142)
-                    # after a listen that heard nothing and played nothing, there is no tail to guard: the audio
-                    # since it ended stays as the next one's start and its speech count goes on, so words begun
-                    # just as it closed are heard whole and open the next listen with their next frame (#224)
+                    elif at.speech_frames >= SPEECH_START_FRAMES:
+                        # after a listen that heard nothing and played nothing, there is no tail to guard: its last
+                        # 500 ms (the STT's closing commit too) stay as the next one's start, and someone still
+                        # talking opens it at once, so words begun as it closed are heard whole (#224)
+                        at.speech.set()
                     await sat.send(msg("alert"))
                     await self.to_screen(sat.name, "state", phase="listening", turn=at.number, alert=True)
                 left = min(t.ends_at + t.ring_max for t in ringing) - store.now()
@@ -1579,7 +1585,7 @@ class Hub:
                 await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
                 await self._exchange(at, exchanges + quiet)
                 played = at.played
-                if at.heard.strip():
+                if tokens(at.heard):            # "(beeping)", Scribe's tag for the ring's notes, is not a word
                     exchanges += 1
                 else:
                     quiet += 1
@@ -2073,6 +2079,7 @@ class Hub:
                 await self._text_retry(at, heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
                                        cued=spoke["any"], clock=speak_clock if spoke["any"] else None,
                                        typed=typed is not None)
+                spoke["any"] = True             # the fallback's reply played: the next listen guards its tail
                 return True
             await sat.send(msg("turn_error", reason="brain"))
         finally:

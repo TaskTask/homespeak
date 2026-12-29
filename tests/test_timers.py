@@ -374,6 +374,37 @@ async def test_alert_turn_biases_speech_to_text_toward_timer_words(cfg, services
     await until(lambda: len(stt.sessions) == 1)
     assert stt.sessions[0] == ALERT_KEYTERMS
     assert "add a minute" in stt.sessions[0] and "snooze" in stt.sessions[0]
+    await until(lambda: any(r.heard == "what time is it" for r in hub.turnlog.recent(10)))
+    alert_rec = [r for r in hub.turnlog.recent(10) if r.heard == "what time is it"][0]
+    assert alert_rec.usage["stt"][0]["keyterms"] is True          # the premium is metered
+    # the ring stopped: a turn of its own gets no timer words, and no premium
+    hub.turn_done.clear()
+    await hub.satellite_message(sat, {"t": "timer.stop", "ids": [services.timers.ringing()[0].id]})
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    await hub.start_turn(sat, tap=True)
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    sat.turn.queue.put_nowait(None)
+    await until(lambda: len(stt.sessions) == 2)
+    assert stt.sessions[1] is None
+    await until(lambda: len([r for r in hub.turnlog.recent(10) if r.heard == "what time is it"]) == 2)
+    rec = [r for r in hub.turnlog.recent(10) if r.heard == "what time is it" and r.id != alert_rec.id][0]
+    assert rec.usage["stt"][0]["keyterms"] is False
+
+
+async def test_an_alarm_alone_ringing_gets_no_timer_keyterms(cfg, services, toolset, clock):
+    stt = KeytermSTT("Stop.")
+    brain = ChainBrain("test", "S", ScriptedLLM([]), stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20, kind="alarm")
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert stt.sessions == [None]
 
 
 @pytest.mark.tail_guard
@@ -397,7 +428,8 @@ async def test_quiet_alert_listens_do_not_use_up_the_alert_turn(alert_hub, servi
         for _ in range(12):
             hub.satellite_audio(sat, sat.turn.number, speech_frame())
         await until(lambda: sat.turn.phase == "listening")
-        hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)     # the notes ended
+        for _ in range(6):
+            hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)     # the notes ended (past the VAD's hangover)
         sat.turn.queue.put_nowait(None)
         await until(lambda: link.types().count("alert") > n)
         assert sat.turn is not None and sat.turn.alert and services.timers.ringing()
@@ -406,6 +438,86 @@ async def test_quiet_alert_listens_do_not_use_up_the_alert_turn(alert_hub, servi
     await say(hub, sat)                                  # frames at once, with no tail guard to drop them
     await asyncio.wait_for(hub.turn_done.wait(), 2)
     assert services.timers.list() == []
+
+
+async def test_a_tag_for_the_rings_notes_is_a_quiet_listen(alert_hub, services, clock, monkeypatch):
+    """agy on #225: Scribe commits the ring's notes as "(beeping)": no word, so not one of the utterances."""
+    import homespeak.voice.devices.hub as hub_mod
+    monkeypatch.setattr(hub_mod, "ALERT_MAX_EXCHANGES", 1)
+    hub = alert_hub("(beeping)")
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    for _ in range(2):
+        n = link.types().count("alert")
+        await until(lambda: sat.turn.phase == "alert")
+        for _ in range(12):
+            hub.satellite_audio(sat, sat.turn.number, speech_frame())
+        await until(lambda: sat.turn.phase == "listening")
+        for _ in range(6):
+            hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)
+        sat.turn.queue.put_nowait(None)
+        await until(lambda: link.types().count("alert") > n)
+    assert sat.turn is not None and sat.turn.alert and services.timers.ringing()
+
+
+def marked_frame():
+    """Speech the VAD hears, told apart from the frames before it."""
+    return speech_frame()[:-2] + b"\x01\x7f"
+
+
+class ClosingSTT(FakeSTT):
+    """Keeps each session's frames; after its audio ends it takes a while to answer (Scribe's closing commit)."""
+
+    def __init__(self, texts):
+        super().__init__("")
+        self.texts = list(texts)
+        self.heard: list[list[bytes]] = []
+        self.closing = asyncio.Event()
+
+    async def transcribe(self, audio, on_partial):
+        frames: list[bytes] = []
+        self.heard.append(frames)
+        async for f in audio:
+            frames.append(f)
+        self.closing.set()
+        await asyncio.sleep(0.2)
+        self.closing.clear()
+        text = self.texts.pop(0) if self.texts else ""
+        if text:
+            await on_partial(text)
+        from homespeak.voice.speech.base import Transcript
+        return Transcript(text)
+
+
+async def test_words_said_while_a_quiet_listen_closes_reach_the_next_one(cfg, services, toolset, clock):
+    """agy on #225: what is said while the STT closes a listen that heard nothing (its final commit) still goes to
+    the mic's queue; it is kept, and opens the next listen with it at the start."""
+    stt = ClosingSTT(["", "Stop."])
+    brain = ChainBrain("test", "S", ScriptedLLM([]), stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(12):                                  # the ring's notes open a listen
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    await until(lambda: sat.turn.phase == "listening")
+    sat.turn.queue.put_nowait(None)                      # ... that ends with no word
+    await asyncio.wait_for(stt.closing.wait(), 2)
+    for _ in range(12):                                  # "stop", begun while the STT closes
+        hub.satellite_audio(sat, sat.turn.number, marked_frame())
+    await until(lambda: len(stt.heard) == 2)
+    hub.turn_done.clear()
+    await until(lambda: sat.turn.phase == "listening")
+    sat.turn.queue.put_nowait(None)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    assert services.timers.list() == []
+    assert stt.heard[1][:12] == [marked_frame()] * 12
 
 
 async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
