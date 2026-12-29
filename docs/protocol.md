@@ -98,7 +98,7 @@ device's `sound.dropped`; an older peer just ignores them).
   `hello{proto, fw}` (optional in 1.0); another major closes the screen link with 4001. A screen should check the
   server's major in the server's `hello` and stop if it differs.
 
-Close codes 4000-4999 are the server's (4005: another link for the device took over, see above); the reason is
+Close codes 4000-4999 are the server's (4005: another link for the device took over, see above; 4006: its voice or display was turned off, [Pairing](#pairing)); the reason is
 UTF-8, at most 123 bytes.
 
 ## Pairing
@@ -152,7 +152,10 @@ the device (it left, or the request expired), the save is undone.
 **Limits.** At most 5 new pair links per address in 10 minutes (more get HTTP 429 before the upgrade), 2 waiting
 per address and 16 in all; a request lives only as long as its link and never longer than 10 minutes; nothing is
 approved without a person. Pairing the same `hw` again replaces its earlier token (its links close with 4004);
-removing the device, or revoking its token on its editor page, does too. A paired device's voice or screen id is
+removing the device, or revoking its token on its editor page, does too. Turning the device's voice or display off
+keeps its token, and so does moving the hardware's voice or screen to another device, which the token then follows
+(D143); another board paired onto the device's slot revokes it. A voice or screen turned off stops linking at once:
+its link closes with **4006** and a new one gets 404 (not 401) until it is turned on again. A paired device's voice or screen id is
 its `hw`: changing it by hand on the editor page leaves the device unable to connect until it pairs again.
 
 Text frames are JSON objects with a string `"t"`. Unknown `t` values are ignored by both sides, so either side
@@ -312,7 +315,10 @@ rang leaves the list):
   `stop_timer_alert`, or set another timer), then the turn goes back to `alert`. The turn ends when nothing rings,
   or after 12 utterances. If the device or the screen cancels an alert turn while something still rings, the server
   opens a new one 0.5 s later (naming only timers not yet named), and any turn that ends while a timer it never
-  named rings is followed by one, so voice can always stop a ringing timer.
+  named rings is followed by one, so voice can always stop a ringing timer. The wake word said over a ring holds
+  the ring rather than stopping it (the ESPHome firmware, D143): in the alert turn the words after it ("add a
+  minute", "snooze", "stop") go to that turn, the wake word itself taken off the transcript; with no alert turn open,
+  the device sends `wake` and the turn it gets acts on the ring the same way. Nothing said: the ring sounds again.
 - **The talk button** (Enter on the laptop) while ringing: `timer.stop`, instead of starting a turn.
 - **The Mac app**: its hotkey, a click on its icon or its talk button while ringing (`timer.stop`), Stop next to a
   ringing timer (`timer.stop{ids}`), or Snooze (`timer.snooze`).
@@ -455,7 +461,7 @@ The screen never carries audio. Server → screen:
 | `notice.close` | `id`: take that alert down (acknowledged on any screen or by voice, expired, deleted, or replaced by a newer one with the same `dedupe`) (1.5) |
 | `close` | (none): close the long reply the screen holds. Sent only while the screen says `reading`, when "close", "close that", "done" or the like was said; that turn ends with no reply |
 | `show` | `view` (`timers`), `focus` (a timer id or empty), `reason` (`asked`: "how much time is left?", list_timers with a timer running; `set`: a timer was just set): bring a built-in view up (1.6, #89). Over a page or a held reply `asked` shows it for 15 s and `set` for 5 s, then back; over the idle clock `asked` stays until closed or the timers end. A takeover (a ring, an urgent alert) wins over it |
-| `hide` | `view`: take a built-in view down. Sent only while the screen says `view{name, on}`, when "close", "done", "close the timer" or the like was said (1.6) |
+| `hide` | `view`: take a built-in view down. Sent while the screen says `view{name, on}`, when "close", "done", "close the timer" or the like was said; and for `timers` when "close the timer" or "hide the timers" is said with a timer running on its device, whatever the screen said (1.6, D143) |
 
 Screen → server: `hello{proto, fw}` (optional, see [Versions](#versions)), `tap_listen`, `cancel`, `sound.toggle`, `sound.play{sound}`, `sound.stop`,
 `sound.volume{level}`, `sound.minutes{n}` (n = null clears the sleep timer), `timer.cancel{id}`, `timer.stop`

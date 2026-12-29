@@ -108,7 +108,9 @@ page is still worth a look. Its firmware and steps are in [esphome/README.md](..
 Open the device on the Devices page. Its editor lists **Paired tokens** (hardware id, what it is used for, when it
 was paired and last used), each with **Revoke**. Revoking disconnects the device at once and it can't reconnect
 until it is paired again. Removing the device from Homespeak revokes its tokens too, and so does pairing the same
-hardware again (the old token is replaced).
+hardware again (the old token is replaced). Turning a device's voice or display off doesn't: turn it on again and the
+device connects with the token it has (while it is off, it can't connect). Moving its voice or screen to another
+device keeps the token too; pairing other hardware onto the device's voice or screen revokes the old one's (D143).
 
 ## Devices with typed-in tokens (`DEVICE_TOKENS`)
 

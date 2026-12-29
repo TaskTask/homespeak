@@ -125,6 +125,7 @@ void Satellite::link_down(double now, const std::string &why) {
   this->waking_until_ = 0.0;
   this->stop_pre_();
   this->update_hush_(now);  // a wake still waiting for turn_start: the sleep sound comes back
+  this->update_ring_hold_(now);  // and a ring it held sounds again
   this->update_mic_();
   this->changed_();
 }
@@ -321,8 +322,12 @@ void Satellite::handle_text(std::string_view json, double now) {
     this->update_mic_();
     this->set_phase_(this->alert_turn_ ? Phase::ALERT : Phase::LISTENING, now);
   } else if (t == "alert") {
+    if (this->turn_)
+      this->waking_until_ = 0.0;  // what was said wasn't for the ring: it sounds again now
     this->set_phase_(Phase::ALERT, now);
   } else if (t == "listening") {
+    if (this->turn_)
+      this->waking_until_ = 0.0;  // the turn holds the ring from here
     this->set_phase_(Phase::LISTENING, now);
   } else if (t == "thinking") {
     this->set_phase_(Phase::THINKING, now);
@@ -728,12 +733,17 @@ void Satellite::update_hush_(double now) {
   this->mixer_.set_hush(this->turn_.has_value() || this->waking_until_ > now);
 }
 
+// The ring sounds while idle or while an alert turn waits for "stop"; it holds while someone talks, and from a wake
+// word until the turn it starts (or the alert turn's listening) takes over, kWakingS at most.
+void Satellite::update_ring_hold_(double now) {
+  this->mixer_.hold_ring((this->phase_ != Phase::IDLE && this->phase_ != Phase::ALERT) || this->waking_until_ > now);
+}
+
 void Satellite::set_phase_(Phase p, double now) {
   this->phase_ = p;
   this->mixer_.set_duck(p != Phase::IDLE, now);
   this->update_hush_(now);
-  // the ring sounds while idle or while an alert turn waits for "stop"; it holds while someone talks
-  this->mixer_.hold_ring(p != Phase::IDLE && p != Phase::ALERT);
+  this->update_ring_hold_(now);
   this->changed_();
 }
 
@@ -744,6 +754,7 @@ void Satellite::end_turn_(double now) {
     this->own_tail_ = kOwnVoiceTailSamples;
   this->turn_.reset();
   this->alert_turn_ = false;
+  this->waking_until_ = 0.0;  // a wake word in the alert turn holds the ring only until the turn moves on
   this->stop_pre_();  // the ring starts again from now: nothing of the turn is sent with the next wake
   this->update_mic_();  // without the ring, the mic stops with the turn
   this->set_phase_(Phase::IDLE, now);
@@ -775,9 +786,23 @@ void Satellite::wake(std::string_view word, double now) {
   }
   if (this->mute_)
     return;
-  if (this->ringing(now)) {  // a wake while something rings stops it (no chime, no turn)
-    this->stop_alert_(now);
-    return;
+  if (this->ringing(now)) {
+    // A wake while something rings holds the ring (#90, the bench run of Dec 28): what follows is for it ("add a
+    // minute", "snooze", "stop"). The alert turn that waits for "stop" hears it, the mic already open; with none
+    // open, the wake starts a turn as any wake does, and the server's turn acts on the ring. The ring sounds
+    // again if nothing comes of it. In a normal turn the ring is held already and the turn hears what is said.
+    // Offline there is nobody to hear it: the wake stops the ring as before (no chime).
+    if (!this->connected_) {
+      this->stop_alert_(now);
+      return;
+    }
+    if (this->turn_ && this->alert_turn_) {
+      this->waking_until_ = now + kWakingS;
+      this->update_ring_hold_(now);
+      this->io_.log(1, "ring held (wake word): listening for what is said to it");
+      this->changed_();
+      return;
+    }
   }
   if (this->turn_)
     return;
@@ -814,6 +839,7 @@ void Satellite::wake(std::string_view word, double now) {
   }
   this->waking_until_ = now + kWakingS;
   this->update_hush_(now);
+  this->update_ring_hold_(now);
   if (!this->chimed_ && score >= this->config_.min_wake_score) {
     this->chime_();
     this->chimed_ = true;
@@ -919,6 +945,7 @@ void Satellite::set_mute(bool muted, double now) {
     this->waking_until_ = 0.0;
     this->stop_pre_();
     this->update_hush_(now);
+    this->update_ring_hold_(now);
   }
   this->update_mic_();
   this->changed_();
@@ -1030,6 +1057,7 @@ void Satellite::tick(double now) {
     if (!this->turn_)
       this->stop_pre_();  // no turn_start came: stop sending the wake's audio
     this->update_hush_(now);
+    this->update_ring_hold_(now);
     this->changed_();
   }
   if (this->error_until_ > 0.0 && now >= this->error_until_) {

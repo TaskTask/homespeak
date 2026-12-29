@@ -183,6 +183,11 @@ void Mixer::hold_ring(bool held) {
   this->ring_held_ = held;
 }
 
+bool Mixer::ring_held() {
+  std::lock_guard<std::mutex> g(this->lock_);
+  return this->ring_held_;
+}
+
 bool Mixer::ringing(double now) {
   std::lock_guard<std::mutex> g(this->lock_);
   return now < this->ring_until_;

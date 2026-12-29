@@ -15,7 +15,9 @@ ending() says which kind:
 
 closes_screen() is for while the screen holds a long reply (instructions, a recipe; it says so with `reading`):
 "close", "close that", "done", "I'm done" close it and end the conversation. A bare "stop" or "stop listening"
-never does: they end the conversation and leave the instructions up.
+never does: they end the conversation and leave the instructions up. closes_timer_view() is the part of those
+that names the timer view ("close the timer"): with a timer running and a screen, it closes the view even if the
+screen didn't say it was up, and never reaches the model (which took it to mean cancel).
 """
 from __future__ import annotations
 
@@ -81,6 +83,14 @@ def closes_screen(text: str) -> bool:
         return False
     kinds = _kinds(w, _CLOSE_PHRASES)
     return bool(kinds) and "close" in kinds
+
+
+def closes_timer_view(text: str) -> bool:
+    """A close phrase that names the timer view: "close the timer", "hide the timers". With a timer running on a
+    device with a screen it closes the view, even if the screen didn't say the view is up (#89, the bench run of
+    Dec 28: a screen that told the server the idle timer view was down let the model hear "close the timer", and
+    it cancelled the timer). Never "cancel the timer": that one goes to the model."""
+    return closes_screen(text) and bool({"timer", "timers"} & set(_words(text)))
 
 
 def ending(text: str) -> str | None:

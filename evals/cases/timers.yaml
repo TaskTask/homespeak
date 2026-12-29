@@ -92,6 +92,13 @@
       expect: { tools: [list_timers], screen: [{ t: show, view: timers }] }
     - text: close the timer
       expect: { tools: [close_screen], screen: [{ t: hide, view: timers }], no_screen: [close], timers: 1 }
+- id: timer-view-idle-close
+  # #89, B5 (bench run Dec 28): the timer view shows over the clock or the photos while a timer runs, but the screen
+  # hadn't said so; "close the timer" went to the model, which cancelled the timer
+  must_pass: true
+  timers: [{ minutes: 2, label: kettle }]
+  text: close the timer
+  expect: { tools: [close_screen], not_tools: [cancel_timer], screen: [{ t: hide, view: timers }], timers: 1 }
 - id: timer-time-left-later
   steps:
     - text: set a timer for 10 minutes

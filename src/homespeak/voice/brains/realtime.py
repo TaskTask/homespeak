@@ -249,6 +249,8 @@ class Session:
                 await t.emit(TurnEvent("heard_partial", {"text": ev.get("delta", "")}))
             elif k == "conversation.item.input_audio_transcription.completed":
                 self.heard = (ev.get("transcript") or "").strip()
+                if t.clean_text is not None:      # the wake word said again ("Hey Jarvis, snooze" over a ring)
+                    self.heard = t.clean_text(self.heard)
                 t.conversation.user_text = self.heard
                 await t.emit(TurnEvent("heard_final", {"text": self.heard}))
             elif k in ("response.output_audio.delta", "response.audio.delta"):

@@ -7,7 +7,7 @@ The owner, Dec 14 2026: instructions should stay on the screen until closed. The
 and end the conversation without asking the model. A bare "stop" or "stop listening" leave it up."""
 import pytest
 
-from homespeak.voice.devices.endings import closes_screen, ending
+from homespeak.voice.devices.endings import closes_screen, closes_timer_view, ending
 
 from test_chain_and_hub import DONE, FakeLink, connect, text
 from test_endings import ended, make_hub, say, wait_follow_up  # noqa: F401 (fixture)
@@ -163,3 +163,87 @@ async def test_close_hides_the_timer_view(make_hub):
     hides = [m for m in scr_link.text if m["t"] == "hide"]
     assert [m.get("view") for m in hides] == ["timers"] and "close" not in scr_link.types()
     assert not scr.views
+
+
+@pytest.mark.parametrize("said,yes", [("close the timer", True), ("hide the timers", True), ("okay close the timer", True),
+                                      ("close", False), ("done", False), ("cancel the timer", False),
+                                      ("close the timer in 5 minutes", False), ("stop the timer", False)])
+def test_closes_timer_view_words(said, yes):
+    assert closes_timer_view(said) is yes
+
+
+async def test_close_the_timer_over_the_idle_view_never_cancels_it(make_hub):
+    """#89, B5 (bench run Dec 28): the idle timer view was up, but the screen had told the server it was down (the
+    wake word's turn covered it). "close the timer" went to the model, which cancelled the kettle timer. With a
+    timer running and a screen, it closes the view whatever the screen said, and the model never hears it."""
+    hub = make_hub([[text("Kettle timer cancelled."), DONE]], ["close the timer"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.services.timers.add("voice-left", 120, "kettle")
+    assert not scr.views                                     # the screen said nothing (or said it was down)
+    await hub.start_turn(sat, tap=True)
+    await say(hub, sat)
+    await ended(hub)
+    assert hub.llm.requests == []
+    assert [t.name for t in hub.services.timers.list("voice-left")] == ["kettle timer"]
+    assert [m.get("view") for m in scr_link.text if m["t"] == "hide"] == ["timers"]
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.tool_calls[0]["name"] == "close_screen"
+
+
+async def test_close_the_timer_with_no_timer_goes_to_the_model(make_hub):
+    hub = make_hub([[text("There's no timer running."), DONE]], ["close the timer"])
+    await screen(hub)
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    await say(hub, sat)
+    await ended(hub)
+    assert len(hub.llm.requests) == 1
+
+
+async def test_close_the_timer_without_a_screen_goes_to_the_model(make_hub):
+    hub = make_hub([[text("OK."), DONE]], ["close the timer"])
+    sat, link = await connect(hub)
+    await hub.services.timers.add("voice-left", 120, "kettle")
+    await hub.start_turn(sat, tap=True)
+    await say(hub, sat)
+    await ended(hub)
+    assert len(hub.llm.requests) == 1
+
+
+async def test_a_screen_takes_its_new_voice_device_when_the_pairing_changes(make_hub):
+    """#222: a linked screen whose voice device changed in the config starts again with the new one's state (a
+    `hello`, then its `satellite`, timers and rings); with none, its timers and turn clear."""
+    hub = make_hub([], [])
+    scr, scr_link = await screen(hub)
+    assert scr.satellite == "voice-left"
+    await hub.services.timers.add("voice-left", 120, "kettle")
+    hub.cfg.screens["nightstand-left"] = ""
+    scr_link.text.clear()
+    assert await hub.screen_paired("nightstand-left")
+    assert scr.satellite is None
+    assert scr_link.types()[:4] == ["hello", "close", "timers", "state"]   # the old device's held reply goes
+    assert next(m for m in scr_link.text if m["t"] == "timers")["list"] == []
+    hub.cfg.screens["nightstand-left"] = "voice-left"
+    scr_link.text.clear()
+    assert await hub.screen_paired("nightstand-left")
+    assert scr.satellite == "voice-left" and scr_link.types()[0] == "hello"
+    assert {"satellite", "timers", "rings"} <= set(scr_link.types())
+    assert [t["label"] for t in next(m for m in scr_link.text if m["t"] == "timers")["list"]] == ["kettle"]
+    assert not await hub.screen_paired("not-linked")
+
+
+async def test_close_the_timer_leaves_a_held_recipe_up(make_hub):
+    """agy on #223: "close the timer" over a recipe the timer view came up on closes only the timer view."""
+    hub = make_hub([], ["close the timer"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.services.timers.add("voice-left", 120, "rice")
+    await hub.screen_message(scr, {"t": "reading", "on": True})
+    await hub.screen_message(scr, {"t": "view", "name": "timers", "on": True})
+    await hub.start_turn(sat, tap=True)
+    await say(hub, sat)
+    await ended(hub)
+    assert hub.llm.requests == []
+    assert [m.get("view") for m in scr_link.text if m["t"] == "hide"] == ["timers"]
+    assert "close" not in scr_link.types() and scr.reading and not scr.views
