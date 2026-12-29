@@ -347,6 +347,7 @@ class ActiveTurn:
     heard: str = ""              # what the last exchange heard ("" for none: noise, or the ring's notes)
     played: bool = False         # the last exchange played something on the device (a reply, a cue)
     failed: bool = False         # the last exchange ended in an error (turn_error)
+    audio_over: bool = False     # the last exchange's listen sent its last audio (not an STT that stopped reading)
 
 
 @dataclass
@@ -1536,6 +1537,7 @@ class Hub:
         waiting = False
         played = True                # what the device played last may still sound: the next listen guards it
         reset = True                 # ... or the last listen failed: start the next one afresh
+        over = False                 # the last listen's audio ended (speech since then may open the next)
         worded = False               # the last listen heard words (what it heard is not kept)
         try:
             while not at.cancelled.is_set():
@@ -1558,14 +1560,15 @@ class Hub:
                         at.speech.clear()
                         at.ring.clear()
                         at.speech_frames = 0
-                        at.guard_until = time.monotonic() + TAIL_GUARD_S     # the announcement's tail (#142)
+                        if played:
+                            at.guard_until = time.monotonic() + TAIL_GUARD_S     # what it played: its tail (#142)
                     else:
                         # a listen that played nothing: there is no tail to guard. If it heard no word, its last
                         # 500 ms (the STT's closing commit too) stay as the next one's start, and speech since its
                         # audio ended (a short "stop" said while it closed) opens the next at once; so does someone
                         # still talking, so words begun as it closed are heard whole (#224)
-                        if worded:
-                            at.speech.clear()
+                        if worded or not over:
+                            at.speech.clear()       # no speech since its audio ended is known: only new speech
                         if at.speech_frames >= SPEECH_START_FRAMES:
                             at.speech.set()
                     await sat.send(msg("alert"))
@@ -1591,7 +1594,7 @@ class Hub:
                 await sat.send(msg("listening"))
                 await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
                 await self._exchange(at, exchanges + quiet)
-                played, reset = at.played, at.failed
+                played, reset, over = at.played, at.failed, at.audio_over
                 worded = bool(tokens(at.heard))    # "(beeping)", Scribe's tag for the ring's notes, is not a word
                 if worded:
                     exchanges += 1
@@ -1792,6 +1795,7 @@ class Hub:
         (webchat.Listening) is never an alert."""
         if getattr(at, "alert", False):
             at.speech.clear()
+            at.audio_over = True
 
     async def _exchange(self, at: ActiveTurn, index: int, brain_name: str | None = None,
                         follow_up_end: float | None = None, typed: str | None = None) -> bool:
@@ -1824,7 +1828,7 @@ class Hub:
         words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
         again: dict[str, float] = {}     # when the brain started listening once more after only the wake word
         at.closing = False
-        at.heard, at.played, at.failed = "", False, False
+        at.heard, at.played, at.failed, at.audio_over = "", False, False, False
         heard_pcm = bytearray()          # what the STT heard (the pre-roll too): who is talking, enrollment
         voice_act: dict[str, Any] = {}   # "learn my voice", an enrollment phrase, "who am I?" (speakers/commands.py)
         sp = self.services.speakers

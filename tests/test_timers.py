@@ -598,6 +598,41 @@ async def test_words_heard_are_not_heard_again_by_the_next_alert_listen(alert_hu
     assert sat.turn.phase == "alert" and len(hub.brain.llm.requests) == 1
 
 
+class EarlyEmptySTT(FakeSTT):
+    """Stops reading at once and hears nothing, its audio never ended (a socket that closed cleanly)."""
+    def __init__(self):
+        super().__init__("")
+        self.sessions = 0
+
+    async def transcribe(self, audio, on_partial):
+        self.sessions += 1
+        async for _ in audio:
+            break
+        from homespeak.voice.speech.base import Transcript
+        return Transcript("")
+
+
+async def test_a_listen_whose_stt_stopped_early_does_not_reopen_on_its_own(cfg, services, toolset, clock):
+    """agy on #225: with the listen's audio never ended, nothing is known of speech since: the next listen waits for
+    new speech (no stale flag reopening it in silence, again and again)."""
+    stt = EarlyEmptySTT()
+    brain = ChainBrain("test", "S", ScriptedLLM([]), stt, FakeTTS())
+    hub = Hub(cfg, services, toolset, lambda n: brain, TurnLog(None))
+    sat, link = await connect(hub)
+    await services.timers.add("voice-left", 20)
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    await until(lambda: sat.turn.phase == "alert")
+    for _ in range(12):
+        hub.satellite_audio(sat, sat.turn.number, speech_frame())
+    for _ in range(6):
+        hub.satellite_audio(sat, sat.turn.number, b"\0" * 640)
+    await until(lambda: stt.sessions >= 1)
+    await asyncio.sleep(0.2)
+    assert stt.sessions == 1 and sat.turn.phase == "alert"
+
+
 async def test_alert_names_each_timer_when_several_ring(alert_hub, services, clock):
     hub = alert_hub("OK")
     sat, link = await connect(hub)
