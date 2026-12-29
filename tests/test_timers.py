@@ -964,3 +964,41 @@ def test_extend_timer_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):
                                                          ("set_timer", {"minutes": 12, "label": "pasta"}))
     r = run_cases(monkeypatch, tmp_path, answers, ["timer-add-two-minutes-to-pasta"])["timer-add-two-minutes-to-pasta"]
     assert not r.passed
+
+
+@pytest.mark.parametrize("heard", ["Hey Jarvis, add a minute.", "Hey, Jarvis. One more minute please."])
+async def test_wake_word_then_add_a_minute_in_the_alert_turn(alert_hub, services, clock, heard):
+    """#90, B7 (bench run Dec 28): on the Satellite1 the wake word said over a ring now holds the ring and lets the
+    alert turn hear what follows (it no longer stops it), so the wake word itself comes through the STT. It is
+    taken off before the phrase is matched: the timer runs a minute more, without the model."""
+    hub = alert_hub(heard)
+    sat, link = await connect(hub)
+    sat.wake_words = ["hey_jarvis"]
+    await services.timers.add("voice-left", 20, "kettle")
+    clock.t += 20
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    [t] = services.timers.list("voice-left")
+    assert not t.ringing and t.remaining(clock()) == 60
+    assert hub.brain.llm.requests == []
+
+
+async def test_wake_word_then_snooze_in_the_alert_turn(alert_hub, services, clock):
+    """B15 (bench run Dec 28): "Hey Jarvis, snooze" over a ringing alarm snoozes it."""
+    hub = alert_hub("Hey Jarvis, snooze.")
+    sat, link = await connect(hub)
+    sat.wake_words = ["hey_jarvis"]
+    clock.t = local(2026, 12, 28, 16, 7)
+    await services.timers.add("voice-left", 60, kind="alarm", clock="4:08 PM")
+    clock.t += 60
+    await services.timers.fire_due()
+    await until(lambda: "alert" in link.types())
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await asyncio.wait_for(hub.turn_done.wait(), 2)
+    [a] = services.timers.list("voice-left")
+    assert not a.ringing and a.ends_at == pytest.approx(clock.t + 9 * 60)
+    assert hub.brain.llm.requests == []

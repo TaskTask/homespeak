@@ -120,7 +120,7 @@ reset (hold the Action button 22 s) erases the token too; the device ID stays.
 
 | | What happens |
 |---|---|
-| Wake word | "Hey Jarvis" or "Okay Nabu", on the device (microWakeWord on the XMOS's wake-word channel). The chime is the one set on the Devices page (Activation sound), played at once from the firmware's own copy |
+| Wake word | "Hey Jarvis" or "Okay Nabu", on the device (microWakeWord on the XMOS's wake-word channel). The chime is the one set on the Devices page (Activation sound), played at once from the firmware's own copy. While a timer or alarm rings, the wake word holds the ring so what follows reaches it ("Hey Jarvis, add a minute", "Hey Jarvis, snooze", "Hey Jarvis, stop"); nothing said and it rings again (D143) |
 | "Stop" | While a timer rings or a reply plays: stops it, no wake word |
 | Action button, once | Stops a ring, or ends the turn, or (idle) starts a turn with no wake word |
 | Action button, twice | Snooze (alarms come back in 9 minutes) |

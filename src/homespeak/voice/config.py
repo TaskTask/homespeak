@@ -514,6 +514,10 @@ class Config:
     agents: Agents = field(default_factory=lambda: Agents(DEFAULT_AGENT, {DEFAULT_AGENT: Agent()}))
     raw: dict[str, Any] = field(default_factory=dict)
     screen_areas: dict[str, str] = field(default_factory=dict)  # display screen id -> its area (display-only ones too)
+    # devices.yaml's devices (logical devices, with voice and display on or off) and who has each voice or screen
+    # name; a paired token is kept while its device is (voice/pairing.py prune). None: not from devices.yaml
+    device_keys: set[str] | None = None
+    slot_owners: dict[str, str] = field(default_factory=dict)
     bug_reports: Any = field(default_factory=lambda: _bug_reports_default())   # `bug_reports:` (#160)
 
     def agent(self, name: str | None = None) -> Agent:
@@ -664,6 +668,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
     devices: dict[str, Any] = {}
     display_screens: list[str] = []
     display_areas: dict[str, str] = {}
+    slot_owners: dict[str, str] = {}    # a voice or screen name -> the devices.yaml device that has it now
     for name, dev in (d.get("devices") or {}).items():
         dev = dev or {}
         caps = device_capabilities(name, dev)
@@ -671,6 +676,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
             sid = str(dev.get("screen") or name).strip()
             if sid:
                 display_screens.append(sid)
+                slot_owners.setdefault(sid, str(name))
                 area = dev.get("area") if dev.get("area") is not None else dev.get("room")
                 if area not in (None, ""):
                     display_areas[sid] = str(area)
@@ -681,6 +687,7 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
             raise ConfigError(f"devices.yaml: {name}: voice_id cannot be empty")
         if vid in devices:
             raise ConfigError(f"devices.yaml: two devices share voice id {vid!r}")
+        slot_owners[vid] = str(name)
         entry: dict[str, Any] = {"capabilities": caps}
         if "area" in dev and dev["area"] is not None:
             entry["room"] = str(dev["area"])
@@ -699,6 +706,9 @@ def home_raw(config_dir: str | Path) -> dict[str, Any]:
             entry["screen"] = str(name)
         devices[vid] = entry
     raw["devices"] = devices
+    # every device in devices.yaml, whatever it has turned on: a paired token stays while its device does (#221)
+    raw["_device_keys"] = [str(k) for k in (d.get("devices") or {})]
+    raw["_slot_owners"] = slot_owners
     if display_screens:
         raw["_display_screens"] = display_screens
     if display_areas:
@@ -885,5 +895,7 @@ def load_config(path: str | Path, env: dict[str, str] | None = None, raw: dict[s
         agents=agents,
         raw=data,
         screen_areas={str(k): str(v) for k, v in (data.get("_display_areas") or {}).items()},
+        device_keys=({str(k) for k in data["_device_keys"]} if isinstance(data.get("_device_keys"), list) else None),
+        slot_owners={str(k): str(v) for k, v in (data.get("_slot_owners") or {}).items()},
         bug_reports=bug_reports,
     )

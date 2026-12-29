@@ -96,6 +96,7 @@ class Mixer {
   void ring(double seconds, bool alarm, double now);
   void stop_ring();
   void hold_ring(bool held);  // quiet while someone talks or a reply plays, keeping its rhythm
+  bool ring_held();
   bool ringing(double now);
   bool alarm_sound();
 

@@ -177,23 +177,33 @@ class Server:
             old_devs = {n: (d.room, d.screen) for n, d in self.cfg.devices.items()}
             new_devs = {n: (d.room, d.screen) for n, d in new.devices.items()}
             restart = sorted(n for n in set(old_devs) | set(new_devs) if old_devs.get(n) != new_devs.get(n))
-            # Additions apply now (a device just paired must be able to connect): a new device, a screen given to a
-            # device that had none, a new screen name. Changes and removals still need a restart.
+            # Additions apply now (a device just paired must be able to connect): a new device, a new screen name.
+            # So does a device's paired screen, given, changed or taken away (#222): the screens it concerns take
+            # their new voice device below. A room change and a removed device still need a restart.
             for n in list(restart):
                 if n not in old_devs:
                     self.cfg.devices[n] = new.devices[n]
                     restart.remove(n)
-                elif n in new_devs and old_devs[n][0] == new_devs[n][0] and old_devs[n][1] is None:
+                elif n in new_devs and old_devs[n][0] == new_devs[n][0]:
                     self.cfg.devices[n].screen = new.devices[n].screen
                     restart.remove(n)
             for n, d in new.devices.items():                 # what a reply calls it: no restart needed
                 if n in self.cfg.devices:
                     self.cfg.devices[n].label = d.label
-            for scr, sat in new.screens.items():
-                if scr not in self.cfg.screens:
-                    self.cfg.screens[scr] = sat
-                elif not self.cfg.screens[scr] and sat:
-                    self.cfg.screens[scr] = sat
+            # Each screen's voice device, from the devices as they are now. A screen the config no longer has keeps
+            # its name (its link stays until a restart), with no voice device unless one still lists it.
+            before = dict(self.cfg.screens)
+            owners = {scr: "" for scr in set(before) | set(new.screens)}
+            for n, d in self.cfg.devices.items():
+                if d.screen and not owners.get(d.screen):
+                    owners[d.screen] = n
+            for scr, sat in new.screens.items():             # two claim it (one waits for a restart): the new config's
+                dev = self.cfg.device(sat) if sat else None
+                if dev is not None and dev.screen == scr:
+                    owners[scr] = sat
+            self.cfg.screens.clear()
+            self.cfg.screens.update(owners)
+            repaired = sorted(scr for scr in owners if scr in before and (before[scr] or "") != owners[scr])
             self.cfg.screen_areas = dict(new.screen_areas)   # only where alerts go by area: safe to apply now
             self.cfg.agents = new.agents
             self.cfg.brains, self.cfg.brain, self.cfg.fallback_brain = new.brains, new.brain, new.fallback_brain
@@ -224,6 +234,11 @@ class Server:
                 clear()
             self.reloaded_at = time.time()
             await self.prune_tokens(new)
+            paired = getattr(self.hub, "screen_paired", None)
+            for scr in repaired:
+                log.info("screen %s: paired with %s now", scr, self.cfg.screens.get(scr) or "no voice device")
+                if paired:
+                    await paired(scr)
             push = getattr(self.hub, "push_config", None)
             if push:
                 await push()          # a wake sound changed on the Devices page reaches the device now
@@ -606,10 +621,11 @@ class Server:
         return rec
 
     async def prune_tokens(self, cfg: Config) -> list[str]:
-        """Paired tokens whose device left the config go (and their links close)."""
+        """Paired tokens whose device was deleted go (and their links close); one whose device only turned its
+        voice or display off stays (#221)."""
         if self.pairing is None:
             return []
-        gone = self.pairing.store.prune(set(cfg.devices), set(cfg.screens))
+        gone = self.pairing.store.prune(set(cfg.devices), set(cfg.screens), cfg.device_keys, cfg.slot_owners)
         for r in gone:
             await self.drop_links(f"paired:{r.id}", "device removed")
             log.info("device token %s (%s) revoked: the device is no longer in the config", r.id, r.device)

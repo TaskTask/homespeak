@@ -29,7 +29,7 @@ from ..brains.llm import LLM, LLMError, LLMEvent, make_llm
 from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
-from ..devices.endings import closes_screen, ending
+from ..devices.endings import closes_screen, closes_timer_view, ending
 from ..bugreport.phrases import bug_command
 from ..speakers.commands import voice_command
 from ..ha.home import Home
@@ -502,11 +502,14 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         if cmd is not None:
             return ("who_am_i" if cmd[0] == "who" else "learn_voice"), ({"name": cmd[1]} if cmd[1] else {}), \
                 {"ok": True}
-        if (screen["reading"] or screen["views"]) and closes_screen(text):
+        timer_view = closes_timer_view(text)
+        timer_runs = bool(dev_cfg.screen) and any(t.kind == "timer" and not t.ringing for t in timers.list(case.device))
+        if closes_screen(text) and (screen["reading"] or screen["views"] or (timer_view and timer_runs)):
             if screen["reading"]:
                 screen["reading"] = False
                 screen["msgs"].append({"t": "close"})
-            screen["msgs"].extend({"t": "hide", "view": v} for v in sorted(screen["views"]))
+            views = set(screen["views"]) | ({"timers"} if timer_view else set())
+            screen["msgs"].extend({"t": "hide", "view": v} for v in sorted(views))
             screen["views"].clear()
             return "close_screen", {}, {"ok": True}
         if not ends:

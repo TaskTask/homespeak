@@ -18,7 +18,7 @@ from ..audio import EnergyVAD, level_db, wake_snr_db
 from ..brains.base import Brain, Turn, TurnEvent
 from ..config import Config, DeviceConfig
 from .context import describe_now
-from .endings import closes_screen, ending
+from .endings import closes_screen, closes_timer_view, ending
 from .wakewords import strip_wake
 from ..tools.recipe import normalize_recipe
 from .links import LinkWatch
@@ -1891,9 +1891,12 @@ class Hub:
                     cancel.set()
                     voice_act.update(kind="enroll" if enroll is not None else cmd[0],
                                      name="" if cmd is None else cmd[1], text=text, pcm=bytes(heard_pcm))
-                elif self._screen_reading(sat.name) and closes_screen(text):
+                elif closes_screen(text) and (self._screen_reading(sat.name)
+                                              or (closes_timer_view(text) and self._timer_view_may_be_up(sat.name))):
                     # "close", "done" while the screen holds a long reply (instructions): close it and end the
                     # conversation, without asking the model. A bare "stop" or "stop listening" leaves it up.
+                    # "close the timer" with a timer running closes the timer view even if the screen didn't say
+                    # it is up (#89): the model took it to mean cancel the timer.
                     cancel.set()
                     at.closing = True
                     scr = self.screen_for(sat.name)
@@ -1901,7 +1904,8 @@ class Hub:
                         if scr.reading:
                             scr.reading = False
                             await scr.send(msg("close"))
-                        for v in sorted(scr.views):
+                        views = set(scr.views) | ({"timers"} if closes_timer_view(text) else set())
+                        for v in sorted(views):
                             await scr.send(msg("hide", view=v))
                         scr.views.clear()
                     name, result = "close_screen", {"ok": True}
@@ -2307,6 +2311,12 @@ class Hub:
         return (voice_id.done(e, r, known), {"ok": r.ok, "person": e.person, "reason": r.reason,
                                              "samples": r.samples, "seconds": round(r.seconds, 1)}, True)
 
+    def _timer_view_may_be_up(self, sat: str) -> bool:
+        """The device has a linked screen and a timer running on it: the screen may show the timer view (over the
+        clock or the photos it does, for as long as a timer runs)."""
+        return self.screen_for(sat) is not None and any(
+            t.kind == "timer" and not t.ringing for t in self.services.timers.list(sat))
+
     def _screen_reading(self, sat: str) -> bool:
         """The device's screen holds a long reply (it said `reading`) or shows a built-in view (`view`): "close"
         closes it."""
@@ -2475,8 +2485,29 @@ class Hub:
     async def screen_connected(self, name: str, link: Any) -> Screen:
         scr = Screen(name=name, satellite=self.cfg.screens.get(name), link=link)
         self.screens[name] = scr
-        sat_name = scr.satellite
+        await self._greet_screen(scr)
+        return scr
+
+    async def screen_paired(self, name: str) -> bool:
+        """The screen's voice device changed in the config (#222): a linked screen takes the new one now, as if it
+        had just linked (a `hello` starts its voice state again), and drops the old one's timers and turn. True if
+        it was linked."""
+        scr = self.screens.get(name)
+        if scr is None:
+            return False
+        scr.satellite = self.cfg.screens.get(name) or None
+        scr.reading = False
+        await self._greet_screen(scr, again=True)
+        return True
+
+    async def _greet_screen(self, scr: Screen, again: bool = False) -> None:
+        """What a screen gets when it links: `hello`, then its voice device's state, the rings and the alerts.
+        `again`: a screen already linked whose voice device changed; with none now, its timers and turn clear."""
+        name, sat_name = scr.name, scr.satellite
         await scr.send(msg("hello", proto=PROTO, server_time=self.services.now()))
+        if again and not sat_name:
+            await scr.send(msg("timers", list=[]))
+            await scr.send(msg("state", phase="idle", turn=0))
         if sat_name:
             sat = self.satellites.get(sat_name)
             await scr.send(msg("satellite", online=sat is not None))
@@ -2493,7 +2524,6 @@ class Hub:
             self._rings_sent[scr.name] = rings
             await scr.send(msg("rings", list=rings))
         await self._replay_notices(name, scr)
-        return scr
 
     def screen_disconnected(self, scr: Screen) -> None:
         if self.screens.get(scr.name) is scr:

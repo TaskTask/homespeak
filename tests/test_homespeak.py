@@ -507,6 +507,38 @@ async def test_reload_adds_new_devices_and_screens_without_a_restart(cfgdir):
     assert cfg.screens["voice-new-screen"] == "voice-new"
 
 
+async def test_reload_moves_and_removes_a_screen_pairing_without_a_restart(cfgdir):
+    """#222 (the #128 bench run, Dec 28): a changed or removed screen pairing waited for a restart ("needs a
+    restart for devices [...]"), so a device kept a screen it no longer had. It applies at the reload now, and a
+    linked screen whose voice device changed takes the new one."""
+    cfg = load_home(cfgdir, env=ENV)
+    srv, hub, _ = _server(cfg)
+    relinked = []
+
+    async def screen_paired(name):
+        relinked.append((name, cfg.screens.get(name)))
+    hub.screen_paired = screen_paired
+    d = yaml.safe_load((cfgdir / "devices.yaml").read_text())
+    # the screen moves from voice-jordan to voice-mac
+    d["devices"]["voice-jordan"].pop("screen")
+    d["devices"]["voice-mac"]["screen"] = "voice_dev"
+    (cfgdir / "devices.yaml").write_text(yaml.safe_dump(d))
+    r = await srv.reload(load_home(cfgdir, env=ENV))
+    assert r["restart_needed_for"] == []
+    assert cfg.device("voice-jordan").screen is None and cfg.device("voice-mac").screen == "voice_dev"
+    assert cfg.screens["voice_dev"] == "voice-mac" and relinked == [("voice_dev", "voice-mac")]
+    # and is taken away: the screen stays known, with no voice device
+    d["devices"]["voice-mac"].pop("screen")
+    (cfgdir / "devices.yaml").write_text(yaml.safe_dump(d))
+    r = await srv.reload(load_home(cfgdir, env=ENV))
+    assert r["restart_needed_for"] == [] and cfg.device("voice-mac").screen is None
+    assert cfg.screens["voice_dev"] == "" and relinked[-1] == ("voice_dev", "")
+    # a reload that changes no pairing relinks nothing
+    n = len(relinked)
+    await srv.reload(load_home(cfgdir, env=ENV))
+    assert len(relinked) == n
+
+
 async def test_control_api_needs_the_token(cfgdir, aiohttp_client):
     cfg = load_home(cfgdir, env=ENV)
     srv, _, _ = _server(cfg)

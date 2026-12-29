@@ -206,14 +206,27 @@ class TokenStore:
             self._save()
         return gone
 
-    def prune(self, voices: set[str], screens: set[str]) -> list[TokenRecord]:
-        """Revoke tokens none of whose names is in the config any more (their device was removed), so a device made
-        later under the same name doesn't inherit them."""
+    def prune(self, voices: set[str], screens: set[str], devices: set[str] | None = None,
+              owners: dict[str, str] | None = None) -> list[TokenRecord]:
+        """Revoke the tokens whose device was removed, so a device made later under the same name doesn't inherit
+        them. `devices`: devices.yaml's devices (with voice and display on or off). A token stays while its device
+        does, or while the config still uses one of its names: turning a device's voice off, or moving its voice or
+        screen to another device, never revokes it (#221; only deleting the device does). `owners` (name -> the
+        device that has it now) moves a token to the device its hardware moved to, so deleting that one revokes
+        it. With no `devices` (a config not from devices.yaml), a token goes once none of its names is used."""
+        changed = False
+        for r in self.records.values():
+            owner = (owners or {}).get(r.voice) or (owners or {}).get(r.screen)
+            if owner and owner != r.device:
+                log.info("device token %s (%s) moves to device %s with its hardware", r.id, r.device, owner)
+                r.device = owner
+                changed = True
         gone = [r for r in self.records.values()
-                if not ((r.voice and r.voice in voices) or (r.screen and r.screen in screens))]
+                if not ((r.voice and r.voice in voices) or (r.screen and r.screen in screens)
+                        or (devices is not None and r.device in devices))]
         for r in gone:
             del self.records[r.id]
-        if gone:
+        if gone or changed:
             self._save()
         return gone
 
