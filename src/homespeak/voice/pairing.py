@@ -207,18 +207,19 @@ class TokenStore:
         return gone
 
     def prune(self, voices: set[str], screens: set[str], devices: set[str] | None = None,
-              owners: dict[str, str] | None = None) -> list[TokenRecord]:
+              voice_owners: dict[str, str] | None = None,
+              screen_owners: dict[str, str] | None = None) -> list[TokenRecord]:
         """Revoke the tokens whose device was removed, so a device made later under the same name doesn't inherit
-        them. `devices`: devices.yaml's devices (with voice and display on or off); `owners`: each voice or screen
-        name in use -> the device that has it. A token stays while the config uses one of its names, or while its
-        device is there and hasn't given the token's slot to other hardware: turning a device's voice off keeps it
-        (#221), while another board paired onto that voice slot revokes it. A token whose name moved to another
-        device moves with it, so deleting that one revokes it. With no `devices` (a config not from devices.yaml),
-        a token goes once none of its names is used."""
-        owners = owners or {}
+        them. `devices`: devices.yaml's devices (with voice and display on or off); `voice_owners` and
+        `screen_owners`: each voice and screen name in use -> the device that has it. A token stays while the config
+        uses one of its names, or while its device is there and hasn't given the token's slot to other hardware:
+        turning a device's voice off keeps it (#221), while another board paired onto that voice slot revokes it.
+        A token whose name moved to another device moves with it, so deleting that one revokes it. With no
+        `devices` (a config not from devices.yaml), a token goes once none of its names is used."""
+        vo, so = voice_owners or {}, screen_owners or {}
         changed = False
         for r in self.records.values():
-            owner = owners.get(r.voice) or owners.get(r.screen)
+            owner = (vo.get(r.voice) if r.voice else None) or (so.get(r.screen) if r.screen else None)
             if owner and owner != r.device:
                 log.info("device token %s (%s) moves to device %s with its hardware", r.id, r.device, owner)
                 r.device = owner
@@ -226,8 +227,8 @@ class TokenStore:
 
         def taken(r: TokenRecord) -> bool:
             """Its device gave a slot of the token's to another name (a replacement board)."""
-            return any(owners.get(n) == r.device and n != own
-                       for own, used in ((r.voice, voices), (r.screen, screens)) if own for n in used)
+            return ((bool(r.voice) and any(d == r.device and n != r.voice for n, d in vo.items() if n in voices))
+                    or (bool(r.screen) and any(d == r.device and n != r.screen for n, d in so.items() if n in screens)))
 
         gone = [r for r in self.records.values()
                 if not ((r.voice and r.voice in voices) or (r.screen and r.screen in screens)

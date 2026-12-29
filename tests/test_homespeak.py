@@ -549,7 +549,8 @@ async def test_reload_moves_and_removes_a_screen_pairing_without_a_restart(cfgdi
     d["devices"]["voice-mac"] = {"capabilities": ["voice"], "room": "bedroom"}
     (cfgdir / "devices.yaml").write_text(yaml.safe_dump(d))
     await srv.reload(load_home(cfgdir, env=ENV))
-    assert srv.voices_off == set() and srv.screens_off == {"voice_dev"} and len(closed) == 1
+    assert srv.voices_off == set() and srv.screens_off == {"voice_dev"}
+    assert [c["code"] for c in closed] == [4006, 4006]     # every reload closes what is off and still linked
 
 
 async def _done():

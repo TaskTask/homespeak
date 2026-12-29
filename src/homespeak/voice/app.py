@@ -189,8 +189,10 @@ class Server:
                 if n not in old_devs:
                     self.cfg.devices[n] = new.devices[n]
                     restart.remove(n)
-                elif n in new_devs and old_devs[n][0] == new_devs[n][0]:
-                    self.cfg.devices[n].screen = new.devices[n].screen
+                    continue
+                # a removed device (it waits for the restart, and can't link meanwhile) gives its screen up now
+                self.cfg.devices[n].screen = new.devices[n].screen if n in new_devs else None
+                if n in new_devs and old_devs[n][0] == new_devs[n][0]:
                     restart.remove(n)
             for n, d in new.devices.items():                 # what a reply calls it: no restart needed
                 if n in self.cfg.devices:
@@ -211,7 +213,6 @@ class Server:
             self.cfg.screens.clear()
             self.cfg.screens.update(owners)
             repaired = sorted(scr for scr in owners if scr in before and (before[scr] or "") != owners[scr])
-            newly_off = (voices_off - self.voices_off, screens_off - self.screens_off)
             self.voices_off, self.screens_off = voices_off, screens_off
             self.cfg.screen_areas = dict(new.screen_areas)   # only where alerts go by area: safe to apply now
             self.cfg.agents = new.agents
@@ -242,8 +243,10 @@ class Server:
             if clear:
                 clear()
             self.reloaded_at = time.time()
-            await self.prune_tokens(new)
-            await self._close_off_links(*newly_off)
+            try:
+                await self.prune_tokens(new)        # a replaced board's token goes first: its link closes with 4004
+            finally:
+                await self._close_off_links(voices_off, screens_off)   # then every one off still linked (4006)
             paired = getattr(self.hub, "screen_paired", None)
             for scr in repaired:
                 log.info("screen %s: paired with %s now", scr, self.cfg.screens.get(scr) or "no voice device")
@@ -409,6 +412,10 @@ class Server:
         self.sockets.add(ws)
         if not await self._open_link(req, tid, ws):
             return ws
+        if name in self.voices_off:            # turned off while the link was being set up
+            self._release_link(tid, ws)
+            await ws.close(code=4006, message=b"turned off in Homespeak")
+            return ws
         sat = await self.hub.satellite_connected(name, ws, req.remote or "")
         sat.secure = req.secure
         # a device downloads sounds from the origin it connected to (protocol 1.8): over the same pinned TLS on wss://
@@ -454,6 +461,10 @@ class Server:
         ws = web.WebSocketResponse(heartbeat=None)
         self.sockets.add(ws)
         if not await self._open_link(req, tid, ws):
+            return ws
+        if name in self.screens_off:           # turned off while the link was being set up
+            self._release_link(tid, ws)
+            await ws.close(code=4006, message=b"turned off in Homespeak")
             return ws
         scr = await self.hub.screen_connected(name, ws)
         scr.secure = req.secure
@@ -631,8 +642,8 @@ class Server:
         return rec
 
     async def _close_off_links(self, voices: set[str], screens: set[str]) -> None:
-        """A voice or screen just turned off: its link closes (4006); it reconnects as usual and gets 404 until it
-        is turned on again. Never 4004 or 401: the device keeps its token (#221)."""
+        """A voice or screen turned off: a link it still has closes (4006); it reconnects as usual and gets 404
+        until it is turned on again. Never 4004 or 401: the device keeps its token (#221)."""
         for kind, names, links in (("satellite", voices, getattr(self.hub, "satellites", {})),
                                    ("screen", screens, getattr(self.hub, "screens", {}))):
             for n in sorted(names):
@@ -650,7 +661,8 @@ class Server:
         voice or display off stays (#221)."""
         if self.pairing is None:
             return []
-        gone = self.pairing.store.prune(set(cfg.devices), set(cfg.screens), cfg.device_keys, cfg.slot_owners)
+        gone = self.pairing.store.prune(set(cfg.devices), set(cfg.screens), cfg.device_keys, cfg.voice_owners,
+                                        cfg.screen_owners)
         for r in gone:
             await self.drop_links(f"paired:{r.id}", "device removed")
             log.info("device token %s (%s) revoked: the device is no longer in the config", r.id, r.device)

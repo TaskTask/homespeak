@@ -1900,12 +1900,15 @@ class Hub:
                     cancel.set()
                     at.closing = True
                     scr = self.screen_for(sat.name)
-                    if scr is not None:
+                    if scr is not None and closes_timer_view(text):
+                        # only the timer view: a recipe held under it stays
+                        await scr.send(msg("hide", view="timers"))
+                        scr.views.discard("timers")
+                    elif scr is not None:
                         if scr.reading:
                             scr.reading = False
                             await scr.send(msg("close"))
-                        views = set(scr.views) | ({"timers"} if closes_timer_view(text) else set())
-                        for v in sorted(views):
+                        for v in sorted(scr.views):
                             await scr.send(msg("hide", view=v))
                         scr.views.clear()
                     name, result = "close_screen", {"ok": True}
@@ -2496,7 +2499,7 @@ class Hub:
         if scr is None:
             return False
         scr.satellite = self.cfg.screens.get(name) or None
-        scr.reading = False
+        scr.reading = False                   # `close` below takes a held reply down
         await self._greet_screen(scr, again=True)
         return True
 
@@ -2505,6 +2508,8 @@ class Hub:
         `again`: a screen already linked whose voice device changed; with none now, its timers and turn clear."""
         name, sat_name = scr.name, scr.satellite
         await scr.send(msg("hello", proto=PROTO, server_time=self.services.now()))
+        if again:
+            await scr.send(msg("close"))      # a reply the old device left held on it goes (its `reading` too)
         if again and not sat_name:
             await scr.send(msg("timers", list=[]))
             await scr.send(msg("state", phase="idle", turn=0))

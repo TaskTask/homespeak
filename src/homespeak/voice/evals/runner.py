@@ -505,11 +505,14 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         timer_view = closes_timer_view(text)
         timer_runs = bool(dev_cfg.screen) and any(t.kind == "timer" and not t.ringing for t in timers.list(case.device))
         if closes_screen(text) and (screen["reading"] or screen["views"] or (timer_view and timer_runs)):
+            if timer_view:                     # only the timer view: a recipe held under it stays
+                screen["msgs"].append({"t": "hide", "view": "timers"})
+                screen["views"].discard("timers")
+                return "close_screen", {}, {"ok": True}
             if screen["reading"]:
                 screen["reading"] = False
                 screen["msgs"].append({"t": "close"})
-            views = set(screen["views"]) | ({"timers"} if timer_view else set())
-            screen["msgs"].extend({"t": "hide", "view": v} for v in sorted(views))
+            screen["msgs"].extend({"t": "hide", "view": v} for v in sorted(screen["views"]))
             screen["views"].clear()
             return "close_screen", {}, {"ok": True}
         if not ends:

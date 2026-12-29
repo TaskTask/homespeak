@@ -1387,16 +1387,37 @@ static void test_wake_over_a_ring() {
   CHECK(mixer.ring_held());
   sat.tick(1028.5);
   CHECK(!mixer.ring_held());
+  // the server back to waiting ("alert") before kWakingS: it sounds again at once
+  sat.wake("hey_jarvis", 1028.6);
+  sat.handle_text(R"({"t":"listening"})", 1028.7);
+  sat.handle_text(R"({"t":"alert"})", 1028.9);
+  CHECK(!mixer.ring_held());
   // the server adds a minute ("add a minute"): a new timer of the same name runs, the ring stops
   sat.handle_text(R"({"t":"timers","list":[{"id":"k2","kind":"timer","name":"kettle timer","duration_s":120,)"
                   R"("ends_at":5090,"ringing":false}]})", 1029);
   CHECK(!sat.ringing(1029));
   sat.handle_text(R"({"t":"turn_end","turn":5})", 1029.5);
+  CHECK(sat.led_state(1029.6) != LedState::WAKING);  // the wake's window went with the turn
+
+  // a ring while a normal turn is open (held by it): the wake word leaves it to that turn, never stops it
+  sat.handle_text(ring, 1029.7);
+  sat.tick(1029.8);
+  sat.wake("hey_jarvis", 1029.9);  // no alert turn: a turn of its own
+  sat.handle_text(R"({"t":"turn_start","turn":6})", 1030);
+  sat.handle_text(R"({"t":"speaking"})", 1030.1);
+  io.sent.clear();
+  sat.wake("hey_jarvis", 1030.2);
+  CHECK_EQ(io.count("timer.stop"), 0);
+  CHECK(sat.ringing(1030.2));
+  CHECK(mixer.ring_held());
+  sat.handle_text(R"({"t":"timers","list":[]})", 1030.3);  // the turn stopped it ("stop")
+  sat.handle_text(R"({"t":"turn_end","turn":6})", 1030.4);
 
   // the stop word still stops a ring at once
-  sat.handle_text(ring, 1030);
-  sat.tick(1031);
-  CHECK(sat.ringing(1031));
+  io.sent.clear();
+  sat.handle_text(ring, 1031);
+  sat.tick(1031.5);
+  CHECK(sat.ringing(1031.5));
   sat.wake("stop", 1032);
   CHECK(!sat.ringing(1032));
   CHECK_EQ(io.count("timer.stop"), 1);

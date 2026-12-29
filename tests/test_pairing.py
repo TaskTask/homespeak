@@ -650,7 +650,11 @@ def test_prune_keeps_a_token_while_its_device_is_there(tmp_path):
     assert [r.id for r in s.prune({"sat-2"}, set(), {"office"}, {"sat-2": "office"})] == [old.id]
     # a display paired again with other hardware does the same for the old screen's token
     _, scr = s.add("office", "", "panel-1", hw="panel-1", kind="display", by="admin")
-    assert [r.id for r in s.prune(set(), {"panel-2"}, {"office"}, {"panel-2": "office"})] == [scr.id]
+    assert [r.id for r in s.prune(set(), {"panel-2"}, {"office"}, {}, {"panel-2": "office"})] == [scr.id]
+    # a voice id and a screen id may be the same name (one board doing both): kept apart
+    _, both = s.add("office", "kit-1", "kit-1", hw="kit-1", kind="both", by="admin")
+    assert s.prune(set(), {"kit-1"}, {"office", "desk"}, {}, {"kit-1": "desk"}) == []    # voice off, screen moved
+    assert s.records[both.id].device == "desk"
 
 
 # ------------------------------------------------------------------ DEVICE_TOKENS keep working

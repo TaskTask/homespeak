@@ -222,7 +222,7 @@ async def test_a_screen_takes_its_new_voice_device_when_the_pairing_changes(make
     scr_link.text.clear()
     assert await hub.screen_paired("nightstand-left")
     assert scr.satellite is None
-    assert scr_link.types()[:3] == ["hello", "timers", "state"]
+    assert scr_link.types()[:4] == ["hello", "close", "timers", "state"]   # the old device's held reply goes
     assert next(m for m in scr_link.text if m["t"] == "timers")["list"] == []
     hub.cfg.screens["nightstand-left"] = "voice-left"
     scr_link.text.clear()
@@ -231,3 +231,19 @@ async def test_a_screen_takes_its_new_voice_device_when_the_pairing_changes(make
     assert {"satellite", "timers", "rings"} <= set(scr_link.types())
     assert [t["label"] for t in next(m for m in scr_link.text if m["t"] == "timers")["list"]] == ["kettle"]
     assert not await hub.screen_paired("not-linked")
+
+
+async def test_close_the_timer_leaves_a_held_recipe_up(make_hub):
+    """agy on #223: "close the timer" over a recipe the timer view came up on closes only the timer view."""
+    hub = make_hub([], ["close the timer"])
+    scr, scr_link = await screen(hub)
+    sat, link = await connect(hub)
+    await hub.services.timers.add("voice-left", 120, "rice")
+    await hub.screen_message(scr, {"t": "reading", "on": True})
+    await hub.screen_message(scr, {"t": "view", "name": "timers", "on": True})
+    await hub.start_turn(sat, tap=True)
+    await say(hub, sat)
+    await ended(hub)
+    assert hub.llm.requests == []
+    assert [m.get("view") for m in scr_link.text if m["t"] == "hide"] == ["timers"]
+    assert "close" not in scr_link.types() and scr.reading and not scr.views
