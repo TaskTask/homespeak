@@ -141,7 +141,9 @@ devices:
 toward (names, places). Every live session also gets the sleep sounds' names from sounds.yaml (each display name and
 its spoken names of two or more words: "ocean noise", "white noise"; D97), after the block's own keyterms, the whole
 list cut to ElevenLabs' realtime limit of 50 terms and 1,000 characters. `sound_keyterms: false` leaves the sounds'
-names out. ElevenLabs bills keyterm prompting as a premium on the audio transcribed while a list is set.
+names out. While a timer rings, an alert turn's listening also gets the timer words first ("add a minute", "snooze",
+"stop the timer"; `timers/alert.py` ALERT_KEYTERMS, D144), for that session only. ElevenLabs bills keyterm
+prompting as a premium on the audio transcribed while a list is set.
 `unsure_word_logprob` (default -1.0) and `unsure_mean_logprob` (-0.7) are where Scribe's per-word logprob, or a message's
 mean, counts as unsure: the model is then told the message may be misheard and asks instead of staying silent
 (D138). The server log has each commit's logprobs and their mean; the turn row keeps the words with them (`hearing`).

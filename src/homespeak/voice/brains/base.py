@@ -62,6 +62,9 @@ class Turn:
     # not a follow-up window or an alert's open mic: only then does a message the STT was unsure of come with a
     # note asking the model to check (chain.hearing_note), so room noise in an open mic is never answered.
     woken: bool = False
+    # Words this exchange's speech to text should catch, before its configured keyterms: an alert turn's timer
+    # words while a timer rings ("add a minute" was heard as "Add a mint." over the ring, Dec 28 2026)
+    keyterms: list[str] = field(default_factory=list)
 
     @property
     def conversation(self) -> Conversation:

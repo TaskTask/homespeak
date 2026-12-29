@@ -18,7 +18,7 @@ import aiohttp
 
 from ..audio import EnergyVAD, wav_bytes
 from ..keys import key
-from .base import UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB, OnPartial, Transcript, Word, tokens
+from .base import UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB, OnPartial, Transcript, Word, merge_keyterms, tokens
 
 log = logging.getLogger(__name__)
 
@@ -117,17 +117,20 @@ class ScribeRealtimeSTT:
         self.unsure_word_logprob = unsure_word_logprob      # the brain reads these (speech/base.py unsure)
         self.unsure_mean_logprob = unsure_mean_logprob
 
+    takes_keyterms = True   # transcribe(keyterms=...): a turn's own words to catch, before the session's
+
     async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial,
-                         timings: bool = False) -> Transcript:
+                         timings: bool = False, keyterms: list[str] | None = None) -> Transcript:
         """Every session asks for word timings, which carry each word's logprob (item 264), and after the commit
         that ends the words waits up to STAMPS_WAIT_S for that commit's ones. `timings` is kept for the STT
-        protocol: the timings now always come."""
+        protocol: the timings now always come. `keyterms`: this session's own (an alert turn's timer words), first,
+        then the configured ones."""
         q = {"model_id": self.model, "audio_format": "pcm_16000", "commit_strategy": "vad",
              "vad_silence_threshold_secs": self.silence_s, "include_timestamps": "true"}
         if self.language:
             q["language_code"] = self.language
         url = f"wss://api.elevenlabs.io/v1/speech-to-text/realtime?{urlencode(q)}"
-        for k in self.keyterms:
+        for k in merge_keyterms(keyterms, self.keyterms) if keyterms else self.keyterms:
             url += "&" + urlencode({"keyterms": k})
         vad = EnergyVAD()
         last_speech = None

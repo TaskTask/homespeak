@@ -79,6 +79,20 @@ EXTEND_FILLER = {"a", "an", "one", "minute", "minutes", "min", "mins", "to", "it
                  "you", "i", "need", "let's", "lets", "do", "and", "yeah", "yes"}
 EXTEND_NUMBERS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
                   "eight": 8, "nine": 9, "ten": 10}
+# "minute" as speech to text hears it over (or just after) a ring: on Dec 28 2026 "add a minute" to the ringing
+# Satellite1 was heard as "Add a mint." and the model put mint on the shopping list. While a timer rings here
+# these are the minute; "add mint to the shopping list" names the list and still goes to the model.
+MINUTE_WORDS = {"minute", "minutes", "minute's", "min", "mins", "mint", "mints", "minit", "minits", "minnit",
+                "minnits", "minet", "minets", "minuet", "minuets", "minnut", "minnuts"}
+# ... and "add" as it is heard at the start of one: "at a minute", "ad a minute"
+ADD_SOUNDALIKES = {"at", "ad", "adds"}
+
+
+# What speech to text is biased toward in an alert turn while a timer rings (Scribe's keyterms), so "add a minute"
+# over the ring isn't heard as "Add a mint." (Dec 28 2026). Only then: biasing every turn toward "minute" would
+# mishear ordinary words, and the keyterm premium is billed on the audio while a list is set.
+ALERT_KEYTERMS = ["add a minute", "add one minute", "add two minutes", "five more minutes", "minute", "minutes",
+                  "snooze", "stop the timer"]
 
 
 def extend_phrase_s(text: str) -> float | None:
@@ -86,7 +100,11 @@ def extend_phrase_s(text: str) -> float | None:
     if re.search(r"\d\s*[.,/]\s*\d|\bhalf\b|\bquarter\b", text.lower()):
         return None                    # "1.5 minutes", "half a minute": the model, not a wrong whole number
     w = re.sub(r"[^a-z0-9' ]+", " ", text.lower().replace("+", " plus ")).split()
-    if not w or len(w) > 9 or not any(x in EXTEND_WORDS for x in w) or not any(x.startswith("min") for x in w):
+    w = [x.strip("'") for x in w]
+    w = [x for x in w if x]
+    if len(w) > 1 and w[0] in ADD_SOUNDALIKES and (w[1] in EXTEND_NUMBERS or w[1].isdigit()):
+        w[0] = "add"                   # "at a minute", not "at the minute"
+    if not w or len(w) > 9 or not any(x in EXTEND_WORDS for x in w) or not any(x in MINUTE_WORDS for x in w):
         return None
     n, numbers = 0, 0
     for x in w:
@@ -94,9 +112,9 @@ def extend_phrase_s(text: str) -> float | None:
             n, numbers = int(x), numbers + 1
         elif x in EXTEND_NUMBERS and x not in ("a", "an", "one"):
             n, numbers = EXTEND_NUMBERS[x], numbers + 1
-        elif x not in EXTEND_WORDS and x not in EXTEND_FILLER:
+        elif x not in EXTEND_WORDS and x not in EXTEND_FILLER and x not in MINUTE_WORDS:
             return None
-    if numbers > 1 or sum(x.startswith("min") for x in w) > 1:
+    if numbers > 1 or sum(x in MINUTE_WORDS for x in w) > 1:
         return None                    # "add 2 3 minutes", "add a minute to the 5 minute timer": the model
     n = n or 1
     return n * 60.0 if 1 <= n <= 10 else None

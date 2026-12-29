@@ -33,7 +33,7 @@ from ..bugreport.phrases import bug_command
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
-from ..timers.alert import (announcement, extend_phrase_s, is_snooze_phrase, is_stop_phrase,
+from ..timers.alert import (ALERT_KEYTERMS, announcement, extend_phrase_s, is_snooze_phrase, is_stop_phrase,
                            stops_a_ring_elsewhere)
 from ...events import Event, EventStore, to_acknowledge
 from ...events.ack import is_ack_phrase
@@ -41,7 +41,7 @@ from ..tools.music import local_stop
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
-from ..speech.base import tts_usage
+from ..speech.base import tokens, tts_usage
 from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
 
 log = logging.getLogger(__name__)
@@ -55,6 +55,10 @@ TAIL_GUARD_S = 0.5           # after a reply (or an alert's words) has played by
 QUIET_END_S = 3.0            # stop sending audio after this long without speech, if the STT hasn't ended the turn
 NO_WORDS_S = 4.0             # stop sending audio after this long without a word from an STT that streams partials
 ALERT_MAX_EXCHANGES = 12     # an alert turn stops listening after this many utterances (noise, TV)
+# ... and after this many in which speech to text heard no word. The ring's own notes, what the board's echo
+# cancelling leaves of them, pass the VAD now and then (Dec 28 2026: one 5 s after the announcement, 8 s before
+# "add a minute"); those cost a listen, not one of the utterances, or a five-minute ring would run out of them.
+ALERT_MAX_QUIET_EXCHANGES = 60
 ALERT_REOPEN_S = 0.5         # an alert turn the device cancelled while timers still ring opens again after this
 PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detection, which covers the detectors'
                              # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
@@ -340,6 +344,10 @@ class ActiveTurn:
     false_wake: bool = False     # the wake check rejected it (turns.wake_verify: enforce): the turn ends quietly
     missed: bool = False         # its first exchange heard words but got no reply: the cue plays after it (#70)
     typed: bool = False          # a typed command (D134): the mic is never heard or kept, its conversation is its own
+    heard: str = ""              # what the last exchange heard ("" for none: noise, or the ring's notes)
+    played: bool = False         # the last exchange played something on the device (a reply, a cue)
+    failed: bool = False         # the last exchange ended in an error (turn_error)
+    audio_over: bool = False     # the last exchange's listen sent its last audio (not an STT that stopped reading)
 
 
 @dataclass
@@ -1105,6 +1113,10 @@ class Hub:
         sustained = at.speech_frames >= SPEECH_START_FRAMES      # a click or a knock is shorter than this
         if at.phase == "listening":
             at.queue.put_nowait(pcm)
+            if at.alert:
+                # the alert turn's last 500 ms, kept for the next listen if this one hears nothing: what was said
+                # while the STT closed (its final commit) never reaches it otherwise (#224, agy on #225)
+                at.ring.append(pcm)
             if sustained:
                 at.speech.set()
             if now - at.last_level >= 0.1:
@@ -1520,8 +1532,13 @@ class Hub:
         store = self.services.timers
         ev = self._ring_event(sat.name)
         announced = self._announced.setdefault(sat.name, set())    # kept if the turn is cancelled and reopens
-        exchanges = 0
+        exchanges = 0                # exchanges that heard words
+        quiet = 0                    # ... and ones that heard none (the ring's notes passing the VAD, #224)
         waiting = False
+        played = True                # what the device played last may still sound: the next listen guards it
+        reset = True                 # ... or the last listen failed: start the next one afresh
+        over = False                 # the last listen's audio ended (speech since then may open the next)
+        worded = False               # the last listen heard words (what it heard is not kept)
         try:
             while not at.cancelled.is_set():
                 ev.clear()
@@ -1534,14 +1551,26 @@ class Hub:
                     announced |= {t.id for t in new}
                     waiting = False
                     await self._announce(at, self._agent(sat.name).line("alert", announcement(new)))
+                    played = reset = True
                     continue
                 if not waiting:
                     waiting = True
                     at.phase = "alert"
-                    at.ring.clear()
-                    at.speech.clear()
-                    at.speech_frames = 0
-                    at.guard_until = time.monotonic() + TAIL_GUARD_S     # the announcement's tail (#142)
+                    if played or reset:
+                        at.speech.clear()
+                        at.ring.clear()
+                        at.speech_frames = 0
+                        if played:
+                            at.guard_until = time.monotonic() + TAIL_GUARD_S     # what it played: its tail (#142)
+                    else:
+                        # a listen that played nothing: there is no tail to guard. If it heard no word, its last
+                        # 500 ms (the STT's closing commit too) stay as the next one's start, and speech since its
+                        # audio ended (a short "stop" said while it closed) opens the next at once; so does someone
+                        # still talking, so words begun as it closed are heard whole (#224)
+                        if worded or not over:
+                            at.speech.clear()       # no speech since its audio ended is known: only new speech
+                        if at.speech_frames >= SPEECH_START_FRAMES:
+                            at.speech.set()
                     await sat.send(msg("alert"))
                     await self.to_screen(sat.name, "state", phase="listening", turn=at.number, alert=True)
                 left = min(t.ends_at + t.ring_max for t in ringing) - store.now()
@@ -1564,9 +1593,14 @@ class Hub:
                 waiting = False
                 await sat.send(msg("listening"))
                 await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
-                await self._exchange(at, exchanges)
-                exchanges += 1
-                if exchanges >= ALERT_MAX_EXCHANGES:
+                await self._exchange(at, exchanges + quiet)
+                played, reset, over = at.played, at.failed, at.audio_over
+                worded = bool(tokens(at.heard))    # "(beeping)", Scribe's tag for the ring's notes, is not a word
+                if worded:
+                    exchanges += 1
+                else:
+                    quiet += 1
+                if exchanges >= ALERT_MAX_EXCHANGES or quiet >= ALERT_MAX_QUIET_EXCHANGES:
                     break
             if not at.cancelled.is_set():
                 await self._end_turn(sat, "done")
@@ -1743,14 +1777,25 @@ class Hub:
                     (endpointed is None or not endpointed.is_set()):
                 end = min(end, follow_up_end)
             if time.monotonic() >= end:
+                self._audio_over(at)
                 return
             try:
                 f = await asyncio.wait_for(q.get(), max(0.01, end - time.monotonic()))
             except asyncio.TimeoutError:
                 continue        # the deadline may have moved (speech, or the brain's endpoint): check again
             if f is None:
+                self._audio_over(at)
                 return
             yield f
+
+    @staticmethod
+    def _audio_over(at: ActiveTurn) -> None:
+        """An alert turn's listen has sent its last audio: speech from now on, while the STT closes (its final
+        commit), may open the next listen if this one hears nothing (#224, agy on #225). The web page's listening
+        (webchat.Listening) is never an alert."""
+        if getattr(at, "alert", False):
+            at.speech.clear()
+            at.audio_over = True
 
     async def _exchange(self, at: ActiveTurn, index: int, brain_name: str | None = None,
                         follow_up_end: float | None = None, typed: str | None = None) -> bool:
@@ -1783,6 +1828,7 @@ class Hub:
         words = asyncio.Event()          # the brain's STT has heard a word (a partial transcript with text)
         again: dict[str, float] = {}     # when the brain started listening once more after only the wake word
         at.closing = False
+        at.heard, at.played, at.failed, at.audio_over = "", False, False, False
         heard_pcm = bytearray()          # what the STT heard (the pre-roll too): who is talking, enrollment
         voice_act: dict[str, Any] = {}   # "learn my voice", an enrollment phrase, "who am I?" (speakers/commands.py)
         sp = self.services.speakers
@@ -1824,6 +1870,10 @@ class Hub:
                     await self.to_screen(sat.name, "heard", text=ev.data["text"], final=True)
                 await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
                 text = ev.data.get("text") or ""
+                at.heard = text
+                if at.alert and tokens(text):
+                    at.ring.clear()             # heard: not the next listen's start (agy on #225)
+                    at.speech_frames = 0
                 ringing = self.services.timers.ringing(sat.name) if text else []
                 # nothing rings here and an alert is up on this device's screen: "got it" / "OK" acknowledges it
                 acks = (to_acknowledge(self.alerts_for_device(sat.name))
@@ -2005,6 +2055,9 @@ class Hub:
                     wake_lead=typed is None and index == 0 and at.preroll and at.pre_total > 0 and
                     at.wake.get("word") != "push_to_talk",
                     woken=typed is None and index == 0 and not at.alert,
+                    # an alert turn's open mic while a timer rings: what is said is most likely about it
+                    keyterms=list(ALERT_KEYTERMS) if typed is None and at.alert and any(
+                        t.kind == "timer" for t in self.services.timers.ringing(sat.name)) else [],
                     cue_pcm=self._night_cue(sat.name))
         if typed is not None:
             # who is talking goes in before the brain starts (the realtime one sends its session first): nobody
@@ -2048,12 +2101,15 @@ class Hub:
             if fb and fb != brain_name and not spoke["answer"] and heard and not at.cancelled.is_set():
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
-                await self._text_retry(at, heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
-                                       cued=spoke["any"], clock=speak_clock if spoke["any"] else None,
-                                       typed=typed is not None)
+                played = await self._text_retry(at, heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
+                                                cued=spoke["any"], clock=speak_clock if spoke["any"] else None,
+                                                typed=typed is not None)
+                spoke["any"] = spoke["any"] or played   # the fallback's reply played: the next listen guards it
                 return True
+            at.failed = True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
+            at.played = spoke["any"]
             watcher.cancel()
             if verdict is not None:
                 # log mode: the verdict is only written into the turn log, so the turn never waits on it
@@ -2328,10 +2384,11 @@ class Hub:
 
     async def _text_retry(self, at: ActiveTurn, text: str, brain_name: str, dc: DeviceConversation,
                           speaker: str | None = None, line: str = "", cued: bool = False,
-                          clock: dict[str, float] | None = None, typed: bool = False) -> None:
+                          clock: dict[str, float] | None = None, typed: bool = False) -> bool:
         """Re-run a turn whose brain failed, from the text already heard, on the fallback brain. cued: the failed
         brain already played the request's one "working on it" cue, so this one gives none; clock is then the first
-        try's playback clock, so the cue's audio still buffered on the device counts against the answer's lead."""
+        try's playback clock, so the cue's audio still buffered on the device counts against the answer's lead.
+        True if it played anything."""
         at.queue = asyncio.Queue()
         at.queue.put_nowait(None)
         brain = self.brain_factory(brain_name)
@@ -2399,6 +2456,7 @@ class Hub:
             raise
         except Exception as e:  # noqa: BLE001
             rec.error = f"fallback failed: {e}"
+            at.failed = True
             await sat.send(msg("turn_error", reason="brain"))
         finally:
             if at.cancelled.is_set() and not rec.ended:
@@ -2417,6 +2475,7 @@ class Hub:
                 stop.cancel()
                 end.cancel()
                 self._ended_while_playing(at, rec)
+        return clock["samples"] > 0
 
     async def _screen_refusal(self, sat: str, ev: TurnEvent) -> None:
         """A safe-mode refusal goes to the screen in the server's own words, whatever the model then says."""

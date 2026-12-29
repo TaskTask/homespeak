@@ -25,6 +25,11 @@ def describe_now(services, device: str, room: str, speaker: str | None = None, t
     ringing = [t.name for t in timers if t.ringing]
     n_alarms = sum(t.kind == "alarm" for t in timers)
     ring_s = f" Ringing now: {', '.join(ringing)}." if ringing else ""
+    if any(t.ringing and t.kind == "timer" for t in timers):
+        # Dec 28 2026: "add a minute" over the ring was heard as "Add a mint." and went on the shopping list
+        ring_s += (" A short request now is about the ringing timer, however it was heard: \"add a mint\", \"add a "
+                   "min\" or \"at a minute\" is add a minute (extend_timer), \"snooze\" or \"stop\" ends the ring. "
+                   "Never put it on the shopping list unless they name the list.")
     store = getattr(services, "reminders", None)
     n_rem = len(store.list(device)) if store is not None else 0
     ring_s += f" Reminders: {n_rem}." if n_rem else ""

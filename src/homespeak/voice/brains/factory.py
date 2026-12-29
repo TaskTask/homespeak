@@ -5,35 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..speech.base import STT, TTS
+from ..speech.base import MAX_KEYTERM_CHARS, MAX_KEYTERMS, STT, TTS, merge_keyterms  # noqa: F401 (tests)
 from .base import Brain
 from .chain import ChainBrain
 from .llm import make_llm
-
-
-# ElevenLabs' realtime limits on a keyterms list (changelog, Nov 23 2026): 50 terms and 1,000 characters in all.
-MAX_KEYTERMS = 50
-MAX_KEYTERM_CHARS = 1000
-
-
-def merge_keyterms(configured: list[str] | None, extra: list[str] | None) -> list[str]:
-    """voice.yaml's keyterms first, then the extra ones (the sleep sounds' names), each once (case-insensitive),
-    cut to what the realtime API accepts so the session never fails over a long list."""
-    out: list[str] = []
-    seen: set[str] = set()
-    chars = 0
-    for k in [*(configured or []), *(extra or [])]:
-        k = str(k).strip()
-        if not k or k.lower() in seen:
-            continue
-        if len(out) >= MAX_KEYTERMS:
-            break
-        if chars + len(k) > MAX_KEYTERM_CHARS:
-            continue
-        seen.add(k.lower())
-        chars += len(k)
-        out.append(k)
-    return out
 
 
 def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None) -> STT | None:

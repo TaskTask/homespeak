@@ -221,7 +221,7 @@ class ChainBrain:
             audio = _Resumable(turn.audio_in) if turn.clean_text is not None else None
             try:
                 tr = await self._transcribe(meters, audio.frames() if audio else turn.audio_in, partial,
-                                            timings=audio is not None and turn.wake_lead)
+                                            timings=audio is not None and turn.wake_lead, keyterms=turn.keyterms)
                 text = tr.text
                 dropped = ""                     # the first words, taken as the wake word's end
                 if audio is not None:
@@ -252,7 +252,8 @@ class ChainBrain:
                         if heard_again:
                             log.info("%s: listening again from %.2f s into the audio (%.2f s heard again)",
                                      turn.device.name, rewind, audio.read_s - rewind)
-                        tr = await self._transcribe(meters, audio.frames(from_s=rewind), partial)
+                        tr = await self._transcribe(meters, audio.frames(from_s=rewind), partial,
+                                                    keyterms=turn.keyterms)
                         text = turn.clean_text(tr.text)
                         if tail and not tr.text.strip():
                             # nothing more was said: it was a short request after all ("Hey Jarvis, yes"); its
@@ -465,11 +466,14 @@ class ChainBrain:
             after = min(REWIND_S, quiet / 2)
         return max(0.0, end) + after
 
-    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False):
+    async def _transcribe(self, meters: list[dict[str, Any]], frames, partial, timings: bool = False,
+                          keyterms: list[str] | None = None):
         """One speech to text session, metered into `meters`: the seconds of audio it read (what it sent) and
-        whether a keyterm list was set (the premium is on all of it), for the turn's cost (turnlog/cost.py)."""
+        whether a keyterm list was set (the premium is on all of it), for the turn's cost (turnlog/cost.py).
+        `keyterms`: the turn's own (Turn.keyterms), for an STT that takes them."""
+        own = bool(keyterms) and getattr(self.stt, "takes_keyterms", False)
         m = {"model": getattr(self.stt, "name", ""), "seconds": 0.0,
-             "keyterms": bool(getattr(self.stt, "keyterms", None))}
+             "keyterms": own or bool(getattr(self.stt, "keyterms", None))}
         meters.append(m)
 
         async def counted():
@@ -481,9 +485,10 @@ class ChainBrain:
                 aclose = getattr(frames, "aclose", None)
                 if aclose is not None:
                     await aclose()
+        kw: dict[str, Any] = {"keyterms": keyterms} if own else {}
         if timings and getattr(self.stt, "word_timings", False):
-            return await self.stt.transcribe(counted(), partial, timings=True)
-        return await self.stt.transcribe(counted(), partial)
+            return await self.stt.transcribe(counted(), partial, timings=True, **kw)
+        return await self.stt.transcribe(counted(), partial, **kw)
 
     async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
         """Play what _fetch gets as it comes (the hub paces it to the device)."""
