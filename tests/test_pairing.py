@@ -594,13 +594,20 @@ async def test_turning_voice_off_keeps_the_devices_token(stack):
     """#221 (the #128 bench run, Dec 28): turning a voice device's voice off by the API revoked its paired token,
     so the Satellite1 had to be paired again. Only deleting the device revokes it."""
     token = await _paired_voice(stack)
+    dev = await stack.http.ws_connect(stack.url("/v1/device?name=office-sat"),
+                                      headers={"Authorization": f"Bearer {token}"})
+    await dev.send_str(json.dumps(DEVICE_HELLO))
+    assert (await stack.next(dev))["t"] == "welcome"
     r = await stack.core.put("/api/devices/office-sat", headers=stack.page, json={"voice": {"enabled": False}})
     assert r.status == 200, await r.text()
     [rec] = stack.srv.pairing.store.list()
     assert rec["device"] == "office-sat" and rec["voice"] == "office-sat"
-    # never refused as a bad token (401: the firmware takes three as "pair again"); a removed voice slot needs a
-    # restart, until which it still links, then it is an unknown device (404)
-    assert await _device_link(stack, "office-sat", token) in ("welcome", 404)
+    # its voice is off at once: the link closes (4006, never 4004: "removed, pair again") and a new one is an
+    # unknown device (404), never a bad token (401: the firmware takes three as "pair again")
+    while "closed" not in (m := await stack.next(dev)):
+        pass                                              # what the server sent after welcome
+    assert m["closed"] == 4006
+    assert await _device_link(stack, "office-sat", token) == 404
     r = await stack.core.put("/api/devices/office-sat", headers=stack.page,
                              json={"voice": {"enabled": True, "id": "office-sat"}})
     assert r.status == 200, await r.text()
@@ -637,6 +644,13 @@ def test_prune_keeps_a_token_while_its_device_is_there(tmp_path):
     assert s.prune({"sat-1"}, set(), {"office", "desk"}, {"sat-1": "desk"}) == []
     assert TokenStore(tmp_path / "t.json").records[rec.id].device == "desk"  # moved with its hardware, saved
     assert [r.id for r in s.prune(set(), set(), {"office"}, {})] == [rec.id]  # its device (desk) went
+    # another board paired onto the device's voice slot: the old board's token goes, though its device stays
+    _, old = s.add("office", "sat-1", "", hw="sat-1", kind="voice", by="admin")
+    assert s.prune(set(), set(), {"office"}, {}) == []                       # voice off: kept
+    assert [r.id for r in s.prune({"sat-2"}, set(), {"office"}, {"sat-2": "office"})] == [old.id]
+    # a display paired again with other hardware does the same for the old screen's token
+    _, scr = s.add("office", "", "panel-1", hw="panel-1", kind="display", by="admin")
+    assert [r.id for r in s.prune(set(), {"panel-2"}, {"office"}, {"panel-2": "office"})] == [scr.id]
 
 
 # ------------------------------------------------------------------ DEVICE_TOKENS keep working

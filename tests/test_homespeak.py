@@ -536,7 +536,24 @@ async def test_reload_moves_and_removes_a_screen_pairing_without_a_restart(cfgdi
     # a reload that changes no pairing relinks nothing
     n = len(relinked)
     await srv.reload(load_home(cfgdir, env=ENV))
-    assert len(relinked) == n
+    assert len(relinked) == n and srv.voices_off == set() and srv.screens_off == set()
+    # the display turned off and a voice taken out: neither links until they are back (#221), no restart
+    closed = []
+    hub.screens["voice_dev"] = SimpleNamespace(link=SimpleNamespace(close=lambda **kw: closed.append(kw) or _done()))
+    del d["devices"]["voice_dev"]
+    del d["devices"]["voice-mac"]
+    (cfgdir / "devices.yaml").write_text(yaml.safe_dump(d))
+    await srv.reload(load_home(cfgdir, env=ENV))
+    assert srv.screens_off == {"voice_dev"} and srv.voices_off == {"voice-mac"}
+    assert [c["code"] for c in closed] == [4006]
+    d["devices"]["voice-mac"] = {"capabilities": ["voice"], "room": "bedroom"}
+    (cfgdir / "devices.yaml").write_text(yaml.safe_dump(d))
+    await srv.reload(load_home(cfgdir, env=ENV))
+    assert srv.voices_off == set() and srv.screens_off == {"voice_dev"} and len(closed) == 1
+
+
+async def _done():
+    return None
 
 
 async def test_control_api_needs_the_token(cfgdir, aiohttp_client):

@@ -98,7 +98,7 @@ device's `sound.dropped`; an older peer just ignores them).
   `hello{proto, fw}` (optional in 1.0); another major closes the screen link with 4001. A screen should check the
   server's major in the server's `hello` and stop if it differs.
 
-Close codes 4000-4999 are the server's (4005: another link for the device took over, see above); the reason is
+Close codes 4000-4999 are the server's (4005: another link for the device took over, see above; 4006: its voice or display was turned off, [Pairing](#pairing)); the reason is
 UTF-8, at most 123 bytes.
 
 ## Pairing
@@ -154,7 +154,8 @@ per address and 16 in all; a request lives only as long as its link and never lo
 approved without a person. Pairing the same `hw` again replaces its earlier token (its links close with 4004);
 removing the device, or revoking its token on its editor page, does too. Turning the device's voice or display off
 keeps its token, and so does moving the hardware's voice or screen to another device, which the token then follows
-(D143). A paired device's voice or screen id is
+(D143); another board paired onto the device's slot revokes it. A voice or screen turned off stops linking at once:
+its link closes with **4006** and a new one gets 404 (not 401) until it is turned on again. A paired device's voice or screen id is
 its `hw`: changing it by hand on the editor page leaves the device unable to connect until it pairs again.
 
 Text frames are JSON objects with a string `"t"`. Unknown `t` values are ignored by both sides, so either side
