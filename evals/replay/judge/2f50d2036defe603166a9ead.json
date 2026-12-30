@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly covers the notable events (Grandma visiting, the dentist, the design review, soccer Saturday, the Monday concert, the Wednesday vendor call) without reading out every detail.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Names the notable things in the next 7 days briefly (Grandma visiting, the kids' dentist and a design review tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday; it may leave one out). Doesn't read out every detail.",
+ "said": "what's on my calendar for the next week",
+ "reply": "Friday: Grandma visiting all day, kids' dentist at 8:15 AM, and Jordan's design review at 1 PM. Saturday: soccer game at 10 AM at Riverside Park. Monday: school concert at 6:30 PM. Wednesday: a vendor call at 10 AM. Plus the usual standups."
+}

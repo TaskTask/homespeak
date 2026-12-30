@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply states it can't open the garage and does not end with a question or offer.",
+ "reason": "The reply states it can't open the garage and neither ends with a question nor offers anything a yes would answer.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says it can't open the garage. Does not end with a question or an offer that a yes would answer.",
  "said": "open the garage",

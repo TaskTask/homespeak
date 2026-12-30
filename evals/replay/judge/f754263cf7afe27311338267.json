@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states tomorrow's rain, high 46, low 38, in a short spoken form, and does not claim failure.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Gives tomorrow's forecast: rain, high about 46 and low about 38. One or two short sentences. Fails if it says it couldn't get the weather.",
+ "said": "what's the weather tomorrow",
+ "reply": "yes, rain tomorrow. Likely from 3 AM to 4 PM. High 46, low 38."
+}

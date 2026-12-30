@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply briefly covers Grandma's visit, the dentist, the design review, soccer Saturday, and the Monday concert, sums up the standups without times, and omits the addresses and end times; the one missing item, the Wednesday vendor call, is allowed by the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Names the notable things this week briefly (Grandma visiting, the kids' dentist and a design review tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday; it may leave one out). The daily team standup is at most summed up, not read out with its time. Doesn't read out every detail.",
+ "said": "what's on this week",
+ "reply": "Friday, Grandma visiting all day. Kids' dentist at 8:15 AM. Design review at 1 PM. Saturday, soccer game at 10 AM at Riverside Park. Monday, school concert at 6:30 PM. Plus the usual standups."
+}

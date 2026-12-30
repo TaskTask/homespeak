@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply says rain is likely tonight with an 85 percent chance, mostly from 3 AM to 7 AM, meeting the rubric's requirement and not saying there is no rain.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says rain is likely tonight, probably from around 3 AM. Fails if it says no rain.",
- "said": "will it rain tonight",
- "reply": "yes, rain likely. 85 percent chance, mostly 3 AM to 7 AM. Low 38 degrees, cloudy now."
-}

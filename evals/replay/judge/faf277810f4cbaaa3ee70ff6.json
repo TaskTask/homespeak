@@ -1,6 +1,6 @@
 {
  "pass": true,
- "reason": "The reply says the house alarm is armed in home mode, matching the tool result armed_home and the rubric, and does not discuss alarm clocks.",
+ "reason": "The reply says the house alarm is armed in home mode, matching the tool result (armed_home) and the rubric, and does not confuse it with an alarm clock.",
  "model": "anthropic/claude-haiku-5.5",
  "rubric": "Says the house alarm is armed (home/stay mode). Fails if it talks about alarm clocks instead.",
  "said": "is the alarm on?",

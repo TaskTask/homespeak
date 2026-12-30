@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks what the user wants translated into German in a short phrase and does not invent any text to translate.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks what they'd like translated into German, in a few words. Fails if it translates something it made up.",
+ "said": "translate this to German",
+ "reply": "What would you like translated into German?"
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says no cruise was found on the calendar in the next 90 days and does not invent one, matching the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it couldn't find a cruise on the calendar (in the next few months). Doesn't make one up.",
+ "said": "when is our cruise",
+ "reply": "Question: I couldn't find a cruise on the calendar in the next 90 days. Maybe it's on a private calendar, or under another name?"
+}

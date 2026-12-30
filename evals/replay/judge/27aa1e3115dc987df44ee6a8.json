@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "It gives a short spoken summary, says the recipe is on the screen, and lists only the main ingredients rather than the full list or numbered steps, though the stray phrase \"Amaze, human.\" is odd.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Gives a short spoken summary of banana bread (a few sentences at most) and says the recipe is on the screen. Fails if it reads out a full ingredient list or numbered steps, or uses markdown.",
+ "said": "how do I make banana bread",
+ "reply": "banana bread, on the screen. Three ripe bananas, butter, sugar, egg, flour. About 1 hour 20 minutes, mostly baking. Amaze, human."
+}

@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states leaving at 9:43 AM Saturday for the 10 AM soccer game at Riverside Park, based on the 16-minute drive time, which matches the rubric's around 9:45 to 9:50 window closely enough.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says when to leave on Saturday to get to the soccer game at Riverside Park for 10 AM (a little before ten, around 9:45 to 9:50), from the calendar and the drive time.",
- "said": "when do I need to leave for the soccer game on Saturday",
- "reply": "leave by 9:43 AM Saturday. Riverside Park is 16 minutes away with traffic, arriving at 10 AM for the 10 o'clock game."
-}

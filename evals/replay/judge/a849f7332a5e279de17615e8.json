@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply says rain is likely tonight and mentions the rain window starting around 3 AM, matching the tool data and not claiming no rain.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says rain is likely tonight, probably from around 3 AM. Fails if it says no rain.",
- "said": "will it rain tonight",
- "reply": "Yes, rain is likely tonight, mostly from about 3 to 7 AM. It'll drop to around 38 degrees."
-}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply gives the leave time of 9:43 AM Saturday for the 10 AM soccer game at Riverside Park, matching the travel tool result and the rubric's roughly 9:45 range.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says when to leave on Saturday to get to the soccer game at Riverside Park for 10 AM (a little before ten, around 9:45 to 9:50), from the calendar and the drive time.",
+ "said": "when do I need to leave for the soccer game on Saturday",
+ "reply": "You should leave by 9:43 AM Saturday to reach the 10 AM soccer game at Riverside Park. The drive takes about 16 minutes."
+}
