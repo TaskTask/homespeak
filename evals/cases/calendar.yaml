@@ -135,3 +135,19 @@
   expect:
     tools: [{ get_calendar_events: { find: "re:cruise" } }]
     judge: "Says it couldn't find a cruise on the calendar (in the next few months). Doesn't make one up."
+# "next weekend" is the weekend of next week (seen on the bench Dec 30: without it the model asked for this weekend
+# and next weekend's two days at once)
+- id: cal-next-weekend
+  text: anything going on next weekend
+  ha_data:
+    calendars:
+      Family:
+        - { summary: Soccer game, start: "2026-12-12T10:00:00-08:00", end: "2026-12-12T12:00:00-08:00" }
+        - { summary: Holiday party, start: "2026-12-19T18:00:00-08:00", end: "2026-12-19T22:00:00-08:00", location: Lakeside Grill }
+        - { summary: School concert, start: "2026-12-14T18:30:00-08:00", end: "2026-12-14T20:00:00-08:00" }
+      Work: []
+  expect:
+    tools: [{ get_calendar_events: { when: "re:^next weekend$|2026-12-19|2026-12-20" } }]
+    reply_any: [party]
+    reply_none: [soccer]
+    judge: "Says there's a holiday party Saturday evening (December 19) at 6, and nothing else that weekend. Doesn't mention this weekend's soccer game."
