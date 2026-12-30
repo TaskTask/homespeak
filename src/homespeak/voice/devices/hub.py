@@ -29,7 +29,7 @@ from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
-from ..bugreport.phrases import bug_command
+from ..bugreport.phrases import bug_command, draft_answer
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
 from ..speakers.recognizer import MIN_ENROLL_SECONDS, NEEDED, Enrollment, speech_frames
@@ -1895,7 +1895,22 @@ class Hub:
                        else None)
                 bug = (bug_command(text) if self.bugs is not None and self.bugs.enabled() and text and enroll is None
                        and typed is None else None)
-                if acks:
+                # a bug report drafted on this device waits for "yes" or "no" (D145); anything else said drops it, so
+                # a "yes" meant for something later can never post it. A typed turn never answers it, and while
+                # something rings or an alert is up the words are the ring's or the alert's ("okay yes", "cancel"):
+                # they drop the draft and go there
+                answer = None
+                if self.bugs is not None and text and bug is None and self.bugs.waiting(sat.name) is not None:
+                    answer = (draft_answer(text) if typed is None and enroll is None and not ringing and not acks
+                              and not elsewhere else None)
+                    if answer is None:
+                        self.bugs.drop(sat.name)
+                if answer is not None:
+                    # the answer to "Should I file it on GitHub?": the server's, without asking the model
+                    cancel.set()
+                    at.closing = True
+                    voice_act.update(kind="bug_" + answer, text=text)
+                elif acks:
                     cancel.set()
                     at.closing = True
                     name, result = "dismiss_alert", {"ok": True, "dismissed": [
@@ -1932,9 +1947,9 @@ class Hub:
                     recorder.event(TurnEvent("tool_call", {"id": "alert", "name": name, "args": {}}))
                     recorder.event(TurnEvent("tool_result", {"id": "alert", "name": name, "ms": 0, "result": result}))
                 elif bug is not None:
-                    # "report a bug": the server files it about the turn before, without asking the model (#160)
+                    # "report a bug": the server drafts it about the turn before, without asking the model (#160),
+                    # and asks before posting it (D145): the conversation stays open for the answer
                     cancel.set()
-                    at.closing = True
                     voice_act.update(kind="bug", desc=bug, text=text)
                 elif enroll is not None or cmd is not None:
                     # speaker enrollment and "who am I?": the server's, without asking the model
@@ -2072,7 +2087,7 @@ class Hub:
                 # before any brain is asked, so neither the model nor a fallback ever sees them (D134)
                 await emit(TurnEvent("heard_final", {"text": typed}))
             added = [] if typed is not None and cancel.is_set() else await brain.run_turn(turn)
-            if voice_act.get("kind") == "bug":
+            if voice_act.get("kind") in ("bug", "bug_file", "bug_drop"):
                 await self._report_bug(at, voice_act, recorder, speak_clock, spoke)
             elif voice_act:
                 await self._voice_id(at, dc, voice_act, recorder, speak_clock, spoke)
@@ -2269,25 +2284,38 @@ class Hub:
 
     async def _report_bug(self, at: ActiveTurn, act: dict[str, Any], recorder: Recorder,
                           clock: dict[str, float], spoke: dict[str, bool]) -> None:
-        """"report a bug": file the issue about the turn before on this device (bugreport/report.py), say the short
-        answer ("Filed bug 150."), and log it as a report_bug tool call whose result holds the link and the private
-        detail (the Conversations page shows it; the turn log is never public)."""
-        from ..bugreport.report import TOOL_NAME
+        """"report a bug" and its answer (bugreport/report.py, D145). "report a bug" drafts the issue about the turn
+        before on this device and asks "Should I file it on GitHub?", leaving the conversation open; "yes" posts
+        that draft ("Filed bug 150.") and "no" drops it. Each is logged as a tool call (report_bug, file_bug,
+        cancel_bug) whose result holds the draft, the link and the private detail (the Conversations page shows
+        it; the turn log is never public)."""
+        from ..bugreport.report import CANCEL_TOOL, FILE_TOOL, TOOL_NAME
         sat = at.sat
         rid = "bug"
-        recorder.event(TurnEvent("tool_call", {"id": rid, "name": TOOL_NAME,
+        kind = act["kind"]
+        name = {"bug": TOOL_NAME, "bug_file": FILE_TOOL, "bug_drop": CANCEL_TOOL}[kind]
+        recorder.event(TurnEvent("tool_call", {"id": rid, "name": name,
                                                "args": {"description": act["desc"]} if act.get("desc") else {}}))
         t0 = time.monotonic()
         dev_raw = ((self.cfg.raw.get("devices") or {}).get(sat.name) or {}) if isinstance(self.cfg.raw, dict) else {}
         try:
-            filed = await self.bugs.file(desc=act.get("desc") or "", device=sat.name,
-                                         device_name=str(dev_raw.get("name") or sat.board or sat.variant or ""),
-                                         room=sat.cfg.room, fw=sat.fw, tz=self.cfg.timezone, current=recorder.rec)
+            if kind == "bug_drop":
+                filed = self.bugs.cancel(sat.name)
+            elif kind == "bug_file":
+                filed = await self.bugs.confirm(device=sat.name)
+            else:
+                filed = await self.bugs.draft(desc=act.get("desc") or "", device=sat.name,
+                                              device_name=str(dev_raw.get("name") or sat.board or sat.variant or ""),
+                                              room=sat.cfg.room, fw=sat.fw, tz=self.cfg.timezone,
+                                              current=recorder.rec)
             say, result = filed.say, filed.result
         except Exception as e:  # noqa: BLE001 - a broken report must still answer
             log.exception("bug report failed")
+            self.bugs.drop(sat.name)
             say, result = "I couldn't file that bug.", {"ok": False, "error": type(e).__name__}
-        recorder.event(TurnEvent("tool_result", {"id": rid, "name": TOOL_NAME,
+        # only a draft waits for an answer; everything else ends the conversation
+        at.closing = not (kind == "bug" and result.get("draft"))
+        recorder.event(TurnEvent("tool_result", {"id": rid, "name": name,
                                                  "ms": round((time.monotonic() - t0) * 1000), "result": result}))
         recorder.event(TurnEvent("reply_done", {"text": say}))
         await self._say_server(at, say, recorder, clock, spoke, "bug report")

@@ -268,14 +268,23 @@ async def test_a_typed_turn_has_a_conversation_of_its_own(cfg, services, toolset
 async def test_report_a_bug_and_voice_commands_are_not_for_typed_turns(hub_factory, services, monkeypatch):
     from types import SimpleNamespace
     from homespeak.voice.devices import hub as hub_mod
-    hub = hub_factory([[text("Okay."), DONE], [text("Okay."), DONE]])
+    hub = hub_factory([[text("Okay."), DONE], [text("Okay."), DONE], [text("Okay."), DONE]])
     filed = []
 
     class Bugs:
         def enabled(self):
             return True
 
-        async def file(self, *a, **kw):
+        def waiting(self, device):
+            return object()              # a draft waits, and still a typed "yes" can't answer it (D145)
+
+        def drop(self, device):
+            pass
+
+        async def draft(self, *a, **kw):
+            filed.append(a)
+
+        async def confirm(self, *a, **kw):
             filed.append(a)
     hub.bugs = Bugs()
     services.speakers = SimpleNamespace(active=False)
@@ -283,6 +292,8 @@ async def test_report_a_bug_and_voice_commands_are_not_for_typed_turns(hub_facto
     monkeypatch.setattr(hub_mod.voice_id, "voice_command", lambda t: seen.append(t) or ("whoami", ""))
     await connect(hub)
     out = await asyncio.wait_for(hub.text_turn("voice-left", "report a bug the timer is wrong"), 5)
+    assert filed == [] and out["reply"] == "Okay."
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "yes"), 5)
     assert filed == [] and out["reply"] == "Okay."
     await asyncio.wait_for(hub.text_turn("voice-left", "who am I"), 5)
     assert seen == []

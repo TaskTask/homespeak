@@ -13,7 +13,7 @@ from aiohttp import web
 from homespeak.voice.brains.chain import ChainBrain
 from homespeak.voice.brains.llm import ScriptedLLM
 from homespeak.voice.bugreport import logring
-from homespeak.voice.bugreport.phrases import bug_command
+from homespeak.voice.bugreport.phrases import bug_command, draft_answer
 from homespeak.voice.bugreport.redact import env_secrets, redact
 from homespeak.voice.bugreport.report import (BugReporter, BugReportsConfig, BugReportsError, build_issue,
                                               error_kind, reported_turn, ring_line, server_build)
@@ -55,6 +55,20 @@ def test_the_words_that_file_a_bug(said, desc):
                                   "file a bug for the Henderson account", "open a bug in my work tracker"])
 def test_look_alikes_go_to_the_model(said):
     assert bug_command(said) is None
+
+
+@pytest.mark.parametrize("said,answer", [
+    ("yes", "file"), ("Yes.", "file"), ("yes, file it", "file"), ("yeah go ahead", "file"), ("sure", "file"),
+    ("file it please", "file"), ("send it", "file"), ("do it", "file"), ("yes please", "file"),
+    ("no", "drop"), ("No thanks.", "drop"), ("never mind", "drop"), ("don't file it", "drop"), ("cancel", "drop"),
+    ("forget it", "drop"), ("no, file it", "drop"), ("yes, no", "drop"),
+    ("ok", None), ("thanks", None), ("stop", None), ("turn on the lights", None), ("yes turn on the lights", None),
+    ("what time is it", None), ("yes set a timer for 5 minutes", None), ("do", None), ("", None),
+    ("yes yes yes yes yes yes yes yes yes", None),
+])
+def test_the_answers_to_a_draft(said, answer):
+    """Only a plain yes posts; any "no" word wins, and anything else is a new request (which drops the draft)."""
+    assert draft_answer(said) == answer
 
 
 def test_a_long_run_of_filler_is_quick():
@@ -258,9 +272,17 @@ def reporter(github, cfg=None, env=None, now=None, log=None, ring=None):
                        api=str(github.make_url("")), now=lambda: clock["t"], build="sha-test"), log, clock
 
 
+async def draft(r, desc="", current="cur", device="voice-left"):
+    return await r.draft(desc=desc, device=device, device_name="", room="bedroom", fw="fw1",
+                         tz="America/Los_Angeles", current=TurnRecord(id=current, started_at=0))
+
+
 async def file(r, desc="", current="cur"):
-    return await r.file(desc=desc, device="voice-left", device_name="", room="bedroom", fw="fw1",
-                        tz="America/Los_Angeles", current=TurnRecord(id=current, started_at=0))
+    """"report a bug", then "yes": the draft's answer when it isn't a draft (not set up, a duplicate, limited)."""
+    d = await draft(r, desc, current)
+    if not d.result.get("draft"):
+        return d
+    return await r.confirm(device="voice-left")
 
 
 async def test_files_an_issue_with_labels_and_says_its_number(github):
@@ -322,11 +344,80 @@ async def test_failed_attempts_count_toward_the_limit(github):
     assert f.result.get("limited") and len(github.seen) == 2
 
 
-async def test_a_burst_at_once_files_one(github):
+async def test_a_burst_of_yeses_files_one(github):
     r, log, clock = reporter(github)
     log.save(prior_turn(started_at=clock["t"] - 30))
-    out = await asyncio.gather(*(file(r) for _ in range(5)))
-    assert len(github.seen) == 1 and sum(bool(f.result.get("duplicate")) for f in out) == 4
+    await draft(r)
+    out = await asyncio.gather(*(r.confirm(device="voice-left") for _ in range(5)))
+    assert len(github.seen) == 1 and sum(bool(f.result.get("no_draft")) for f in out) == 4
+    assert (await file(r)).say == "Already filed as bug 150."                 # and a new report of it: a duplicate
+
+
+# ------------------------------------------------------------------ the draft and its answer (D145)
+async def test_a_draft_posts_nothing_until_yes(github):
+    r, log, clock = reporter(github)
+    log.save(prior_turn(id="t1", started_at=clock["t"] - 30))
+    d = await draft(r, "it played rain")
+    assert d.say == "I've drafted a bug report about the last turn. Should I file it on GitHub?"
+    assert d.result["draft"] and d.result["reported_turn"] == "t1" and not github.seen and not r.filed
+    assert d.result["title"].startswith("Voice: bug reported on voice-left") and "`t1`" in d.result["body"]
+    assert TOKEN not in str(d.result)
+    f = await r.confirm(device="voice-left")
+    assert f.say == "Filed bug 150." and f.result["draft_turn"] == "cur" and f.result["reported_turn"] == "t1"
+    # what was posted is the draft as it was shown, not a new one
+    assert [(s["title"], s["body"]) for s in github.seen] == [(d.result["title"], d.result["body"])]
+    again = await r.confirm(device="voice-left")
+    assert again.result == {"ok": False, "no_draft": True} and len(github.seen) == 1     # one yes, one issue
+
+
+async def test_no_drops_the_draft_and_nothing_is_posted(github):
+    r, log, clock = reporter(github)
+    log.save(prior_turn(started_at=clock["t"] - 30))
+    await draft(r)
+    c = r.cancel("voice-left")
+    assert c.say == "OK, I won't file it." and c.result["dropped"] and r.waiting("voice-left") is None
+    assert (await r.confirm(device="voice-left")).result.get("no_draft") and not github.seen
+    assert r.cancel("voice-left").result == {"ok": True, "dropped": False}
+
+
+async def test_a_draft_expires_and_is_per_device(github):
+    r, log, clock = reporter(github)
+    log.save(prior_turn(started_at=clock["t"] - 30))
+    await draft(r)
+    assert (await r.confirm(device="voice-right")).result.get("no_draft")        # another device's yes: not this
+    assert r.waiting("voice-left") is not None
+    clock["t"] += 181
+    assert r.waiting("voice-left") is None
+    assert (await r.confirm(device="voice-left")).result.get("no_draft") and not github.seen
+
+
+async def test_a_draft_is_refused_early_when_filed_or_limited(github):
+    r, log, clock = reporter(github, cfg=BugReportsConfig(per_hour=1))
+    log.save(prior_turn(started_at=clock["t"] - 30))
+    assert (await file(r)).say == "Filed bug 150."
+    d = await draft(r)                                     # the same turn: no draft, the issue already filed
+    assert d.say == "Already filed as bug 150." and not d.result.get("draft") and r.waiting("voice-left") is None
+    log.save(prior_turn(id="t-other", started_at=clock["t"] - 10))
+    d = await draft(r)
+    assert d.result.get("limited") and r.waiting("voice-left") is None and len(github.seen) == 1
+
+
+async def test_the_limits_are_checked_again_at_yes(github):
+    r, log, clock = reporter(github, cfg=BugReportsConfig(per_hour=1))
+    log.save(prior_turn(started_at=clock["t"] - 30))
+    await draft(r, device="voice-left")
+    log.save(prior_turn(id="t-right", device="voice-right", started_at=clock["t"] - 20))
+    await draft(r, current="cur-r", device="voice-right")
+    assert (await r.confirm(device="voice-right")).say == "Filed bug 150."
+    late = await r.confirm(device="voice-left")
+    assert late.result.get("limited") and len(github.seen) == 1
+
+
+async def test_a_token_removed_before_yes_posts_nothing(github):
+    r, log, clock = reporter(github)
+    await draft(r)
+    r.env = {}
+    assert (await r.confirm(device="voice-left")).result.get("not_set_up") and not github.seen
 
 
 async def test_not_set_up_off_and_github_errors(github):
@@ -383,9 +474,9 @@ def make_hub(cfg, services, toolset):
     return make
 
 
-async def test_report_a_bug_after_a_turn_files_it_and_says_the_number(make_hub, github):
+async def test_report_a_bug_drafts_it_and_yes_files_it(make_hub, github):
     hub = make_hub([[tool("play_sound", {"sound": "rain"}), DONE], [text("Playing rain."), DONE]],
-                   ["play the ocean sound", "report a bug: it played rain, not the ocean"])
+                   ["play the ocean sound", "report a bug: it played rain, not the ocean", "yes, file it"])
     hub.bugs, _, _ = reporter(github, log=hub.turnlog, now={"t": __import__("time").time() + 1})
     sat, link = await connect(hub)
     await hub.start_turn(sat, tap=True)
@@ -393,19 +484,81 @@ async def test_report_a_bug_after_a_turn_files_it_and_says_the_number(make_hub, 
     await say(hub, sat)
     await wait_follow_up(sat)
     await say(hub, sat)
+    await wait_follow_up(sat)                                 # the draft asks, and listens for the answer
+    assert not github.seen and hub.bugs.waiting(sat.name) is not None
+    await say(hub, sat)
     await ended(hub)
-    assert len(hub.llm.requests) == 2                         # the model never heard "report a bug"
-    first, rec = hub.turnlog.recent(2)[::-1]
-    assert rec.heard.startswith("report a bug") and rec.reply == "Filed bug 150."
-    call = rec.tool_calls[0]
+    assert len(hub.llm.requests) == 2                         # the model never heard "report a bug" or "yes"
+    first, drafted, filed = hub.turnlog.recent(3)[::-1]
+    assert drafted.heard.startswith("report a bug") and "Should I file it on GitHub?" in drafted.reply
+    call = drafted.tool_calls[0]
     assert call["name"] == "report_bug" and call["args"] == {"description": "it played rain, not the ocean"}
-    assert call["result"]["reported_turn"] == first.id and call["result"]["url"].endswith("/issues/150")
+    assert call["result"]["draft"] and call["result"]["reported_turn"] == first.id
+    assert filed.reply == "Filed bug 150." and filed.tool_calls[0]["name"] == "file_bug"
+    assert filed.tool_calls[0]["result"]["url"].endswith("/issues/150")
+    assert filed.tool_calls[0]["result"]["draft_turn"] == drafted.id
     assert "speaking" in link.types() and link.audio          # said aloud
     sent = github.seen[0]
     assert sent["title"].startswith("Voice: bug reported on voice-left") and f"`{first.id}`" in sent["body"]
+    assert (sent["title"], sent["body"]) == (call["result"]["title"], call["result"]["body"])
     assert "rain, not the ocean" not in sent["body"]            # the description stays private by default
     assert "`play_sound`" in sent["body"] and "play the ocean sound" not in sent["body"]
     assert sat.turn is None                                   # the conversation ends with it
+
+
+async def test_no_after_the_draft_posts_nothing(make_hub, github):
+    hub = make_hub([[text("Hi."), DONE]], ["hello", "report a bug", "no, never mind"])
+    hub.bugs, _, _ = reporter(github, log=hub.turnlog, now={"t": __import__("time").time() + 1})
+    sat, _ = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    for _ in range(2):
+        await say(hub, sat)
+        await wait_follow_up(sat)
+    await say(hub, sat)
+    await ended(hub)
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.reply == "OK, I won't file it." and rec.tool_calls[0]["name"] == "cancel_bug"
+    assert not github.seen and hub.bugs.waiting(sat.name) is None and len(hub.llm.requests) == 1
+
+
+async def test_anything_else_after_the_draft_drops_it_so_a_later_yes_cant_post(make_hub, github):
+    hub = make_hub([[text("It's ten thirty."), DONE], [text("Yes what?"), DONE]],
+                   ["report a bug", "what time is it", "yes"])
+    hub.bugs, _, _ = reporter(github, log=hub.turnlog, now={"t": __import__("time").time() + 1})
+    sat, _ = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    await say(hub, sat)                                       # a new request: the model's, and the draft goes
+    await wait_follow_up(sat)
+    assert hub.bugs.waiting(sat.name) is None
+    await say(hub, sat)                                       # "yes" now is the model's too
+    await wait_follow_up(sat)
+    assert len(hub.llm.requests) == 2 and not github.seen
+    await hub.cancel_turn(sat)
+
+
+@pytest.mark.parametrize("said", ["okay yes", "cancel"])
+async def test_while_a_timer_rings_the_words_are_the_rings_not_the_drafts(make_hub, github, services, said):
+    """Grok on #227: "okay yes" and "cancel" stop a ring; with a draft waiting they stop it, and post nothing."""
+    hub = make_hub([], ["report a bug", said])
+    hub.bugs, _, _ = reporter(github, log=hub.turnlog, now={"t": __import__("time").time() + 1})
+    sat, _ = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    assert hub.bugs.waiting(sat.name) is not None
+    t = await services.timers.add("voice-left", 60, "tea")
+    services.timers.now.t += 60
+    await hub.satellite_message(sat, {"t": "timer.rang", "id": t.id})
+    await say(hub, sat)
+    await ended(hub)
+    assert services.timers.list() == []                       # stopped
+    assert hub.turnlog.recent(1)[0].tool_calls[0]["name"] == "stop_timer_alert"
+    assert not github.seen and hub.bugs.waiting(sat.name) is None and hub.llm.requests == []
 
 
 async def test_without_a_reporter_the_words_go_to_the_model(make_hub):

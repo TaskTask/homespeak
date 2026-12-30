@@ -6,6 +6,9 @@ what went wrong ("report a bug: it played the wrong sound", "file a bug that the
 The hub matches them before the model is asked (like "learn my voice", speakers/commands.py), so the model's tools
 and prompt are unchanged and a bug can be filed even when the model is what's broken. The whole utterance must be
 the command (after a little filler), so "what's the bug spray brand" or "report the weather" still go to the model.
+
+Those words only draft the issue (D145): nothing goes to GitHub until the next thing said on that device answers
+the draft, "yes" or "file it" (draft_answer() "file") or "no" or "never mind" ("drop"). Anything else drops it.
 """
 from __future__ import annotations
 
@@ -69,3 +72,29 @@ def bug_command(text: str) -> str | None:
         if i >= 0:
             desc = raw[i:i + len(desc)]
     return desc[:MAX_DESC]
+
+
+# The answer to "Should I file it on GitHub?" (D145): the whole utterance is made of these words, at most a few.
+_YES = {"yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "file", "send", "submit", "post", "ahead", "do"}
+_NO = {"no", "nope", "nah", "don't", "dont", "not", "cancel", "never", "mind", "forget", "scrap", "drop",
+       "discard", "delete", "skip", "leave"}     # never "stop": a ring's or an ending's, as ever
+_ANSWER_FILL = {"it", "that", "this", "the", "a", "bug", "report", "issue", "please", "thanks", "thank", "you",
+                "ok", "okay", "hey", "jarvis", "go", "now", "on", "github", "to", "for", "me", "i", "said", "just",
+                "alright", "all", "right", "then", "about", "one", "and"}
+MAX_ANSWER_WORDS = 8
+
+
+def draft_answer(text: str) -> str | None:
+    """"file" ("yes", "file it", "go ahead"), "drop" ("no", "don't file it", "never mind", "cancel"), or None when
+    the words are anything else. Any "no" word wins: "no, file it" is a drop, never a post."""
+    s = re.sub(r"[’`]", "'", (text or "").strip().lower())
+    words = re.findall(r"[a-z']+", s)
+    if not words or len(words) > MAX_ANSWER_WORDS or re.search(r"\d", s):
+        return None
+    if any(w not in _YES and w not in _NO and w not in _ANSWER_FILL for w in words):
+        return None              # a word that isn't part of an answer: a new request
+    if any(w in _NO for w in words):
+        return "drop"
+    if any(w in _YES for w in words) and words != ["do"]:
+        return "file"
+    return None
