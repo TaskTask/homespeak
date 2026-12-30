@@ -48,6 +48,13 @@ SESSION_ERRORS = frozenset({"insufficient_audio_activity", "session_time_limit_e
                             "commit_throttled"})
 
 
+def _sent(sender: asyncio.Task) -> None:
+    """The audio pump ended: raise what it failed on (a send on a dropped socket), as Scribe failing."""
+    if not sender.cancelled() and sender.exception() is not None:
+        e = sender.exception()
+        raise ScribeFailed(f"scribe: sending the audio failed ({type(e).__name__}: {e})"[:200]) from e
+
+
 class ScribeFailed(RuntimeError):
     """The session ended without the words: Scribe sent an error, the socket closed before any words, or Scribe
     never said anything. `transient`: about this session only (SESSION_ERRORS), so a fallback keeps trying Scribe."""
@@ -222,6 +229,7 @@ class ScribeRealtimeSTT:
                 try:
                     while True:
                         if done_at is None and sender.done() and ended_at is None:
+                            _sent(sender)
                             ended_at = time.monotonic()
                         wait = 0.2
                         if done_at is not None:
@@ -239,9 +247,12 @@ class ScribeRealtimeSTT:
                                 break
                             continue
                         if m is None or m.type != aiohttp.WSMsgType.TEXT:
-                            if not text.strip() and done_at is None:
+                            # before the words (none, or only a cut-off start: "S-"); a turn the VAD never heard
+                            # speech in is this session's end only, not Scribe down (agy on #231)
+                            if (not text.strip() or _cut_off(text)) and done_at is None:
                                 how = "ended" if m is None else m.type.name.lower()
-                                raise ScribeFailed(f"scribe: the socket closed before any words ({how})")
+                                raise ScribeFailed(f"scribe: the socket closed before the words ({how})",
+                                                   transient=last_speech is None)
                             break
                         answered = True
                         d = json.loads(m.data)
@@ -281,6 +292,7 @@ class ScribeRealtimeSTT:
                             if got:
                                 await on_partial(text)   # words were heard: the hub keeps listening for the rest
                             if sender.done():
+                                _sent(sender)
                                 break
                         elif mt and (mt in ERRORS or mt.endswith("error")):
                             raise ScribeFailed(f"scribe: {mt}: {str(d.get('error') or '')[:160]}",

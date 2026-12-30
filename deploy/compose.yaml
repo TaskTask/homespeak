@@ -68,9 +68,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     deploy:
       resources:
-        # 1536M: the stack uses about 300 MiB; the speech to text fallback (#34, voice/speech/local.py) adds about
-        # 620 MB once Scribe first fails, and up to 300 MB more while it decodes a long request
-        limits: {cpus: "2.0", memory: 1536M}
+        # 2048M: the stack uses about 300 MiB; the speech to text fallback (#34, voice/speech/local.py) adds about
+        # 620 MB once Scribe first fails, and more while it decodes: 940 MB in all for 20 s of audio, 1180 MB for
+        # the 30 s the web page can send
+        limits: {cpus: "2.0", memory: 2048M}
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}

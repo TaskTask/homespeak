@@ -200,6 +200,19 @@ def transcript_of(text: str, toks: list[str], stamps: list[float], durations: li
     return Transcript(text=(text or "").strip(), words_end_s=end if words else None, words=words)
 
 
+async def _settle(task: asyncio.Future) -> Transcript | None:
+    """A partial decode's result, None if it failed (the final decode says what is wrong)."""
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if not task.cancelled():
+            raise                       # this turn is cancelled, not the decode
+        return None
+    except Exception:  # noqa: BLE001
+        log.debug("a partial decode failed", exc_info=True)
+        return None
+
+
 _shared: Parakeet | None = None
 _shared_lock = threading.Lock()
 
@@ -251,6 +264,7 @@ class LocalSTT:
         pending: asyncio.Task | None = None    # a partial decode running in the worker thread
         quiet_b, part_b, same_b = (int(s * BYTES_PER_S) for s in (self.quiet_s, self.partial_s,
                                                                    self.same_text_s))
+        final: Transcript | None = None      # the words, once a quiet spell after speech ended them
         try:
             async for frame in audio:
                 pcm += frame
@@ -259,26 +273,37 @@ class LocalSTT:
                 elif heard:
                     quiet += len(frame) / BYTES_PER_S
                     if quiet * BYTES_PER_S >= quiet_b:
-                        break
+                        # quiet after speech: the end, if it was words. A click, a breath or the wake word's end
+                        # with nothing in it is not: listen on for the request, as Scribe does past an empty
+                        # commit (agy on #231); the hub's quiet and no-words caps still end the audio
+                        if pending is not None:
+                            await _settle(pending)
+                            pending = None
+                        tr = await self._decode(bytes(pcm))
+                        if tr.text.strip():
+                            final = tr
+                            break
+                        heard, quiet, decoded_at = False, 0.0, len(pcm)
+                        continue
                 if pending is not None and pending.done():
-                    tr = pending.result()
+                    tr = await _settle(pending)
                     pending = None
-                    if tr.text and tr.text != shown:
+                    if tr is not None and tr.text and tr.text != shown:
                         shown, same_since = tr.text, decoded_at
                         await on_partial(tr.text)
-                    elif tr.text and decoded_at - same_since >= same_b:
+                    elif tr is not None and tr.text and decoded_at - same_since >= same_b:
                         break                  # the words haven't changed for a while: the VAD hears noise
                 if heard and pending is None and len(pcm) - decoded_at >= part_b:
                     decoded_at = len(pcm)
                     pending = asyncio.ensure_future(self._decode(bytes(pcm)))
         finally:
-            if pending is not None and not pending.done():
-                try:
-                    await pending              # its worker thread runs on: wait for it, not two decodes at once
-                except Exception:  # noqa: BLE001 - a partial; the final decode below says what is wrong
-                    pass
-        if not heard:
+            if pending is not None:
+                await _settle(pending)         # its worker thread runs on: wait for it, not two decodes at once
+        if final is not None:
+            tr = final
+        elif last_speech is None:
             return Transcript("", None)
-        tr = await self._decode(bytes(pcm))
+        else:
+            tr = await self._decode(bytes(pcm))
         tr.end_of_speech = last_speech
         return tr

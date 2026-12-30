@@ -63,19 +63,35 @@ class _Tee:
             yield f
 
     async def close(self) -> None:
-        """Close the source as a reader stopping would have (chain._transcribe counts and closes it)."""
+        """Close the source as a reader stopping would have (chain._transcribe counts and closes it). A read still
+        waiting is cancelled, as Scribe's cancelled sender did before; one that has already come in holds a frame
+        no one reads: 20 ms at Scribe's commit point, in the silence that made it commit, and a second listen
+        rewinds to before it by the word timings anyway (agy on #231)."""
         self.kept = []
-        if self._next is not None:
-            nxt, self._next = self._next, None
-            nxt.add_done_callback(lambda t: t.cancelled() or t.exception())    # retrieved: no warning
-            nxt.cancel()
-            return
-        aclose = getattr(self._it, "aclose", None)
-        if aclose is not None:
-            try:
-                await aclose()
-            except RuntimeError:        # still running elsewhere: it closes when that read ends
-                pass
+        try:
+            if self._next is not None:
+                nxt, self._next = self._next, None
+                if not nxt.done():
+                    nxt.cancel()
+                try:
+                    await nxt
+                except asyncio.CancelledError:
+                    me = asyncio.current_task()
+                    if me is not None and me.cancelling():
+                        raise                   # this turn is cancelled: still closed below
+                except Exception:  # noqa: BLE001 - the source's end or its own error: nothing more to read
+                    pass
+        finally:
+            aclose = getattr(self._it, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except RuntimeError:        # still running elsewhere: it closes when that read ends
+                    pass
+
+
+class _PartialFailed(Exception):
+    """The brain's own on_partial raised (a web page gone mid-turn): not Scribe failing."""
 
 
 class _Breaker:
@@ -132,10 +148,18 @@ class FallbackSTT:
                 kw["keyterms"] = keyterms
             connected = asyncio.Event()
             warm = asyncio.ensure_future(self._warm_if_slow(connected))
+
+            async def partial(t: str) -> None:
+                try:
+                    await on_partial(t)
+                except Exception as e:  # noqa: BLE001 - handed back as it was, below
+                    raise _PartialFailed() from e
             try:
-                tr = await self.primary.transcribe(tee.frames(), on_partial, connected=connected, **kw)
+                tr = await self.primary.transcribe(tee.frames(), partial, connected=connected, **kw)
             except asyncio.CancelledError:
                 raise
+            except _PartialFailed as e:
+                raise e.__cause__ from None
             except Exception as e:  # noqa: BLE001 - any failure of Scribe's is the local engine's turn
                 why = _reason(e)
                 transient = bool(getattr(e, "transient", False))
@@ -145,6 +169,8 @@ class FallbackSTT:
             finally:
                 if not warm.done():
                     warm.cancel()        # (a load it started runs on in its thread: the local engine waits for it)
+                else:
+                    warm.cancelled() or warm.exception()     # retrieved: a failed load is logged by _warm_if_slow
             if not transient:
                 self.breaker.open(why, self.breaker_s)
             log.warning("speech to text: scribe failed (%s), hearing the turn with %s%s", why, self.local.name,
@@ -159,7 +185,10 @@ class FallbackSTT:
         except asyncio.TimeoutError:
             log.info("speech to text: scribe hasn't connected after %.1f s: loading %s in case", self.warm_s,
                      self.local.name)
-            await self.local.warm()
+            try:
+                await self.local.warm()
+            except Exception:  # noqa: BLE001 - only a head start: a fallback loads it again and says why
+                log.warning("speech to text: loading %s failed", self.local.name, exc_info=True)
 
     async def _local(self, tee: _Tee, on_partial: OnPartial, why: str) -> Transcript:
         t0 = time.monotonic()

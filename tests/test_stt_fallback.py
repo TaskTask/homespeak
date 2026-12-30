@@ -86,7 +86,7 @@ class FailingScribe:
     def __init__(self, before: int = 10, error: Exception | None = None, connect: bool = True,
                  delay: float = 0.0):
         self.before = before
-        self.error = error or elevenlabs.ScribeFailed("scribe: the socket closed before any words (closed)")
+        self.error = error or elevenlabs.ScribeFailed("scribe: the socket closed before the words (closed)")
         self.connect = connect
         self.delay = delay
         self.calls = 0
@@ -283,3 +283,48 @@ async def test_the_real_model_decodes():
     pytest.importorskip("sherpa_onnx")
     tr, _, _ = await hear(LocalSTT(local.Parakeet()), speech(50, quiet_frames=40))
     assert isinstance(tr.text, str)
+
+
+async def test_a_click_before_the_request_does_not_end_it():
+    """agy on #231: a click (or the wake word's end) then quiet is not the end when it holds no words: listen on."""
+    class Words(FakeEngine):
+        def decode(self, pcm):
+            self.decoded.append(len(pcm))
+            if len(pcm) < 60 * FRAME:                 # only the click and its quiet so far
+                return transcript_of("", [], [], [], [])
+            return super().decode(pcm)
+    frames = [SILENT] * 5 + [tone(0)] + [SILENT] * 40 + [tone(i) for i in range(40)] + [SILENT] * 40
+    tr, _, src = await hear(LocalSTT(Words(), partial_s=0.4), frames)
+    assert tr.text.startswith("word") and src.read > 5 + 1 + 40 + 40
+
+
+async def test_a_scribe_that_stops_early_still_closes_the_source():
+    """agy on #231: Scribe returns while a read of the next frame has already come in; the source is closed."""
+    class Early(GoodScribe):
+        async def transcribe(self, audio, on_partial, timings=False, keyterms=None, connected=None):
+            connected.set()
+            it = audio.__aiter__()
+            await it.__anext__()
+            reader = asyncio.ensure_future(it.__anext__())
+            await asyncio.sleep(0.01)                 # that read comes in...
+            reader.cancel()                           # ...and is cancelled, as Scribe cancels its sender
+            await asyncio.sleep(0)
+            return Transcript("Hi.")
+    stt, _ = fallback(Early())
+    tr, _, src = await hear(stt, speech(30))
+    assert tr.text == "Hi." and src.closed and src.read < 10
+
+
+async def test_the_brains_own_partial_failing_is_not_scribe_failing():
+    class Partials(GoodScribe):
+        async def transcribe(self, audio, on_partial, timings=False, keyterms=None, connected=None):
+            connected.set()
+            await on_partial("Turn")
+            return Transcript("Turn.")
+    stt, engine = fallback(Partials())
+
+    async def gone(t):
+        raise ConnectionResetError("the page went away")
+    with pytest.raises(ConnectionResetError):
+        await stt.transcribe(Source(speech(10)), gone)
+    assert not stt.breaker.is_open() and engine.loads == 0
