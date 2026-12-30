@@ -3,12 +3,15 @@
 """Build brains from voice.yaml blocks."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from ..speech.base import MAX_KEYTERM_CHARS, MAX_KEYTERMS, STT, TTS, merge_keyterms  # noqa: F401 (tests)
 from .base import Brain
 from .chain import ChainBrain
 from .llm import make_llm
+
+log = logging.getLogger(__name__)
 
 
 def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None) -> STT | None:
@@ -23,7 +26,7 @@ def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None
         raise ValueError(f"unknown stt vendor {v}")
     if cfg.get("mode") == "batch":
         return elevenlabs.ScribeBatchSTT(model=model)
-    return elevenlabs.ScribeRealtimeSTT(model=model, silence_s=float(cfg.get("silence_s", 0.5)),
+    stt = elevenlabs.ScribeRealtimeSTT(model=model, silence_s=float(cfg.get("silence_s", 0.5)),
                                         keyterms=merge_keyterms(cfg.get("keyterms"),
                                                                 None if cfg.get("sound_keyterms") is False
                                                                 else extra_keyterms),
@@ -31,6 +34,26 @@ def make_stt(cfg: dict[str, Any] | None, extra_keyterms: list[str] | None = None
                                                                           UNSURE_WORD_LOGPROB)),
                                         unsure_mean_logprob=float(cfg.get("unsure_mean_logprob",
                                                                           UNSURE_MEAN_LOGPROB)))
+    return with_fallback(stt, cfg.get("fallback", True))
+
+
+_FALLBACK_NOTED: set[str] = set()
+
+
+def with_fallback(stt: STT, setting: Any) -> STT:
+    """Scribe with the local engine behind it (#34, speech/fallback.py), when the model is installed and the stt
+    block doesn't say `fallback: false`. Without the model the STT is Scribe alone, as before."""
+    if setting is False:
+        return stt
+    from ..speech import local
+    ok, why = local.available()
+    if not ok:
+        if why not in _FALLBACK_NOTED:
+            _FALLBACK_NOTED.add(why)
+            log.info("speech to text: no local fallback (%s)", why)
+        return stt
+    from ..speech.fallback import FallbackSTT
+    return FallbackSTT(stt, local.LocalSTT())
 
 
 def make_tts(cfg: dict[str, Any] | None) -> TTS | None:

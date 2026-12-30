@@ -36,6 +36,7 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
     "stt_per_hour": {
         "elevenlabs/scribe_v3_live": 0.22, "elevenlabs/scribe_v2_realtime": 0.22,
         "elevenlabs/scribe_v3": 0.20, "elevenlabs/scribe_v2": 0.20, "elevenlabs/scribe": 0.20,
+        "local/": 0.0,          # the fallback on our own machine (speech/local.py, #34)
         "fake": 0.0,
     },
     # the keyterm prompting premium, per hour of all the audio of a session that had a keyterm list

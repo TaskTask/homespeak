@@ -147,6 +147,14 @@ prompting as a premium on the audio transcribed while a list is set.
 `unsure_word_logprob` (default -1.0) and `unsure_mean_logprob` (-0.7) are where Scribe's per-word logprob, or a message's
 mean, counts as unsure: the model is then told the message may be misheard and asks instead of staying silent
 (D138). The server log has each commit's logprobs and their mean; the turn row keeps the words with them (`hearing`).
+`fallback: false` turns off the local fallback (#34, D149): otherwise, when the image has the model (`homespeak stt
+fetch-model`), a turn whose Scribe session fails (an error, no connection within 3 s, a socket that closes before
+any words, no answer at all) is heard on the server by NVIDIA's Parakeet TDT 0.6B v3 instead, from the start of its
+audio, and Scribe is skipped for the next 60 s. The audio never leaves the server. The turn row's `usage.stt` meter
+names the engine that heard it (`local/parakeet-tdt-0.6b-v3`) and why (`fallback`), and the server log says so. It
+hears less well than Scribe (8 % of words wrong against 5-6 % on our synthetic clips), takes no keyterms, and costs
+about 620 MB of RAM from the first fallback on (the model is loaded then, not at start) and 0.2-0.8 s of two cores
+per decode.
 
 **Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
 but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio API list prices, read Dec 23 2026). Set

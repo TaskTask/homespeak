@@ -44,6 +44,11 @@ class FakeWS:
             yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(d))
         await asyncio.Event().wait()         # a real socket stays open (heartbeats) after its last message
 
+    def __await__(self):                     # ws_connect(...) is awaited (its CONNECT_S timeout)
+        async def opened():
+            return self
+        return opened().__await__()
+
     async def __aenter__(self):
         return self
 
@@ -349,3 +354,45 @@ async def test_a_sessions_own_keyterms_go_first(monkeypatch):
     assert tr.text == "Add a minute."
     from urllib.parse import parse_qs, urlparse
     assert parse_qs(urlparse(urls[0]).query)["keyterms"] == ["add a minute", "minute", "ocean noise"]
+
+
+@pytest.mark.parametrize("mt,transient", [("quota_exceeded", False), ("rate_limited", False), ("auth_error", False),
+                                          ("insufficient_audio_activity", True)])
+async def test_scribes_error_messages_raise(monkeypatch, mt, transient):
+    """#34: each of Scribe's error messages comes before it closes the socket, and only some end in "error"; a
+    fallback hears the turn instead, and only a session's own error keeps the next turn on Scribe."""
+    with pytest.raises(elevenlabs.ScribeFailed) as e:
+        await run(monkeypatch, [(1, {"message_type": mt, "error": "nope"})], chunks=3)
+    assert mt in str(e.value) and e.value.transient is transient
+
+
+async def test_a_socket_closed_before_any_words_raises(monkeypatch):
+    class Closes(FakeWS):
+        async def _gen(self):
+            yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps({"message_type": "session_started"}))
+            yield SimpleNamespace(type=aiohttp.WSMsgType.CLOSE, data=None)
+    monkeypatch.setattr(elevenlabs, "_key", lambda: "k")
+    monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession", lambda: FakeSession(Closes([])))
+    with pytest.raises(elevenlabs.ScribeFailed, match="closed before the words"):
+        await elevenlabs.ScribeRealtimeSTT().transcribe(audio(3), lambda t: asyncio.sleep(0))
+
+
+async def test_no_message_at_all_raises(monkeypatch):
+    monkeypatch.setattr(elevenlabs, "FINAL_COMMIT_S", 0.1)
+    with pytest.raises(elevenlabs.ScribeFailed, match="no answer"):
+        await run(monkeypatch, [], chunks=3)
+
+
+async def test_a_failed_send_raises(monkeypatch):
+    """agy on #231: the audio pump failing on a dropped socket is Scribe failing, not an empty transcript."""
+    class Drops(FakeWS):
+        async def send_json(self, m):
+            if self.sent:
+                raise ConnectionResetError("gone")
+            await super().send_json(m)
+    monkeypatch.setattr(elevenlabs, "_key", lambda: "k")
+    monkeypatch.setattr(elevenlabs, "FINAL_COMMIT_S", 0.1)
+    monkeypatch.setattr(elevenlabs.aiohttp, "ClientSession",
+                        lambda: FakeSession(Drops([(0, {"message_type": "session_started"})])))
+    with pytest.raises(elevenlabs.ScribeFailed, match="sending the audio failed"):
+        await asyncio.wait_for(elevenlabs.ScribeRealtimeSTT().transcribe(audio(5), lambda t: asyncio.sleep(0)), 5)
