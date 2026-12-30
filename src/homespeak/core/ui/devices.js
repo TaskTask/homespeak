@@ -1340,6 +1340,7 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       help("With nobody touching it, the screen dims and shows the clock (or its first page)."),
       renderLayoutChoice(sdoc),
       renderAlertQuiet(sdoc),
+      renderGreeting(sdoc),
       advanced,
       renderPagesTeaser(sdoc),
     );
@@ -1366,6 +1367,16 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
     return [
       h("div", { class: "row" }, time("start", "Quiet for alerts from"), time("end", "Until")),
       help("In these hours, in the house's time zone, banners from Home Assistant (a bird, a whale) don't show on this screen, whether they were sent to every screen or to this one, and a normal alert is only a chip, without taking over the screen. Urgent alerts still take over. Leave both empty for none; the same time in both is all day. A dark room never lights up for a banner."),
+    ];
+  }
+
+  // The greeting (#20): "Good morning" as a banner when the room lights up or a tap wakes the screen. On unless the
+  // screen file says `greeting: false`.
+  function renderGreeting(sdoc) {
+    return [
+      toggleSwitch({ h, id: "disp-greeting", checked: sdoc.greeting !== false, label: "Greet when the room comes alive",
+        onchange: (e) => { if (e.target.checked) delete sdoc.greeting; else sdoc.greeting = false; markDirty(); } }),
+      help("\"Good morning\", \"Good afternoon\" or \"Good evening\" for a few seconds when the lights come on or a tap wakes the screen, once per part of the day and never at night. It is a banner, so the quiet hours above hold for it too."),
     ];
   }
 

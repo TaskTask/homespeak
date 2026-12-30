@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 from . import p2
 from . import protocol as wire
 from . import templates as tpl
+from .greeting import GREETING_S, Greeter
 from .model import ScreenError, load_dir, local_now, page_group
 from .render import (PICTURE_PAGE, Frame, driver_for, in_quiet_hours, light_detail, page_by_id, picture_frame,
                      render, shutter_detail, startup_page, wake_page)
@@ -129,7 +130,10 @@ class ScreenEngine:
         self.voice_mute = voice_mute
         # Puts an event up through the voice engine (POST /events on its control API; service.Control sets it):
         # the doorbell's morning chip on a nightstand (#93). None: no chip.
-        self.post_event: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
+        self.post_event: Callable[..., Awaitable[Any]] | None = None
+        self.greeter = Greeter()          # "Good morning" when the room comes alive (#20)
+        self._greet_tasks: set[asyncio.Task[Any]] = set()
+        self._greeting: set[str] = set()          # screens with a greeting on its way
         # The doorbell rang: the voice engine's /doorbell, for the voice devices' LED rings (#95); its argument is
         # the quiet devices to skip (at night)
         self.voice_doorbell: Callable[[list[str]], Awaitable[Any]] | None = None
@@ -195,7 +199,8 @@ class ScreenEngine:
 
     def stop(self) -> list[asyncio.Task[Any]]:
         """Cancel any active background camera stream tasks and return them so shutdown can await them."""
-        tasks = [*self._camera_tasks.values(), *self._picture_tasks.values(), *self._photo_tasks.values()]
+        tasks = [*self._camera_tasks.values(), *self._picture_tasks.values(), *self._photo_tasks.values(),
+                 *self._greet_tasks]
         if self.cards is not None:
             tasks += self.cards.stop()
         if self._series_task is not None:
@@ -204,6 +209,7 @@ class ScreenEngine:
         self._camera_tasks.clear()
         self._picture_tasks.clear()
         self._photo_tasks.clear()
+        self._greet_tasks.clear()
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -525,6 +531,51 @@ class ScreenEngine:
         except Exception:  # noqa: BLE001 - the screens still show it
             log.warning("doorbell to the voice devices failed", exc_info=True)
 
+    def greet_soon(self, name: str, why: str) -> None:
+        """The room came alive at this screen (`why`: tap, light): greet it, without holding up the tap or the reading."""
+        if self.post_event is None or name in self._greeting:
+            return
+        t = asyncio.get_running_loop().create_task(self.greet(name, why))
+        self._greet_tasks.add(t)
+        t.add_done_callback(self._greet_tasks.discard)
+
+    async def greet(self, name: str, why: str) -> str | None:
+        """"Good morning" (afternoon, evening) as a banner on this screen alone, at most once per part of the day in
+        the house's time, never at night or on a screen that is quiet now or says `greeting: false`
+        (screens/greeting.py, #20). The voice engine sends it only if the screen is linked and draws banners, and not
+        in its alert quiet hours; only a greeting it delivered counts. Returns the words when delivered, else None."""
+        doc = self.docs.get(name)
+        if not doc or not doc.get("enabled") or doc.get("greeting") is False or self.post_event is None:
+            return None
+        if name in self._greeting:            # one at a time per screen, so two triggers can't both send
+            return None
+        self._greeting.add(name)
+        try:
+            self.house = _house(self.root)
+            if self.quiet_now(name, doc):
+                return None
+            house = self._house_time()
+            words = self.greeter.due(name, house)
+            if words is None:
+                return None
+            got = await self.post_event({
+                "show": "banner", "severity": "info", "title": words, "icon": "mdi:human-greeting",
+                "category": "greeting", "source_label": "Homespeak", "show_s": GREETING_S,
+                "to": {"screens": [name]}, "dedupe": f"greeting-{name}"[:64]}, reach="banner_now")
+            delivered = name in ((got or {}).get("delivered") or []) if isinstance(got, dict) else False
+            log.info("%s: greeting (%s): %s, %s", name, why, words, "shown" if delivered else
+                     f"not shown ({', '.join(k for k, v in ((got or {}).get('skipped') or {}).items() if v) or 'not delivered'})"
+                     if isinstance(got, dict) else "not shown (no answer)")
+            if not delivered:
+                return None
+            self.greeter.given(name, house)
+            return words
+        except Exception:  # noqa: BLE001 - no greeting, nothing else changes; never an unread task exception
+            log.warning("greeting for %s failed", name, exc_info=True)
+            return None
+        finally:
+            self._greeting.discard(name)
+
     def all_alert_screens(self) -> tuple[list[str], dict[str, list[str]]]:
         """Where a banner for every screen may go (MQTT `to: all`, D135): each screen with a file that is enabled and
         not a quiet screen at night (a nightstand stays dark, D105). Returns those, and the rest by why. The voice
@@ -756,7 +807,8 @@ class ScreenEngine:
             if live.get("page") == PICTURE_PAGE:
                 await self._picture_back(name)
                 return
-            if live.get("page") in ("screensaver", PHOTO_PAGE):
+            woke = live.get("page") in ("screensaver", PHOTO_PAGE)
+            if woke:
                 back = wake_page(doc)
             elif _is_doorbell(doc, live.get("page")):
                 prev = str(live.get("doorbell_from") or "")
@@ -767,6 +819,8 @@ class ScreenEngine:
                 back = fallback if fallback and fallback != live.get("page") else wake_page(doc)
             if back and back != "screensaver":
                 await self.show(name, back)
+                if woke:
+                    self.greet_soon(name, "tap")        # after the page, so the banner comes over it
             return
         page = page_by_id(doc, live.get("page") or "")
         if page and _item_action(page, entity) == "mute":
@@ -1208,6 +1262,7 @@ class ScreenEngine:
         link = self.p2links.get(name)
         if link is not None and (owner is None or link.owner is owner):
             self.p2links.pop(name, None)
+            self.greeter.forget(name)
             log.info("%s: protocol 2 link closed", name)
 
     async def p2_release(self, name: str) -> None:
@@ -1276,6 +1331,8 @@ class ScreenEngine:
             reading = p2.sensor_reading(msg)
             if reading is not None:
                 live.setdefault("sensors", {})[reading[0]] = reading[1]
+                if reading[0] == "lux" and self.greeter.lux(name, float(reading[1]), self.clock()):
+                    self.greet_soon(name, "light")
         elif kind == p2.FRAME_ACK and len(msg) >= 2 and isinstance(msg[1], int):
             live["acked"] = msg[1]
             waiter = live.get("frame_wait")
@@ -1323,6 +1380,7 @@ class ScreenEngine:
         if len(msg) < 8 or not isinstance(msg[7], list):
             log.warning("%s: protocol 2 hello without its fields", name)
             return
+        self.greeter.forget(name)            # a new link: its first lux reading is the room's level, not a step
         link.hello = msg
         doc = self.docs.get(name)
         if not doc or not doc["enabled"] or doc["protocol"] != wire.PROTOCOL_2:
