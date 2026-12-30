@@ -99,6 +99,8 @@ brains:
 devices:
   voice-jordan: { room: bedroom, screen: "${VOICE_SCREEN:-nightstand-jordan}" }   # screen = the screen's panel name
   voice-mac: { room: bedroom }
+  # a screen alone, no voice (#159): it can't play music, so "play it on the wall panel" offers the dining room speaker
+  wall-panel: { room: dining room, capabilities: [display] }
 
 turns:
   follow_up_seconds: 5          # after a reply, wait this long for speech without the wake word

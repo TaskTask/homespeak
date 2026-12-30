@@ -44,8 +44,10 @@ def test_import_keeps_every_agents_prompt_voice_and_device(cfgdir):
         assert new.agent(a).tts == old.agent(a).tts and new.agent(a).lines == old.agent(a).lines
     assert new.prompt_hash == "93210f9ab036"                      # the default agent's, as the evals were recorded
     assert new.agents.devices == {"voice-jordan": "rocky"} and new.agents.default == "default"
+    # the voice devices; a screen alone (wall-panel, #159) is a display device in devices.yaml, not a voice one
     assert {n: (d.room, d.screen) for n, d in new.devices.items()} == \
-        {n: (d.room, d.screen) for n, d in old.devices.items()}
+        {n: (d.room, d.screen) for n, d in old.devices.items() if "voice" in d.capabilities}
+    assert "wall-panel" in new.screens
     assert new.brains == old.brains and new.features == old.features and new.tls.port == old.tls.port
     assert new.data_dir.name == "voice"
 

@@ -291,6 +291,11 @@ Each phase ships alone and keeps every device in the house working as it does to
    board it doesn't know at the compiled size nearest the screen's reported resolution (1280x800 draws as the 7B's
    1024x600) and says so. Left for the Pi work: `screens/<name>.yaml`'s `board:` takes only the three boards today
    (screens/model.py), and a preview at the Pi's own size needs a WASM build for it (homespeak-hardware tools/web).
+   **Then (D146):** with the three names sent together, a protocol 2 hello that has any of them makes a missing
+   one a no, so swipe groups hide on a screen that can't swipe (a group it has is kept, with a warning and
+   Remove); a subset-font screen's icon fields offer only the icons it draws; the wake chime needs a speaker; and
+   the music tool takes "the bedroom screen" as a screen (an eval case: a screen alone in a room offers that room's
+   speaker). Still not gated: brightness that follows the light sensor (no such mode).
 6. Later: drop table rows nothing needs; `screen.touch: false` displays get view-only pages.
 
 ## Questions for Ryan

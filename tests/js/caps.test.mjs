@@ -76,3 +76,19 @@ test("the preview draws a board it knows, else the one nearest the size the scre
   assert.equal(previewBoard("rpi", { w: 0, h: 0 }), "sunton-4.3");
   assert.equal(previewBoard("rpi-hdmi-1024x600", null), "rpi-hdmi-1024x600");   // the Pi screen app's own preview
 });
+
+test("the icon set: what the screen said, else its board; a subset screen flags icons it can't draw", async () => {
+  const { iconSet, iconMissing } = await import("../../src/homespeak/core/ui/caps.js");
+  const said = (value) => ({ caps: { "screen.icons": e("yes", { value }) } });
+  assert.equal(iconSet(said("subset"), "sunton-4.3"), "subset");      // the screen's word wins over the file
+  assert.equal(iconSet(said("full"), "crowpanel-7"), "full");
+  assert.equal(iconSet({}, "crowpanel-7"), "subset");                  // never connected: its board
+  assert.equal(iconSet({}, "waveshare-7b"), "full");
+  const names = new Set(["mdi:lamp", "mdi:fan"]);
+  assert.equal(iconMissing("mdi:lamp", names), false);
+  assert.equal(iconMissing("lamp", names), false);                     // the save takes it without mdi: too
+  assert.equal(iconMissing("mdi:alien", names), true);
+  assert.equal(iconMissing("", names), false);                         // Automatic
+  assert.equal(iconMissing("{{ icon }}", names), false);               // a template: the save doesn't check it
+  assert.equal(iconMissing("mdi:alien", null), false);                 // the list not loaded yet: say nothing
+});

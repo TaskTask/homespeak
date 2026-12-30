@@ -106,6 +106,7 @@ def _room_default(found: list[Exposed]) -> list[Exposed]:
 # ---- Homespeak's own devices (media/) ----
 DEVICE = "device"
 _SKIP_WORDS = {"the", "a", "my", "on", "in", "speaker", "speakers", "music", "room"}
+_SCREEN_WORDS = {"screen", "screens", "display", "displays"}
 
 
 def _media(ctx: ToolContext) -> Any:
@@ -184,9 +185,13 @@ def cant_play(ctx: ToolContext, spoken: str) -> dict[str, Any] | None:
     if caps_of is None or not words or not rooms:
         return None
     room = ctx.services.exposure.room_of_name(spoken)
-    # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom)
-    named = [n for n, r in rooms.items()
-             if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) for w in words)]
+    # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom);
+    # "screen" or "display" also fits any device that shows a screen ("the nightstand screen" for nightstand-jordan)
+    def fits(n: str, r: str, w: str) -> bool:
+        if any(x.startswith(w) for x in _device_words(n) | _device_words(r)):
+            return True
+        return w in _SCREEN_WORDS and caps_of(n).get("display", {}).get("state") == "yes"
+    named = [n for n, r in rooms.items() if all(fits(n, r, w) for w in words)]
     if not named and room is not None:
         named = [n for n, r in rooms.items() if r == room]
     if not named:

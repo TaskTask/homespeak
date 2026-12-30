@@ -57,7 +57,9 @@ def test_repo_voice_yaml_loads():
     root = Path(__file__).parent.parent
     c = load_config(root / "evals/house/voice.yaml", env={"HA_URL": "http://x:8123"})
     assert c.brain in c.brains
-    assert list(c.devices) == ["voice-jordan", "voice-mac"]       # one nightstand has voice, plus the Mac app (#18)
+    # one nightstand has voice, plus the Mac app (#18), and a screen alone in the dining room (#159)
+    assert list(c.devices) == ["voice-jordan", "voice-mac", "wall-panel"]
+    assert c.devices["wall-panel"].capabilities == ("display",) and c.screens.get("wall-panel") == "wall-panel"
     assert c.fallback_brain in c.brains
     f = c.features
     assert (f.weather_entity, f.weather_fallback) == ("weather.pirateweather", "weather.home")

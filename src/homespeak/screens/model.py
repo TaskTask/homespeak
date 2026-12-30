@@ -493,6 +493,8 @@ def _icons(pages: list[dict[str, Any]]) -> list[tuple[str, str]]:
         where = f"pages[{i}] ({page['id']})"
         if page.get("up_icon"):
             out.append((f"{where}.up_icon", str(page["up_icon"])))
+        if isinstance(page.get("nav"), dict) and page["nav"].get("icon"):
+            out.append((f"{where}.nav", str(page["nav"]["icon"])))
         for j, item in enumerate(page.get("items") or []):
             if item.get("icon"):
                 out.append((f"{where}.items[{j}]", str(item["icon"])))

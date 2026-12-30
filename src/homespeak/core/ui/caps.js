@@ -75,3 +75,19 @@ export function unconfirmedNote({ h, dev, name }) {
   if (!unconfirmed(dev, name)) return null;
   return h("p", { class: "hint" }, "Not confirmed yet: the device hasn't said whether it can do this.");
 }
+
+/** The icon font the screen draws with: "subset" (the CrowPanel 7.0's smaller set) or "full". From what the screen
+ * said (caps `screen.icons`), else the board in its file. */
+export function iconSet(dev, board = "") {
+  const e = can(dev, "screen.icons");
+  if (e.state === "yes" && e.value) return e.value;
+  return board === "crowpanel-7" ? "subset" : "full";
+}
+
+/** An icon the screen would draw nothing for: not in `names` (a Set of "mdi:..." names, its subset). Empty, a
+ * template ("{...}") or no list yet: never (the save checks it again, screens/model.py). */
+export function iconMissing(icon, names) {
+  const v = String(icon || "").trim();
+  if (!v || v.startsWith("{") || !names) return false;
+  return !names.has(v.startsWith("mdi:") ? v : `mdi:${v}`);
+}

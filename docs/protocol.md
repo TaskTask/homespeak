@@ -253,8 +253,9 @@ a feature it doesn't say it has (music, alerts on the ring) it hasn't, since its
   `lux` (a light sensor was found at boot; its readings come in `sensor` messages, D142), `voice`, `photo`, `layout`, `cache` (an SD card it can use), and, from
   the homespeak-hardware build that adds them (D124), `swipe` (a nav tap that was a swipe says so, D118),
   `backlight-pwm` (the backlight dims; without it, on or off) and `ota` (it takes `fw.offer`). A name the server
-  doesn't know is ignored. A screen without `swipe`, `backlight-pwm` or `ota` is described from its board, never
-  told it lacks them.
+  doesn't know is ignored. A screen that sends none of `swipe`, `backlight-pwm` and `ota` (a build from before them)
+  is described from its board, never told it lacks them; one that sends any of them is from that build, so a name
+  of the three it leaves out it hasn't (no `swipe`: no page groups, D146).
 - **A new board or app** (the Raspberry Pi screen app): send its own `board` id, its real resolution, and the caps
   names for what it does, in the hellos above; the server needs no table row for it.
 

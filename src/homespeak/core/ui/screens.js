@@ -4,7 +4,7 @@
 // Uses the MIT firmware WASM preview (homespeak-hardware tools/web via ./preview/nightstand-ui.js)
 // with automatic debounced updates, visual page-type thumbnails, and structured card editors.
 
-import { keptNote, shown as capShown, unconfirmedNote } from "./caps.js";
+import { iconMissing, iconSet, keptNote, shown as capShown, unconfirmedNote } from "./caps.js";
 
 export const BOARDS = [
   { id: "sunton-4.3", label: 'Sunton 4.3" (800×480)', width: 800, height: 480 },
@@ -906,6 +906,43 @@ export function mountScreenDesigner({
     sensor: `${listPrefix}-sensor`,
   };
 
+  // The icons a subset-font screen draws (the CrowPanel 7.0, caps `screen.icons`, #159): the icon fields offer only
+  // those and say at once when one isn't, instead of only at save. Loaded once, when such a screen is open.
+  const iconList = `${listPrefix}-icons`;
+  let subsetIcons = null;
+  let subsetLoading = false;
+  const subsetScreen = () => iconSet(capDev, doc.board) === "subset";
+  function loadSubsetIcons() {
+    if (subsetIcons || subsetLoading || !subsetScreen() || typeof api !== "function") return;
+    subsetLoading = true;
+    Promise.resolve(api("GET", "api/screen-icons/subset"))
+      .then((r) => { subsetIcons = new Set((r && r.icons) || []); if (!destroyed) draw(); })
+      .catch(() => { subsetLoading = false; });
+  }
+
+  /** An icon field: [input, note]. `set` takes the trimmed text ("" clears it). */
+  function iconField({ id, value, placeholder, cls, set }) {
+    const subset = subsetScreen();
+    if (subset) loadSubsetIcons();
+    const note = h("p", { class: "hint warn", role: "status" });
+    const check = (v) => {
+      const miss = subset && iconMissing(v, subsetIcons);
+      note.textContent = miss ? `This screen can't draw ${v}: it has a smaller icon set, so pick one from the list.` : "";
+      note.hidden = !miss;
+    };
+    const input = h("input", {
+      id,
+      class: cls,
+      value,
+      spellcheck: "false",
+      placeholder,
+      list: subset ? iconList : undefined,
+      oninput: (e) => { const v = e.target.value.trim(); set(v); check(v); notifyDirty(); },
+    });
+    check(value);
+    return [input, note];
+  }
+
   function buildDatalists() {
     const mk = (id, rows) =>
       h(
@@ -927,6 +964,7 @@ export function mountScreenDesigner({
       mk(lists.camera, allRows.filter((e) => e.value.startsWith("camera."))),
       mk(lists.doorbell, allRows.filter((e) => e.value.startsWith("binary_sensor.") || e.value.startsWith("event."))),
       mk(lists.sensor, allRows.filter((e) => e.value.startsWith("sensor.") || e.value.startsWith("binary_sensor."))),
+      subsetIcons ? mk(iconList, [...subsetIcons].map((value) => ({ value }))) : null,
     );
   }
 
@@ -1295,16 +1333,11 @@ export function mountScreenDesigner({
           })),
         h("div", {},
           h("label", { for: `${fieldId}-icon` }, "Icon"),
-          h("input", {
+          ...iconField({
             id: `${fieldId}-icon`,
             value: it.icon || "",
-            spellcheck: "false",
             placeholder: "Automatic",
-            oninput: (e) => {
-              if (e.target.value.trim()) it.icon = e.target.value.trim();
-              else delete it.icon;
-              notifyDirty();
-            },
+            set: (v) => { if (v) it.icon = v; else delete it.icon; },
           }),
           h("p", { class: "hint" }, "Automatic picks one from what it controls; or an mdi: name, like mdi:lamp.")),
       ),
@@ -1511,16 +1544,12 @@ export function mountScreenDesigner({
       current
         ? [
             h("label", { for: "thermo-nav-icon" }, "Its icon"),
-            h("input", {
+            ...iconField({
               id: "thermo-nav-icon",
-              class: "field-narrow",
+              cls: "field-narrow",
               value: pg.nav.icon || "",
               placeholder: "Automatic (mdi:arrow-right-bold)",
-              oninput: (e) => {
-                if (e.target.value.trim()) pg.nav.icon = e.target.value.trim();
-                else delete pg.nav.icon;
-                notifyDirty();
-              },
+              set: (v) => { if (v) pg.nav.icon = v; else delete pg.nav.icon; },
             }),
           ]
         : null,
@@ -2370,6 +2399,17 @@ export function mountScreenDesigner({
   // way moves through them; the top-left button stays the way home.
   function renderPageGroup(pg) {
     const group = pageGroupOf(doc, pg.id);
+    // Groups swipe: only on a screen whose firmware says which way a swipe went (caps `screen.swipe`, D118, #159).
+    // One that can't keeps a group it has, with a warning and Remove (D124).
+    if (!capShown(capDev, "screen.swipe")) {
+      return group ? keptNote({ h, dev: capDev, name: "screen.swipe", what: "A swipe group",
+        instead: "only goes round with each page's top-right arrow",
+        onRemove: () => {
+          doc.page_groups = (doc.page_groups || []).filter((g) => g !== group);
+          notifyDirty();
+          draw();
+        } }) : null;
+    }
     const candidates = (doc.pages || []).filter((p) => p.id !== pg.id && p.hidden && p.type !== "doorbell"
       && !(group || []).includes(p.id));
     const join = (otherId) => {
@@ -2415,6 +2455,7 @@ export function mountScreenDesigner({
             `${titleOf(p)}${pageGroupOf(doc, p.id) ? (group ? " (leaves its group)" : " (and its group)") : ""}`)))
         : null,
       group ? h("button", { type: "button", class: "linkish", onclick: leave }, "Leave the group") : null,
+      unconfirmedNote({ h, dev: capDev, name: "screen.swipe" }),
     );
   }
 
@@ -2545,16 +2586,12 @@ export function mountScreenDesigner({
               "div",
               {},
               h("label", { for: "page-up-icon" }, "Back arrow icon"),
-              h("input", {
+              ...iconField({
                 id: "page-up-icon",
-                class: "field-narrow",
+                cls: "field-narrow",
                 value: pg.up_icon || "",
                 placeholder: "Automatic (mdi:arrow-up-bold)",
-                oninput: (e) => {
-                  if (e.target.value.trim()) pg.up_icon = e.target.value.trim();
-                  else delete pg.up_icon;
-                  notifyDirty();
-                },
+                set: (v) => { if (v) pg.up_icon = v; else delete pg.up_icon; },
               }),
             )
           : null,

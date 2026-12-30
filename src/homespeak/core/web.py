@@ -1696,6 +1696,12 @@ class Core:
                 raise web.HTTPNotFound(text=str(e)) from None
             raise
 
+    async def screen_icon_subset(self, req: web.Request) -> web.Response:
+        """The icons a screen with the smaller icon font draws (caps `screen.icons: subset`, the CrowPanel 7.0), so
+        the page editor offers only those (#159); a save naming another is still refused (screens/model.py)."""
+        from ..screens.model import subset_icons
+        return web.json_response({"icons": sorted(f"mdi:{n}" for n in subset_icons())})
+
     async def screen_doc(self, req: web.Request) -> web.Response:
         return web.json_response({"screen": self._screen_or_404(req.match_info["name"])})
 
@@ -1985,6 +1991,7 @@ class Core:
         r.add_get("/api/conversations/{sid}", self.conversation)
         r.add_post("/api/timers/{action}", self.timer_action)
         r.add_get("/api/screens", self.screens)
+        r.add_get("/api/screen-icons/subset", self.screen_icon_subset)
         r.add_get("/api/screens/{name}", self.screen_doc)
         r.add_put("/api/screens/{name}", self.save_screen_doc)
         r.add_post("/api/screens/{name}/validate", self.validate_screen)

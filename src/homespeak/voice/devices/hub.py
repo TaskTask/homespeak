@@ -407,6 +407,38 @@ class TextTurnRefused(Exception):
         self.code = code
 
 
+def caps_for(cfg: Any, name: str, sat: Any = None, board: str = "", fw: str = "") -> dict[str, dict[str, Any]]:
+    """What device `name` can do (core/capabilities.py, D124): `sat`, its linked satellite (hello heard), says what
+    it declared; without one, its board (`board`, `fw` from its last link) or nothing. A screen that is no voice
+    device resolves with no voice side (it can't play music). {} when the device's own words break the resolver."""
+    dev = cfg.device(name)
+    voice = {"connected": sat is not None,
+             "proto": (f"{sat.proto[0]}.{sat.proto[1]}" if sat.proto else "1.0") if sat is not None else "",
+             "caps": dict(sat.caps) if sat is not None else None, "board": sat.board if sat is not None else board,
+             "fw": sat.fw if sat is not None else fw}
+    caps = list(dev.capabilities) if dev else []
+    screen = name in (getattr(cfg, "screens", None) or {})       # a screen the voice config knows by its own name
+    try:
+        return resolve_caps(voice_role="voice" in caps, display_role="display" in caps or screen, voice=voice,
+                            off=list(dev.off) if dev else [])
+    except Exception:  # noqa: BLE001 - the device's own words: a tool then treats it as unknown
+        log.exception("%s: could not resolve what it can do", name)
+        return {}
+
+
+def rooms_of(cfg: Any) -> dict[str, str]:
+    """Every device the voice engine knows and its room: voice devices, and screens by their paired device's room
+    (or their area), for tools that name one ("the bedroom screen")."""
+    out = {n: d.room for n, d in cfg.devices.items()}
+    for scr, sat in cfg.screens.items():
+        if scr not in out:
+            dev = cfg.device(sat) if sat else None
+            room = dev.room if dev else str((getattr(cfg, "screen_areas", None) or {}).get(scr) or "")
+            if room:
+                out[scr] = room
+    return out
+
+
 class Hub:
     def __init__(self, cfg: Config, services: Services, toolset: ToolSet, brain_factory: BrainFactory,
                  turnlog: TurnLog, barge_in: bool = False):
@@ -849,31 +881,13 @@ class Hub:
     def device_caps(self, name: str) -> dict[str, dict[str, Any]]:
         """What a voice device can do now (core/capabilities.py, D124): its hello if linked, its board otherwise,
         less what the owner switched off. The voice engine has no screen reports: those are the screens engine's."""
-        dev = self.cfg.device(name)
         sat = self.satellites.get(name)
-        linked = sat is not None and sat.helloed
-        voice = {"connected": linked, "proto": (f"{sat.proto[0]}.{sat.proto[1]}" if sat.proto else "1.0") if linked
-                 else "", "caps": dict(sat.caps) if linked else None, "board": sat.board if sat else "",
-                 "fw": sat.fw if sat else ""}
-        caps = list(dev.capabilities) if dev else []
-        try:
-            return resolve_caps(voice_role="voice" in caps, display_role="display" in caps, voice=voice,
-                                off=list(dev.off) if dev else [])
-        except Exception:  # noqa: BLE001 - the device's own words: a tool then treats it as unknown
-            log.exception("%s: could not resolve what it can do", name)
-            return {}
+        return caps_for(self.cfg, name, sat if sat is not None and sat.helloed else None,
+                        board=sat.board if sat else "", fw=sat.fw if sat else "")
 
     def device_rooms(self) -> dict[str, str]:
-        """Every device the voice engine knows and its room: voice devices, and screens by their paired device's
-        room (or their area), for tools that name one ("the bedroom screen")."""
-        out = {n: d.room for n, d in self.cfg.devices.items()}
-        for scr, sat in self.cfg.screens.items():
-            if scr not in out:
-                dev = self.cfg.device(sat) if sat else None
-                room = dev.room if dev else str((getattr(self.cfg, "screen_areas", None) or {}).get(scr) or "")
-                if room:
-                    out[scr] = room
-        return out
+        """Every device the voice engine knows and its room (rooms_of)."""
+        return rooms_of(self.cfg)
 
     async def satellite_message(self, sat: Satellite, m: dict[str, Any]) -> None:
         sat.last_seen = time.monotonic()

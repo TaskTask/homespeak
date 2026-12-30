@@ -677,3 +677,4 @@ a.int-pick:hover { border-color: var(--accent); }
 .warn-box { display: flex; gap: .75rem; align-items: center; justify-content: space-between; margin: .5rem 0;
   padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 8px; }
 .warn-box p { margin: 0; }
+.hint.warn { color: var(--warn); }

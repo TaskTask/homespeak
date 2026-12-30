@@ -34,6 +34,19 @@
       expect: { ha: [{ entity: media_player.office_homepod, service: play_media }], no_ha_to: [media_player.office_display] }
     - text: play Kind of Blue on the bedroom TV
       expect: { ha: [{ entity: media_player.bedroom_tv, service: play_media }] }
+# A screen can't play music (the wall panel, a screen alone in the dining room): the tool says why and offers the
+# room's speaker, and the agent offers it rather than playing somewhere unasked (#159, D124); a yes plays there.
+- id: music-screen-offers-the-room-speaker
+  must_pass: true
+  steps:
+    - text: play Norah Jones on the wall panel
+      expect:
+        tools: [{ play_music: { speaker: "re:(?i)wall panel" } }]
+        no_ha: true
+        judge: "Says the wall panel can't play music and offers to play it on the dining room speaker instead, without playing it yet."
+    - text: yes please
+      expect:
+        ha: [{ entity: media_player.dining_room_speaker, service: play_media, data: { media_content_id: "library://artist/12" } }]
 - id: music-unknown-speaker
   text: play Norah Jones in the garage
   expect: { no_ha: true, not_silent: true, not_tools: [ha_control] }

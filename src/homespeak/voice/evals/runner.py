@@ -30,7 +30,12 @@ from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
 from ..devices.endings import closes_screen, closes_timer_view, ending
+<<<<<<< HEAD
 from ..bugreport.phrases import bug_command, draft_answer
+=======
+from ..devices.hub import caps_for, rooms_of
+from ..bugreport.phrases import bug_command
+>>>>>>> 5609fe23 (Capabilities: swipe groups, icon fields and the wake chime show only where the device can (#159, D145))
 from ..speakers.commands import voice_command
 from ..ha.home import Home
 from ..travel.fake import FAKE_HOME, FakeTravel
@@ -436,6 +441,10 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
                                                 ZoneInfo(cfg.timezone), now=clock),
                         cars=FakeGarage(dict(data.get("car_errors") or {})))
     brief_on["v"] = services.features.morning_brief
+    # what each of the house's devices can do (core/capabilities.py, D124), as the hub says it for an unlinked device:
+    # a screen can't play music, so "play it on the nightstand screen" says why and offers the room's speaker (#159)
+    services.device_caps = lambda name: caps_for(cfg, name)
+    services.device_rooms = lambda: rooms_of(cfg)
     trav = data.get("travel") or {}
     services.travel = FakeTravel(trav.get("places"), down=case.travel_down, no_route=set(trav.get("no_route") or []),
                                  now=clock)

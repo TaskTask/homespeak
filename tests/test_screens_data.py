@@ -214,6 +214,21 @@ def test_saves_refuse_crowpanel_icons_outside_its_font_and_broken_templates():
                                                                   "name": "{{ states('x' }}"}]}]}
     with pytest.raises(ScreenError, match="template error"):
         validate("lab-wall", broken, strict=True)
+    # a thermostat page's own button icon too (#159: the editor offers it from the subset as well)
+    thermo = {"id": "heat", "type": "thermo", "title": "Heat", "hidden": True, "entity": "climate.bedroom",
+              "nav": {"entity": "navigate.servers", "icon": "mdi:alien"}}
+    with pytest.raises(ScreenError, match=r"nav: mdi:alien is not in"):
+        validate("lab-wall", {**DOC, "pages": [*DOC["pages"], thermo]}, strict=True)
+
+
+async def test_the_page_gets_the_subset_icons(tmp_path):
+    from homespeak.core.web import Core
+    from homespeak.screens.model import subset_icons
+    core = Core.__new__(Core)
+    res = await Core.screen_icon_subset(core, None)
+    icons = __import__("json").loads(res.body)["icons"]
+    assert icons == sorted(icons) and all(i.startswith("mdi:") for i in icons)
+    assert {i.removeprefix("mdi:") for i in icons} == subset_icons()
 
 
 def test_templates_are_sandboxed():
