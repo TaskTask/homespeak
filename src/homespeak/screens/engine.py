@@ -547,7 +547,9 @@ class ScreenEngine:
         doc = self.docs.get(name)
         if not doc or not doc.get("enabled") or doc.get("greeting") is False or self.post_event is None:
             return None
-        self._greeting.add(name)              # one at a time per screen, so two triggers can't both send
+        if name in self._greeting:            # one at a time per screen, so two triggers can't both send
+            return None
+        self._greeting.add(name)
         try:
             self.house = _house(self.root)
             if self.quiet_now(name, doc):
