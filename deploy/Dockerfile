@@ -31,7 +31,7 @@ RUN homespeak stt fetch-model --dir /app/models/stt
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example
-# The text evals' cases and pretend house, for Run evals on the agent page (#2, D145); not the replay cache
+# The text evals' cases and pretend house, for Run evals on the agent page (#2, D150); not the replay cache
 COPY evals/cases ./evals/cases
 COPY evals/ha ./evals/ha
 COPY evals/house ./evals/house
