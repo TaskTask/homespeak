@@ -147,7 +147,7 @@ prompting as a premium on the audio transcribed while a list is set.
 `unsure_word_logprob` (default -1.0) and `unsure_mean_logprob` (-0.7) are where Scribe's per-word logprob, or a message's
 mean, counts as unsure: the model is then told the message may be misheard and asks instead of staying silent
 (D138). The server log has each commit's logprobs and their mean; the turn row keeps the words with them (`hearing`).
-`fallback: false` turns off the local fallback (#34, D148): otherwise, when the image has the model (`homespeak stt
+`fallback: false` turns off the local fallback (#34, D149): otherwise, when the image has the model (`homespeak stt
 fetch-model`), a turn whose Scribe session fails (an error, no connection within 3 s, a socket that closes before
 any words, no answer at all) is heard on the server by NVIDIA's Parakeet TDT 0.6B v3 instead, from the start of its
 audio, and Scribe is skipped for the next 60 s. The audio never leaves the server. The turn row's `usage.stt` meter

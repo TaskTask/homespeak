@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""The local speech to text fallback (#34, D148): Scribe failing hands the turn to the local engine. Synthetic audio
+"""The local speech to text fallback (#34, D149): Scribe failing hands the turn to the local engine. Synthetic audio
 only (a tone and silence) and a scripted engine; the real model's test runs only where it is installed."""
 from __future__ import annotations
 
