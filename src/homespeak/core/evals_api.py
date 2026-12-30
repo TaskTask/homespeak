@@ -35,11 +35,13 @@ from ..paths import APP_DIR, data_dir
 
 log = logging.getLogger(__name__)
 
-RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,120}$")
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,120}")      # fullmatch
+LINE_MAX = 1 << 20             # the command's longest output line read
 TIMEOUT_S = 30 * 60
 KEEP_RUNS = 30
 TAIL = 20                      # lines of the command's output kept for a failed run's message
-ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "PYTHONPATH", "PYTHONUNBUFFERED", "HOMESPEAK_APP_DIR")
+# Not TZ: the evals' house is in its own time zone (evals/house/voice.yaml), which its calendar and DST cases expect
+ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "PYTHONUNBUFFERED", "HOMESPEAK_APP_DIR")
 KEYS = ("OPENROUTER_API_KEY", "OPENROUTER_KEY")
 
 
@@ -61,7 +63,7 @@ class AgentEvals:
     # ------------------------------------------------------------------ helpers
     def _key(self) -> str:
         for k in KEYS:
-            v = os.environ.get(k) or self.core.secrets.get(k)
+            v = self.core.secrets.get(k)        # the environment first, then the secrets store
             if v:
                 return v
         return ""
@@ -93,7 +95,8 @@ class AgentEvals:
         env["VOICE_AGENT"] = "default"
         return env
 
-    def runs(self, name: str) -> list[dict[str, Any]]:
+    def _page_runs(self) -> list[tuple[Path, dict[str, Any]]]:
+        """Every run started from the page, newest first, with its summary.json."""
         out = []
         if not self.out.exists():
             return out
@@ -102,8 +105,15 @@ class AgentEvals:
                 data = json.loads((d / "summary.json").read_text())
             except (OSError, ValueError):
                 continue
+            if (data.get("meta") or {}).get("source") == "page":
+                out.append((d, data))
+        return out
+
+    def runs(self, name: str) -> list[dict[str, Any]]:
+        out = []
+        for d, data in self._page_runs():
             meta, s = data.get("meta") or {}, data.get("summary") or {}
-            if meta.get("source") != "page" or meta.get("agent") != name:
+            if meta.get("agent") != name:
                 continue
             out.append({"run": data.get("run") or d.name, "history": meta.get("history"), "brain": meta.get("brain"),
                         "models": meta.get("models"), "cases": s.get("cases"), "ran": s.get("ran"),
@@ -113,51 +123,72 @@ class AgentEvals:
         return out
 
     def _prune(self) -> None:
-        page = []
-        for d in sorted((p for p in self.out.iterdir() if (p / "summary.json").exists()), reverse=True):
-            try:
-                if (json.loads((d / "summary.json").read_text()).get("meta") or {}).get("source") == "page":
-                    page.append(d)
-            except (OSError, ValueError):
-                continue
-        for d in page[KEEP_RUNS:]:
+        for d, _ in self._page_runs()[KEEP_RUNS:]:
             shutil.rmtree(d, ignore_errors=True)
 
     async def _run(self, name: str, history: str | None) -> None:
         work = Path(tempfile.mkdtemp(prefix="homespeak-evals-"))
         tail: list[str] = []
         code: int | None = None
+        p: asyncio.subprocess.Process | None = None
+        before = {d.name for d, _ in self._page_runs()}
         try:
             self.out.mkdir(parents=True, exist_ok=True)
             p = await asyncio.create_subprocess_exec(*self._argv(name, history, work), cwd=str(work),
                                                      env=self._env(work), stdout=asyncio.subprocess.PIPE,
-                                                     stderr=asyncio.subprocess.STDOUT)
+                                                     stderr=asyncio.subprocess.STDOUT, limit=LINE_MAX)
             assert p.stdout is not None
+            out = p.stdout
 
             async def read() -> None:
-                async for line in p.stdout:
-                    tail.append(line.decode(errors="replace").rstrip())
+                while True:
+                    try:
+                        line = await out.readline()
+                    except ValueError:              # a line over LINE_MAX: skip it, keep reading
+                        continue
+                    if not line:
+                        return
+                    tail.append(line.decode(errors="replace").rstrip()[:500])
                     del tail[:-TAIL]
             try:
                 await asyncio.wait_for(asyncio.gather(read(), p.wait()), TIMEOUT_S)
                 code = p.returncode
             except asyncio.TimeoutError:
-                p.kill()
-                await p.wait()
                 tail.append(f"stopped after {TIMEOUT_S // 60} minutes")
-            # exit 1 is a must-pass case failing: the run finished and its report says which
-            if code in (0, 1):
+            # Exit 1 is also a must-pass case failing, and then the run finished and its report says which. So a
+            # run counts as finished only if it wrote its summary; a crash or a refusal (also exit 1) did not.
+            new = [d for d, data in self._page_runs()
+                   if d.name not in before and (data.get("meta") or {}).get("agent") == name]
+            if code in (0, 1) and new:
                 self.last.pop(name, None)
             else:
                 self.last[name] = {"ended": time.time(), "error": "\n".join(tail[-8:]) or f"exit {code}"}
-                log.warning("evals for %s ended with %s: %s", name, code, " | ".join(tail[-3:]))
+                log.warning("evals for %s ended with %s and no report: %s", name, code, " | ".join(tail[-3:]))
             self._prune()
         except Exception as e:  # noqa: BLE001 - say it on the page, never take core down
             log.exception("evals for %s", name)
             self.last[name] = {"ended": time.time(), "error": str(e)}
         finally:
+            # stopped by the timeout, a cancel (core shutting down) or an error: the child goes too, so nothing
+            # keeps spending on OpenRouter with no one to read it
+            if p is not None and p.returncode is None:
+                try:
+                    p.kill()
+                except ProcessLookupError:
+                    pass
+                await asyncio.shield(p.wait())
             self.running = None
             shutil.rmtree(work, ignore_errors=True)
+
+    async def stop(self, app: web.Application | None = None) -> None:
+        """Core is stopping: end a run under way, and its child with it."""
+        t = self._task
+        if t is not None and not t.done():
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
 
     # ------------------------------------------------------------------ routes
     async def status(self, req: web.Request) -> web.Response:
@@ -189,7 +220,7 @@ class AgentEvals:
     async def report(self, req: web.Request) -> web.Response:
         name, run = req.match_info["name"], req.match_info["run"]
         self._check_agent(name)
-        if not RUN_ID.match(run):
+        if not RUN_ID.fullmatch(run):
             raise web.HTTPNotFound(text="no such run")
         d = self.out / run
         try:
@@ -197,13 +228,16 @@ class AgentEvals:
             body = (d / "report.html").read_text()
         except (OSError, ValueError):
             raise web.HTTPNotFound(text="no such run") from None
-        if meta.get("agent") != name:
+        if meta.get("agent") != name or meta.get("source") != "page":
             raise web.HTTPNotFound(text="no such run")
         return web.Response(text=body, content_type="text/html",
                             headers={"Cache-Control": "no-store", "Content-Security-Policy":
-                                     "default-src 'none'; style-src 'unsafe-inline'"})
+                                     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+                                     "base-uri 'none'; form-action 'none'"})
 
-    def routes(self, r: web.UrlDispatcher) -> None:
+    def routes(self, r: web.UrlDispatcher, app: web.Application | None = None) -> None:
+        if app is not None:
+            app.on_cleanup.append(self.stop)
         r.add_get("/api/agents/{name}/evals", self.status)
         r.add_post("/api/agents/{name}/evals", self.start)
         r.add_get("/api/agents/{name}/evals/{run}", self.report)

@@ -29,8 +29,9 @@ export function runsBySave(runs) {
 
 function reportLink(h, r) {
   const bad = (r.must_pass_failed || []).length > 0;
-  return h("a", { href: r.report, target: "_blank", rel: "noopener", class: `eval-run${bad ? " bad" : ""}` },
-    `Evals: ${runText(r)}`);
+  // stopPropagation: in a history entry's summary, opening the report mustn't also open or close the diff
+  return h("a", { href: r.report, target: "_blank", rel: "noopener", class: `eval-run${bad ? " bad" : ""}`,
+                  onclick: (e) => e.stopPropagation() }, `Evals: ${runText(r)}`);
 }
 
 // The panel: a Run evals button, what's going on, the latest run. `justSaved` makes it the next thing to do.
@@ -63,7 +64,11 @@ export function mountAgentEvals({ h, api, toast, name, justSaved = false, onRuns
   };
   const refresh = async () => {
     try { show(await api("GET", `api/agents/${encodeURIComponent(name)}/evals`)); }
-    catch (x) { status.textContent = x.message; }
+    catch (x) {
+      status.textContent = x.message;
+      clearTimeout(timer);           // a blip while a run is going: keep asking
+      if (x.message !== "sign in") timer = setTimeout(() => { if (el.isConnected) refresh(); }, POLL_MS * 2);
+    }
   };
   btn.addEventListener("click", async () => {
     btn.disabled = true;

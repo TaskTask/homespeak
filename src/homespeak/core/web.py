@@ -2029,7 +2029,7 @@ class Core:
         IntegrationsAPI(self).routes(r)
         from .mcp_api import McpAPI
         McpAPI(self).routes(r)
-        self.evals.routes(r)
+        self.evals.routes(r, app)
         return app
 
 

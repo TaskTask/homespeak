@@ -163,11 +163,45 @@ async def test_a_run_that_breaks_says_why(evals_client):
     assert d["runs"] == [] and "no cases matched" in d["failed"]["error"]
 
 
+async def test_exit_1_without_a_report_is_a_failed_run(evals_client):
+    """voice-eval exits 1 for a must-pass failure (a finished run) and also for a crash or a refusal (no report)."""
+    c = evals_client
+    w = await signin(c)
+    c.core.secrets.env["OPENROUTER_API_KEY"] = "sk-test"
+    c.core.evals.command = [sys.executable, "-c", "import sys; sys.exit('agent file x: no persona')"]
+    assert (await c.post("/api/agents/default/evals", headers=w)).status == 202
+    await _wait(c.core)
+    d = await (await c.get("/api/agents/default/evals", headers=w)).json()
+    assert d["runs"] == [] and "no persona" in d["failed"]["error"]
+
+
+async def test_core_stopping_ends_the_run_and_its_child(evals_client, tmp_path):
+    c = evals_client
+    w = await signin(c)
+    c.core.secrets.env["OPENROUTER_API_KEY"] = "sk-test"
+    pid_file = tmp_path / "pid"
+    c.core.evals.command = [sys.executable, "-c",
+                            f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(60)"]
+    assert (await c.post("/api/agents/default/evals", headers=w)).status == 202
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        await asyncio.sleep(0.05)
+    pid = int(pid_file.read_text())
+    await c.core.evals.stop()
+    assert c.core.evals.running is None
+    import os
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
 def test_child_gets_only_the_openrouter_key(evals_client, monkeypatch, tmp_path):
     ev = evals_client.core.evals
     monkeypatch.setenv("HA_TOKEN", "secret-ha")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env")
+    monkeypatch.setenv("TZ", "UTC")
+    ev.core.secrets.env["OPENROUTER_API_KEY"] = "sk-env"
     env = ev._env(tmp_path)
     assert env["OPENROUTER_API_KEY"] == "sk-env" and "HA_TOKEN" not in env and env["VOICE_DATA"].startswith(str(tmp_path))
+    assert "TZ" not in env            # the evals' house keeps its own time zone (its calendar and DST cases)
     argv = ev._argv("default", "h9", tmp_path)
     assert "--live" in argv and "--text-only" in argv and "history=h9" in argv

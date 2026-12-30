@@ -197,7 +197,7 @@ def main(argv: list[str] | None = None) -> None:
         brain = brain.strip()
         results = asyncio.run(run(ctx, cases, brain, args.concurrency))
         s = summarize(results)
-        b = cfg.brain_config(brain)
+        b = cfg.agent().brain_cfg(cfg.brain_config(brain))     # with the agent's llm overrides, as it ran
         # runs and baselines of another agent are kept apart: "chain-haiku@rocky"
         label = brain if agent == "default" else f"{brain}@{agent}"
         meta = {"brain": label, "agent": agent, "models": b.get("llm", {}).get("model") or b.get("model"),
