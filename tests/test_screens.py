@@ -273,7 +273,7 @@ async def test_a_nightstand_stays_dark_for_the_doorbell_at_night_and_keeps_a_chi
     eng, bus = engine(tmp_path, doc, now=NIGHT)          # 23:30 UTC, the screens' time zone
     posted = []
 
-    async def post(ev):
+    async def post(ev, reach=None):
         posted.append(ev)
     eng.post_event = post
     for n in ("voice_dev", "kitchen"):
@@ -387,7 +387,7 @@ async def test_the_doorbell_night_is_the_houses_time_zone_not_the_screens(tmp_pa
     eng, _ = engine(tmp_path, doc, now=eleven_pm_la)
     posted = []
 
-    async def post(ev):
+    async def post(ev, reach=None):
         posted.append(ev)
     eng.post_event = post
     await eng.on_result("voice_dev", "event,startup,55,eu,device=sunton,fw=1")

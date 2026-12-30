@@ -110,9 +110,10 @@ class Control:
         except aiohttp.ClientError as e:
             log.warning("voice mute for %s: %s", satellite, e)
 
-    async def _post_event(self, event: dict[str, Any], reach: str | None = None) -> None:
+    async def _post_event(self, event: dict[str, Any], reach: str | None = None) -> dict[str, Any] | None:
         """Put an event up through the voice engine (its POST /events). `reach="banner_now"`: only the named screens
-        that are linked now and draw banners (the greeting, #20). A voice engine that is down is logged."""
+        that are linked now and draw banners (the greeting, #20). Returns the voice engine's answer (`delivered`,
+        `skipped`...), or None when it refused it or is down (logged)."""
         url = f"http://127.0.0.1:{control_port()}/events"
         body: dict[str, Any] = {"via": "", "event": event, **({"reach": reach} if reach else {})}
         try:
@@ -121,8 +122,12 @@ class Control:
                                         headers={"Authorization": f"Bearer {read_token()}"}) as resp:
                     if resp.status >= 400:
                         log.warning("event to the voice engine: %s %s", resp.status, (await resp.text())[:200])
-        except aiohttp.ClientError as e:
+                        return None
+                    data = await resp.json(content_type=None)
+                    return data if isinstance(data, dict) else None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
             log.warning("event to the voice engine: %s", e)
+            return None
 
     async def _voice_doorbell(self, skip: list[str]) -> None:
         """The doorbell rang: the voice engine's /doorbell, for the voice devices' LED rings (#95)."""

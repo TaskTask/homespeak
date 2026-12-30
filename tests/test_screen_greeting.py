@@ -48,13 +48,28 @@ def test_a_step_up_in_lux_is_the_room_lighting_up():
 
 def test_once_per_part_of_the_day_and_never_at_night():
     g = Greeter()
-    assert g.due("s", at(7)) == "Good morning"
-    assert g.due("s", at(9)) is None                   # already this morning
-    assert g.due("other", at(9)) == "Good morning"     # each screen its own
-    assert g.due("s", at(13)) == "Good afternoon"
-    assert g.due("s", at(18)) == "Good evening"
-    assert g.due("s", at(23)) is None and g.due("s", at(3, day=15)) is None
-    assert g.due("s", at(6, day=15)) == "Good morning"     # the next day
+
+    def greet(name, when):
+        words = g.due(name, when)
+        if words:
+            g.given(name, when)
+        return words
+    assert g.due("s", at(7)) == "Good morning" and g.due("s", at(7)) == "Good morning"   # not given yet: still due
+    assert greet("s", at(7)) == "Good morning"
+    assert greet("s", at(9)) is None                   # already this morning
+    assert greet("other", at(9)) == "Good morning"     # each screen its own
+    assert greet("s", at(13)) == "Good afternoon"
+    assert greet("s", at(18)) == "Good evening"
+    assert greet("s", at(23)) is None and greet("s", at(3, day=15)) is None
+    assert greet("s", at(6, day=15)) == "Good morning"     # the next day
+
+
+def test_a_screen_that_reports_seldom_is_compared_with_its_last_reading():
+    g = Greeter()
+    g.lux("s", 2.0, 0)
+    assert g.lux("s", 120.0, 1000) is True             # 16 minutes later, still a step from where it was
+    g.forget("s")
+    assert g.lux("s", 500.0, 1010) is False            # a new link: the first reading is the baseline
 
 
 def test_the_screen_file_can_turn_it_off():
@@ -72,6 +87,9 @@ async def _greeting_engine(tmp_path, doc=None, now=None):
 
     async def post(ev, reach=None):
         posted.append((ev, reach))
+        if getattr(eng, "skip_greetings", False):
+            return {"ok": True, "id": None, "delivered": [], "skipped": {"quiet hours": ev["to"]["screens"]}}
+        return {"ok": True, "id": "e1", "delivered": ev["to"]["screens"], "skipped": {}}
     eng.post_event = post
     return eng, link, posted
 
@@ -131,11 +149,41 @@ async def test_no_greeting_at_night_on_a_quiet_screen_or_when_turned_off(tmp_pat
     assert await eng.greet("voice_dev", "tap") is None and len(posted) == 1
 
 
+async def test_a_greeting_the_screen_didnt_get_doesnt_count(tmp_path, caplog):
+    """In its alert quiet hours (the bedroom's 20:00 to 07:00) or offline, the voice engine skips it: the next
+    trigger in that part of the day tries again."""
+    caplog.set_level("INFO", logger="homespeak.screens")
+    eng, link, posted = await _greeting_engine(tmp_path, now=at(6, 45))
+    eng.skip_greetings = True
+    assert await eng.greet("voice_dev", "light") is None and len(posted) == 1
+    assert "not shown (quiet hours)" in caplog.text
+    eng.skip_greetings = False
+    eng._now = lambda: at(7, 30)
+    assert await eng.greet("voice_dev", "tap") == "Good morning" and len(posted) == 2
+    assert await eng.greet("voice_dev", "tap") is None and len(posted) == 2          # now it's given
+
+
 async def test_the_voice_engine_down_is_only_logged(tmp_path, caplog):
     eng, link, posted = await _greeting_engine(tmp_path, now=at(9))
 
     async def down(ev, reach=None):
         raise OSError("connection refused")
     eng.post_event = down
+    assert await eng.greet("voice_dev", "tap") is None
+    assert "greeting for voice_dev failed" in caplog.text
+
+    async def none(ev, reach=None):
+        return None                                   # what the service's _post_event says when it's down
+    eng.post_event = none
+    assert await eng.greet("voice_dev", "tap") is None and eng.greeter.due("voice_dev", at(9)) == "Good morning"
+
+
+async def test_the_parts_of_the_day_are_the_houses_time_not_the_screens(tmp_path):
+    """A screen left on UTC in a Pacific house: 15:00 UTC is 7:00 in the house, a morning."""
+    (tmp_path / "voice").mkdir(exist_ok=True)
+    (tmp_path / "voice" / "voice.yaml").write_text("timezone: America/Los_Angeles\n")
+    eng, link, posted = await _greeting_engine(tmp_path, now=at(15))
     assert await eng.greet("voice_dev", "tap") == "Good morning"
-    assert "greeting for voice_dev" in caplog.text
+    eng._now = lambda: at(6)                              # 22:00 the evening before in the house: night
+    eng.greeter._greeted.clear()
+    assert await eng.greet("voice_dev", "tap") is None

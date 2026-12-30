@@ -73,14 +73,15 @@ protocol 2 it takes over that panel's Home Assistant entities and their history 
 [deploy.md](deploy.md#devices-in-home-assistant-mqtt-discovery)). A screen setting (`PUT api/screens/<name>/settings`).
 
 `greeting: false` (optional; on by default, #20, D151): no greeting on this screen. With it on, "Good morning",
-"Good afternoon" or "Good evening" (from 5:00, 12:00 and 17:00 to 22:00, the screen's time zone) shows as a
+"Good afternoon" or "Good evening" (from 5:00, 12:00 and 17:00 to 22:00, in the house's time zone) shows as a
 banner for a few seconds when the room comes alive. That is a tap that wakes the screen from its screensaver, or a
 step up in its light sensor's lux: at least three times the lowest reading of the last 3 minutes and 25 lx more, as
 when a lamp or the ceiling light comes on or the shades open. It shows at most once per part of the day on each
 screen, never at night, and never on a screen that is quiet at night (`quiet: always`) in the house's night. The screen
 engine (`screens/greeting.py`) sends it through the voice engine as an info banner to this screen alone with
 `reach: banner_now`. So it shows only on a screen that is linked now and draws banners, and not in its alert quiet
-hours (below). A banner never lights a dark room (the firmware's rule). The device page's **Greet when the room
+hours (below). A greeting the screen didn't get (its quiet hours, offline, the voice engine down) doesn't count, and
+the next trigger in that part of the day tries again. A banner never lights a dark room (the firmware's rule). The device page's **Greet when the room
 comes alive**; a screen setting.
 
 `alert_quiet: {start: "20:00", end: "07:00"}` (optional; none by default): the screen's alert quiet hours (D136). In
