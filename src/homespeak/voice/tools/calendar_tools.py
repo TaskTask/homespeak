@@ -26,7 +26,8 @@ from .base import Tool, ToolContext, mark_gated
 
 log = logging.getLogger(__name__)
 
-WHEN = ["today", "tonight", "tomorrow", *WEEKDAYS, "this weekend", "this week", "next week", "next"]
+WHEN = ["today", "tonight", "tomorrow", *WEEKDAYS, "this weekend", "next weekend", "this week", "next week",
+        "next"]
 MAX_EVENTS = 12
 FIND_DAYS = 90                    # how far ahead `find` looks for an event by name (#155)
 WEEKS = ("this week", "next week")              # summed up the routine way (week())
@@ -35,6 +36,7 @@ ALIASES = {**{w: "this week" for w in ("week", "the week", "the next week", "com
                                          "this coming week", "next 7 days", "next seven days", "the next 7 days",
                                          "the next seven days", "7 days", "seven days", "next few days")},
            **{w: "this weekend" for w in ("weekend", "the weekend", "this coming weekend", "coming weekend")},
+           **{w: "next weekend" for w in ("the weekend after", "the following weekend")},
            "the next week or so": "this week", "this evening": "tonight", "tomorrow's": "tomorrow",
            **{f"{p} {d}": d for d in WEEKDAYS for p in ("this", "on", "this coming")}}
 NO_CALENDAR = "I can't reach the calendar right now."
@@ -66,6 +68,9 @@ def window(when: str, now: dt.datetime) -> tuple[dt.datetime, dt.datetime, str] 
     if when == "this weekend":                  # Saturday and Sunday; on Sunday, just today
         sat = day0 + dt.timedelta(days=(5 - now.weekday()) % 7 if now.weekday() != 6 else -1)
         return max(sat, day0), sat + dt.timedelta(days=2), "this weekend"
+    if when == "next weekend":                  # the weekend of next week (Monday to Sunday, as "next week")
+        sat = day0 + dt.timedelta(days=7 - now.weekday() + 5)
+        return sat, sat + dt.timedelta(days=2), "next weekend (" + sat.strftime("Saturday %B %-d") + ")"
     if when == "this week":
         return day0, day0 + dt.timedelta(days=7), "the next 7 days"
     if when == "next week":                     # the calendar week after this one, Monday to Sunday

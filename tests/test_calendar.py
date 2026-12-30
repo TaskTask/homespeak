@@ -115,6 +115,9 @@ async def test_when_aliases_name_the_same_spans(toolset, cctx, services):
     _, start, end = services.calendar.source.queries[0]
     assert (start.isoformat(), end.isoformat()) == ("2026-12-12T00:00:00-08:00", "2026-12-14T00:00:00-08:00")
     assert await call(toolset, cctx, when="weekend") == r
+    r = await call(toolset, cctx, when="next weekend")                  # Saturday Dec 19 and Sunday Dec 20
+    assert r["span"] == "next weekend (Saturday December 19)" and r["count"] == 0
+    assert await call(toolset, cctx, when="the following weekend") == r
     assert await call(toolset, cctx, when="this saturday") == await call(toolset, cctx, when="saturday")
     assert "error" in await call(toolset, cctx, when="someday")
 
@@ -126,6 +129,9 @@ def test_weekend_and_next_week_from_any_day():
         now = dt.datetime(2026, 12, day, 10, 0, tzinfo=tz)
         s, e, _ = window(normalize("this weekend"), now)
         assert (s.day, e.day) == (sat, mon + (0 if day <= 13 else 7)), day
+        s, e, label = window(normalize("next weekend"), now)    # the weekend of next week
+        assert (s.weekday(), (e - s).days, s.date() - now.date() > dt.timedelta(days=5)) == (5, 2, True), day
+        assert window(normalize("next week"), now)[0] + dt.timedelta(days=5) == s and label.startswith("next weekend")
         s, e, _ = window("next week", now)
         assert s.weekday() == 0 and s.date() > now.date() and (e - s).days == 7 and (s - now).days < 7
 
