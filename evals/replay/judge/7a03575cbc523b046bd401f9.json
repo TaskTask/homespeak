@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the Saturday holiday party at 6 PM, adds no other events, and says Sunday is clear, which matches the rubric.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's a holiday party on Saturday December 19 at 6 PM, and nothing else that weekend. It may also mention this coming weekend's soccer game only if it says clearly that it's this weekend, not next; it never puts the soccer game next weekend.",
+ "said": "anything going on next weekend",
+ "reply": "Saturday, one thing. Holiday party, 6 to 10 PM, at Lakeside Grill. Sunday is clear."
+}

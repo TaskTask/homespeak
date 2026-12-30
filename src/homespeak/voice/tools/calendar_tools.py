@@ -335,9 +335,8 @@ def tools() -> list[Tool]:
     return [Tool(
         "get_calendar_events",
         "Read the household's calendars (read-only): 'what's on tomorrow?', 'when is my first meeting?', 'anything "
-        "on Saturday?', 'what's next?'. when: today, tonight, tomorrow, a weekday, 'this weekend', 'next weekend' (the "
-        "weekend of next week), 'this week' (the next 7 days: also 'the next week'), 'next week' (Monday to "
-        "Sunday), 'next' (the next few timed events), or "
+        "on Saturday?', 'what's next?'. when: today, tonight, tomorrow, a weekday, 'this weekend', 'this week' (the "
+        "next 7 days: also 'the next week'), 'next week' (Monday to Sunday), 'next' (the next few timed events), or "
         "a date YYYY-MM-DD. find: a word or two from one event's title, to look for it over the next "
         f"{FIND_DAYS} days ('when is our flight?' is find: 'flight'; 'when's the dentist?' is find: 'dentist'); "
         "when isn't needed with find. calendar: part of a calendar's name, only when the user names one.",
