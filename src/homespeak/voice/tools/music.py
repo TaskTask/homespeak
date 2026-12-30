@@ -106,6 +106,7 @@ def _room_default(found: list[Exposed]) -> list[Exposed]:
 # ---- Homespeak's own devices (media/) ----
 DEVICE = "device"
 _SKIP_WORDS = {"the", "a", "my", "on", "in", "speaker", "speakers", "music", "room"}
+_SCREEN_WORDS = {"screen", "screens", "display", "displays"}
 
 
 def _media(ctx: ToolContext) -> Any:
@@ -136,9 +137,27 @@ def devices_named(ctx: ToolContext, spoken: str) -> list[str]:
     out = []
     for n, d in devs.items():
         mine = set(normalize(f"{n} {d.label} {d.room}".replace("_", " ")).split())
-        if all(any(x.startswith(w) for x in mine) for w in words):
+        if all(any(x.startswith(w) for x in mine) or _shows_screen(ctx, n, w) for w in words):
             out.append(n)
-    return out
+    return _screen_here(ctx, out, words)
+
+
+def _screen_here(ctx: ToolContext, named: list[str], words: list[str]) -> list[str]:
+    """Just "the screen": this room's when it has one, even one that can't play (cant_play then says so), never
+    another room's that happens to play. Any other words: `named` as it is."""
+    if not named or not words or not all(w in _SCREEN_WORDS for w in words):
+        return named
+    rooms = ctx.services.device_rooms() if ctx.services.device_rooms is not None else {}
+    here = {n for n, r in rooms.items() if r == ctx.device.room and _shows_screen(ctx, n, words[0])}
+    return [n for n in named if n in here] if here else named
+
+
+def _shows_screen(ctx: ToolContext, name: str, word: str) -> bool:
+    """ "screen" or "display" in a spoken name fits a device that shows a screen (#159): "the office screen" for a
+    Pi in the office that plays, "the nightstand screen" for one that can't."""
+    caps_of = ctx.services.device_caps
+    return word in _SCREEN_WORDS and caps_of is not None and \
+        caps_of(name).get("display", {}).get("state") == "yes"
 
 
 
@@ -184,9 +203,14 @@ def cant_play(ctx: ToolContext, spoken: str) -> dict[str, Any] | None:
     if caps_of is None or not words or not rooms:
         return None
     room = ctx.services.exposure.room_of_name(spoken)
-    # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom)
+    # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom);
+    # "screen" or "display" also fits any device that shows a screen ("the nightstand screen" for nightstand-jordan).
+    # This room's first, so "the screen" offers this room's speaker.
     named = [n for n, r in rooms.items()
-             if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) for w in words)]
+             if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) or _shows_screen(ctx, n, w)
+                    for w in words)]
+    named.sort(key=lambda n: rooms.get(n) != ctx.device.room)
+    named = _screen_here(ctx, named, words)
     if not named and room is not None:
         named = [n for n, r in rooms.items() if r == room]
     if not named:

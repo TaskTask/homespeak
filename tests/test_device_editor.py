@@ -322,7 +322,7 @@ async def test_legacy_split_devices_pair_cleanly_into_logical_devices(device_api
     logical = {d["id"]: d for d in res["logical_devices"]}
 
     # voice-jordan and voice_dev fold into ONE logical device; no duplicate voice_dev row!
-    assert sorted(logical) == ["voice-jordan", "voice-mac"]
+    assert sorted(logical) == ["voice-jordan", "voice-mac", "wall-panel"]   # wall-panel: a screen alone (#159)
     jordan = logical["voice-jordan"]
     assert jordan["voice"]["enabled"] is True and jordan["voice"]["id"] == "voice-jordan"
     assert jordan["voice"]["connected"] is True and jordan["voice"]["effective_agent"] == "rocky"

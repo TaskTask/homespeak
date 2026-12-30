@@ -635,6 +635,62 @@ async def test_a_screen_has_no_speaker_for_music(toolset, mctx, media, media_dev
     assert "instead" not in r
 
 
+async def test_screen_in_the_name_fits_a_device_that_shows_one(toolset, mctx, media, media_dev, services):
+    """ "the nightstand screen" for a screen named nightstand-left (#159): "screen" fits a device that shows one."""
+    services.device_rooms = lambda: {"voice-left": "bedroom", "nightstand-left": "bedroom"}
+    services.device_caps = _caps_for({"voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the nightstand screen")
+    assert r["error"] == "The nightstand screen can't play music: it has no speaker for music."
+    assert r["device"] == "nightstand-left" and r["instead"]
+    assert media_dev.types("nightstand-left") == []
+
+
+async def test_screen_in_the_name_finds_a_screen_that_plays_and_this_room_first(toolset, mctx, media, media_dev,
+                                                                                  services):
+    # a device that shows a screen and plays (a Pi with voice, say), named by "screen": it plays there (review, #228)
+    await link(media, "pi-office", "office")
+    pi = {"connected": True, "proto": "1.11", "board": "", "caps": {"speaker": True, "display": True, "media": SAT1}}
+    services.device_rooms = lambda: {"voice-left": "bedroom", "pi-office": "office"}
+    services.device_caps = _caps_for({"pi-office": (pi, []), "voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", kind="artist", speaker="the office screen")
+    assert r.get("ok") and media_dev.types("pi-office") == ["media.play"], r
+
+
+async def test_the_screen_never_jumps_to_another_room_s_that_plays(toolset, mctx, media, media_dev, services):
+    # "play it on the screen" in the bedroom, whose screen can't play, while the office Pi can (review, #228)
+    await link(media, "pi-office", "office")
+    pi = {"connected": True, "proto": "1.11", "board": "", "caps": {"speaker": True, "display": True, "media": SAT1}}
+    services.device_rooms = lambda: {"voice-left": "bedroom", "nightstand-left": "bedroom", "pi-office": "office"}
+    services.device_caps = _caps_for({"pi-office": (pi, []), "voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the screen")
+    assert media_dev.types("pi-office") == [] and r["device"] == "nightstand-left", r
+    next_turn(mctx)
+    # with no screen in this room, the one that plays is the screen meant
+    services.device_rooms = lambda: {"voice-left": "bedroom", "pi-office": "office"}
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", kind="artist", speaker="the screen")
+    assert r.get("ok") and media_dev.types("pi-office") == ["media.play"], r
+
+
+async def test_the_screen_names_this_room_s_first(toolset, mctx, media, media_dev, services):
+    # "the screen" with only screens that can't play: this room's is the one named, and its room's speaker offered
+    services.device_rooms = lambda: {"voice-left": "bedroom", "kitchen-panel": "kitchen", "nightstand-left": "bedroom"}
+    services.device_caps = _caps_for({"voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the screen")
+    assert r["device"] == "nightstand-left" and "bedroom" in r["instead"].lower()
+
+
+def test_caps_for_a_screen_the_voice_config_knows():
+    from types import SimpleNamespace
+    from homespeak.voice.devices.hub import caps_for, rooms_of
+    dev = SimpleNamespace(capabilities=["voice"], off=[], room="bedroom", screen="nightstand-left")
+    cfg = SimpleNamespace(devices={"voice-left": dev}, screens={"nightstand-left": "voice-left"},
+                          device=lambda n: {"voice-left": dev}.get(n))
+    caps = caps_for(cfg, "nightstand-left")
+    assert caps["display"]["state"] == "yes" and caps["media"]["state"] == "no"
+    assert caps_for(cfg, "voice-left")["display"]["state"] == "no"
+    assert rooms_of(cfg) == {"voice-left": "bedroom", "nightstand-left": "bedroom"}
+
+
 async def test_turn_it_down_stops_at_the_lowest_level(toolset, mctx, media, media_dev):
     # Dec 25 2026: "turn it down" at level 1 went to 0 ("Music's at zero now"), silent while it still played
     await link(media)

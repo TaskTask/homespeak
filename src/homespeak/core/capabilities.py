@@ -79,8 +79,10 @@ SCREEN_KEYS = {"screen.touch": "touch", "sensor.light": "lux", "screen.p2": "p2"
 # Only a protocol 2 hello carries these; a screen heard only on 1.0 may still have them (unknown), unless it
 # can't speak 2 at all (no `p2` in its 1.0 caps).
 P2_ONLY = ("screen.layout", "screen.photo", "screen.cache")
-# Names firmware doesn't send yet (phase 4): absent is unknown, not no.
+# Names that came later (phase 4, with `ota`): from a screen that says none of them, absent is unknown (its build
+# predates them); from one that says any, the build knows them all, so absent is a real no (#159).
 NOT_YET_SENT = ("screen.swipe", "screen.backlight")
+LATER_NAMES = ("swipe", "backlight-pwm", "ota")
 
 # What is known about each board, for what its hello doesn't say (or before it ever connects).
 BOARDS: dict[str, dict[str, Any]] = {
@@ -238,7 +240,12 @@ def resolve(*, voice_role: bool, display_role: bool, voice: dict[str, Any] | Non
             elif sheard and SCREEN_KEYS.get(n) in scaps:
                 e = _yes(True, "declared", sfrm)
             elif sheard and n in NOT_YET_SENT:
-                e = None
+                if not any(x in scaps for x in LATER_NAMES):
+                    e = None
+                elif n == "screen.backlight":
+                    e = _no("declared", "hardware", sfrm)    # it would say backlight-pwm: on or off only
+                else:
+                    e = _no("declared", "firmware", sfrm)
             elif sheard and n in P2_ONLY and not sp2:
                 e = None if "p2" in scaps else _no("declared", "firmware", sfrm)
             elif sheard and cap.kind == "feature":

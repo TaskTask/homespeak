@@ -954,7 +954,8 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         ...agents.map((a) => h("option", { value: a, selected: a === draft.voice.agent }, agentLabel(a))),
       ),
       help("Who answers on this device: their voice and personality. A change applies from the next question."),
-      renderWakeSound(),
+      // the chime plays from the device's own speaker: none, no chime to choose (#159)
+      capShown(dev, "speaker") ? renderWakeSound() : null,
       renderWakePriority(),
       renderSwitches(),
       h(

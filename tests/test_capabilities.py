@@ -306,6 +306,22 @@ def test_a_screen_that_says_swipe_backlight_and_ota():
     assert caps["screen.swipe"]["state"] == "unknown" and caps["ota"]["source"] == "inferred"
 
 
+def test_a_screen_that_says_any_later_name_knows_them_all():
+    """`swipe`, `backlight-pwm` and `ota` came in one build (#159): a hello with one of them and not another means no,
+    so page groups hide on a screen whose build can't swipe."""
+    no_swipe = {**SUNTON_P2, "caps": SUNTON_P2["caps"] + ["backlight-pwm", "ota"]}
+    caps = resolve(voice_role=False, display_role=True, screen=no_swipe)
+    assert caps["screen.swipe"]["state"] == "no" and caps["screen.swipe"]["why"] == "firmware"
+    assert caps["screen.swipe"]["source"] == "declared"
+    no_pwm = {**SUNTON_P2, "caps": SUNTON_P2["caps"] + ["swipe", "ota"]}
+    caps = resolve(voice_role=False, display_role=True, screen=no_pwm)
+    assert caps["screen.backlight"]["state"] == "no" and caps["screen.backlight"]["why"] == "hardware"
+    assert caps["screen.swipe"]["state"] == "yes"
+    # 1.0 never carries them: still unknown there, the board fills the backlight
+    caps = resolve(voice_role=False, display_role=True, screen=SUNTON_10)
+    assert caps["screen.swipe"]["state"] == "unknown" and caps["screen.backlight"]["state"] == "yes"
+
+
 def test_the_crowpanel_backlight_only_turns_on_and_off():
     caps = resolve(voice_role=False, display_role=True, screen_board="crowpanel-7")
     assert caps["screen.backlight"]["state"] == "no" and caps["screen.backlight"]["why"] == "hardware"
