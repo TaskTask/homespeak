@@ -76,12 +76,13 @@ export function unconfirmedNote({ h, dev, name }) {
   return h("p", { class: "hint" }, "Not confirmed yet: the device hasn't said whether it can do this.");
 }
 
-/** The icon font the screen draws with: "subset" (the CrowPanel 7.0's smaller set) or "full". From what the screen
- * said (caps `screen.icons`), else the board in its file. */
+/** The icon font the screen draws with: "subset" (the CrowPanel 7.0's smaller set) or "full". The board in the file
+ * being edited when there is one (the save checks icons against it, and the owner may have just changed it), else
+ * caps `screen.icons` (from the board the screen reported). */
 export function iconSet(dev, board = "") {
+  if (board) return board === "crowpanel-7" ? "subset" : "full";
   const e = can(dev, "screen.icons");
-  if (e.state === "yes" && e.value) return e.value;
-  return board === "crowpanel-7" ? "subset" : "full";
+  return e.state === "yes" && e.value ? e.value : "full";
 }
 
 /** An icon the screen would draw nothing for: not in `names` (a Set of "mdi:..." names, its subset). Empty, a

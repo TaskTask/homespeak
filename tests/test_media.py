@@ -645,6 +645,25 @@ async def test_screen_in_the_name_fits_a_device_that_shows_one(toolset, mctx, me
     assert media_dev.types("nightstand-left") == []
 
 
+async def test_screen_in_the_name_finds_a_screen_that_plays_and_this_room_first(toolset, mctx, media, media_dev,
+                                                                                  services):
+    # a device that shows a screen and plays (a Pi with voice, say), named by "screen": it plays there (review, #228)
+    await link(media, "pi-office", "office")
+    pi = {"connected": True, "proto": "1.11", "board": "", "caps": {"speaker": True, "display": True, "media": SAT1}}
+    services.device_rooms = lambda: {"voice-left": "bedroom", "pi-office": "office"}
+    services.device_caps = _caps_for({"pi-office": (pi, []), "voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", kind="artist", speaker="the office screen")
+    assert r.get("ok") and media_dev.types("pi-office") == ["media.play"], r
+
+
+async def test_the_screen_names_this_room_s_first(toolset, mctx, media, media_dev, services):
+    # "the screen" with only screens that can't play: this room's is the one named, and its room's speaker offered
+    services.device_rooms = lambda: {"voice-left": "bedroom", "kitchen-panel": "kitchen", "nightstand-left": "bedroom"}
+    services.device_caps = _caps_for({"voice-left": ({"connected": False}, [])})
+    r = await call(toolset, mctx, "play_music", query="Norah Jones", speaker="the screen")
+    assert r["device"] == "nightstand-left" and "bedroom" in r["instead"].lower()
+
+
 def test_caps_for_a_screen_the_voice_config_knows():
     from types import SimpleNamespace
     from homespeak.voice.devices.hub import caps_for, rooms_of

@@ -137,9 +137,17 @@ def devices_named(ctx: ToolContext, spoken: str) -> list[str]:
     out = []
     for n, d in devs.items():
         mine = set(normalize(f"{n} {d.label} {d.room}".replace("_", " ")).split())
-        if all(any(x.startswith(w) for x in mine) for w in words):
+        if all(any(x.startswith(w) for x in mine) or _shows_screen(ctx, n, w) for w in words):
             out.append(n)
     return out
+
+
+def _shows_screen(ctx: ToolContext, name: str, word: str) -> bool:
+    """ "screen" or "display" in a spoken name fits a device that shows a screen (#159): "the office screen" for a
+    Pi in the office that plays, "the nightstand screen" for one that can't."""
+    caps_of = ctx.services.device_caps
+    return word in _SCREEN_WORDS and caps_of is not None and \
+        caps_of(name).get("display", {}).get("state") == "yes"
 
 
 
@@ -186,12 +194,12 @@ def cant_play(ctx: ToolContext, spoken: str) -> dict[str, Any] | None:
         return None
     room = ctx.services.exposure.room_of_name(spoken)
     # every word the start of one of its name's or its room's ("the bedroom screen" for screen_left in the bedroom);
-    # "screen" or "display" also fits any device that shows a screen ("the nightstand screen" for nightstand-jordan)
-    def fits(n: str, r: str, w: str) -> bool:
-        if any(x.startswith(w) for x in _device_words(n) | _device_words(r)):
-            return True
-        return w in _SCREEN_WORDS and caps_of(n).get("display", {}).get("state") == "yes"
-    named = [n for n, r in rooms.items() if all(fits(n, r, w) for w in words)]
+    # "screen" or "display" also fits any device that shows a screen ("the nightstand screen" for nightstand-jordan).
+    # This room's first, so "the screen" offers this room's speaker.
+    named = [n for n, r in rooms.items()
+             if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) or _shows_screen(ctx, n, w)
+                    for w in words)]
+    named.sort(key=lambda n: rooms.get(n) != ctx.device.room)
     if not named and room is not None:
         named = [n for n, r in rooms.items() if r == room]
     if not named:

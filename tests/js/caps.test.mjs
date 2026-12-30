@@ -80,10 +80,13 @@ test("the preview draws a board it knows, else the one nearest the size the scre
 test("the icon set: what the screen said, else its board; a subset screen flags icons it can't draw", async () => {
   const { iconSet, iconMissing } = await import("../../src/homespeak/core/ui/caps.js");
   const said = (value) => ({ caps: { "screen.icons": e("yes", { value }) } });
-  assert.equal(iconSet(said("subset"), "sunton-4.3"), "subset");      // the screen's word wins over the file
-  assert.equal(iconSet(said("full"), "crowpanel-7"), "full");
-  assert.equal(iconSet({}, "crowpanel-7"), "subset");                  // never connected: its board
+  // the file's board, as the save checks it, even just changed in the editor
+  assert.equal(iconSet(said("full"), "crowpanel-7"), "subset");
+  assert.equal(iconSet(said("subset"), "sunton-4.3"), "full");
+  assert.equal(iconSet({}, "crowpanel-7"), "subset");
   assert.equal(iconSet({}, "waveshare-7b"), "full");
+  assert.equal(iconSet(said("subset"), ""), "subset");                 // no board in the file: what its caps say
+  assert.equal(iconSet({}, ""), "full");
   const names = new Set(["mdi:lamp", "mdi:fan"]);
   assert.equal(iconMissing("mdi:lamp", names), false);
   assert.equal(iconMissing("lamp", names), false);                     // the save takes it without mdi: too
