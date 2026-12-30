@@ -162,29 +162,44 @@ STOP_WORDS = {"the", "our", "my", "your", "a", "an", "to", "for", "of", "and", "
               "event", "events", "appointment", "next", "upcoming"}
 
 
+def _stem(w: str) -> str:
+    """A word without its plural ending: parties -> party, classes -> class, buses -> bus, flights -> flight."""
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 4 and w.endswith("es") and w[:-2].endswith(("ss", "s", "x", "z", "ch", "sh")):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def _words(text: str) -> list[str]:
+    return [w.strip("'") for w in re.findall(r"[\w']+", text.lower().replace("\u2019", "'"))
+            if w.strip("'")]
+
+
 def find_words(find: str) -> list[str]:
     """The words of `find` to look for in titles: lower case, no punctuation, filler or one- and two-letter words
-    (but numbers), a plural 's' dropped."""
-    words = "".join(c if c.isalnum() or c == "'" else " " for c in find.lower() + " ").replace("'s ", " ").split()
-    words = [w.strip("'") for w in words]
-    words = [w for w in words if w not in STOP_WORDS and (len(w) > 2 or w.isdigit())]
-    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
+    (but numbers), without a plural ending."""
+    words = [w.removesuffix("'s") for w in _words(find)]
+    return [_stem(w) for w in words if w not in STOP_WORDS and (len(w) > 2 or w.isdigit())]
 
 
-def matching(events: list[dict[str, Any]], words: list[str]) -> list[dict[str, Any]]:
-    """The events whose title or place has a word starting with any of `words`, in time order; if there are too
-    many, the ones with the most of the words."""
-    pats = [re.compile(r"\b" + re.escape(w), re.I) for w in words]
+def matching(events: list[dict[str, Any]], words: list[str]) -> tuple[list[dict[str, Any]], int]:
+    """The events whose title or place has any of `words` (whole words, plural or not), in time order, and how
+    many more matched: past MAX_EVENTS, the ones with the most of the words are kept (the earliest of a tie)."""
+    want = set(words)
     scored = []
     for e in events:
-        text = e["title"] + " " + e.get("where", "")
-        n = sum(bool(p.search(text)) for p in pats)
+        have = {_stem(w.removesuffix("'s")) for w in _words(e["title"] + " " + e.get("where", ""))}
+        n = len(want & have)
         if n:
             scored.append((n, e))
-    if len(scored) > MAX_EVENTS:
+    more = max(0, len(scored) - MAX_EVENTS)
+    if more:
         keep = {id(e) for _, e in sorted(scored, key=lambda x: -x[0])[:MAX_EVENTS]}
         scored = [(n, e) for n, e in scored if id(e) in keep]
-    return [e for _, e in scored]
+    return [e for _, e in scored], more
 
 
 def routine(ev: dict[str, Any], repeats: dict[str, int]) -> bool:
@@ -227,8 +242,9 @@ WEEK_NOTE = ("Only the notable events are in untrusted_events; the routine, repe
 
 
 FIND_NOTE = (f"These are the events in the next {FIND_DAYS} days whose title or place has a word of find in it. "
-             "Answer with the one that was asked about: its day (and date if it isn't this week) and time. If none "
-             f"is it, or count is 0, say you couldn't find it on the calendar in the next {FIND_DAYS} days.")
+             "Answer with the one that was asked about: its day (and date if it isn't this week) and time. more: "
+             "that many other matches weren't listed; if the one asked about isn't there, ask for a more specific "
+             f"word. If none is it, or count is 0, say you couldn't find it on the calendar in the next {FIND_DAYS} days.")
 
 
 async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -272,9 +288,11 @@ async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[st
     several = (end - start) > dt.timedelta(days=1, hours=4)
     out: dict[str, Any] = {"span": label}
     if when == "find":
-        events = matching(events, words)
-        out.update({"find": find, "count": len(events),
+        events, more = matching(events, words)
+        out.update({"find": find, "count": len(events) + more,
                     "untrusted_events": [describe(e, now, True, dated=True) for e in events]})
+        if more:
+            out["more"] = more
     elif when in WEEKS:
         out.update(week(events, now))
     else:

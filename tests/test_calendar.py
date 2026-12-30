@@ -171,16 +171,22 @@ async def test_find_keeps_the_best_matches_and_private_calendars(toolset, cctx, 
     assert find_words("Our flights to Alaska!") == ["flight", "alaska"]
     assert find_words("Grandma's birthday") == ["grandma", "birthday"]
     assert find_words("AS 83 to LA") == ["83"]
-    services.calendar = CalendarReader(FakeCalendarSource(_trip(), ZoneInfo(TZ)), ZoneInfo(TZ))
-    assert (await call(toolset, cctx, find="ask"))["count"] == 0           # a word's start, not inside "Alaska"
-    assert (await call(toolset, cctx, find="anch"))["count"] == 1
+    assert find_words("parties classes buses kids") == ["party", "class", "bus", "kid"]
+    services.calendar = CalendarReader(FakeCalendarSource({"Family": [
+        {"summary": t, "start": f"2026-12-{12 + i}T09:00:00-08:00", "end": f"2026-12-{12 + i}T10:00:00-08:00"}
+        for i, t in enumerate(["Swim class", "Business review", "Party", "Kidney checkup", "Kids' pickup",
+                               "Bus to camp"])], "Work": []}, ZoneInfo(TZ)), ZoneInfo(TZ))
+    for f, want in (("classes", ["Swim class"]), ("buses", ["Bus to camp"]), ("parties", ["Party"]),
+                    ("kids", ["Kids' pickup"]), ("art", []), ("ask", [])):
+        assert [e["title"] for e in (await call(toolset, cctx, find=f))["untrusted_events"]] == want, f
     many = [{"summary": f"Swim class {i}", "start": f"2027-01-{i:02d}T09:00:00-08:00",
              "end": f"2027-01-{i:02d}T10:00:00-08:00"} for i in range(1, 20)]
     services.calendar = CalendarReader(FakeCalendarSource(_trip(*many, {
         "summary": "Swim meet finals", "start": "2027-01-25T09:00:00-08:00", "end": "2027-01-25T12:00:00-08:00"}),
         ZoneInfo(TZ)), ZoneInfo(TZ))
     r = await call(toolset, cctx, find="swim meet")
-    assert r["count"] == MAX_EVENTS and r["untrusted_events"][-1]["title"] == "Swim meet finals"
+    assert r["count"] == 20 and r["more"] == 20 - MAX_EVENTS and len(r["untrusted_events"]) == MAX_EVENTS
+    assert r["untrusted_events"][-1]["title"] == "Swim meet finals"          # two words beat one
     _gated(services)
     r = await call(toolset, cctx, find="standup")                    # Work is Jordan's: not read for nobody
     assert r["count"] == 0 and r["private_calendars_not_read"] == 1

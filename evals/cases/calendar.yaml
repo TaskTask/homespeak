@@ -115,7 +115,7 @@
   expect:
     tools: [{ get_calendar_events: { find: "re:flight|alaska" } }]
     no_ha: true
-    reply_any: ["26", "twenty-sixth", "twenty sixth"]
+    reply_any: ["December 26", "Dec 26", "26th", "twenty-sixth", "twenty sixth"]
     judge: "Says the flight to Alaska is on Saturday December 26 at 7:10 AM (from Seattle). It may also mention the return flight on January 1. Short enough to say aloud."
 - id: cal-find-dentist
   text: when's the next dentist appointment
