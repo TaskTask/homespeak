@@ -255,7 +255,7 @@ a feature it doesn't say it has (music, alerts on the ring) it hasn't, since its
   `backlight-pwm` (the backlight dims; without it, on or off) and `ota` (it takes `fw.offer`). A name the server
   doesn't know is ignored. A screen that sends none of `swipe`, `backlight-pwm` and `ota` (a build from before them)
   is described from its board, never told it lacks them; one that sends any of them is from that build, so a name
-  of the three it leaves out it hasn't (no `swipe`: no page groups, D146).
+  of the three it leaves out it hasn't (no `swipe`: no page groups, D147).
 - **A new board or app** (the Raspberry Pi screen app): send its own `board` id, its real resolution, and the caps
   names for what it does, in the hellos above; the server needs no table row for it.
 

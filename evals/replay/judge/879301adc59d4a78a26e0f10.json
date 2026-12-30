@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply states the wall panel has no music speaker, offers the dining room speaker as an alternative, and does not start playback, matching the rubric.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the wall panel can't play music and offers to play it on the dining room speaker instead, without playing it yet.",
- "said": "play Norah Jones on the wall panel",
- "reply": "The wall panel has no music speaker. Want me to play Norah Jones on the dining room speaker instead?"
-}
