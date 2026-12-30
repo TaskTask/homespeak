@@ -139,7 +139,17 @@ def devices_named(ctx: ToolContext, spoken: str) -> list[str]:
         mine = set(normalize(f"{n} {d.label} {d.room}".replace("_", " ")).split())
         if all(any(x.startswith(w) for x in mine) or _shows_screen(ctx, n, w) for w in words):
             out.append(n)
-    return out
+    return _screen_here(ctx, out, words)
+
+
+def _screen_here(ctx: ToolContext, named: list[str], words: list[str]) -> list[str]:
+    """Just "the screen": this room's when it has one, even one that can't play (cant_play then says so), never
+    another room's that happens to play. Any other words: `named` as it is."""
+    if not named or not words or not all(w in _SCREEN_WORDS for w in words):
+        return named
+    rooms = ctx.services.device_rooms() if ctx.services.device_rooms is not None else {}
+    here = {n for n, r in rooms.items() if r == ctx.device.room and _shows_screen(ctx, n, words[0])}
+    return [n for n in named if n in here] if here else named
 
 
 def _shows_screen(ctx: ToolContext, name: str, word: str) -> bool:
@@ -200,6 +210,7 @@ def cant_play(ctx: ToolContext, spoken: str) -> dict[str, Any] | None:
              if all(any(x.startswith(w) for x in _device_words(n) | _device_words(r)) or _shows_screen(ctx, n, w)
                     for w in words)]
     named.sort(key=lambda n: rooms.get(n) != ctx.device.room)
+    named = _screen_here(ctx, named, words)
     if not named and room is not None:
         named = [n for n, r in rooms.items() if r == room]
     if not named:
