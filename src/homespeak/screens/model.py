@@ -460,6 +460,12 @@ def validate(name: str, doc: dict[str, Any], strict: bool = False) -> dict[str, 
     if quiet:
         # No banner on this screen in these hours, house time (events/quiet.py, D135); kept only when set.
         out["alert_quiet"] = quiet
+    greeting = doc.get("greeting", True)
+    if not isinstance(greeting, bool):
+        raise ScreenError("greeting is true or false")
+    if not greeting:
+        # No "Good morning" banner when the room comes alive (screens/greeting.py, #20); kept only when off.
+        out["greeting"] = False
     if legacy:
         # The panel name protocol 1.0 firmware used for its own HA discovery: its old entities are taken over
         # (screens/ha_mqtt.py, D127).

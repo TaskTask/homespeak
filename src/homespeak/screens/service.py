@@ -110,12 +110,14 @@ class Control:
         except aiohttp.ClientError as e:
             log.warning("voice mute for %s: %s", satellite, e)
 
-    async def _post_event(self, event: dict[str, Any]) -> None:
-        """Put an event up through the voice engine (its POST /events). A voice engine that is down is logged."""
+    async def _post_event(self, event: dict[str, Any], reach: str | None = None) -> None:
+        """Put an event up through the voice engine (its POST /events). `reach="banner_now"`: only the named screens
+        that are linked now and draw banners (the greeting, #20). A voice engine that is down is logged."""
         url = f"http://127.0.0.1:{control_port()}/events"
+        body: dict[str, Any] = {"via": "", "event": event, **({"reach": reach} if reach else {})}
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.post(url, json={"via": "", "event": event},
+                async with session.post(url, json=body,
                                         headers={"Authorization": f"Bearer {read_token()}"}) as resp:
                     if resp.status >= 400:
                         log.warning("event to the voice engine: %s %s", resp.status, (await resp.text())[:200])
