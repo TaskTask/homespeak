@@ -476,17 +476,19 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
         eval checks only that the server takes them), and the endings ("stop listening", "never mind", a bare
         "stop"). None: the model gets them."""
         bug = bug_command(text)
-        # a draft waits for "yes" or "no", before anything else; anything else said drops it (D145)
-        answer = draft_answer(text) if bug_draft["waiting"] and bug is None else None
+        ringing = timers.ringing(case.device)
+        ends = ending(text)
+        acks = to_acknowledge(list(reversed(alerts.active()))) \
+            if not ringing and is_ack_phrase(text) and dev_cfg.screen else []
+        # a draft waits for "yes" or "no"; anything else said drops it, and while something rings or an alert is up
+        # the words are the ring's or the alert's (D145)
+        answer = (draft_answer(text) if bug_draft["waiting"] and bug is None and not ringing and not acks
+                  and not (stops_a_ring_elsewhere(text) and timers.ringing()) else None)
         bug_draft["waiting"] = False
         if answer == "file":     # "yes": the hub posts the draft (tests/test_bugreport.py covers the posting)
             return "file_bug", {}, {"ok": True, "number": 150}
         if answer == "drop":
             return "cancel_bug", {}, {"ok": True, "dropped": True}
-        ringing = timers.ringing(case.device)
-        ends = ending(text)
-        acks = to_acknowledge(list(reversed(alerts.active()))) \
-            if not ringing and is_ack_phrase(text) and dev_cfg.screen else []
         if acks:
             return "dismiss_alert", {}, {"ok": True, "dismissed": [
                 e.title for e in await alerts.close([e.id for e in acks], "acked", by=case.device)]}

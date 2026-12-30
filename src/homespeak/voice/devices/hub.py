@@ -1896,10 +1896,13 @@ class Hub:
                 bug = (bug_command(text) if self.bugs is not None and self.bugs.enabled() and text and enroll is None
                        and typed is None else None)
                 # a bug report drafted on this device waits for "yes" or "no" (D145); anything else said drops it, so
-                # a "yes" meant for something later can never post it. A typed turn never answers it.
+                # a "yes" meant for something later can never post it. A typed turn never answers it, and while
+                # something rings or an alert is up the words are the ring's or the alert's ("okay yes", "cancel"):
+                # they drop the draft and go there
                 answer = None
                 if self.bugs is not None and text and bug is None and self.bugs.waiting(sat.name) is not None:
-                    answer = draft_answer(text) if typed is None and enroll is None else None
+                    answer = (draft_answer(text) if typed is None and enroll is None and not ringing and not acks
+                              and not elsewhere else None)
                     if answer is None:
                         self.bugs.drop(sat.name)
                 if answer is not None:

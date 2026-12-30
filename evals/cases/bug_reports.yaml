@@ -44,3 +44,12 @@
       expect: { by_server: false, no_ha: true, reply_any: ["10:30", "ten thirty", "half past ten"] }
     - text: "yes"
       expect: { by_server: false, no_tools: true, no_ha: true, no_device: true }
+- id: bug-a-ring-takes-okay-yes-not-the-draft
+  must_pass: true
+  timers: [{ seconds: 30, label: tea }]
+  steps:
+    - text: report a bug
+      expect: { by_server: report_bug, no_ha: true, no_device: true }
+    - text: okay yes
+      advance_s: 40
+      expect: { by_server: stop_timer_alert, no_ha: true }

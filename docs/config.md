@@ -353,7 +353,8 @@ bug_reports:               # all optional; these are the defaults (false turns i
   answers it: "yes", "file it", "send it", "go ahead" post that draft (`file_bug`); "no", "don't file it", "never
   mind", "cancel" drop it ("OK, I won't file it.", `cancel_bug`); anything else drops it unposted and goes on as a
   new request, so a later "yes" meant for something else can't file it. Any "no" word wins ("no, file it" drops it).
-  A draft not answered within three minutes goes too. A typed turn can't answer it.
+  A draft not answered within three minutes goes too. A typed turn can't answer it, and while a timer rings or an
+  alert is up the words are the ring's or the alert's ("okay yes" stops the ring): they drop the draft.
 - **Limits:** at most `per_hour` and `per_day` attempts; a failed one counts, and one cut short by a barge-in still
   finishes and counts. The same turn or description within `dedupe_minutes` answers "Already filed as bug N."
 - **The full detail** stays in the turn log: the report turn's `report_bug` result has the draft, the reported turn's

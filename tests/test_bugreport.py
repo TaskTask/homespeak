@@ -540,6 +540,27 @@ async def test_anything_else_after_the_draft_drops_it_so_a_later_yes_cant_post(m
     await hub.cancel_turn(sat)
 
 
+@pytest.mark.parametrize("said", ["okay yes", "cancel"])
+async def test_while_a_timer_rings_the_words_are_the_rings_not_the_drafts(make_hub, github, services, said):
+    """Grok on #227: "okay yes" and "cancel" stop a ring; with a draft waiting they stop it, and post nothing."""
+    hub = make_hub([], ["report a bug", said])
+    hub.bugs, _, _ = reporter(github, log=hub.turnlog, now={"t": __import__("time").time() + 1})
+    sat, _ = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await say(hub, sat)
+    await wait_follow_up(sat)
+    assert hub.bugs.waiting(sat.name) is not None
+    t = await services.timers.add("voice-left", 60, "tea")
+    services.timers.now.t += 60
+    await hub.satellite_message(sat, {"t": "timer.rang", "id": t.id})
+    await say(hub, sat)
+    await ended(hub)
+    assert services.timers.list() == []                       # stopped
+    assert hub.turnlog.recent(1)[0].tool_calls[0]["name"] == "stop_timer_alert"
+    assert not github.seen and hub.bugs.waiting(sat.name) is None and hub.llm.requests == []
+
+
 async def test_without_a_reporter_the_words_go_to_the_model(make_hub):
     hub = make_hub([[text("I can't do that."), DONE]], ["report a bug"])
     sat, _ = await connect(hub)
