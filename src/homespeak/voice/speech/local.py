@@ -205,8 +205,9 @@ async def _settle(task: asyncio.Future) -> Transcript | None:
     try:
         return await task
     except asyncio.CancelledError:
-        if not task.cancelled():
-            raise                       # this turn is cancelled, not the decode
+        me = asyncio.current_task()
+        if me is not None and me.cancelling():
+            raise                       # this turn is cancelled (awaiting the decode cancels it too: agy on #231)
         return None
     except Exception:  # noqa: BLE001
         log.debug("a partial decode failed", exc_info=True)
@@ -283,7 +284,7 @@ class LocalSTT:
                         if tr.text.strip():
                             final = tr
                             break
-                        heard, quiet, decoded_at = False, 0.0, len(pcm)
+                        heard, quiet, decoded_at, last_speech = False, 0.0, len(pcm), None
                         continue
                 if pending is not None and pending.done():
                     tr = await _settle(pending)

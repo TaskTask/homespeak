@@ -328,3 +328,28 @@ async def test_the_brains_own_partial_failing_is_not_scribe_failing():
     with pytest.raises(ConnectionResetError):
         await stt.transcribe(Source(speech(10)), gone)
     assert not stt.breaker.is_open() and engine.loads == 0
+
+
+async def test_a_cancelled_turn_stops_the_local_engine():
+    """agy on #231: cancelled while it waits for a partial decode, it stops; it doesn't decode again and answer."""
+    import threading
+
+    gate = threading.Event()
+
+    class Slow(FakeEngine):
+        def decode(self, pcm):
+            gate.wait(2)
+            return super().decode(pcm)
+    engine = Slow()
+    task = asyncio.ensure_future(hear(LocalSTT(engine, partial_s=0.2), speech(30, quiet_frames=40)))
+    for _ in range(200):
+        await asyncio.sleep(0.005)
+        if engine.decoded or task.done():
+            break
+    await asyncio.sleep(0.05)
+    task.cancel()
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.05)
+    assert len(engine.decoded) <= 1

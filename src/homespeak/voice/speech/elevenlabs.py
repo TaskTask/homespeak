@@ -300,8 +300,9 @@ class ScribeRealtimeSTT:
                 finally:
                     if not done.done():
                         done.set_result(True)
-                    sender.cancel()
-                    reader.cancel()
+                    for t in (sender, reader):
+                        t.cancel()
+                        t.add_done_callback(lambda t: t.cancelled() or t.exception())   # retrieved: no warning
         words = [w for c in commits if c[1] for w in c[1]]
         return Transcript(text=text, end_of_speech=last_speech, words_end_s=words_end, words=words)
 
