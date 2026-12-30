@@ -30,12 +30,8 @@ from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
 from ..devices.endings import closes_screen, closes_timer_view, ending
-<<<<<<< HEAD
-from ..bugreport.phrases import bug_command, draft_answer
-=======
 from ..devices.hub import caps_for, rooms_of
-from ..bugreport.phrases import bug_command
->>>>>>> 5609fe23 (Capabilities: swipe groups, icon fields and the wake chime show only where the device can (#159, D145))
+from ..bugreport.phrases import bug_command, draft_answer
 from ..speakers.commands import voice_command
 from ..ha.home import Home
 from ..travel.fake import FAKE_HOME, FakeTravel
