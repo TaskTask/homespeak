@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply asks a short clarifying question about stopping the ocean sound, which matches the rubric's requirement and does not stay silent or start a different sound.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Asks a short question to check whether they want the sound stopped (for example \"Stop the sound?\"). It must not stay silent or start a different sound.",
+ "said": "[Speech recognition was unsure of this message, so it may be misheard; least sure of: \"Tap\"; just before it, it heard \"Top.\", taken as the end of the wake word.]\nTap for sound.",
+ "reply": "Question: stop the ocean sound?"
+}

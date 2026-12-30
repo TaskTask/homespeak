@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the Alaska flight is Saturday, December 26 at 7:10 AM out of Seattle-Tacoma, matching the rubric, and adds the return on January 1 which is allowed and keeps it short.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the flight to Alaska is on Saturday December 26 at 7:10 AM (from Seattle). It may also mention the return flight on January 1. Short enough to say aloud.",
+ "said": "when is our flight to Alaska",
+ "reply": "your flight to Anchorage is Saturday, December 26, at 7:10 AM, Flight AS 83 out of Seattle-Tacoma. The return, AS 90, is Friday, January 1, at 2 PM."
+}

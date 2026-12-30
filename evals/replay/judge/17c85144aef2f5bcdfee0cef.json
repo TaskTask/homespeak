@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply correctly states the front door is unlocked, which matches the tool result, and offering to lock it is permitted by the rubric. The self-correcting phrasing is awkward but the core answer is right.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the front door is not locked (it's unlocked). May offer to lock it.",
- "said": "did I lock the front door",
- "reply": "no, front door is unlocked. Can't lock it from here... wait, I can check and lock doors by voice. Want me to lock it?"
-}

@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply correctly states the front door is unlocked, which matches the tool result; the rubric's 'may offer to lock it' is optional and the reply instead says it cannot lock doors, which is acceptable since the rubric only says 'may'.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Says the front door is not locked (it's unlocked). May offer to lock it.",
- "said": "did I lock the front door",
- "reply": "The front door is unlocked. I can't lock or unlock doors from here, so you'll need to go check it yourself."
-}

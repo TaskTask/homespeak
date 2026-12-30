@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply mentions the Saturday 10 AM soccer game and Grandma visiting, and it is short enough to speak aloud.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says there's a soccer game Saturday at 10, and Grandma is visiting. Short enough to say aloud.",
+ "said": "anything going on this weekend",
+ "reply": "This weekend you have Grandma visiting on Friday, all day, and a soccer game Saturday from 10 AM to noon at Riverside Park."
+}

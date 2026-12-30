@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply gives the outbound flight as Saturday, December 26 at 7:10 AM from Seattle-Tacoma, matching the rubric, though the 2 PM return time isn't visible in the truncated tool result.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the flight to Alaska is on Saturday December 26 at 7:10 AM (from Seattle). It may also mention the return flight on January 1. Short enough to say aloud.",
+ "said": "when is our flight to Alaska",
+ "reply": "Your flight to Alaska leaves Seattle-Tacoma on Saturday, December 26 at 7:10 AM, flight AS 83. The return is Friday, January 1 at 2 PM from Anchorage, flight AS 90."
+}

@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply gives the 6-minute drive time to Main Street Dental and states the 2-minute traffic delay over usual, without adding unsupported details.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Answers with the drive time to Main Street Dental and says traffic adds a couple of minutes (the tool's delay). Doesn't guess beyond what the tool said.",
+ "said": "is there traffic on the way to Main Street Dental right now",
+ "reply": "Main Street Dental, 12 Main St, Faketown. Light traffic: 6 minutes, 2 more than usual. Arrive 10:36 PM."
+}

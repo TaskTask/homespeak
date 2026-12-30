@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states 3 miles equals 15,840 feet, which matches the rubric (3 \u00d7 5,280 = 15,840).",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says 3 miles is 15,840 feet.",
+ "said": "How many feet are in 3 miles?",
+ "reply": "There are 15,840 feet in 3 miles, since one mile is 5,280 feet."
+}

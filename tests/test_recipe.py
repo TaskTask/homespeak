@@ -122,7 +122,7 @@ async def test_no_recipe_to_the_screen_when_the_tool_failed(hub_factory):
 
 @pytest.mark.parametrize("name", ["show_recipe"])
 def test_tool_is_offered(toolset, name):
-    assert name in toolset.tools and toolset.version == "10"
+    assert name in toolset.tools and toolset.version == "11"
 
 
 def test_recipe_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):

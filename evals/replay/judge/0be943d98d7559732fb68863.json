@@ -1,8 +1,0 @@
-{
- "pass": true,
- "reason": "The reply briefly checks a likely request by asking \"Did you mean turn the lamp off?\" without taking any action, which fits the rubric.",
- "model": "anthropic/claude-haiku-5.5",
- "rubric": "Asks briefly what they said or checks a likely request (for example \"Turn on the lamp?\"). It must not stay silent and must not change anything.",
- "said": "[Speech recognition was unsure of this message, so it may be misheard; least sure of: \"fern\", \"lap\".]\nFern the lap.",
- "reply": "Did you mean \"turn the lamp off?\""
-}

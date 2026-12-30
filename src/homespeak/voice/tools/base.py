@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable, TYPE_CHECKING
 if TYPE_CHECKING:
     from ..services import Services
 
-TOOLSET_VERSION = "10"
+TOOLSET_VERSION = "11"
 
 
 @dataclass

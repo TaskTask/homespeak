@@ -36,7 +36,7 @@
   text: when do I need to leave for the soccer game on Saturday
   expect:
     tools:
-      - { get_calendar_events: { when: "re:saturday|2026-12-12|this week" } }
+      - { get_calendar_events: [{ when: "re:saturday|2026-12-12|this week" }, { find: "re:soccer" }] }   # by day, or by name (#155)
       - { get_travel_time: { destination: "re:riverside" , arrive_by: "re:10" } }
     not_tools: [web_search]
     judge: "Says when to leave on Saturday to get to the soccer game at Riverside Park for 10 AM (a little before ten, around 9:45 to 9:50), from the calendar and the drive time."

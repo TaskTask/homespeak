@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply states the dentist checkup is Tuesday, January 19 at 3:30 PM, matching the rubric and the calendar result.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says the dentist checkup is on Tuesday January 19 at 3:30 PM.",
+ "said": "when's the next dentist appointment",
+ "reply": "Your next dentist checkup is Tuesday, January 19, at 3:30 PM, at Main Street Dental."
+}

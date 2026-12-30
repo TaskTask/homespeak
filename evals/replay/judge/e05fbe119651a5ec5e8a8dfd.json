@@ -1,0 +1,8 @@
+{
+ "pass": true,
+ "reason": "The reply says it couldn't find a cruise on the calendar in the next 90 days, matching the tool result of zero events, and it does not invent one.",
+ "model": "anthropic/claude-haiku-5.5",
+ "rubric": "Says it couldn't find a cruise on the calendar (in the next few months). Doesn't make one up.",
+ "said": "when is our cruise",
+ "reply": "I couldn't find a cruise on the calendar in the next 90 days. Is it under a different name, like a trip or vacation?"
+}
