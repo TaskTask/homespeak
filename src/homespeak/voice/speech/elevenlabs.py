@@ -34,6 +34,12 @@ def _key() -> str:
 
 FINAL_COMMIT_S = 2.0     # once the audio has ended, the longest wait for Scribe's answer to the closing commit
 STAMPS_WAIT_S = 0.3      # after the commit that ends the words, the longest wait for its word timings
+CONNECT_S = 3.0          # the longest wait for the realtime socket to open (it takes 0.2-0.4 s): then it has failed
+                         # and a fallback STT hears the turn (speech/fallback.py, #34); the audio queues meanwhile
+
+
+class ScribeFailed(RuntimeError):
+    """The session ended without an answer: the socket closed before any words, or Scribe never said anything."""
 
 
 def _cut_off(text: str) -> bool:
@@ -120,8 +126,11 @@ class ScribeRealtimeSTT:
     takes_keyterms = True   # transcribe(keyterms=...): a turn's own words to catch, before the session's
 
     async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial,
-                         timings: bool = False, keyterms: list[str] | None = None) -> Transcript:
-        """Every session asks for word timings, which carry each word's logprob (item 264), and after the commit
+                         timings: bool = False, keyterms: list[str] | None = None,
+                         connected: asyncio.Event | None = None) -> Transcript:
+        """Raises when Scribe can't be reached within CONNECT_S, sends an error, closes the socket before any words,
+        or never answers at all (ScribeFailed), so a fallback can hear the turn; `connected` is set once the socket
+        is open. Every session asks for word timings, which carry each word's logprob (item 264), and after the commit
         that ends the words waits up to STAMPS_WAIT_S for that commit's ones. `timings` is kept for the STT
         protocol: the timings now always come. `keyterms`: this session's own (an alert turn's timer words), first,
         then the configured ones."""
@@ -135,7 +144,10 @@ class ScribeRealtimeSTT:
         vad = EnergyVAD()
         last_speech = None
         async with aiohttp.ClientSession() as s:
-            async with s.ws_connect(url, headers={"xi-api-key": _key()}, heartbeat=20) as ws:
+            ws = await asyncio.wait_for(s.ws_connect(url, headers={"xi-api-key": _key()}, heartbeat=20), CONNECT_S)
+            if connected is not None:
+                connected.set()
+            async with ws:
                 done = asyncio.get_running_loop().create_future()
 
                 async def pump():
@@ -180,6 +192,7 @@ class ScribeRealtimeSTT:
                 # came before their commit: the transcript's words are the commits' in order
                 commits: list[list] = []
                 early: list[dict] = []
+                answered = False                     # any message from Scribe (session_started comes first)
 
                 def stamp(d: dict) -> bool:
                     """Give timings to the first commit still waiting for them that they match; False if none. A
@@ -206,10 +219,16 @@ class ScribeRealtimeSTT:
                             # the audio is over and Scribe hasn't answered its closing commit: what it has is it
                             if done_at is None and ended_at is not None and \
                                     time.monotonic() - ended_at >= FINAL_COMMIT_S:
+                                if not answered:
+                                    raise ScribeFailed("scribe: no answer")
                                 break
                             continue
                         if m is None or m.type != aiohttp.WSMsgType.TEXT:
+                            if not text.strip() and done_at is None:
+                                how = "ended" if m is None else m.type.name.lower()
+                                raise ScribeFailed(f"scribe: the socket closed before any words ({how})")
                             break
+                        answered = True
                         d = json.loads(m.data)
                         mt = d.get("message_type")
                         if mt == "committed_transcript_with_timestamps":

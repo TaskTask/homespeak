@@ -25,6 +25,9 @@ RUN homespeak speakers fetch-model --dir /app/models/speaker
 # The wake check's keyword spotter (#81: k2-fsa's zipformer KWS, GigaSpeech, Apache-2.0, about 5 MB kept), each file
 # checked against its pinned SHA-256 (voice/wakecheck.py).
 RUN homespeak wake fetch-model --dir /app/models/wake
+# The speech to text fallback (#34: NVIDIA's Parakeet TDT 0.6B v3, int8, CC-BY-4.0, 671 MB kept), each file checked
+# against its pinned SHA-256 (voice/speech/local.py). Loaded only when Scribe fails: then about 620 MB resident.
+RUN homespeak stt fetch-model --dir /app/models/stt
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example

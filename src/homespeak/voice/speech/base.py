@@ -35,6 +35,8 @@ class Transcript:
     words_end_s: float | None = None        # where the last word ended in the audio sent (s), from the STT's own
                                             # word timings, if it gives them (Scribe realtime does)
     words: list[Word] = field(default_factory=list)     # the words of `text` with their scores, where known
+    engine: str = ""                        # the STT that heard it, when a fallback could have (speech/fallback.py)
+    fallback: str = ""                      # why it wasn't the primary one (Scribe's error, or skipped after one)
 
 
 def mean_logprob(words: list[Word]) -> float | None:

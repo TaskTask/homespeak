@@ -487,8 +487,18 @@ class ChainBrain:
                     await aclose()
         kw: dict[str, Any] = {"keyterms": keyterms} if own else {}
         if timings and getattr(self.stt, "word_timings", False):
-            return await self.stt.transcribe(counted(), partial, timings=True, **kw)
-        return await self.stt.transcribe(counted(), partial, **kw)
+            tr = await self.stt.transcribe(counted(), partial, timings=True, **kw)
+        else:
+            tr = await self.stt.transcribe(counted(), partial, **kw)
+        # the engine that heard it, where a fallback could have (speech/fallback.py, #34): the turn log's meter
+        # names it and why Scribe didn't, and the cost prices that engine (the local one is free)
+        engine = getattr(tr, "engine", "")
+        if isinstance(engine, str) and engine:
+            m["model"] = engine
+            if getattr(tr, "fallback", ""):
+                m["fallback"] = tr.fallback
+                m["keyterms"] = False        # the local engine takes none, so no premium
+        return tr
 
     async def _speak(self, turn: Turn, q: asyncio.Queue, upcoming: Callable[[], str]) -> None:
         """Play what _fetch gets as it comes (the hub paces it to the device)."""

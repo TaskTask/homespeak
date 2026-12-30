@@ -44,6 +44,11 @@ class FakeWS:
             yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(d))
         await asyncio.Event().wait()         # a real socket stays open (heartbeats) after its last message
 
+    def __await__(self):                     # ws_connect(...) is awaited (its CONNECT_S timeout)
+        async def opened():
+            return self
+        return opened().__await__()
+
     async def __aenter__(self):
         return self
 

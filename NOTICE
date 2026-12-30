@@ -113,6 +113,11 @@ The Homespeak image includes, for speaker recognition (src/homespeak/voice/speak
   (sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, https://github.com/k2-fsa/sherpa-onnx), licensed under the
   Apache License, Version 2.0, used for the wake word's second check. It is not in this repository: the image build
   downloads it and checks the archive's and each kept file's SHA-256.
+- NVIDIA's Parakeet TDT 0.6B v3 speech recognition model (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), as
+  exported to ONNX and quantized to int8 by the k2-fsa project (sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8), licensed
+  under the Creative Commons Attribution 4.0 International License (CC BY 4.0), used unmodified as the speech to text
+  fallback when Scribe can't be reached (src/homespeak/voice/speech/local.py). It is not in this repository: the
+  image build downloads it and checks the archive's and each kept file's SHA-256.
 The speaker eval's audio (evals/speakers/) is synthetic, made with espeak-ng's formant synthesis
 (tools/make_speaker_fixtures.py); it holds no recording of anyone's voice.
 
