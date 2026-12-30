@@ -162,15 +162,23 @@ STOP_WORDS = {"the", "our", "my", "your", "a", "an", "to", "for", "of", "and", "
               "event", "events", "appointment", "next", "upcoming"}
 
 
-def _stem(w: str) -> str:
-    """A word without its plural ending: parties -> party, classes -> class, buses -> bus, flights -> flight."""
-    if len(w) > 4 and w.endswith("ies"):
-        return w[:-3] + "y"
-    if len(w) > 4 and w.endswith("es") and w[:-2].endswith(("ss", "s", "x", "z", "ch", "sh")):
-        return w[:-2]
-    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
-        return w[:-1]
-    return w
+NOT_PLURAL = {"news", "bus", "gas", "series", "species", "glasses", "christmas", "always", "us", "yes", "this", "plus",
+              "lens", "physics", "tennis", "chess", "class", "address", "business", "dress"}
+
+
+def _forms(w: str) -> set[str]:
+    """A word and what it is without a plural ending, any of which may be meant: movies -> movie, parties ->
+    party, classes -> class, flights -> flight. Words that only look plural (NOT_PLURAL) stay as they are."""
+    out = {w}
+    if w in NOT_PLURAL or len(w) < 4:
+        return out
+    if w.endswith("s") and not w.endswith("ss"):
+        out.add(w[:-1])
+    if w.endswith("es"):
+        out.add(w[:-2])
+    if w.endswith("ies"):
+        out.add(w[:-3] + "y")
+    return out
 
 
 def _words(text: str) -> list[str]:
@@ -180,19 +188,19 @@ def _words(text: str) -> list[str]:
 
 def find_words(find: str) -> list[str]:
     """The words of `find` to look for in titles: lower case, no punctuation, filler or one- and two-letter words
-    (but numbers), without a plural ending."""
+    (but numbers)."""
     words = [w.removesuffix("'s") for w in _words(find)]
-    return [_stem(w) for w in words if w not in STOP_WORDS and (len(w) > 2 or w.isdigit())]
+    return [w for w in words if w not in STOP_WORDS and (len(w) > 2 or w.isdigit())]
 
 
 def matching(events: list[dict[str, Any]], words: list[str]) -> tuple[list[dict[str, Any]], int]:
     """The events whose title or place has any of `words` (whole words, plural or not), in time order, and how
     many more matched: past MAX_EVENTS, the ones with the most of the words are kept (the earliest of a tie)."""
-    want = set(words)
+    want = [_forms(w) for w in words]
     scored = []
     for e in events:
-        have = {_stem(w.removesuffix("'s")) for w in _words(e["title"] + " " + e.get("where", ""))}
-        n = len(want & have)
+        have = [_forms(w.removesuffix("'s")) for w in _words(e["title"] + " " + e.get("where", ""))]
+        n = sum(any(f & h for h in have) for f in want)
         if n:
             scored.append((n, e))
     more = max(0, len(scored) - MAX_EVENTS)

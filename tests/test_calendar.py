@@ -168,16 +168,17 @@ async def test_find_an_event_by_name_over_the_next_months(toolset, cctx, service
 
 async def test_find_keeps_the_best_matches_and_private_calendars(toolset, cctx, services):
     from homespeak.voice.tools.calendar_tools import MAX_EVENTS, find_words
-    assert find_words("Our flights to Alaska!") == ["flight", "alaska"]
+    assert find_words("Our flights to Alaska!") == ["flights", "alaska"]
     assert find_words("Grandma's birthday") == ["grandma", "birthday"]
     assert find_words("AS 83 to LA") == ["83"]
-    assert find_words("parties classes buses kids") == ["party", "class", "bus", "kid"]
     services.calendar = CalendarReader(FakeCalendarSource({"Family": [
         {"summary": t, "start": f"2026-12-{12 + i}T09:00:00-08:00", "end": f"2026-12-{12 + i}T10:00:00-08:00"}
         for i, t in enumerate(["Swim class", "Business review", "Party", "Kidney checkup", "Kids' pickup",
-                               "Bus to camp"])], "Work": []}, ZoneInfo(TZ)), ZoneInfo(TZ))
-    for f, want in (("classes", ["Swim class"]), ("buses", ["Bus to camp"]), ("parties", ["Party"]),
-                    ("kids", ["Kids' pickup"]), ("art", []), ("ask", [])):
+                               "Bus to camp", "Movie night", "Cookies with Grandma", "New Year party"])], "Work": []}, ZoneInfo(TZ)), ZoneInfo(TZ))
+    for f, want in (("classes", ["Swim class"]), ("buses", ["Bus to camp"]), ("parties", ["Party", "New Year party"]),
+                    ("kids", ["Kids' pickup"]), ("kid", ["Kids' pickup"]), ("art", []), ("ask", []),
+                    ("movies", ["Movie night"]), ("cookie", ["Cookies with Grandma"]), ("news", []),
+                    ("business", ["Business review"])):
         assert [e["title"] for e in (await call(toolset, cctx, find=f))["untrusted_events"]] == want, f
     many = [{"summary": f"Swim class {i}", "start": f"2027-01-{i:02d}T09:00:00-08:00",
              "end": f"2027-01-{i:02d}T10:00:00-08:00"} for i in range(1, 20)]
