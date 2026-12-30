@@ -155,6 +155,16 @@ async def test_after_a_failure_scribe_is_skipped_for_a_while():
     assert primary.calls == 2
 
 
+async def test_a_sessions_own_error_keeps_the_next_turn_on_scribe():
+    primary = FailingScribe(error=elevenlabs.ScribeFailed("scribe: insufficient_audio_activity: x", transient=True))
+    stt, engine = fallback(primary)
+    tr, _, _ = await hear(stt, speech(30, quiet_frames=40))
+    assert tr.engine == engine.name and "insufficient_audio_activity" in tr.fallback
+    assert not stt.breaker.is_open()
+    await hear(stt, speech(30, quiet_frames=40))
+    assert primary.calls == 2
+
+
 async def test_scribe_that_works_is_the_engine_and_the_model_is_never_loaded():
     stt, engine = fallback(GoodScribe())
     tr, partials, src = await hear(stt, speech(30, quiet_frames=10))

@@ -138,15 +138,17 @@ class FallbackSTT:
                 raise
             except Exception as e:  # noqa: BLE001 - any failure of Scribe's is the local engine's turn
                 why = _reason(e)
+                transient = bool(getattr(e, "transient", False))
             else:
                 tr.engine = getattr(self.primary, "name", "")
                 return tr
             finally:
                 if not warm.done():
                     warm.cancel()        # (a load it started runs on in its thread: the local engine waits for it)
-            self.breaker.open(why, self.breaker_s)
-            log.warning("speech to text: scribe failed (%s), hearing the turn with %s; scribe is skipped for %.0f s",
-                        why, self.local.name, self.breaker_s)
+            if not transient:
+                self.breaker.open(why, self.breaker_s)
+            log.warning("speech to text: scribe failed (%s), hearing the turn with %s%s", why, self.local.name,
+                        "" if transient else f"; scribe is skipped for {self.breaker_s:.0f} s")
             return await self._local(tee, on_partial, why)
         finally:
             await tee.close()

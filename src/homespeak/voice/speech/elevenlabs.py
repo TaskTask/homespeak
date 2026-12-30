@@ -38,8 +38,23 @@ CONNECT_S = 3.0          # the longest wait for the realtime socket to open (it 
                          # and a fallback STT hears the turn (speech/fallback.py, #34); the audio queues meanwhile
 
 
+# Scribe's error messages (its realtime event reference, read Dec 30 2026): each comes just before it closes the
+# socket. Only some end in "error"; any message type ending in "error" counts too.
+ERRORS = frozenset({"auth_error", "quota_exceeded", "transcriber_error", "input_error", "invalid_request", "error",
+                    "commit_throttled", "unaccepted_terms", "rate_limited", "queue_overflow", "resource_exhausted",
+                    "session_time_limit_exceeded", "chunk_size_exceeded", "insufficient_audio_activity"})
+# ... of which these are about this session alone, not Scribe being down: the next turn still tries it
+SESSION_ERRORS = frozenset({"insufficient_audio_activity", "session_time_limit_exceeded", "chunk_size_exceeded",
+                            "commit_throttled"})
+
+
 class ScribeFailed(RuntimeError):
-    """The session ended without an answer: the socket closed before any words, or Scribe never said anything."""
+    """The session ended without the words: Scribe sent an error, the socket closed before any words, or Scribe
+    never said anything. `transient`: about this session only (SESSION_ERRORS), so a fallback keeps trying Scribe."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def _cut_off(text: str) -> bool:
@@ -267,8 +282,9 @@ class ScribeRealtimeSTT:
                                 await on_partial(text)   # words were heard: the hub keeps listening for the rest
                             if sender.done():
                                 break
-                        elif mt and mt.endswith("error"):
-                            raise RuntimeError(f"scribe: {d}")
+                        elif mt and (mt in ERRORS or mt.endswith("error")):
+                            raise ScribeFailed(f"scribe: {mt}: {str(d.get('error') or '')[:160]}",
+                                               transient=mt in SESSION_ERRORS)
                 finally:
                     if not done.done():
                         done.set_result(True)
