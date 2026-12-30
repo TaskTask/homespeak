@@ -31,6 +31,10 @@ RUN homespeak stt fetch-model --dir /app/models/stt
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example
+# The text evals' cases and pretend house, for Run evals on the agent page (#2, D150); not the replay cache
+COPY evals/cases ./evals/cases
+COPY evals/ha ./evals/ha
+COPY evals/house ./evals/house
 COPY sounds/LICENSES.md ./sounds/LICENSES.md
 COPY --from=sounds /src/build/sounds ./build/sounds
 # The image's tag (sha-xxxxxxx, from CI), so a bug report says which build the server runs (voice/bugreport/)

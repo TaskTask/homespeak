@@ -554,6 +554,9 @@ The web app is HTTPS with the voice certificate (self-signed): check its pin, no
 | `POST api/agents` `{name, copy_from}` | a new agent, a copy of another |
 | `PUT api/agents/<name>` `{settings, persona}` | save an agent (checked the same way; 422 with the reason if refused), then the voice engine reloads between turns |
 | `DELETE api/agents/<name>` | delete one (not the default, not one in use) |
+| `GET api/agents/<name>/evals` | the eval run going now (any agent's; one at a time), why this agent's last run didn't finish if it didn't, whether there's an OpenRouter key, and this agent's runs from the page, newest first: save (`history`), passed, ran, must-pass failures, cost, report link (#2, D150) |
+| `POST api/agents/<name>/evals` | start a text eval run against the agent as saved: live answers through OpenRouter, about $0.15. 202, 409 while a run is going, 422 with no OpenRouter key; never a scoped token (403) |
+| `GET api/agents/<name>/evals/<run>` | that run's HTML report |
 | `GET api/history?path=agents/rocky.` | saves, newest first, with diffs |
 | `POST api/history/<id>/restore` | put that save's files back |
 | `GET api/devices` | devices.yaml (`devices`), normalized `logical_devices` (merging legacy paired voice+display entries), agents, voice & screen engine status |

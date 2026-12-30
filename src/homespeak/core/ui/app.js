@@ -13,6 +13,7 @@ import { mountVoiceAccess } from "./voiceaccess.js";
 import { anyUnsaved, clearUnsaved, saveControls, setUnsaved } from "./unsaved.js";
 import { restartText } from "./restart.js";
 import { mountConversations } from "./conversations.js";
+import { historyEvals, mountAgentEvals } from "./agentevals.js";
 import { SECTIONS, mountCost, mountMonthly, oldRoute, sectionOf } from "./reports.js";
 
 // An agent's form is redrawn from the server when you pick another agent or leave the page: ask first when it has
@@ -705,6 +706,7 @@ function agentForm(a, options, ttsCatalog) {
         controls.set(false);
         setUnsaved(`agent:${a.name}`, false);
         toast(reloadNote(r));
+        if (!(r.saved && r.saved.unchanged)) state.evalsOffer = a.name;     // the evals panel offers a run (#2)
         showAgents();
       }
       catch (x) { toast(x.message, true); }
@@ -724,7 +726,11 @@ function agentForm(a, options, ttsCatalog) {
       catch (x) { toast(x.message, true); }
     } }, "Delete");
   const hist = h("div", {}, h("p", { class: "muted" }, "Loading history…"));
-  loadHistory(hist, `agents/${a.name}.`);
+  const histEvals = historyEvals(h);
+  const evalsPanel = mountAgentEvals({ h, api, toast, name: a.name, justSaved: state.evalsOffer === a.name,
+                                       onRuns: histEvals.fill });
+  state.evalsOffer = null;
+  loadHistory(hist, `agents/${a.name}.`, histEvals.decorate);
   const el = h("div", {},
     h("div", { class: "panel" },
       h("div", { class: "panel-head" },
@@ -768,6 +774,7 @@ function agentForm(a, options, ttsCatalog) {
         h("thead", {}, h("tr", {}, h("th", {}, "Event"), h("th", {}, "Text"))),
         h("tbody", {}, lineRows)),
       h("div", { class: "actions" }, controls.render(), del)),
+    evalsPanel,
     h("div", { class: "panel" }, h("h2", {}, "History"), hist));
   const markDirty = (e) => {
     if (e.target === sampleInput || e.target.closest?.(".voice-preview")) return;
@@ -786,12 +793,13 @@ function agentForm(a, options, ttsCatalog) {
   };
 }
 
-async function loadHistory(box, prefix) {
+// `decorate(entry)`, if given, adds to an entry's summary line (the agent page: its evals run, #2).
+async function loadHistory(box, prefix, decorate = null) {
   try {
     const { history } = await api("GET", `api/history?path=${encodeURIComponent(prefix)}`);
     if (!history.length) { box.replaceChildren(h("p", { class: "muted" }, "No saves yet.")); return; }
     box.replaceChildren(...history.map((e) => h("details", {},
-      h("summary", {}, `${e.when.replace("T", " ").replace("Z", " UTC")} · ${e.who} · ${e.what}`),
+      h("summary", {}, `${e.when.replace("T", " ").replace("Z", " UTC")} · ${e.who} · ${e.what}`, decorate ? decorate(e) : ""),
       Object.entries(e.diff).map(([p, d]) => diffBlock(d || `${p}: no change in text`)),
       h("div", { class: "actions" }, h("button", { onclick: async () => {
           if (!await ask({ title: "Restore this version?", text: "The current one stays in the history.", ok: "Restore" })) return;
