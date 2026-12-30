@@ -18,6 +18,8 @@ def save_run(out: Path, run_id: str, meta: dict[str, Any], summary: dict[str, An
     d.mkdir(parents=True, exist_ok=True)
     data = {"run": run_id, "meta": meta, "summary": summary, "results": [asdict(r) for r in results]}
     (d / "results.json").write_text(json.dumps(data, indent=1))
+    # the run without its per-case results, so a list of runs (the agent page, #2) needn't read every case
+    (d / "summary.json").write_text(json.dumps({k: data[k] for k in ("run", "meta", "summary")}, indent=1))
     md = markdown(run_id, meta, summary, results)
     for label, other in compare or []:
         md += f"\n## Compared with the {label}\n\n```\n{diff(other, data)}\n```\n"

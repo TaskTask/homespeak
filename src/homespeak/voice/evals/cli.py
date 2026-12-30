@@ -7,6 +7,8 @@
   voice-eval run --cases 'sounds*' --replay           a subset, cached model answers only (no keys)
   voice-eval run --text-only --replay                 what CI runs: answers and judge verdicts from evals/replay
   voice-eval run --text-only --agent rocky            as another voice agent (#27): its persona around the same base
+  voice-eval run --text-only --live --agent-file CONFIG/agents/nova.yaml
+                                                      an agent from a config directory, as the page runs it (#2)
   voice-eval diff RUN_A RUN_B
   voice-eval baseline RUN                             keep RUN as the baseline every later run is compared to
   voice-eval capture TURN_ID                          print a case skeleton from a logged turn
@@ -25,6 +27,7 @@ import os
 import sys
 from pathlib import Path
 
+from ..agents import Agent, AgentError
 from ..config import load_config
 from ..ha.entities import EntityFile
 from ..ha.snapshot import Snapshot
@@ -50,6 +53,28 @@ def add_extra_devices(snap: Snapshot, ef: EntityFile, path: str | None) -> tuple
     return snap, ef.merged(EntityFile.parse(yaml.safe_dump(data["entities"])))
 
 
+def load_agent_file(path: Path, brains: dict) -> tuple[Agent, str]:
+    """An agent as the web page saves it (agents/<name>.yaml, its persona <name>.md beside it), to answer in the
+    evals' house instead of that house's own agents. Its brain is kept only when the house has one by that name (the
+    house's brain answers otherwise, and for a realtime brain, which the second value says); its llm overrides (model, effort) are kept."""
+    import yaml
+    from ..agents import AgentError, _agent
+    data = yaml.safe_load(path.read_text()) or {}
+    if not isinstance(data, dict):
+        raise AgentError(f"{path.name}: must be a mapping")
+    data = {**data, "persona": str(path.with_suffix(".md"))}
+    note = ""
+    if data.get("brain") and data["brain"] not in brains:
+        note = f"its brain {data['brain']!r} isn't one of the evals' brains, so the house brain answers"
+        data.pop("brain")
+    elif data.get("brain") and brains[data["brain"]].get("kind") not in ("chain", "text"):
+        note = f"its brain {data['brain']!r} is realtime, which the text evals don't run, so the house brain answers"
+        data.pop("brain")
+    agent = _agent(path.stem, data, Path, brains)
+    agent.persona_text = agent.persona_path.read_text()
+    return agent, note
+
+
 def load_fixtures(path: str | None) -> dict:
     if not path or not Path(path).exists():
         return {}
@@ -65,6 +90,10 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("run")
     r.add_argument("--brain", help="comma-separated brain names (default: the live brain)")
     r.add_argument("--agent", help="the voice agent whose prompt answers (default: voice.yaml's agent:, i.e. default)")
+    r.add_argument("--agent-file", help="an agent from a config directory (agents/<name>.yaml, persona <name>.md "
+                   "beside it) answers, in place of the house's agent of that name")
+    r.add_argument("--meta", action="append", default=[], metavar="KEY=VALUE",
+                   help="kept in the run's meta (the web page: source=page, history=<save id>)")
     r.add_argument("--cases", help="comma-separated globs on case id or file, or tags")
     r.add_argument("--dir", default="evals/cases")
     r.add_argument("--snapshot", default="evals/ha/snapshot.json")
@@ -122,6 +151,16 @@ def main(argv: list[str] | None = None) -> None:
               f"\n  # heard: {t.heard!r}\n  # reply: {t.reply!r}\n  expect:\n    tools: {calls}")
         return
 
+    agent_brain = None
+    if args.agent_file:
+        try:
+            a, note = load_agent_file(Path(args.agent_file), cfg.brains)
+        except (OSError, ValueError, AgentError) as e:
+            sys.exit(f"agent file {args.agent_file}: {e}")
+        if note:
+            print(f"{a.name}: {note}")
+        cfg.agents.agents[a.name] = a
+        args.agent, agent_brain = a.name, a.brain
     if args.agent:
         if args.agent not in cfg.agents.agents:
             sys.exit(f"no agent {args.agent!r} (agents: {', '.join(cfg.agents.agents)})")
@@ -148,7 +187,13 @@ def main(argv: list[str] | None = None) -> None:
                      judge=Judge(Path(args.replay_dir) / "judge", mode, judge_model),
                      ha_data=load_fixtures(args.ha_fixtures))
     worst = 0
-    for brain in (args.brain or cfg.brain).split(","):
+    extra_meta = {}
+    for kv in args.meta:
+        k, sep, v = kv.partition("=")
+        if not sep or not k.strip():
+            sys.exit(f"--meta {kv!r}: expected KEY=VALUE")
+        extra_meta[k.strip()] = v.strip()
+    for brain in (args.brain or agent_brain or cfg.brain).split(","):
         brain = brain.strip()
         results = asyncio.run(run(ctx, cases, brain, args.concurrency))
         s = summarize(results)
@@ -158,7 +203,7 @@ def main(argv: list[str] | None = None) -> None:
         meta = {"brain": label, "agent": agent, "models": b.get("llm", {}).get("model") or b.get("model"),
                 "prompt_hash": cfg.prompt_hash, "entities_hash": ctx.entity_file.text_hash,
                 "llm_mode": ctx.llm_mode, "search": args.search, "speech": args.speech, "say_all": args.say_all,
-                "cases": len(cases), "judge_model": judge_model}
+                "cases": len(cases), "judge_model": judge_model, **extra_meta}
         run_id = new_run_id(label)
         compare = []
         prev = previous_run(out, label)

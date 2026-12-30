@@ -116,7 +116,6 @@ Dec 17 2026:
 
 - Verify the nightly backup covers the server's config and data
 - A DNS name for the voice host
-- Run the text evals from the agent page on save
 - Phase 2.5: screen protocol 2 (live on voice_dev; left: the bedroom and the lab wall; [plan](docs/screen-protocol-2.md))
 - Voice board firmware: play the wake sound from `config.wake_sound` (added Dec 18 2026)
 - The Raspberry Pi screen (item 279, #177 to #183, [plan](docs/plans/2026-12-23-raspberry-pi-display.md)): the frame Pi
@@ -367,8 +366,12 @@ tts: { vendor: elevenlabs, voice: 21m00Tcm4TlvDq8ikWAM, model: eleven_v4_turbo,
 `devices.yaml` gives the default agent and each device's own. After a change on the page, `/healthz` on the voice
 engine shows `agent` and `device_agents`; turn records name the brain as `rocky/chain-haiku`. An agent's voice
 replaces the chain brains' voice for it (theirs is the fallback); realtime brains keep their own. Wake words are
-the devices' own. A new persona should pass the text evals in its voice (`voice-eval run --text-only --live --agent
-NAME` with the persona in `evals/house` and `prompts/agents`): the house and safety cases must still pass.
+the devices' own. A new persona should pass the text evals in its voice: the house and safety cases must still pass.
+The agent's page has **Run evals** (#2, D145, **not live**), offered right after a save. It runs every text case
+against the agent as saved, with live answers through OpenRouter in the evals' pretend house. That takes a few
+minutes and costs about $0.15. The report is linked beside the history entry it ran against. From a checkout it is
+`voice-eval run --text-only --live --agent-file CONFIG/agents/NAME.yaml`, or `--agent NAME` for a persona in
+`evals/house` and `prompts/agents`.
 
 ## Testing
 

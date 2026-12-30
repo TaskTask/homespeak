@@ -234,6 +234,8 @@ class Core:
         self._pending: set[asyncio.Task] = set()
         self.previews = PreviewCache()
         self.preview_limit = PreviewLimit()
+        from .evals_api import AgentEvals
+        self.evals = AgentEvals(self)          # Run evals on the agent page (#2)
 
     # ------------------------------------------------------------------ the voice engine
     async def _control(self, method: str, path: str, timeout: float) -> dict[str, Any]:
@@ -2027,6 +2029,7 @@ class Core:
         IntegrationsAPI(self).routes(r)
         from .mcp_api import McpAPI
         McpAPI(self).routes(r)
+        self.evals.routes(r)
         return app
 
 
