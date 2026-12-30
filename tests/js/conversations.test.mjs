@@ -18,6 +18,12 @@ test("a report a bug turn links its issue and the turn it reported (#160)", () =
   assert.equal(bugReport(r({ ok: true, duplicate: true, number: 150, url: "" })).duplicate, true);
   assert.equal(bugReport(r({ ok: false, not_set_up: true })), null);
   assert.equal(bugReport(turn({})), null);
+  // "report a bug" drafts (no number) and "yes" posts it as file_bug (D145): the link is on the yes turn
+  assert.equal(bugReport(r({ ok: true, draft: true, title: "Voice: bug", body: "..." })), null);
+  const yes = turn({ tool_calls: [{ name: "file_bug", args: {}, result: { ok: true, number: 151,
+    url: "https://github.com/TaskTask/homespeak/issues/151", reported_turn: "t0" } }] });
+  assert.equal(bugReport(yes).number, 151);
+  assert.equal(bugReport(turn({ tool_calls: [{ name: "cancel_bug", args: {}, result: { ok: true, dropped: true } }] })), null);
 });
 
 test("a turn that worked has no problems", () => {

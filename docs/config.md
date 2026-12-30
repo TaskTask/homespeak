@@ -313,8 +313,8 @@ mcp:
 
 **"Report a bug"** (`bug_reports:` in voice.yaml; optional; #160, decision D123): saying "report a bug", "file a
 bug" or "that was wrong, report it" to any voice device, with or without what went wrong ("report a bug: it played
-the wrong sound"), files an issue on GitHub about the turn before it on that device, and the device says "Filed bug
-150." The hub hears the words before the model, so it works when the model is what broke. Off until
+the wrong sound"), drafts an issue on GitHub about the turn before it on that device and asks "Should I file it on
+GitHub?" Only "yes" (or "file it", "go ahead") posts it, and the device says "Filed bug 150." (D145). The hub hears the words before the model, so it works when the model is what broke. Off until
 `GITHUB_ISSUES_TOKEN` is set ("Bug reports aren't set up yet. Add GitHub under Settings, Integrations."): add it
 under Settings > Integrations > Add integration > Bug reports > GitHub.
 
@@ -348,11 +348,17 @@ bug_reports:               # all optional; these are the defaults (false turns i
   description (as the title), what was heard and said, the error text and whole log lines, cleaned the same way;
   tool arguments and results still never go. Anything spoken is made inert markdown: no @mentions, #references,
   links, images or HTML.
+- **Nothing is posted without a yes (D145):** the draft is the issue exactly as it would go (title and body, in the
+  report turn's `report_bug` result on the Conversations page), kept for that device only. The next thing said there
+  answers it: "yes", "file it", "send it", "go ahead" post that draft (`file_bug`); "no", "don't file it", "never
+  mind", "cancel" drop it ("OK, I won't file it.", `cancel_bug`); anything else drops it unposted and goes on as a
+  new request, so a later "yes" meant for something else can't file it. Any "no" word wins ("no, file it" drops it).
+  A draft not answered within three minutes goes too. A typed turn can't answer it.
 - **Limits:** at most `per_hour` and `per_day` attempts; a failed one counts, and one cut short by a barge-in still
   finishes and counts. The same turn or description within `dedupe_minutes` answers "Already filed as bug N."
-- **The full detail** stays in the turn log: the report turn's `report_bug` result has the issue link, the reported
-  turn's id and the log lines (secrets stripped only). The Conversations page (signed in only) shows "Filed bug #150
-  about turn ..." on that turn, linked to the issue.
+- **The full detail** stays in the turn log: the report turn's `report_bug` result has the draft, the reported turn's
+  id and the log lines (secrets stripped only); the "yes" turn's `file_bug` result has the issue link. The
+  Conversations page (signed in only) shows "Filed bug #150 about turn ..." on that turn, linked to the issue.
 - **The token:** `GITHUB_ISSUES_TOKEN`, pasted under Settings > Integrations > GitHub (saved in the secrets store,
   write-only: the page shows only that it is set) or set in the server's environment (which wins, and then can't be
   replaced or removed from the page). A fine-grained token for that one repository with Issues read and write and

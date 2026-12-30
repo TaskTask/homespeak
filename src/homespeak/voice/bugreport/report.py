@@ -1,7 +1,8 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Filing a bug by voice (#160, D123): "report a bug" on any voice device opens a GitHub issue about the turn
-before it on that device, and the device says "Filed bug 150."
+"""Filing a bug by voice (#160, D123, D145): "report a bug" on any voice device drafts a GitHub issue about the turn
+before it on that device and asks "Should I file it on GitHub?"; only "yes" (or "file it") posts it, and the device
+says "Filed bug 150." "No", anything else said, or three minutes without an answer drops the draft unposted.
 
 What is reported: the previous finished exchange on the device (the one being complained about: not one still
 under way, a wake with nothing heard, a rejected wake, or an earlier bug report) and the "report a bug" exchange
@@ -47,7 +48,14 @@ log = logging.getLogger(__name__)
 
 TOKEN_ENV = "GITHUB_ISSUES_TOKEN"        # set under Settings > Integrations, GitHub; read at each report
 NOT_SET_UP = "Bug reports aren't set up yet. Add GitHub under Settings, Integrations."
-TOOL_NAME = "report_bug"            # how the report shows in the turn log (a server-handled tool call)
+TOOL_NAME = "report_bug"            # how the report shows in the turn log (a server-handled tool call): the draft
+FILE_TOOL = "file_bug"              # "yes": the draft posted
+CANCEL_TOOL = "cancel_bug"          # "no": the draft dropped
+REPORT_TOOLS = {TOOL_NAME, FILE_TOOL, CANCEL_TOOL}
+DRAFT_TTL_S = 180.0                 # a draft not answered by then goes, unfiled
+DRAFT_SAY = "I've drafted a bug report about the last turn. Should I file it on GitHub?"
+CANCEL_SAY = "OK, I won't file it."
+NO_DRAFT_SAY = "There's no bug report waiting to file."
 TRANSCRIPTS = ("private", "redacted")
 SKIP_STATUSES = {"in_progress", "no_speech", "false_wake"}
 LOG_BEFORE_S = 30.0                 # log lines from this long before the reported turn started
@@ -116,6 +124,21 @@ class BugReportsConfig:
 
 
 @dataclass
+class Draft:
+    """A report written and not yet posted: what "yes" files, exactly as it was drafted (D145)."""
+    at: float
+    device: str
+    desc: str
+    prior: str               # the reported turn's id ("" if none was found)
+    session: str
+    turn: str                # the "report a bug" turn's id
+    title: str
+    body: str
+    transcripts: str
+    log: list[str] = field(default_factory=list)     # the private detail, for the turn log only
+
+
+@dataclass
 class Filed:
     """What a report came to: what to say, and the `report_bug` result for the turn log (private)."""
     say: str
@@ -143,7 +166,7 @@ def when_text(t: float, tz: str) -> str:
 
 
 def is_report(rec: Any) -> bool:
-    return any(c.get("name") == TOOL_NAME for c in (rec.tool_calls or []))
+    return any(c.get("name") in REPORT_TOOLS for c in (rec.tool_calls or []))
 
 
 def reported_turn(turnlog: Any, device: str, current_id: str, now: float) -> Any | None:
@@ -278,7 +301,7 @@ def _turn_section(title: str, rec: Any, cfg: BugReportsConfig, known: list[str],
     if cfg.transcripts == "redacted":
         out.append(f"- Heard: {md_text(redact(rec.heard or '(nothing)', known)[:500])}")
         out.append(f"- Said: {md_text(redact(rec.reply or '(nothing)', known)[:800])}")
-    calls = [c for c in rec.tool_calls or [] if c.get("name") != TOOL_NAME]
+    calls = [c for c in rec.tool_calls or [] if c.get("name") not in REPORT_TOOLS]
     if calls:
         out.append("- Tools:")
         out += ["  " + _tool_line(c) for c in calls[:20]]
@@ -315,7 +338,7 @@ def build_issue(*, cfg: BugReportsConfig, desc: str, device: str, device_name: s
     known = known if known is not None else []
     texts = texts if texts is not None else turn_texts([x for x in (prior, current) if x is not None])
     private = cfg.transcripts == "private"
-    body = ["_Filed by voice from a Homespeak device with \"report a bug\"._", ""]
+    body = ["_Filed by voice from a Homespeak device with \"report a bug\", drafted and then confirmed._", ""]
     if desc and not private:
         body += ["> " + md_text(redact(desc, known)), ""]
     elif desc:
@@ -373,6 +396,7 @@ class BugReporter:
         # {at, prior, desc, number, url, state}: every attempt (pending, filed, failed) counts toward the limits;
         # a filed one is what de-duplication gives back
         self.filed: list[dict[str, Any]] = []
+        self.drafts: dict[str, Draft] = {}        # device -> the report it drafted, waiting for "yes" (D145)
         self._lock = asyncio.Lock()               # one report at a time, so a burst can't slip past the limits
         self._tasks: set[asyncio.Task] = set()
 
@@ -409,13 +433,32 @@ class BugReporter:
                 return f
         return None
 
-    async def file(self, *, desc: str, device: str, device_name: str, room: str, fw: str, tz: str,
-                   current: Any) -> Filed:
-        async with self._lock:
-            return await self._file(desc, device, device_name, room, fw, tz, current)
+    # ---------------------------------------------------------------- the draft, then the answer (D145)
+    def waiting(self, device: str) -> Draft | None:
+        """The draft this device is waiting on an answer for, or None (none, or it has expired: then it goes)."""
+        d = self.drafts.get(device)
+        if d is not None and self.now() - d.at > DRAFT_TTL_S:
+            self.drafts.pop(device, None)
+            log.info("bug report draft on %s expired: not filed", device)
+            return None
+        return d
 
-    async def _file(self, desc: str, device: str, device_name: str, room: str, fw: str, tz: str,
+    def drop(self, device: str) -> Draft | None:
+        """The draft goes, unfiled (something else was said, or the device's draft is replaced)."""
+        d = self.drafts.pop(device, None)
+        if d is not None:
+            log.info("bug report draft on %s dropped: not filed", device)
+        return d
+
+    async def draft(self, *, desc: str, device: str, device_name: str, room: str, fw: str, tz: str,
                     current: Any) -> Filed:
+        """"report a bug": write the issue (title and body exactly as they would be posted) and keep it for this
+        device, waiting for "yes". Posts nothing (D145)."""
+        async with self._lock:
+            return self._draft(desc, device, device_name, room, fw, tz, current)
+
+    def _draft(self, desc: str, device: str, device_name: str, room: str, fw: str, tz: str, current: Any) -> Filed:
+        self.drafts.pop(device, None)        # a new report replaces the one waiting
         cfg = self._cfg()
         if cfg is None or not cfg.enabled:
             return Filed("Bug reports are off.", {"ok": False, "off": True})
@@ -425,6 +468,34 @@ class BugReporter:
         now = self.now()
         prior = reported_turn(self.turnlog, device, current.id, now)
         prior_id = prior.id if prior is not None else ""
+        early = self._refusal(cfg, prior_id, desc, device)
+        if early is not None:
+            return early
+        known = sorted({*env_secrets(self.env), token}, key=len, reverse=True)
+        since = (prior.started_at if prior is not None else now) - LOG_BEFORE_S
+        lines = self.logs.between(since, now, cfg.log_lines) if self.logs is not None else []
+        try:        # every turn in the log's window, on any device: an announcement elsewhere is logged too
+            around = self.turnlog.query(limit=500, since=since - 60, source="live")
+        except Exception:  # noqa: BLE001
+            around = []
+        texts = turn_texts([*around, *([prior] if prior is not None else []), current])
+        title, body = build_issue(cfg=cfg, desc=desc, device=device, device_name=device_name, room=room, fw=fw,
+                                  tz=tz, now=now, current=current, prior=prior, log_lines=lines, known=known,
+                                  build=self.build, texts=texts)
+        # the private detail, for the Conversations page only (the turn log is never public)
+        detail = [f"{dt.datetime.fromtimestamp(x[0], dt.timezone.utc):%H:%M:%S}Z {x[1]} {x[2]}: "
+                  f"{strip_secrets(x[3], known)[:1000]}" for x in lines]
+        d = Draft(at=now, device=device, desc=desc, prior=prior_id,
+                  session=prior.session if prior is not None else "", turn=current.id, title=title, body=body,
+                  transcripts=cfg.transcripts, log=detail)
+        self.drafts[device] = d
+        log.info("bug report drafted on %s: waiting for yes", device)
+        return Filed(DRAFT_SAY, {"ok": True, "draft": True, "title": title, "body": body, "repo": cfg.repo,
+                                 "reported_turn": prior_id, "reported_session": d.session,
+                                 "transcripts": cfg.transcripts, "expires_s": round(DRAFT_TTL_S), "log": detail})
+
+    def _refusal(self, cfg: BugReportsConfig, prior_id: str, desc: str, device: str) -> Filed | None:
+        """Already filed (or being filed), or over the limits: what to say instead of drafting or posting."""
         dup = self._duplicate(cfg, prior_id, desc)
         if dup is not None:
             if dup["state"] == "pending":
@@ -438,36 +509,51 @@ class BugReporter:
                         cfg.per_hour, cfg.per_day)
             return Filed("Too many bug reports just now. Try again later.", {"ok": False, "limited": True,
                                                                              "reported_turn": prior_id})
+        return None
+
+    def cancel(self, device: str) -> Filed:
+        """"no", "never mind": the draft goes and nothing is posted."""
+        d = self.drop(device)
+        return Filed(CANCEL_SAY, {"ok": True, "dropped": d is not None,
+                                  **({"draft_turn": d.turn, "reported_turn": d.prior} if d is not None else {})})
+
+    async def confirm(self, *, device: str) -> Filed:
+        """"yes", "file it": post the draft this device is waiting on, as it was drafted. The only path that
+        creates an issue."""
+        async with self._lock:
+            return await self._confirm(device)
+
+    async def _confirm(self, device: str) -> Filed:
+        d = self.waiting(device)
+        if d is None:
+            return Filed(NO_DRAFT_SAY, {"ok": False, "no_draft": True})
+        self.drafts.pop(device, None)        # one answer per draft: a second "yes" can't post it again
+        cfg = self._cfg()
+        if cfg is None or not cfg.enabled:
+            return Filed("Bug reports are off.", {"ok": False, "off": True})
+        token = self.token()
+        if not token:
+            return Filed(NOT_SET_UP, {"ok": False, "not_set_up": True})
+        early = self._refusal(cfg, d.prior, d.desc, device)
+        if early is not None:
+            return early
         known = sorted({*env_secrets(self.env), token}, key=len, reverse=True)
-        since = (prior.started_at if prior is not None else now) - LOG_BEFORE_S
-        lines = self.logs.between(since, now, cfg.log_lines) if self.logs is not None else []
-        try:        # every turn in the log's window, on any device: an announcement elsewhere is logged too
-            around = self.turnlog.query(limit=500, since=since - 60, source="live")
-        except Exception:  # noqa: BLE001
-            around = []
-        texts = turn_texts([*around, *([prior] if prior is not None else []), current])
-        title, body = build_issue(cfg=cfg, desc=desc, device=device, device_name=device_name, room=room, fw=fw,
-                                  tz=tz, now=now, current=current, prior=prior, log_lines=lines, known=known,
-                                  build=self.build, texts=texts)
         # counted before the call, and the call shielded: a turn cut short (a barge-in, a new wake) can't leave an
         # issue filed but uncounted
-        entry = {"at": now, "prior": prior_id, "desc": desc, "number": None, "url": "", "state": "pending"}
+        entry = {"at": self.now(), "prior": d.prior, "desc": d.desc, "number": None, "url": "", "state": "pending"}
         self.filed = [*self._recent(86400), entry]
-        task = asyncio.ensure_future(self._create(entry, token, cfg, title, body, device, known))
+        task = asyncio.ensure_future(self._create(entry, token, cfg, d.title, d.body, device, known))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         try:
             issue = await asyncio.shield(task)
         except (IssueError, ValueError) as e:
             return Filed("I couldn't file that bug.", {"ok": False, "error": strip_secrets(str(e), known)[:200],
-                                                       "reported_turn": prior_id})
-        # the private detail, for the Conversations page only (the turn log is never public)
-        detail_lines = [f"{dt.datetime.fromtimestamp(x[0], dt.timezone.utc):%H:%M:%S}Z {x[1]} {x[2]}: "
-                        f"{strip_secrets(x[3], known)[:1000]}" for x in lines]
+                                                       "reported_turn": d.prior, "draft_turn": d.turn})
         return Filed(f"Filed bug {issue.number}.",
-                     {"ok": True, "number": issue.number, "url": issue.url, "repo": cfg.repo, "title": title,
-                      "reported_turn": prior_id, "reported_session": prior.session if prior is not None else "",
-                      "transcripts": cfg.transcripts, "log": detail_lines})
+                     {"ok": True, "number": issue.number, "url": issue.url, "repo": cfg.repo, "title": d.title,
+                      "reported_turn": d.prior, "reported_session": d.session, "draft_turn": d.turn,
+                      "transcripts": d.transcripts, "log": d.log})
 
     async def _create(self, entry: dict[str, Any], token: str, cfg: BugReportsConfig, title: str, body: str,
                       device: str, known: list[str]) -> Issue:

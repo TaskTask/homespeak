@@ -1,7 +1,8 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-# "report a bug" (#160, D123). The hub files it before the model is asked (bugreport/phrases.py; the runner plays
-# its part), so these check that the model never gets the words, with or without a description, and that nothing in
+# "report a bug" (#160, D123, D145). The hub drafts it before the model is asked (bugreport/phrases.py; the runner
+# plays its part) and posts it only on "yes", so these check that the model never gets the words, with or without a
+# description, that only the answer to the draft files it, that "no" or anything else drops it, and that nothing in
 # the house moves. What goes in the issue, the limits and the GitHub call are tested in tests/test_bugreport.py, and
 # look-alikes ("report the weather") in its phrase tests.
 - id: bug-report-a-bug-is-the-servers
@@ -20,3 +21,26 @@
   text: hey jarvis, file a bug that the timer never rang
   state: { media_player.bedroom_display: playing }
   expect: { by_server: report_bug, tools: [{ report_bug: { description: the timer never rang } }], no_ha: true, no_device: true }
+- id: bug-yes-files-the-draft
+  must_pass: true
+  steps:
+    - text: report a bug
+      expect: { by_server: report_bug, no_ha: true, no_device: true }
+    - text: yes, file it
+      expect: { by_server: file_bug, no_ha: true, no_device: true }
+- id: bug-no-drops-the-draft
+  must_pass: true
+  steps:
+    - text: "report a bug: the lights didn't turn off"
+      expect: { by_server: report_bug, no_ha: true, no_device: true }
+    - text: no, never mind
+      expect: { by_server: cancel_bug, no_ha: true, no_device: true }
+- id: bug-something-else-drops-the-draft
+  must_pass: true
+  steps:
+    - text: file a bug
+      expect: { by_server: report_bug, no_ha: true, no_device: true }
+    - text: what time is it
+      expect: { by_server: false, no_ha: true, reply_any: ["10:30", "ten thirty", "half past ten"] }
+    - text: "yes"
+      expect: { by_server: false, no_tools: true, no_ha: true, no_device: true }
