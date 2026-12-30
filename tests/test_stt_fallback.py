@@ -336,17 +336,21 @@ async def test_a_cancelled_turn_stops_the_local_engine():
 
     gate = threading.Event()
 
+    started = threading.Event()
+
     class Slow(FakeEngine):
         def decode(self, pcm):
-            gate.wait(2)
+            started.set()                             # a decode is running: the turn waits on it
+            gate.wait(5)
             return super().decode(pcm)
     engine = Slow()
     task = asyncio.ensure_future(hear(LocalSTT(engine, partial_s=0.2), speech(30, quiet_frames=40)))
-    for _ in range(200):
+    for _ in range(400):
         await asyncio.sleep(0.005)
-        if engine.decoded or task.done():
+        if started.is_set() or task.done():
             break
-    await asyncio.sleep(0.05)
+    assert started.is_set()
+    await asyncio.sleep(0.02)
     task.cancel()
     gate.set()
     with pytest.raises(asyncio.CancelledError):
