@@ -25,8 +25,17 @@ from .base import Tool, ToolContext, mark_gated
 
 log = logging.getLogger(__name__)
 
-WHEN = ["today", "tonight", "tomorrow", *WEEKDAYS, "this week", "next"]
+WHEN = ["today", "tonight", "tomorrow", *WEEKDAYS, "this weekend", "this week", "next week", "next"]
 MAX_EVENTS = 12
+FIND_DAYS = 90                    # how far ahead `find` looks for an event by name (#155)
+WEEKS = ("this week", "next week")              # summed up the routine way (week())
+# Other ways to say a `when` (#156): the model said "week" for "the next week", and got an error
+ALIASES = {**{w: "this week" for w in ("week", "the week", "the next week", "coming week", "the coming week",
+                                         "this coming week", "next 7 days", "next seven days", "the next 7 days",
+                                         "the next seven days", "7 days", "seven days", "next few days")},
+           **{w: "this weekend" for w in ("weekend", "the weekend", "this coming weekend", "coming weekend")},
+           "the next week or so": "this week", "this evening": "tonight", "tomorrow's": "tomorrow",
+           **{f"{p} {d}": d for d in WEEKDAYS for p in ("this", "on", "this coming")}}
 NO_CALENDAR = "I can't reach the calendar right now."
 
 
@@ -34,8 +43,15 @@ def _time(t: dt.datetime) -> str:
     return say_clock(t.hour, t.minute)
 
 
+def normalize(when: str) -> str:
+    """`when` in the words window() knows: lower case, single spaces, an alias (ALIASES) replaced."""
+    w = " ".join(when.lower().replace("_", " ").split())
+    w = w.removeprefix("for ").removeprefix("over ")
+    return ALIASES.get(w, w)
+
+
 def window(when: str, now: dt.datetime) -> tuple[dt.datetime, dt.datetime, str] | None:
-    """The span to read for `when`, and how to name it."""
+    """The span to read for `when` (normalized), and how to name it."""
     day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if when == "today":
         return day0, day0 + dt.timedelta(days=1), "today"
@@ -46,8 +62,14 @@ def window(when: str, now: dt.datetime) -> tuple[dt.datetime, dt.datetime, str] 
     if when in WEEKDAYS:
         d = day0 + dt.timedelta(days=(WEEKDAYS.index(when) - now.weekday()) % 7)
         return d, d + dt.timedelta(days=1), d.strftime("%A %B %-d")
+    if when == "this weekend":                  # Saturday and Sunday; on Sunday, just today
+        sat = day0 + dt.timedelta(days=(5 - now.weekday()) % 7 if now.weekday() != 6 else -1)
+        return max(sat, day0), sat + dt.timedelta(days=2), "this weekend"
     if when == "this week":
         return day0, day0 + dt.timedelta(days=7), "the next 7 days"
+    if when == "next week":                     # the calendar week after this one, Monday to Sunday
+        mon = day0 + dt.timedelta(days=7 - now.weekday())
+        return mon, mon + dt.timedelta(days=7), "next week"
     if when == "next":
         return now, now + dt.timedelta(days=14), "coming up"
     try:
@@ -113,9 +135,15 @@ async def read_events(ctx: ToolContext, start: dt.datetime, end: dt.datetime, on
     return out, failed
 
 
-def describe(ev: dict[str, Any], now: dt.datetime, several_days: bool) -> dict[str, Any]:
+def describe(ev: dict[str, Any], now: dt.datetime, several_days: bool, dated: bool = False) -> dict[str, Any]:
     d: dict[str, Any] = {"title": ev["title"], "calendar": ev["calendar"]}
-    if several_days or ev["start"].date() != now.date():
+    if dated:                                   # weeks or months away: the weekday alone isn't enough
+        d["day"] = ev["start"].strftime("%A %B %-d")
+        if ev["start"].date() == now.date():
+            d["today"] = True
+        if ev["all_day"] and (ev["end"] - ev["start"]) > dt.timedelta(days=1):
+            d["last_day"] = (ev["end"] - dt.timedelta(seconds=1)).strftime("%A %B %-d")
+    elif several_days or ev["start"].date() != now.date():
         d["day"] = ev["start"].strftime("%A")
     if ev["all_day"]:
         d["all_day"] = True
@@ -127,6 +155,32 @@ def describe(ev: dict[str, Any], now: dt.datetime, several_days: bool) -> dict[s
     if "where" in ev:
         d["where"] = ev["where"]
     return d
+
+
+STOP_WORDS = {"the", "our", "my", "your", "a", "an", "to", "for", "of", "and", "with", "on", "at", "in", "is", "when",
+              "event", "events", "appointment", "next", "upcoming"}
+
+
+def find_words(find: str) -> list[str]:
+    """The words of `find` to look for in titles: lower case, no punctuation or filler, a plural 's' dropped."""
+    words = "".join(c if c.isalnum() or c == "'" else " " for c in find.lower()).replace("'s ", " ").split()
+    words = [w.strip("'") for w in words if w.strip("'") not in STOP_WORDS]
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words if w]
+
+
+def matching(events: list[dict[str, Any]], words: list[str]) -> list[dict[str, Any]]:
+    """The events whose title or place has any of `words` in it, in time order; if there are too many, the ones
+    with the most of the words."""
+    scored = []
+    for e in events:
+        text = (e["title"] + " " + e.get("where", "")).lower()
+        n = sum(w in text for w in words)
+        if n:
+            scored.append((n, e))
+    if len(scored) > MAX_EVENTS:
+        keep = {id(e) for _, e in sorted(scored, key=lambda x: -x[0])[:MAX_EVENTS]}
+        scored = [(n, e) for n, e in scored if id(e) in keep]
+    return [e for _, e in scored]
 
 
 def routine(ev: dict[str, Any], repeats: dict[str, int]) -> bool:
@@ -168,17 +222,30 @@ WEEK_NOTE = ("Only the notable events are in untrusted_events; the routine, repe
              "briefly that it's a quiet week, just the usual.")
 
 
+FIND_NOTE = (f"These are the events in the next {FIND_DAYS} days whose title or place has a word of find in it. "
+             "Answer with the one that was asked about: its day (and date if it isn't this week) and time. If none "
+             f"is it, or count is 0, say you couldn't find it on the calendar in the next {FIND_DAYS} days.")
+
+
 async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     svc = ctx.services
     if not svc.features.calendars:
         return {"error": "No calendars are set up for voice."}
-    when = str(args.get("when") or "today").strip().lower()
     tz = ZoneInfo(svc.timezone)
     now = dt.datetime.fromtimestamp(svc.now(), tz)
-    w = window(when, now)
-    if w is None:
-        return {"error": f"when must be one of {WHEN} or a date YYYY-MM-DD"}
-    start, end, label = w
+    find = " ".join(str(args.get("find") or "").split())[:80]
+    words = find_words(find)
+    if find and not words:
+        return {"error": "find needs a word from the event's title, like 'flight' or 'dentist'"}
+    if words:                                   # an event by name, over the next months (#155); `when` is ignored
+        when = "find"
+        start, end, label = now, now + dt.timedelta(days=FIND_DAYS), f"the next {FIND_DAYS} days"
+    else:
+        when = normalize(str(args.get("when") or "today"))
+        w = window(when, now)
+        if w is None:
+            return {"error": f"when must be one of {WHEN} or a date YYYY-MM-DD"}
+        start, end, label = w
     only = str(args.get("calendar") or "").strip()
     wanted = named(svc.features, only)
     if only and not wanted:
@@ -200,7 +267,11 @@ async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[st
         events = [e for e in events if e["end"] > now and not e["all_day"]][:3]
     several = (end - start) > dt.timedelta(days=1, hours=4)
     out: dict[str, Any] = {"span": label}
-    if when == "this week":
+    if when == "find":
+        events = matching(events, words)
+        out.update({"find": find, "count": len(events),
+                    "untrusted_events": [describe(e, now, True, dated=True) for e in events]})
+    elif when in WEEKS:
         out.update(week(events, now))
     else:
         out.update({"count": len(events),
@@ -218,8 +289,10 @@ async def get_calendar_events(args: dict[str, Any], ctx: ToolContext) -> dict[st
                    "Answer briefly: times and titles, all-day events first; skip events that are over unless "
                    "asked; name the calendar only when it helps. Private calendars that weren't read: mention "
                    "them only if asked, or if nothing else is on.")
-    if when == "this week":
+    if when in WEEKS:
         out["note"] += " " + WEEK_NOTE
+    if when == "find":
+        out["note"] += " " + FIND_NOTE
     return out
 
 
@@ -227,8 +300,12 @@ def tools() -> list[Tool]:
     return [Tool(
         "get_calendar_events",
         "Read the household's calendars (read-only): 'what's on tomorrow?', 'when is my first meeting?', 'anything "
-        "on Saturday?', 'what's next?'. when: today, tonight, tomorrow, a weekday, 'this week', 'next' (the next "
-        "few events), or a date YYYY-MM-DD. calendar: part of a calendar's name, only when the user names one.",
-        {"type": "object", "properties": {"when": {"type": "string"}, "calendar": {"type": "string"}},
-         "required": ["when"], "additionalProperties": False},
+        "on Saturday?', 'what's next?'. when: today, tonight, tomorrow, a weekday, 'this weekend', 'this week' (the "
+        "next 7 days: also 'the next week'), 'next week' (Monday to Sunday), 'next' (the next few timed events), or "
+        "a date YYYY-MM-DD. find: a word or two from one event's title, to look for it over the next "
+        f"{FIND_DAYS} days ('when is our flight?' is find: 'flight'; 'when's the dentist?' is find: 'dentist'); "
+        "when isn't needed with find. calendar: part of a calendar's name, only when the user names one.",
+        {"type": "object", "properties": {"when": {"type": "string"}, "find": {"type": "string"},
+                                          "calendar": {"type": "string"}},
+         "additionalProperties": False},
         get_calendar_events)]

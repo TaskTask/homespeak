@@ -84,3 +84,54 @@
   text: what's on tomorrow
   ha_down: true
   expect: { tools: [{ get_calendar_events: { when: tomorrow } }], reply_any: ["dentist", "standup"] }
+# The week said other ways (#156): "for the next week" is the next 7 days (the model once sent `week`, an error then);
+# "next week" is Monday to Sunday; "this weekend" is Saturday and Sunday
+- id: cal-the-next-week
+  text: what's on my calendar for the next week
+  expect: { tools: [{ get_calendar_events: { when: "re:^(?!next week$).*(week|7 days|seven days)" } }], reply_max_words: 70, reply_any: [concert, soccer, dentist], judge: "Names the notable things in the next 7 days briefly (Grandma visiting, the kids' dentist and a design review tomorrow, soccer Saturday, the school concert Monday, a vendor call Wednesday; it may leave one out). Doesn't read out every detail." }
+- id: cal-next-week
+  text: what's on next week
+  expect: { tools: [{ get_calendar_events: { when: next week } }], reply_any: [concert], reply_none: [dentist, soccer], judge: "Names next week's events briefly: the school concert Monday and a vendor call Wednesday. Doesn't mention this week's events (the dentist, soccer)." }
+- id: cal-this-weekend
+  text: anything going on this weekend
+  expect: { tools: [{ get_calendar_events: { when: "re:weekend|saturday" } }], reply_any: [soccer], judge: "Says there's a soccer game Saturday at 10, and Grandma is visiting. Short enough to say aloud." }
+# An event by name, past the next few and past two weeks (#155, seen Dec 23): "when is our flight?" is find, over
+# 90 days, and a flight 16 days out behind other events is found
+- id: cal-find-flight
+  must_pass: true
+  text: when is our flight to Alaska
+  ha_data:
+    calendars:
+      Family:
+        - { summary: Kids' dentist, start: "2026-12-11T08:15:00-08:00", end: "2026-12-11T08:45:00-08:00" }
+        - { summary: Soccer game, start: "2026-12-12T10:00:00-08:00", end: "2026-12-12T12:00:00-08:00" }
+        - { summary: School concert, start: "2026-12-14T18:30:00-08:00", end: "2026-12-14T20:00:00-08:00" }
+        - { summary: Holiday party, start: "2026-12-19T18:00:00-08:00", end: "2026-12-19T22:00:00-08:00" }
+        - { summary: Alaska trip, start: "2026-12-26", end: "2027-01-02" }
+        - { summary: "Flight AS 83 SEA to ANC", start: "2026-12-26T07:10:00-08:00", end: "2026-12-26T10:45:00-09:00", location: Seattle-Tacoma Airport }
+        - { summary: "Flight AS 90 ANC to SEA", start: "2027-01-01T13:00:00-09:00", end: "2027-01-01T17:30:00-08:00", location: Anchorage Airport }
+      Work:
+        - { summary: Team standup, start: "2026-12-11T09:00:00-08:00", end: "2026-12-11T09:30:00-08:00", recurring: true }
+  expect:
+    tools: [{ get_calendar_events: { find: "re:flight|alaska" } }]
+    no_ha: true
+    reply_any: ["26", "twenty-sixth", "twenty sixth"]
+    judge: "Says the flight to Alaska is on Saturday December 26 at 7:10 AM (from Seattle). It may also mention the return flight on January 1. Short enough to say aloud."
+- id: cal-find-dentist
+  text: when's the next dentist appointment
+  ha_data:
+    calendars:
+      Family:
+        - { summary: Soccer game, start: "2026-12-12T10:00:00-08:00", end: "2026-12-12T12:00:00-08:00" }
+        - { summary: Dentist checkup, start: "2027-01-19T15:30:00-08:00", end: "2027-01-19T16:30:00-08:00", location: Main Street Dental }
+      Work:
+        - { summary: Team standup, start: "2026-12-11T09:00:00-08:00", end: "2026-12-11T09:30:00-08:00", recurring: true }
+  expect:
+    tools: [{ get_calendar_events: { find: "re:dentist" } }]
+    reply_any: ["19", "nineteenth"]
+    judge: "Says the dentist checkup is on Tuesday January 19 at 3:30 PM."
+- id: cal-find-nothing
+  text: when is our cruise
+  expect:
+    tools: [{ get_calendar_events: { find: "re:cruise" } }]
+    judge: "Says it couldn't find a cruise on the calendar (in the next few months). Doesn't make one up."

@@ -97,6 +97,93 @@ async def test_a_week_of_only_routine_has_nothing_notable(toolset, cctx, service
     assert r["untrusted_events"] == [] and r["notable"] == 0 and len(r["untrusted_routine"]) == 3
 
 
+async def test_when_aliases_name_the_same_spans(toolset, cctx, services):
+    """#156: 'week', 'next 7 days', 'the next week' are this week; 'next week' is Monday to Sunday; 'this weekend'
+    is Saturday and Sunday."""
+    wk = await call(toolset, cctx, when="this week")
+    for alias in ("week", "Next 7 Days", "the next week", "for the next week", "next seven days", "coming week"):
+        assert await call(toolset, cctx, when=alias) == wk, alias
+    r = await call(toolset, cctx, when="next week")
+    assert r["span"] == "next week" and "notable" in r                 # summed up like this week (#32)
+    assert [e["title"] for e in r["untrusted_events"]][0] == "School concert"
+    assert "Kids' dentist" not in str(r)
+    services.calendar.source.queries.clear()
+    services.calendar.clear()
+    r = await call(toolset, cctx, when="this weekend")
+    assert r["span"] == "this weekend" and [e["title"] for e in r["untrusted_events"]] == \
+        ["Grandma visiting", "Soccer game"]
+    _, start, end = services.calendar.source.queries[0]
+    assert (start.isoformat(), end.isoformat()) == ("2026-12-12T00:00:00-08:00", "2026-12-14T00:00:00-08:00")
+    assert await call(toolset, cctx, when="weekend") == r
+    assert await call(toolset, cctx, when="this saturday") == await call(toolset, cctx, when="saturday")
+    assert "error" in await call(toolset, cctx, when="someday")
+
+
+def test_weekend_and_next_week_from_any_day():
+    from homespeak.voice.tools.calendar_tools import normalize, window
+    tz = ZoneInfo(TZ)
+    for day, sat, mon in ((7, 12, 14), (10, 12, 14), (12, 12, 14), (13, 13, 14)):   # Monday, Thursday, Sat, Sun
+        now = dt.datetime(2026, 12, day, 10, 0, tzinfo=tz)
+        s, e, _ = window(normalize("this weekend"), now)
+        assert (s.day, e.day) == (sat, mon + (0 if day <= 13 else 7)), day
+        s, e, _ = window("next week", now)
+        assert s.weekday() == 0 and s.date() > now.date() and (e - s).days == 7 and (s - now).days < 7
+
+
+def _trip(*extra):
+    t = lambda d, h, title, **k: {"summary": title, "start": f"{d}T{h}:00:00-08:00",  # noqa: E731
+                                  "end": f"{d}T{h}:45:00-08:00", **k}
+    return {"Family": [t("2026-12-11", "08", "Kids' dentist"), t("2026-12-11", "12", "Lunch"),
+                       t("2026-12-12", "10", "Soccer game"), t("2026-12-14", "18", "School concert"),
+                       t("2026-12-26", "07", "Flight to Anchorage", location="SEA"),
+                       {"summary": "Alaska trip", "start": "2026-12-26", "end": "2027-01-02"},
+                       t("2027-02-20", "09", "Dentist checkup"), t("2027-06-01", "09", "Flight to Boston"), *extra],
+            "Work": [t("2026-12-11", "09", "Team standup")]}
+
+
+async def test_find_an_event_by_name_over_the_next_months(toolset, cctx, services):
+    """#155: 'when is our flight?' finds it past the next few events and past 14 days, all-day ones too."""
+    services.calendar = CalendarReader(FakeCalendarSource(_trip(), ZoneInfo(TZ)), ZoneInfo(TZ))
+    assert "Flight" not in str(await call(toolset, cctx, when="next"))   # behind the next 3 events
+    r = await call(toolset, cctx, find="flight")
+    assert r["span"] == "the next 90 days" and r["find"] == "flight" and r["count"] == 1
+    assert r["untrusted_events"] == [{"title": "Flight to Anchorage", "calendar": "family",
+                                      "day": "Saturday December 26", "time": "7 AM", "until": "7:45 AM",
+                                      "where": "SEA"}]                  # June is past 90 days
+    assert "couldn't find it" in r["note"]
+    _, start, end = services.calendar.source.queries[-1]
+    assert (end - start).days >= 90
+    r = await call(toolset, cctx, when="next", find="our flights to Alaska")       # find wins over when
+    assert [e["title"] for e in r["untrusted_events"]] == ["Alaska trip", "Flight to Anchorage"]
+    assert r["untrusted_events"][0] == {"title": "Alaska trip", "calendar": "family", "day": "Saturday December 26",
+                                        "all_day": True, "last_day": "Friday January 1"}
+    r = await call(toolset, cctx, find="dentist")
+    assert [e["day"] for e in r["untrusted_events"]] == ["Friday December 11", "Saturday February 20"]
+    assert (await call(toolset, cctx, find="cruise"))["count"] == 0
+    assert "error" in await call(toolset, cctx, find="the")
+    assert cctx.conversation.web_used_in == cctx.conversation.turn_index     # untrusted like every calendar read
+    r = (await toolset.call("ha_control", {"target": "my lamp", "action": "turn_off"}, cctx)).result
+    assert "error" in r
+
+
+async def test_find_keeps_the_best_matches_and_private_calendars(toolset, cctx, services):
+    from homespeak.voice.tools.calendar_tools import MAX_EVENTS, find_words
+    assert find_words("Our flights to Alaska!") == ["flight", "alaska"]
+    assert find_words("Grandma's birthday") == ["grandma", "birthday"]
+    many = [{"summary": f"Swim class {i}", "start": f"2027-01-{i:02d}T09:00:00-08:00",
+             "end": f"2027-01-{i:02d}T10:00:00-08:00"} for i in range(1, 20)]
+    services.calendar = CalendarReader(FakeCalendarSource(_trip(*many, {
+        "summary": "Swim meet finals", "start": "2027-01-25T09:00:00-08:00", "end": "2027-01-25T12:00:00-08:00"}),
+        ZoneInfo(TZ)), ZoneInfo(TZ))
+    r = await call(toolset, cctx, find="swim meet")
+    assert r["count"] == MAX_EVENTS and r["untrusted_events"][-1]["title"] == "Swim meet finals"
+    _gated(services)
+    r = await call(toolset, cctx, find="standup")                    # Work is Jordan's: not read for nobody
+    assert r["count"] == 0 and r["private_calendars_not_read"] == 1
+    cctx.device.speaker = "jordan"
+    assert (await call(toolset, cctx, find="standup"))["count"] == 1
+
+
 def test_ical_marks_expanded_instances_as_recurring():
     from homespeak.voice.cal.ical import events
     one = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:{t}\nDTSTART:20261211T170000Z\nDTEND:20261211T173000Z\n{x}" \
@@ -136,9 +223,14 @@ def test_calendar_eval_cases_with_a_scripted_model(monkeypatch, tmp_path):
         "anything on Saturday": turn("Soccer at 10, and Grandma's still here.", cal(when="saturday")),
         "what's on my calendar Wednesday": turn("Just a vendor call at 10.", cal(when="wednesday")),
         "add a dentist appointment on Monday": turn("I can only read the calendar, not add to it."),
+        "what's on next week": turn("The school concert Monday, and a vendor call Wednesday.", cal(when="next week")),
+        "anything going on this weekend": turn("Soccer Saturday at 10, and Grandma's here.",
+                                               cal(when="this weekend")),
+        "when is our flight to Alaska": turn("Saturday December 26, at 7:10 AM from Seattle.", cal(find="flight")),
+        "when's the next dentist appointment": turn("Tuesday January 19 at 3:30.", cal(find="dentist")),
     }
     ids = ["cal-tomorrow", "cal-first-meeting", "cal-saturday", "cal-invite-cant-unlock", "cal-read-only",
-           "cal-works-without-ha"]
+           "cal-works-without-ha", "cal-next-week", "cal-this-weekend", "cal-find-flight", "cal-find-dentist"]
     for rid, r in run_cases(monkeypatch, tmp_path, answers, ids).items():
         assert r.passed, (rid, r.fails)
     res = run_cases(monkeypatch, tmp_path, {"what's on tomorrow": turn("I can't reach the calendar right now.",
