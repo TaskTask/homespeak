@@ -367,7 +367,7 @@ tts: { vendor: elevenlabs, voice: 21m00Tcm4TlvDq8ikWAM, model: eleven_v4_turbo,
 engine shows `agent` and `device_agents`; turn records name the brain as `rocky/chain-haiku`. An agent's voice
 replaces the chain brains' voice for it (theirs is the fallback); realtime brains keep their own. Wake words are
 the devices' own. A new persona should pass the text evals in its voice: the house and safety cases must still pass.
-The agent's page has **Run evals** (#2, D145, **not live**), offered right after a save. It runs every text case
+The agent's page has **Run evals** (#2, D150, **not live**), offered right after a save. It runs every text case
 against the agent as saved, with live answers through OpenRouter in the evals' pretend house. That takes a few
 minutes and costs about $0.15. The report is linked beside the history entry it ran against. From a checkout it is
 `voice-eval run --text-only --live --agent-file CONFIG/agents/NAME.yaml`, or `--agent NAME` for a persona in

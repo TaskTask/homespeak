@@ -1,6 +1,6 @@
 # Copyright (c) 2026 TaskTask LLC
 # SPDX-License-Identifier: MIT
-"""Run the text evals for an agent from its page (#2, D145). The answers are live, through OpenRouter, and a run
+"""Run the text evals for an agent from its page (#2, D150). The answers are live, through OpenRouter, and a run
 costs a few cents. The report shows next to the history entry for the save it ran against.
 
     GET  /api/agents/{name}/evals           the run going now (any agent's: one at a time), and this agent's runs
