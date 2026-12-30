@@ -170,6 +170,10 @@ async def test_find_keeps_the_best_matches_and_private_calendars(toolset, cctx, 
     from homespeak.voice.tools.calendar_tools import MAX_EVENTS, find_words
     assert find_words("Our flights to Alaska!") == ["flight", "alaska"]
     assert find_words("Grandma's birthday") == ["grandma", "birthday"]
+    assert find_words("AS 83 to LA") == ["83"]
+    services.calendar = CalendarReader(FakeCalendarSource(_trip(), ZoneInfo(TZ)), ZoneInfo(TZ))
+    assert (await call(toolset, cctx, find="ask"))["count"] == 0           # a word's start, not inside "Alaska"
+    assert (await call(toolset, cctx, find="anch"))["count"] == 1
     many = [{"summary": f"Swim class {i}", "start": f"2027-01-{i:02d}T09:00:00-08:00",
              "end": f"2027-01-{i:02d}T10:00:00-08:00"} for i in range(1, 20)]
     services.calendar = CalendarReader(FakeCalendarSource(_trip(*many, {

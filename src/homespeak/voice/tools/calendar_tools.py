@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -162,19 +163,22 @@ STOP_WORDS = {"the", "our", "my", "your", "a", "an", "to", "for", "of", "and", "
 
 
 def find_words(find: str) -> list[str]:
-    """The words of `find` to look for in titles: lower case, no punctuation or filler, a plural 's' dropped."""
-    words = "".join(c if c.isalnum() or c == "'" else " " for c in find.lower()).replace("'s ", " ").split()
-    words = [w.strip("'") for w in words if w.strip("'") not in STOP_WORDS]
-    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words if w]
+    """The words of `find` to look for in titles: lower case, no punctuation, filler or one- and two-letter words
+    (but numbers), a plural 's' dropped."""
+    words = "".join(c if c.isalnum() or c == "'" else " " for c in find.lower() + " ").replace("'s ", " ").split()
+    words = [w.strip("'") for w in words]
+    words = [w for w in words if w not in STOP_WORDS and (len(w) > 2 or w.isdigit())]
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
 
 def matching(events: list[dict[str, Any]], words: list[str]) -> list[dict[str, Any]]:
-    """The events whose title or place has any of `words` in it, in time order; if there are too many, the ones
-    with the most of the words."""
+    """The events whose title or place has a word starting with any of `words`, in time order; if there are too
+    many, the ones with the most of the words."""
+    pats = [re.compile(r"\b" + re.escape(w), re.I) for w in words]
     scored = []
     for e in events:
-        text = (e["title"] + " " + e.get("where", "")).lower()
-        n = sum(w in text for w in words)
+        text = e["title"] + " " + e.get("where", "")
+        n = sum(bool(p.search(text)) for p in pats)
         if n:
             scored.append((n, e))
     if len(scored) > MAX_EVENTS:
