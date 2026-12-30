@@ -38,9 +38,10 @@ const LATENCIES = [
 ];
 
 // The issue a "report a bug" turn filed (#160, voice/bugreport/): {number, url, duplicate, reported, session}, or
-// null. The link is shown only when it is an https address on github.com.
+// null. "report a bug" drafts it (report_bug) and "yes" posts it (file_bug, D145); a draft already filed answers with
+// its number. The link is shown only when it is an https address on github.com.
 export function bugReport(t) {
-  const c = (t.tool_calls || []).find((x) => x.name === "report_bug" && x.result && x.result.number);
+  const c = (t.tool_calls || []).find((x) => (x.name === "report_bug" || x.name === "file_bug") && x.result && x.result.number);
   if (!c) return null;
   const r = c.result;
   let url = "";

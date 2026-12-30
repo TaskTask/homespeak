@@ -30,7 +30,7 @@ from ..cars.fake import FakeGarage
 from ..config import Config
 from ..devices.context import describe_now
 from ..devices.endings import closes_screen, closes_timer_view, ending
-from ..bugreport.phrases import bug_command
+from ..bugreport.phrases import bug_command, draft_answer
 from ..speakers.commands import voice_command
 from ..ha.home import Home
 from ..travel.fake import FAKE_HOME, FakeTravel
@@ -467,16 +467,28 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             screen["views"].add(view)
     services.show_view = show_view
 
+    bug_draft = {"waiting": False}       # a "report a bug" draft waiting for its answer on the device (D145)
+
     async def server_handles(text: str, turn_id: str) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
         """What the hub does itself with these words before the model is asked (devices/hub.py, _exchange; keep
         the two in step): "got it" while an alert is up on its screen, "stop"/"snooze" while something rings, "close"/"done" while the screen holds a recipe or the timer view,
         "report a bug" (#160), "learn my voice" and "who am I?" (speaker recognition: what is said next depends on the voice, so a text
         eval checks only that the server takes them), and the endings ("stop listening", "never mind", a bare
         "stop"). None: the model gets them."""
+        bug = bug_command(text)
         ringing = timers.ringing(case.device)
         ends = ending(text)
         acks = to_acknowledge(list(reversed(alerts.active()))) \
             if not ringing and is_ack_phrase(text) and dev_cfg.screen else []
+        # a draft waits for "yes" or "no"; anything else said drops it, and while something rings or an alert is up
+        # the words are the ring's or the alert's (D145)
+        answer = (draft_answer(text) if bug_draft["waiting"] and bug is None and not ringing and not acks
+                  and not (stops_a_ring_elsewhere(text) and timers.ringing()) else None)
+        bug_draft["waiting"] = False
+        if answer == "file":     # "yes": the hub posts the draft (tests/test_bugreport.py covers the posting)
+            return "file_bug", {}, {"ok": True, "number": 150}
+        if answer == "drop":
+            return "cancel_bug", {}, {"ok": True, "dropped": True}
         if acks:
             return "dismiss_alert", {}, {"ok": True, "dismissed": [
                 e.title for e in await alerts.close([e.id for e in acks], "acked", by=case.device)]}
@@ -495,9 +507,9 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
             if snoozing:
                 return "snooze_alarm", {}, {"ok": True, "snoozed": [t.name for t in await snooze(timers, case.device)]}
             return "stop_timer_alert", {}, {"ok": True, "stopped": [t.name for t in await timers.dismiss(case.device)]}
-        bug = bug_command(text)
-        if bug is not None:      # "report a bug": the hub files it (bugreport/; tests/test_bugreport.py covers the filing)
-            return "report_bug", ({"description": bug} if bug else {}), {"ok": True}
+        if bug is not None:      # "report a bug": the hub drafts it and asks before posting (bugreport/)
+            bug_draft["waiting"] = True
+            return "report_bug", ({"description": bug} if bug else {}), {"ok": True, "draft": True}
         cmd = voice_command(text)
         if cmd is not None:
             return ("who_am_i" if cmd[0] == "who" else "learn_voice"), ({"name": cmd[1]} if cmd[1] else {}), \
