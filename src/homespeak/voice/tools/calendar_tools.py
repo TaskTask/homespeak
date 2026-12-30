@@ -246,7 +246,7 @@ WEEK_NOTE = ("Only the notable events are in untrusted_events; the routine, repe
              "(title and how many times). Name each notable one once, briefly, with its day, and the time only when "
              "it helps; then sum up the routine ones in one short phrase at the end, with no days or times (e.g. "
              "'plus the usual standups and lessons'). Keep it under about 60 words. If no event is notable, say "
-             "briefly that it's a quiet week, just the usual.")
+             "briefly that it's a quiet week, just the usual. Say it once, with no label (no 'Answer:').")
 
 
 FIND_NOTE = (f"These are the events in the next {FIND_DAYS} days whose title or place has a word of find in it. "
