@@ -59,6 +59,10 @@ test("wake, speaker, latency and usage lines", () => {
   assert.equal(wakeText({ web: true, mic: true, stream: true, agent: "rocky" }), "web chat (mic, streamed), agent rocky");
   assert.equal(wakeText({ announce: true, alert: true }, "announce"), "timer announcement");
   assert.equal(wakeText({ verify: { passed: false, mode: "enforce" }, missed_cue: true }), "wake check REJECTED [enforce] · missed cue played");
+  assert.equal(wakeText({ verify: { passed: false, score: 0.02, threshold: 0.05, mode: "log" } }),
+    "wake check REJECTED 0.020 (needs 0.050) [log]");
+  assert.equal(wakeText({ verify: { passed: null, reason: "short_preroll", pre_ms: 416, score: 0, threshold: 0.05, mode: "enforce" } }),
+    "wake check no verdict (short_preroll 416 ms) 0.000 (needs 0.050) [enforce]");
   assert.equal(speakerText({ person: "jordan", score: 0.71 }), "jordan 0.71");
   assert.equal(speakerText({ reason: "low_score", best: "sam", score: 0.4 }), "not sure (sam 0.40 low_score)");
   assert.equal(speakerText({ signed_in: "jordan", as: "jordan", via: "sign-in" }), "jordan (sign-in)");

@@ -118,8 +118,11 @@ devices:
 - `turns.wake_verify` (`log`): the server's second check of the wake word (#81, D101), sherpa-onnx's keyword
   spotter on the 1.5 s of audio that ended in the wake and the 0.5 s after it (#186; a device with the pre-roll,
   protocol 1.4; push-to-talk is never checked). `log` writes the verdict in the turn log's `wake.verify` (engine,
-  passed, ms; a wake nobody spoke after gets a row of its own) and changes nothing; `enforce` waits for the verdict
-  (the half second after the wake and about 20 ms, at most 1 s more) before the brain hears anything and ends a
+  passed, ms, and `score` next to `threshold`: the highest of a few thresholds the spotter still finds the word at,
+  0 when it doesn't find it even at the lowest, so a near miss shows; a wake nobody spoke after gets a row of its
+  own) and changes nothing. A miss on a pre-roll shorter than 1000 ms is no verdict (`passed: null`, reason
+  `short_preroll`, D152): the clip can't hold the whole word, so it never blocks a wake; `enforce` waits for the verdict
+  (the half second after the wake and under 100 ms, at most 1 s more) before the brain hears anything and ends a
   rejected wake quietly (`turn_end` `false_wake`: no reply, no partial transcript, the turn log row keeps the
   scores and **no audio**); `off` doesn't load the model. It found "hey jarvis" in 25 of 36
   synthetic clips and fired on none of 99 near misses (Dec 20 2026), so keep `log` until a week of real wakes says

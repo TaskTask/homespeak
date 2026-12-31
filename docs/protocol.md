@@ -362,7 +362,7 @@ request. A device without `pre_ms` works as before (the mic opens at `turn_start
 The server also checks the wake word again on the pre-roll and the 500 ms of audio after it (#81, D101,
 `turns.wake_verify`; the half second after because a detection can come before the word ends, #186). With `log` it
 runs in parallel with speech to text. With `enforce` the brain starts only after the verdict (that half second of
-audio and about 20 ms; the request's audio waits in the queue), and a wake it rejects ends with `turn_end{reason: "false_wake"}` before anything is
+audio and under 100 ms for the check and its score; the request's audio waits in the queue), and a wake it rejects ends with `turn_end{reason: "false_wake"}` before anything is
 heard or answered; the device's own chime has already played and nothing else is.
 
 ### The wake sound

@@ -11,10 +11,23 @@ with the 0.5 s after: 11 of 11 up to 0.4 s cut, and still none of 42 near misses
 
 The model: k2-fsa's zipformer keyword spotter trained on GigaSpeech (3.3 M parameters, int8, Apache-2.0), with the
 wake phrase as its keyword (open vocabulary: a custom wake word, #16, needs only its tokens here). Measured on
-Dec 20 2026 on 1 s clips: about 15-20 ms of one core per check, 38 MB loaded. On synthetic voices (Piper: 3
-voices and 6 LibriTTS speakers) it found "hey jarvis" in 25 of 36 clips and fired on none of 99 near misses
-("hey Travis", "jar of mints", "okay, nobody"...). That is too few found to reject on, so `turns.wake_verify` is
-`log` by default: the verdict goes in the turn log only, and `enforce` waits for a week of real wakes.
+Dec 20 2026 on 1 s clips: about 15-20 ms of one core per pass (a check with its score makes up to five), 38 MB
+loaded. On synthetic voices (Piper: 3 voices and 6 LibriTTS speakers) it found "hey jarvis" in 25 of 36 clips
+and fired on none of 99 near misses ("hey Travis", "jar of mints", "okay, nobody"...). That is too few found to
+reject on, so `turns.wake_verify` is `log` by default: the verdict goes in the turn log only, and `enforce` waits
+for a week of real wakes.
+
+The verdict carries the spotter's best score (#81 follow-up, D152): sherpa-onnx gives no score, so on top of
+the pass at THRESHOLD the clip is decoded again at a few other thresholds (a binary search over SCORE_STEPS, with
+each stream's keywords set for it), and `score` is the highest step it still finds the word at (0 when it doesn't
+find it at the lowest one). That tells a near miss (0.02 against the 0.05 threshold) from a clear one (0), and a
+sure hit from a lucky one. About five passes in all, under 100 ms of one core.
+
+A short pre-roll (`pre_ms` under MIN_PRE_MS) can't be judged: the device sent less audio than the wake word lasts,
+so the word's start isn't in the clip and the spotter misses it (cutting 0.3 s off the start of the synthetic
+"hey jarvis" loses it at 0.05). Such a miss is no verdict (`passed: None`, reason `short_preroll`, `settle`), so it
+never blocks a wake in enforce mode; both Satellite1 rejects with a short pre-roll in the week after #187 (416 and
+560 ms) were real wakes.
 
 The model is not in the repo: the image downloads it at build time (`homespeak wake fetch-model`), each file
 checked against its pinned SHA-256. Without it or sherpa-onnx the check is simply off.
@@ -54,7 +67,17 @@ FILES = {
 RATE = 16000
 TAIL_S = 0.3            # silence after the clip, so the streaming model reaches the end of the word
 BOOST = 2.5             # keywords_score: how much a keyword path is favoured (tuned on the synthetic set above)
-THRESHOLD = 0.05        # keywords_threshold
+THRESHOLD = 0.05        # keywords_threshold: the verdict's
+# the thresholds the best score is looked for at (binary search, the hit being monotone in the threshold); THRESHOLD
+# is one of them, and its pass is the verdict
+SCORE_STEPS = (0.002, 0.005, 0.01, 0.02, THRESHOLD, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+# A pre-roll shorter than this can't hold the whole wake word: "hey jarvis" lasts 0.6 s (Piper, fast) to about 1 s
+# (said at an easy pace), and the detection fires near its end. The devices send 1500 ms; under 1000 ms a miss is
+# no verdict (settle). 1000 ms with the 500 ms after it is still the 1.5 s the check was tuned on.
+MIN_PRE_MS = 1000
+# the spotter's own keyword, from its file: a token sequence nobody says, so a stream only finds its own keywords
+# (a stream's keywords are added to the file's, and one with the same tokens as the file's keeps the file's threshold)
+_DUMMY_KEYWORD = "▁QU ▁QU ▁QU ▁QU ▁QU :1.0 #0.99 @_none\n"
 
 # The wake words' tokens (the model's BPE pieces, from its bpe.model with sentencepiece), by wake word id. A few
 # spellings each: the spotter matches any. A bare "Jarvis" is left out: it fired on "jar of mints".
@@ -123,7 +146,7 @@ class WakeCheck:
     def __init__(self, directory: Path | None = None, threads: int = 1):
         self.dir = directory or model_dir()
         self.threads = threads
-        self._kws: dict[str, Any] = {}
+        self._kws: Any = None
         self._lock = threading.Lock()
 
     @staticmethod
@@ -136,55 +159,77 @@ class WakeCheck:
             return False, "sherpa-onnx isn't installed (pip install '.[speakers]')"
         return True, ""
 
-    def _spotter(self, word: str):
-        k = self._kws.get(word)
-        if k is None:
+    def _spotter(self):
+        """The one spotter for every wake word: each check's stream brings its word's keywords and threshold."""
+        if self._kws is None:
             import sherpa_onnx
             # the keywords file is read once, here; the app directory is read-only in the image, so it goes in /tmp
-            fd, name = tempfile.mkstemp(prefix=f"kws-{word}-", suffix=".txt")
+            fd, name = tempfile.mkstemp(prefix="kws-", suffix=".txt")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write("".join(f"{t} :{BOOST} #{THRESHOLD} @{word}\n" for t in KEYWORDS[word]))
+                f.write(_DUMMY_KEYWORD)
             kw = Path(name)
             d = self.dir
-            k = sherpa_onnx.KeywordSpotter(
-                tokens=str(d / "tokens.txt"), encoder=str(d / "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
-                decoder=str(d / "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
-                joiner=str(d / "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(kw),
-                num_threads=self.threads, provider="cpu", max_active_paths=8, keywords_score=BOOST,
-                keywords_threshold=THRESHOLD)
-            kw.unlink(missing_ok=True)
-            self._kws[word] = k
-        return k
+            try:
+                self._kws = sherpa_onnx.KeywordSpotter(
+                    tokens=str(d / "tokens.txt"),
+                    encoder=str(d / "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
+                    decoder=str(d / "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
+                    joiner=str(d / "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(kw),
+                    num_threads=self.threads, provider="cpu", max_active_paths=8, keywords_score=BOOST,
+                    keywords_threshold=THRESHOLD)
+            finally:
+                kw.unlink(missing_ok=True)
+        return self._kws
 
     def warm(self) -> None:
-        """Load the spotters now (about 0.4 s), so the first wake's check is as quick as the rest."""
-        for w in KEYWORDS:
-            try:
-                with self._lock:
-                    self._spotter(w)
-            except Exception as e:  # noqa: BLE001 - the check is optional
-                log.warning("wake check: %s didn't load: %s", w, e)
+        """Load the spotter now (about 0.4 s), so the first wake's check is as quick as the rest."""
+        try:
+            with self._lock:
+                self._spotter()
+        except Exception as e:  # noqa: BLE001 - the check is optional
+            log.warning("wake check: the spotter didn't load: %s", e)
+
+    def _finds(self, x: np.ndarray, word: str, threshold: float) -> bool:
+        """One pass: does the spotter find `word` in the clip at this threshold? (the lock is held)"""
+        kws = self._spotter()
+        s = kws.create_stream("/".join(f"{t} :{BOOST} #{threshold} @{word}" for t in KEYWORDS[word]))
+        s.accept_waveform(RATE, x)
+        s.input_finished()
+        while kws.is_ready(s):
+            kws.decode_stream(s)
+            if kws.get_result(s) == word:
+                return True
+        return False
 
     def check(self, pcm: bytes, word: str) -> dict[str, Any]:
-        """The verdict on one wake's pre-roll and what followed it (16 kHz s16le): {engine, passed, ms} (passed
-        None: no keyword for this wake word, or no audio)."""
+        """The verdict on one wake's pre-roll and what followed it (16 kHz s16le): {engine, passed, ms, score,
+        threshold} (passed None: no keyword for this wake word, or no audio). `score`: the highest of SCORE_STEPS
+        the word is still found at (0: not even at the lowest), next to the verdict's `threshold`."""
         if word not in KEYWORDS or not pcm:
             return {"engine": ENGINE, "passed": None, "reason": "no keyword" if pcm else "no audio"}
         t0 = time.monotonic()
         x = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0
+        x = np.concatenate([x, np.zeros(int(TAIL_S * RATE), np.float32)])
         with self._lock:
-            kws = self._spotter(word)
-            s = kws.create_stream()
-            s.accept_waveform(RATE, np.concatenate([x, np.zeros(int(TAIL_S * RATE), np.float32)]))
-            s.input_finished()
-            hit = ""
-            while kws.is_ready(s):
-                kws.decode_stream(s)
-                r = kws.get_result(s)
-                if r:
-                    hit = r
-                    break
-        return {"engine": ENGINE, "passed": bool(hit), "ms": round((time.monotonic() - t0) * 1000, 1)}
+            k = SCORE_STEPS.index(THRESHOLD)
+            hit = self._finds(x, word, THRESHOLD)            # the verdict's pass
+            lo, hi = (k, len(SCORE_STEPS) - 1) if hit else (-1, k - 1)   # lo: the highest step known to hit
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if self._finds(x, word, SCORE_STEPS[mid]):
+                    lo = mid
+                else:
+                    hi = mid - 1
+        return {"engine": ENGINE, "passed": hit, "ms": round((time.monotonic() - t0) * 1000, 1),
+                "score": SCORE_STEPS[lo] if lo >= 0 else 0.0, "threshold": THRESHOLD}
+
+
+def settle(verdict: dict[str, Any], pre_ms: int | None) -> dict[str, Any]:
+    """A miss on a pre-roll too short to hold the wake word is no verdict (passed None, reason short_preroll): it
+    never blocks a wake, whatever turns.wake_verify says. A hit stays a hit; the score stays for the turn log."""
+    if verdict.get("passed") is False and pre_ms is not None and pre_ms < MIN_PRE_MS:
+        return {**verdict, "passed": None, "reason": "short_preroll", "pre_ms": pre_ms}
+    return verdict
 
 
 def load() -> WakeCheck | None:
