@@ -29,6 +29,7 @@ from ..reminders.chime import chime_pcm, reminder_text
 from ..services import Services
 from ..sounds.cue import missed_pcm, working_pcm
 from ..sounds.wake import WakeSound, is_night, next_change
+from ..wakecheck import settle as settle_wake_check
 from ..bugreport.phrases import bug_command, draft_answer
 from ..speakers import commands as voice_id
 from ..speakers.identity import default_name, speaker_line
@@ -64,7 +65,7 @@ PREROLL_MARGIN_FRAMES = 15   # the STT hears from 300 ms before the wake detecti
                              # delay (openWakeWord's 3-chunk patience is 240 ms): a request said with no pause
                              # after the wake word keeps its first word (#82); wakewords.py strips the wake
                              # word's tail that comes through
-VERIFY_WAIT_S = 1.0          # the most a turn waits for the wake check's verdict (it takes ~20 ms)
+VERIFY_WAIT_S = 1.0          # the most a turn waits for the wake check's verdict (about five passes of ~20 ms)
 VERIFY_AFTER_FRAMES = 25     # the wake check hears the pre-roll and the 500 ms after it (#186): the detection can
                              # come before the wake word ends, and the check finds no word whose end is cut off
 PENDING_MAX_FRAMES = 250     # a wake's audio held until arbitration decides: its pre-roll and the 3.5 s after it
@@ -1148,8 +1149,9 @@ class Hub:
 
     # ------------------------------------------------------------------ arbitration and turns
     async def _false_wake(self, at: ActiveTurn, rec: TurnRecord) -> bool:
-        """The wake check's verdict, written into the turn log's `wake` (scores only, never audio). True when it
-        rejected the wake and turns.wake_verify is enforce."""
+        """The wake check's verdict, written into the turn log's `wake` (scores only, never audio: the spotter's best
+        score and its threshold too). True when it rejected the wake and turns.wake_verify is enforce; a miss on a
+        short pre-roll is no verdict (wakecheck.settle) and never rejects."""
         fut, at.verify = at.verify, None
         try:
             try:
@@ -1162,11 +1164,16 @@ class Hub:
                 v = await asyncio.wait_for(asyncio.shield(fut), VERIFY_WAIT_S)
         except Exception as e:  # noqa: BLE001 - a check that fails or is late never holds a turn back
             v = {"passed": None, "reason": "late" if isinstance(e, asyncio.TimeoutError) else f"error: {e}"[:80]}
+        v = settle_wake_check(v, at.pre_total * 20)     # a pre-roll too short to hold the word: no verdict (D152)
         mode = self.cfg.turns.wake_verify
         rec.wake = {**rec.wake, "verify": {**v, "mode": mode}}
         at.wake["verify"] = rec.wake["verify"]
+        if v.get("reason") == "short_preroll":
+            log.info("%s: the wake check missed a %s wake on a %d ms pre-roll: no verdict (score %s)", at.sat.name,
+                     at.wake.get("word"), v.get("pre_ms"), v.get("score"))
         if v.get("passed") is False:
-            log.info("%s: the wake check rejected a %s wake (%s)", at.sat.name, at.wake.get("word"), mode)
+            log.info("%s: the wake check rejected a %s wake (%s, score %s, threshold %s)", at.sat.name,
+                     at.wake.get("word"), mode, v.get("score"), v.get("threshold"))
             if mode == "enforce":
                 at.false_wake = True
                 return True
@@ -2058,7 +2065,7 @@ class Hub:
 
         if index == 0 and at.verify is not None and self.cfg.turns.wake_verify == "enforce":
             # enforce: the verdict comes before the brain hears anything, so a rejected wake shows no partial
-            # transcript and starts no realtime reply. The check runs on the pre-roll (about 20 ms of CPU) while the
+            # transcript and starts no realtime reply. The check runs on the pre-roll (under 100 ms of CPU) while the
             # request's audio waits in the queue; a late or failed check lets the turn go on
             if await self._false_wake(at, rec):
                 at.closing = True

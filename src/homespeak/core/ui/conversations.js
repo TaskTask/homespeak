@@ -96,8 +96,12 @@ export function wakeText(w = {}, brain = "") {
   else if (w.word || w.score !== undefined) parts.push(`wake ${w.word || ""} ${num(w.score)}`.replace(/\s+/g, " ").trim());
   const v = w.verify;
   if (v) {
-    const verdict = v.passed === true ? "passed" : v.passed === false ? "REJECTED" : `no verdict${v.reason ? ` (${v.reason})` : ""}`;
-    parts.push(`wake check ${verdict}${typeof v.score === "number" ? ` ${num(v.score)}` : ""}${v.mode ? ` [${v.mode}]` : ""}`);
+    const why = [v.reason, typeof v.pre_ms === "number" ? `${v.pre_ms} ms` : ""].filter(Boolean).join(" ");
+    const verdict = v.passed === true ? "passed" : v.passed === false ? "REJECTED" : `no verdict${why ? ` (${why})` : ""}`;
+    // the spotter's best score next to the verdict's threshold (D152), so a near miss shows
+    const score = typeof v.score !== "number" ? ""
+      : typeof v.threshold === "number" ? ` ${num(v.score, 3)} (needs ${num(v.threshold, 3)})` : ` ${num(v.score)}`;
+    parts.push(`wake check ${verdict}${score}${v.mode ? ` [${v.mode}]` : ""}`);
   }
   if (w.missed_cue) parts.push("missed cue played");
   if (brain && brain !== "announce") parts.push(brain);

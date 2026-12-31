@@ -1868,15 +1868,17 @@ async def test_held_audio_stays_first_while_turn_start_waits_on_the_link(cfg, se
 
 # ---------------------------------------------------------------- the wake check (#81)
 class FakeWakeCheck:
-    def __init__(self, passed):
+    def __init__(self, passed, score=None):
         self.passed = passed
+        self.score = score
         self.calls = []
         self.pcm = []
 
     def check(self, pcm, word):
         self.calls.append((len(pcm), word))
         self.pcm.append(pcm)
-        return {"engine": "fake", "passed": self.passed, "ms": 1.0}
+        v = {"engine": "fake", "passed": self.passed, "ms": 1.0}
+        return v if self.score is None else {**v, "score": self.score, "threshold": 0.05}
 
 
 # what the check hears: the 50-frame pre-roll of a 1000 ms wake and the half second after it (#186)
@@ -1887,9 +1889,9 @@ def first_samples(pcm):
     return [int.from_bytes(pcm[i:i + 2], "little", signed=True) for i in range(0, len(pcm), 640)]
 
 
-async def _preroll_turn(hub, sat, stt_frames=VERIFY_AFTER_FRAMES):
-    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": 1000})
-    for i in range(50):
+async def _preroll_turn(hub, sat, stt_frames=VERIFY_AFTER_FRAMES, pre_ms=1000):
+    await hub.satellite_message(sat, {"t": "wake", "word": "hey_jarvis", "score": 0.9, "pre_ms": pre_ms})
+    for i in range(pre_ms // 20):
         hub.satellite_audio(sat, 0, numbered_frame(i))
     await asyncio.sleep(0.06)
     await feed(hub, sat, [speech_frame()] * stt_frames)
@@ -1952,6 +1954,27 @@ async def test_wake_check_enforce_ends_a_false_wake_quietly_with_scores_only(cfg
     assert rec.audio_in == "" and rec.audio_out == ""
     assert rec.wake["verify"] == {"engine": "fake", "passed": False, "ms": 1.0, "mode": "enforce"}
     assert not list((tmp_path / "audio").glob("*.wav"))
+
+
+async def test_wake_check_enforce_never_blocks_a_wake_on_a_short_preroll(cfg, services, toolset, tmp_path):
+    """D152: a device that sent only 400 ms before its wake can't have sent the whole word, so a miss there is no
+    verdict (short_preroll) and the request is answered, enforce or not. The score stays in the turn log."""
+    cfg.turns.wake_verify = "enforce"
+    services.wake_check = FakeWakeCheck(False, score=0.01)
+    llm = ScriptedLLM([[text("Ten."), DONE]])
+    brains = {"test": ChainBrain("test", "S", llm, FakeSTT("what time is it"), FakeTTS())}
+    log_ = TurnLog(tmp_path / "t.sqlite", tmp_path / "audio")
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], log_)
+    sat, link = await connect(hub)
+    await _preroll_turn(hub, sat, pre_ms=400)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert services.wake_check.calls == [((20 + VERIFY_AFTER_FRAMES) * 640, "hey_jarvis")]
+    assert len(llm.requests) == 1
+    assert not any(m.get("reason") == "false_wake" for m in link.text)
+    rec = log_.recent(5)[0]
+    assert rec.status != "false_wake"
+    assert rec.wake["verify"] == {"engine": "fake", "passed": None, "ms": 1.0, "score": 0.01, "threshold": 0.05,
+                                  "reason": "short_preroll", "pre_ms": 400, "mode": "enforce"}
 
 
 async def test_wake_check_enforce_rejects_before_the_brain_hears_anything(cfg, services, toolset, tmp_path):
