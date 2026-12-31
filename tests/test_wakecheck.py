@@ -29,7 +29,7 @@ def test_check_without_a_keyword_or_audio_passes_nothing():
     assert c.check(b"", "hey_jarvis")["passed"] is None
 
 
-@pytest.mark.skipif(not wakecheck.installed(), reason="the wake check model isn't installed")
+@pytest.mark.skipif(not wakecheck.WakeCheck.available()[0], reason="the wake check model or sherpa-onnx isn't installed")
 def test_real_model_rejects_silence_and_noise_and_its_tokens_exist():
     tokens = {line.split()[0] for line in (wakecheck.model_dir() / "tokens.txt").read_text().splitlines() if line}
     for spellings in wakecheck.KEYWORDS.values():
@@ -96,7 +96,7 @@ def test_score_steps_hold_the_threshold_in_order():
     assert list(wakecheck.SCORE_STEPS) == sorted(set(wakecheck.SCORE_STEPS))
 
 
-@pytest.mark.skipif(not wakecheck.installed(), reason="the wake check model isn't installed")
+@pytest.mark.skipif(not wakecheck.WakeCheck.available()[0], reason="the wake check model or sherpa-onnx isn't installed")
 def test_real_model_scores_a_clip_and_loses_a_cut_start():
     """The Piper "hey jarvis" (tests/data/hey_jarvis.wav, synthetic) is found with a score above the threshold;
     with its first 0.3 s gone, as on a short pre-roll, it isn't (why a short pre-roll is no verdict, D152)."""
