@@ -1537,7 +1537,8 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
           toast(`Couldn't change test mode: ${e.message || e}`, true);
         }
         drawTest();
-        root.querySelector(".editor-head")?.replaceWith(renderHeader());   // its status line says test mode too
+        const head = root.querySelector(".editor-head");
+        if (head) { head.replaceWith(renderHeader()); watchHead(); }   // its status line says test mode too
       };
       const drawTest = () => {
         const on = until * 1000 > Date.now();
