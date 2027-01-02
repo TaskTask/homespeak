@@ -552,3 +552,26 @@ async def test_a_fallback_reply_the_device_ends_while_it_plays_says_why_too(cfg,
     assert out["ok"] is False and out["ended"] == "cancelled"
     rec = next(r for r in hub.turnlog.recent(5) if r.brain == "other")
     assert rec.ended == "cancelled (device: button)" and rec.status == "cancelled"
+
+
+async def test_a_typed_turn_that_acted_is_said_again_not_run_again(cfg, services, toolset):
+    """#237, D153: a typed "set a timer" whose reply's speech failed: one timer, the written answer played in the
+    fallback's voice (and waited for before the turn ends), and the answer is ok with its reply."""
+    from test_chain_and_hub import _QuotaTTS
+    cfg.fallback_brain = "other"
+    first = ChainBrain("test", "S", ScriptedLLM([[tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE],
+                                                 [text("Kettle timer set for 5 minutes."), DONE]]), None, _QuotaTTS())
+    other = ChainBrain("other", "S", ScriptedLLM([[tool("set_timer", {"minutes": 5}), DONE]]), None, FakeTTS())
+    brains = {"test": first, "other": other}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    link.text.clear()
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "set a five minute kettle timer", by="api:ci"), 5)
+    assert len(services.timers.list()) == 1
+    assert not other.llm.requests
+    assert out["ok"] is True and out["error"] == "" and out["reply"] == "Kettle timer set for 5 minutes."
+    assert link.audio
+    types = link.types()
+    assert types.index("speaking") < types.index("turn_end")
+    rec = hub.turnlog.recent(1)[0]
+    assert rec.wake["respoken"] == "other" and rec.status != "error"

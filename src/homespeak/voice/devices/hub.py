@@ -40,7 +40,7 @@ from ...events import Event, EventStore, to_acknowledge
 from ...events.ack import is_ack_phrase
 from ..tools.music import local_stop
 from ..tools.timer_tools import say_duration, snooze
-from ..tools.base import Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
+from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
 from ..speech.base import tokens, tts_usage
 from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
@@ -2134,16 +2134,39 @@ class Hub:
             # only the answer's own audio rules the fallback out: after a "working on it" cue alone it still runs,
             # without a second cue (#31, D115)
             heard = rec.heard or (typed or "")      # a brain that failed before it said what it heard (realtime)
-            if fb and fb != brain_name and not spoke["answer"] and heard and not at.cancelled.is_set():
+            acted = [c["name"] for c in rec.tool_calls if c.get("name") not in READ_ONLY_TOOLS]
+            if acted and not spoke["answer"] and not at.cancelled.is_set():
+                # The turn already did something (a timer set, a light turned off) and only a later step failed
+                # (the reply's speech, most often): running it again on the fallback would do it twice (#237, D153).
+                # The answer its finished rounds wrote is kept, shown and said in the fallback's voice; with no
+                # answer or no voice to say it, the turn ends in an error.
+                # the answer is the last round's, and only when that round finished with no tool calls: text
+                # written next to a tool call ("Opening the garage now.") is a preamble, not what came of it
+                last = rec.llm[-1] if rec.llm else {}
+                written = "" if last.get("tool_calls") else (last.get("text") or "").strip()
+                if written:
+                    recorder.event(TurnEvent("reply_done", {"text": written}))
+                    await self.to_screen(sat.name, "reply", text=written, final=True)
+                tts = self._brain_tts(fb) if (written and fb and fb != brain_name) else None
+                if tts is not None and await self._respeak(at, written, tts, recorder, speak_clock, spoke):
+                    rec.error = ""
+                    rec.wake = {**rec.wake, "respoken": fb, "first_error": f"{type(e).__name__}"}
+                elif not at.cancelled.is_set():
+                    log.info("not running the turn again on %s: it already ran %s", fb or "a fallback",
+                             ", ".join(acted))
+                    at.failed = True
+                    await sat.send(msg("turn_error", reason="brain"))
+            elif fb and fb != brain_name and not spoke["answer"] and heard and not at.cancelled.is_set():
                 log.info("retrying turn with fallback brain %s", fb)
                 self.turnlog.save(recorder.finish(), bytes(recorder.mic), bytes(recorder.spk))
                 played = await self._text_retry(at, heard, fb, dc, speaker=dev.speaker, line=dev.speaker_line,
                                                 cued=spoke["any"], clock=speak_clock if spoke["any"] else None,
                                                 typed=typed is not None)
                 spoke["any"] = spoke["any"] or played   # the fallback's reply played: the next listen guards it
-                return True
-            at.failed = True
-            await sat.send(msg("turn_error", reason="brain"))
+                return not at.failed                    # a fallback that failed too ends the turn (D153)
+            else:
+                at.failed = True
+                await sat.send(msg("turn_error", reason="brain"))
         finally:
             at.played = spoke["any"]
             watcher.cancel()
@@ -2171,7 +2194,7 @@ class Hub:
                 except asyncio.CancelledError:
                     self._ended_while_playing(at, rec)
                     raise
-        return spoke["answer"] or bool(rec.tool_calls)
+        return (spoke["answer"] or bool(rec.tool_calls)) and not at.failed     # an error ends the turn (D153)
 
     def _ended_while_playing(self, at: ActiveTurn, rec: TurnRecord) -> None:
         """The row is already saved, and the turn ended while its reply still played (the device's stop word or
@@ -2340,6 +2363,40 @@ class Hub:
                                                  "ms": round((time.monotonic() - t0) * 1000), "result": result}))
         recorder.event(TurnEvent("reply_done", {"text": say}))
         await self._say_server(at, say, recorder, clock, spoke, "bug report")
+
+    def _brain_tts(self, brain_name: str):
+        """A brain's own text to speech (None for one that speaks natively, or that can't be made)."""
+        try:
+            return getattr(self.brain_factory(brain_name), "tts", None)
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _respeak(self, at: ActiveTurn, said: str, tts, recorder: Recorder, clock: dict[str, float],
+                       spoke: dict[str, bool]) -> bool:
+        """The answer a failed turn had already written, said in another voice with nothing run again (#237, D153).
+        The device hears "speaking" only once audio comes. True if any of it went to the device."""
+        sat = at.sat
+        played = False
+        meter, kw = _meter(tts)
+        try:
+            async for pcm in tts.synthesize(said, **kw):
+                if at.cancelled.is_set() or at.exchange_cancel.is_set():
+                    break
+                if not played:
+                    played = True
+                    spoke["any"] = spoke["answer"] = True
+                    at.phase = "speaking"
+                    now = time.monotonic()
+                    if clock["start"] + clock["samples"] / 16000 <= now:
+                        clock["start"], clock["samples"] = now, 0
+                    await sat.send(msg("speaking"))
+                    await self.to_screen(sat.name, "state", phase="speaking", turn=at.number)
+                recorder.event(TurnEvent("reply_audio", audio=pcm))
+                await self._send_speaker(at, pcm, clock)
+        except Exception as e2:  # noqa: BLE001
+            log.warning("saying the written answer in the fallback's voice failed too: %s", e2)
+        recorder.event(TurnEvent("tts_usage", tts_usage(tts, said, used=meter.get("model"))))
+        return played
 
     async def _say_server(self, at: ActiveTurn, say: str, recorder: Recorder, clock: dict[str, float],
                    spoke: dict[str, bool], what: str) -> None:

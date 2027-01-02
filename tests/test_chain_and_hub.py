@@ -2301,3 +2301,145 @@ async def test_earshot_group_joins_rooms(hub_factory):
     await asyncio.sleep(0.06)
     assert right.turn is None
     await hub.cancel_turn(left)
+
+
+class _QuotaTTS(FakeTTS):
+    """A voice whose vendor refuses every request (the Jan 1 2027 quota_exceeded outage)."""
+
+    async def synthesize(self, text, **kw):
+        raise RuntimeError("tts 401: quota_exceeded")
+        yield b""  # noqa: unreachable - makes this an async generator
+
+
+def _tts_fails_after_a_timer(cfg, services, toolset, fallback_script):
+    cfg.fallback_brain = "other"
+    asked = {"fallback": 0}
+
+    class Counting(ScriptedLLM):
+        def stream(self, *a, **kw):
+            asked["fallback"] += 1
+            return super().stream(*a, **kw)
+
+    class Heard(ChainBrain):
+        async def run_turn(self, turn):
+            turn.text = "set a five minute kettle timer"          # as if the STT had heard it
+            return await super().run_turn(turn)
+
+    first = Heard("test", "S", ScriptedLLM([[tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE],
+                                                  [text("Kettle timer set for 5 minutes."), DONE]]),
+                       None, _QuotaTTS())
+    other = ChainBrain("other", "S", Counting(fallback_script), None, FakeTTS())
+    brains = {"test": first, "other": other}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    return hub, asked
+
+
+async def test_a_failed_reply_never_runs_the_turns_tools_again(cfg, services, toolset):
+    """The reply's TTS failed after set_timer had run: the fallback brain must not run the turn again (it set a
+    second kettle timer on the bench, Jan 1 2027); the answer already written is said in the fallback's voice."""
+    hub, asked = _tts_fails_after_a_timer(cfg, services, toolset, [
+        [tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE], [text("Done."), DONE]])
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(services.timers.list()) == 1                  # one request, one timer
+    assert asked["fallback"] == 0                             # the fallback model was never asked
+    assert link.audio                                         # the written answer, in the fallback's voice
+    recs = hub.turnlog.recent(5)
+    assert any(r.reply == "Kettle timer set for 5 minutes." for r in recs)
+
+
+async def test_a_failed_reply_after_an_action_is_not_rerun_even_with_no_words(cfg, services, toolset):
+    """The model ran a tool, then failed before writing a word: nothing runs again; the turn ends in an error."""
+    cfg.fallback_brain = "other"
+    asked = {"fallback": 0}
+
+    class Counting(ScriptedLLM):
+        def stream(self, *a, **kw):
+            asked["fallback"] += 1
+            return super().stream(*a, **kw)
+
+    class ActsThenBoom(ChainBrain):
+        async def run_turn(self, turn):
+            await turn.emit(TurnEvent("heard_final", {"text": "set a kettle timer"}))
+            await turn.emit(TurnEvent("tool_call", {"id": "c1", "name": "set_timer", "args": {"minutes": 5}}))
+            await turn.emit(TurnEvent("tool_result", {"id": "c1", "name": "set_timer", "result": {"ok": True}}))
+            raise RuntimeError("vendor down")
+
+    brains = {"test": ActsThenBoom("test", "S", ScriptedLLM([]), None, None),
+              "other": ChainBrain("other", "S", Counting([[tool("set_timer", {"minutes": 5}), DONE]]), None,
+                                  FakeTTS())}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert asked["fallback"] == 0
+    assert services.timers.list() == []                       # the fake tool_result set nothing; nor did a rerun
+    types = link.types()
+    assert "turn_error" in types
+    assert "reply_end" not in types[types.index("turn_error"):]   # an error ends the turn: no follow-up window
+
+
+async def test_both_voices_failing_still_sets_one_timer(cfg, services, toolset):
+    """The live case (Jan 1 2027): both brains speak with the same vendor, out of quota. One timer, no rerun, the
+    turn ends in an error, and the written answer is still what the turn log (and a typed turn) says."""
+    hub, asked = _tts_fails_after_a_timer(cfg, services, toolset, [
+        [tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE], [text("Done."), DONE]])
+    hub.brain_factory("other").tts = _QuotaTTS()
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(services.timers.list()) == 1
+    assert asked["fallback"] == 0
+    types = link.types()
+    assert "turn_error" in types
+    assert "speaking" not in types                            # no voice came, so the device never heard "speaking"
+    assert "reply_end" not in types[types.index("turn_error"):]
+    assert any(r.reply == "Kettle timer set for 5 minutes." for r in hub.turnlog.recent(5))
+
+
+async def test_a_failed_read_only_answer_is_still_answered_by_the_fallback(cfg, services, toolset):
+    """D153 keeps the fallback for a turn that only read (the weather, the time): it is asked again, as before."""
+    cfg.fallback_brain = "other"
+
+    class Heard(ChainBrain):
+        async def run_turn(self, turn):
+            turn.text = "what time is it"
+            return await super().run_turn(turn)
+
+    first = Heard("test", "S", ScriptedLLM([[tool("get_time", {}), DONE], [text("It's ten."), DONE]]), None,
+                  _QuotaTTS())
+    other = ChainBrain("other", "S", ScriptedLLM([[text("Ten o'clock."), DONE]]), None, FakeTTS())
+    brains = {"test": first, "other": other}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert any(r.brain == "other" and r.reply == "Ten o'clock." for r in hub.turnlog.recent(5))
+    assert link.audio
+
+
+async def test_a_preamble_next_to_an_action_is_not_said_as_the_answer(cfg, services, toolset):
+    """Re-review of #238: round 1 writes "Setting it now." with set_timer, round 2 (the answer) fails: that preamble
+    is not the answer, so nothing is re-said and the turn ends in an error, with one timer."""
+    hub, asked = _tts_fails_after_a_timer(cfg, services, toolset, [[text("Done."), DONE]])
+    first = hub.brain_factory("test")
+    first.llm = ScriptedLLM([[text("Setting it now."), tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE]])
+    first.tts = None                                   # text only: the second round runs out of script and fails
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(services.timers.list()) == 1
+    assert asked["fallback"] == 0
+    assert "turn_error" in link.types()
+    assert not any(r.wake.get("respoken") for r in hub.turnlog.recent(5))
