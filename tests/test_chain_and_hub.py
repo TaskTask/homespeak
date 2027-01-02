@@ -2425,3 +2425,21 @@ async def test_a_failed_read_only_answer_is_still_answered_by_the_fallback(cfg, 
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert any(r.brain == "other" and r.reply == "Ten o'clock." for r in hub.turnlog.recent(5))
     assert link.audio
+
+
+async def test_a_preamble_next_to_an_action_is_not_said_as_the_answer(cfg, services, toolset):
+    """Re-review of #238: round 1 writes "Setting it now." with set_timer, round 2 (the answer) fails: that preamble
+    is not the answer, so nothing is re-said and the turn ends in an error, with one timer."""
+    hub, asked = _tts_fails_after_a_timer(cfg, services, toolset, [[text("Done."), DONE]])
+    first = hub.brain_factory("test")
+    first.llm = ScriptedLLM([[text("Setting it now."), tool("set_timer", {"minutes": 5, "label": "kettle"}), DONE]])
+    first.tts = None                                   # text only: the second round runs out of script and fails
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert len(services.timers.list()) == 1
+    assert asked["fallback"] == 0
+    assert "turn_error" in link.types()
+    assert not any(r.wake.get("respoken") for r in hub.turnlog.recent(5))

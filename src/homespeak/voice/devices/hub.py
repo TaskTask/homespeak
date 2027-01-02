@@ -2140,7 +2140,10 @@ class Hub:
                 # (the reply's speech, most often): running it again on the fallback would do it twice (#237, D153).
                 # The answer its finished rounds wrote is kept, shown and said in the fallback's voice; with no
                 # answer or no voice to say it, the turn ends in an error.
-                written = " ".join((r.get("text") or "").strip() for r in rec.llm if (r.get("text") or "").strip())
+                # the answer is the last round's, and only when that round finished with no tool calls: text
+                # written next to a tool call ("Opening the garage now.") is a preamble, not what came of it
+                last = rec.llm[-1] if rec.llm else {}
+                written = "" if last.get("tool_calls") else (last.get("text") or "").strip()
                 if written:
                     recorder.event(TurnEvent("reply_done", {"text": written}))
                     await self.to_screen(sat.name, "reply", text=written, final=True)
