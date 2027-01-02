@@ -475,3 +475,26 @@ async def test_speak_says_a_translation_in_its_own_language(make_chat):
         b.tts = Eleven(voice="v")
     await chat.speak(None, "Sure. " + done["text"])
     assert calls == [("Sure.", None), ("¿Dónde está la estación de tren?", "es"), ("That's the polite form.", None)]
+
+
+async def test_a_failure_after_an_action_is_not_tried_again_on_the_fallback(make_chat, cfg, services):
+    """#237: the first brain turned the lamp off, then failed before any words; the fallback must not do it again."""
+    services.ha.set_state("light.lamp_left", "on")
+
+    class OffThenBoom(ChainBrain):
+        async def run_turn(self, turn):
+            turn.text = "turn off the lamp"
+            return await super().run_turn(turn)
+
+    chat = make_chat([[tool("ha_control", {"target": "left lamp", "action": "turn_off"}), DONE], [text("Off."), DONE]])
+    cfg.fallback_brain = "fb"
+    # its second round (the words after the tool) has no script, so it fails there
+    first = OffThenBoom("x", "S", ScriptedLLM([[tool("ha_control", {"target": "left lamp", "action": "turn_off"}),
+                                                 DONE]]), None, None)
+    fb = ChainBrain("fb", "S", chat.llm, None, None)
+    chat.hub.brain_factory = lambda n: fb if n == "fb" else first
+    out = Sink()
+    await chat.run(out, user="admin", agent=None, conversation="c1", text="turn off the lamp")
+    assert out.events[-1]["t"] == "error"
+    assert not chat.llm.requests                       # the fallback was never asked
+    assert len(services.ha.calls) == 1                 # the lamp was turned off once

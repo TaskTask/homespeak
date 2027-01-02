@@ -37,7 +37,7 @@ from .speakers.identity import log_entry, login_person, page_event, web_identity
 from .speech.base import tts_usage
 from .tools.phone import remember_reply
 from .protocol import FRAME_BYTES
-from .tools.base import DeviceContext, ToolContext, ToolSet, keep_for_history
+from .tools.base import READ_ONLY_TOOLS, DeviceContext, ToolContext, ToolSet, keep_for_history
 from .turnlog.store import Recorder, TurnRecord, new_turn_id
 
 log = logging.getLogger(__name__)
@@ -265,7 +265,7 @@ class WebChat:
                                "conversation": conversation[:12], **({"fallback": True} if fallback else {})})
         recorder = Recorder(rec, log=self.hub.turnlog)     # the row is there from now on, kept up as it goes
         cancel = asyncio.Event()
-        state: dict[str, Any] = {"ended": False, "text": False, "heard": text or "", "voice": None}
+        state: dict[str, Any] = {"ended": False, "text": False, "heard": text or "", "voice": None, "acted": False}
         endpointed = asyncio.Event()     # the STT found the end of speech: its endpointing takes over (as the hub's)
         words = asyncio.Event()          # the STT has heard a word
         sp = self.hub.services.speakers
@@ -306,6 +306,8 @@ class WebChat:
                 state["text"] = True
                 await send({"t": "delta", "text": d.get("delta", "")})
             elif k == "tool_call":
+                if d.get("name") not in READ_ONLY_TOOLS:
+                    state["acted"] = True     # it may have changed something: never run again on the fallback (#237)
                 await send({"t": "tool", "name": d.get("name"), "args": d.get("args") or {}})
             elif k == "tool_wait":
                 await send({"t": "wait"})         # a slow tool: the page says so and plays the earcon (#59)
@@ -366,7 +368,7 @@ class WebChat:
             log.warning("web chat: brain %s failed: %s", brain_name, e)
             rec.error = f"{type(e).__name__}: {e}"
             self.hub.turnlog.save(recorder.finish(), bytes(recorder.mic), b"")
-            if state["heard"] and not state["text"] and not fallback:
+            if state["heard"] and not state["text"] and not state["acted"] and not fallback:
                 return {"retry": True, "heard": state["heard"], "error": rec.error, "speaker_task": dev.speaker_task,
                         "waited": turn.waited}
             return {"t": "error", "message": f"the agent couldn't answer ({type(e).__name__})", "turn": rec.id}
