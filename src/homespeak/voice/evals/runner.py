@@ -394,7 +394,7 @@ async def run_case(ctx: RunContext, case: Case, brain_name: str) -> CaseResult:
     dev_cfg = cfg.device(case.device)
     if dev_cfg is None:
         return CaseResult(case.id, case.file, brain_name, False, fails=[f"unknown device {case.device}"])
-    if case.needs_audio and not key("elevenlabs"):
+    if case.needs_audio and not speech_mode.local_only() and not key("elevenlabs"):
         return CaseResult(case.id, case.file, brain_name, False, skipped="audio case needs ELEVENLABS_API_KEY",
                           tags=case.tags, must_pass=case.must_pass)
     now = {"t": _clock_start(cfg.timezone, case.now)}

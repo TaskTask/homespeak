@@ -145,12 +145,12 @@ export function deviceStatus(dev) {
   if (dev.voice.enabled && (dev.voice.links?.takeovers || dev.voice.links?.held_back)) {
     return { cls: "attn", text: "Needs attention: another connection is using its voice link" };
   }
-  if (links.every(Boolean)) {
-    const test = dev.voice.enabled && (Number(dev.voice.test_mode_until) || 0) * 1000 > Date.now();
-    return { cls: "ok", text: dev.voice.busy ? "Talking now" : test ? "Online · test mode (local speech)" : "Online" };
-  }
+  // test mode (D155): local speech only for a while, said wherever the voice is online
+  const test = dev.voice.enabled && dev.voice.connected && (Number(dev.voice.test_mode_until) || 0) * 1000 > Date.now()
+    ? " · test mode (local speech)" : "";
+  if (links.every(Boolean)) return { cls: "ok", text: (dev.voice.busy ? "Talking now" : "Online") + test };
   if (links.some(Boolean)) {
-    return { cls: "attn", text: dev.voice.enabled && !dev.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" };
+    return { cls: "attn", text: dev.voice.enabled && !dev.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" + test };
   }
   return { cls: "off", text: "Offline" };
 }
@@ -1531,11 +1531,13 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
         try {
           const res = await api("POST", `api/devices/${encodeURIComponent(dev.id)}/test-mode`, { minutes });
           until = Number(res.test_mode_until) || 0;
+          dev.voice.test_mode_until = until;
           toast(minutes > 0 ? "Test mode on: local speech only" : "Test mode off");
         } catch (e) {
-          toast(`Couldn't change test mode: ${e.message || e}`);
+          toast(`Couldn't change test mode: ${e.message || e}`, true);
         }
         drawTest();
+        root.querySelector(".editor-head")?.replaceWith(renderHeader());   // its status line says test mode too
       };
       const drawTest = () => {
         const on = until * 1000 > Date.now();

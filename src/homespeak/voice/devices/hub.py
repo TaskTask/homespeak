@@ -1402,7 +1402,7 @@ class Hub:
             return v if isinstance(v, str) else "requested"
         if self.test_mode_until(name):
             return "test mode"
-        return ""
+        return speech_mode.from_env()         # never the calling task's flag: that was another turn's
 
     async def text_turn(self, name: str, text: str, by: str = "", local_speech: bool = False) -> dict[str, Any]:
         """A typed command into a device's voice session, as if it had been said there (D134): one exchange on the
@@ -1710,7 +1710,8 @@ class Hub:
         log.info("%s: %s", sat.name, text)
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
-                         wake={"alert": True, "announce": True})
+                         wake={"alert": True, "announce": True,
+                               **({"local_speech": at.wake["local_speech"]} if at.wake.get("local_speech") else {})})
         tts = self._tts(sat.name)
         rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
         self.turnlog.save(rec, progress=True)

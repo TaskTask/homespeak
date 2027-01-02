@@ -34,15 +34,15 @@ class LocalOnly(RuntimeError):
     """A paid speech service was asked for while local speech only was on."""
 
 
+def from_env() -> str:
+    """"the environment" when HOMESPEAK_LOCAL_SPEECH is on in this process, else ""."""
+    return "the environment" if os.environ.get(ENV, "").strip().lower() in ("1", "true", "yes", "on") else ""
+
+
 def local_only() -> str:
     """Why this turn's speech must stay local ("" when it needn't): the flag, a device's test mode, or the
     environment."""
-    why = _LOCAL.get()
-    if why:
-        return why
-    if os.environ.get(ENV, "").strip().lower() in ("1", "true", "yes", "on"):
-        return "the environment"
-    return ""
+    return _LOCAL.get() or from_env()
 
 
 def refuse(service: str) -> None:
@@ -54,10 +54,8 @@ def refuse(service: str) -> None:
 
 @contextmanager
 def local_speech(why: str) -> Iterator[None]:
-    """Local speech only within the block, and in the tasks started in it. An empty `why` changes nothing."""
-    if not why:
-        yield
-        return
+    """Exactly `why` within the block, and in the tasks started in it: an empty `why` clears a flag inherited from
+    the task that started this one (a flagged turn's end starting another device's alert must not pass it on)."""
     token = _LOCAL.set(why)
     try:
         yield
@@ -66,9 +64,8 @@ def local_speech(why: str) -> Iterator[None]:
 
 
 def task(coro: Coroutine[Any, Any, Any], why: str = "") -> asyncio.Task:
-    """asyncio.create_task, with local speech only in the new task when `why` is given."""
-    if not why:
-        return asyncio.create_task(coro)
+    """asyncio.create_task, with exactly `why` in the new task: local speech only when given, and cleared when not
+    (a turn is its own: it never inherits the flag of the task that happened to start it)."""
     ctx = contextvars.copy_context()
     ctx.run(_LOCAL.set, why)
     return asyncio.create_task(coro, context=ctx)

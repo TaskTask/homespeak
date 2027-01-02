@@ -266,3 +266,63 @@ async def test_a_spoken_turn_in_test_mode_is_heard_by_the_local_engine(cfg, serv
     assert primary.calls == 0 and engine.decoded
     stt_use = rec.usage["stt"][0]
     assert stt_use["model"] == engine.name and stt_use["fallback"] == "local speech only (test mode)"
+
+
+# -- review fixes: the flag stays with its own turn -----------------------------------------------------------------
+
+async def test_a_task_started_with_no_reason_never_inherits_the_flag():
+    async def child():
+        return mode.local_only()
+    with mode.local_speech("requested"):
+        assert await mode.task(child()) == ""                 # another device's alert started by a flagged turn
+        with mode.local_speech(""):
+            assert mode.local_only() == ""                    # an announcement on a device not in test mode
+        assert mode.local_only() == "requested"
+
+
+async def test_a_flagged_turn_never_makes_another_turn_local(cfg, services, toolset):
+    """The hub asks only the turn's own wake and the device's test mode, never the task that started it."""
+    hub, primary, loc = _hub(cfg, services, toolset, [])
+    sat, _ = await connect(hub)
+    with mode.local_speech("requested"):                      # e.g. a flagged typed turn's end firing a timer
+        assert hub.local_speech_for("voice-left") == ""
+        await hub.speak_unprompted(sat, "Good morning.", wake={"morning_brief": True})
+    assert primary.calls and loc.said == []
+    assert "local_speech" not in hub.turnlog.recent(1)[0].wake
+
+
+async def test_the_environment_is_logged_on_device_turns(cfg, services, toolset, monkeypatch):
+    monkeypatch.setenv(mode.ENV, "1")
+    hub, primary, loc = _hub(cfg, services, toolset, [[text("Noon."), DONE]])
+    await connect(hub)
+    out = await asyncio.wait_for(hub.text_turn("voice-left", "what time is it"), 5)
+    assert out["local_speech"] == "the environment" and primary.calls == []
+    assert hub.turnlog.recent(1)[0].wake["local_speech"] == "the environment"
+
+
+async def test_a_refused_paid_voice_is_billed_as_nothing(monkeypatch):
+    from homespeak.voice.speech.base import tts_usage
+
+    tts = ElevenLabsTTS(voice="v1")
+    with mode.local_speech("requested"):
+        with pytest.raises(mode.LocalOnly):
+            [c async for c in tts.synthesize("hello there")]
+        u = tts_usage(tts, "hello there")
+        assert u["model"] == "local/none" and "local speech only (requested)" in u["fallback"]
+        assert Prices().price("tts_per_1k_chars", u["model"]) == 0.0
+        assert tts_usage(tts, "hi", used="local/supertonic-3")["model"] == "local/supertonic-3"
+    assert tts_usage(tts, "hi")["model"].startswith("elevenlabs/")
+
+
+async def test_a_timer_announcement_in_test_mode_is_logged_as_local(cfg, services, toolset):
+    hub, primary, loc = _hub(cfg, services, toolset, [])
+    sat, _ = await connect(hub)
+    hub.set_test_mode("voice-left", 10)
+    at = SimpleNamespace(sat=sat, wake={"alert": True, "local_speech": "test mode"}, cancelled=asyncio.Event(),
+                         phase="alert", number=1)
+    hub._send_speaker = lambda *a, **k: asyncio.sleep(0)
+    with mode.local_speech("test mode"):
+        await hub._announce(at, "The tea timer is done.")
+    rec = next(r for r in hub.turnlog.recent(5) if r.reply == "The tea timer is done.")
+    assert rec.wake["local_speech"] == "test mode" and rec.usage["tts"][0]["model"] == "local/fake-supertonic"
+    assert primary.calls == []

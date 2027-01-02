@@ -21,6 +21,16 @@ test("one status, the worst thing about the device", () => {
   assert.equal(deviceStatus(dev({}, {})).text, "Nothing turned on");
 });
 
+test("a device in test mode says so where its voice is online (D155)", () => {
+  const soon = Date.now() / 1000 + 600;
+  assert.equal(deviceStatus(dev({ enabled: true, connected: true, test_mode_until: soon }, {})).text,
+    "Online · test mode (local speech)");
+  assert.equal(deviceStatus(dev({ enabled: true, connected: true, test_mode_until: soon },
+    { enabled: true, active: true, online: false })).text, "Voice online, screen offline · test mode (local speech)");
+  assert.equal(deviceStatus(dev({ enabled: true, connected: true, test_mode_until: Date.now() / 1000 - 1 }, {})).text,
+    "Online");
+});
+
 test("what it does and who answers, in plain words", () => {
   assert.equal(whatItDoes(dev({ enabled: true }, { enabled: true })), "Voice and screen");
   assert.equal(whatItDoes(dev({ enabled: true }, {})), "Voice");
