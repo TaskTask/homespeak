@@ -56,21 +56,42 @@ def with_fallback(stt: STT, setting: Any) -> STT:
     return FallbackSTT(stt, local.LocalSTT())
 
 
-def make_tts(cfg: dict[str, Any] | None) -> TTS | None:
+_TTS_FALLBACK_NOTED: set[str] = set()
+
+
+def with_tts_fallback(tts: TTS, setting: Any = True) -> TTS:
+    """An ElevenLabs voice with the local one behind it (D154, speech/tts_fallback.py), when the model is installed
+    and the tts block doesn't say `local_fallback: false`. Without the model the voice is ElevenLabs alone."""
+    if setting is False:
+        return tts
+    from ..speech import local_tts
+    ok, why = local_tts.available()
+    if not ok:
+        if why not in _TTS_FALLBACK_NOTED:
+            _TTS_FALLBACK_NOTED.add(why)
+            log.info("text to speech: no local fallback (%s)", why)
+        return tts
+    from ..speech.tts_fallback import FallbackTTS
+    return FallbackTTS(tts, local_tts.LocalTTS())
+
+
+def make_tts(cfg: dict[str, Any] | None, local_fallback: bool = True) -> TTS | None:
+    """`local_fallback=False`: no local voice behind it (the agent editor's preview of a voice, D66)."""
     if not cfg:
         return None
     vendor = cfg.get("vendor", "elevenlabs")
     if vendor == "fish":                      # a persona's voice (#27); its fallback is the brain's own tts
         from ..speech.fish import FishTTS
         opts = {k: cfg[k] for k in ("model", "latency", "temperature", "top_p", "level", "max_gain") if k in cfg}
-        return FishTTS(voice=cfg["voice"], fallback=make_tts(cfg.get("fallback")), **opts)
+        return FishTTS(voice=cfg["voice"], fallback=make_tts(cfg.get("fallback"), local_fallback), **opts)
     if vendor != "elevenlabs":
         raise ValueError(f"unknown tts vendor {vendor}")
     from ..speech import elevenlabs
-    return elevenlabs.ElevenLabsTTS(voice=cfg["voice"], model=cfg.get("model") or "eleven_flash_v2_5",
-                                    speed=cfg.get("speed"), stability=cfg.get("stability"),
-                                    similarity_boost=cfg.get("similarity_boost"), style=cfg.get("style"),
-                                    tags=bool(cfg.get("tags")))
+    tts = elevenlabs.ElevenLabsTTS(voice=cfg["voice"], model=cfg.get("model") or "eleven_flash_v2_5",
+                                   speed=cfg.get("speed"), stability=cfg.get("stability"),
+                                   similarity_boost=cfg.get("similarity_boost"), style=cfg.get("style"),
+                                   tags=bool(cfg.get("tags")))
+    return with_tts_fallback(tts, cfg.get("local_fallback", True) if local_fallback else False)
 
 
 def make_brain(name: str, cfg: dict[str, Any], system_prompt: str, keyterms: list[str] | None = None) -> Brain:

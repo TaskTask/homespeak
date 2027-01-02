@@ -159,6 +159,17 @@ hears less well than Scribe (8 % of words wrong against 5-6 % on our synthetic c
 about 620 MB of RAM from the first fallback on (the model is loaded then, not at start) and 0.2-0.8 s of two cores
 per decode.
 
+**Text to speech** (a brain's or an agent's `tts:` block): `local_fallback: false` turns off the local voice behind
+an ElevenLabs voice (D154): otherwise, when the image has the model (`homespeak tts fetch-model`), a line ElevenLabs
+fails to start (out of credit, a bad key, no internet, an error status, or no audio within 4 s) is said on the
+server by Supertone's Supertonic 3 (voice 8) instead, and ElevenLabs is skipped for the next 15 minutes after a
+quota or key error, 60 s after a network error, a timeout or a server error (a request's own 400 skips nothing).
+The text and the audio never leave the server. The turn row's `usage.tts` entries name the engine that spoke each
+line (`local/supertonic-3`, priced at nothing) and why (`fallback`), and the server log says so, with how long the
+first audio took. A Fish voice's `fallback:` voice gets it too; the agent editor's voice preview never does. It
+costs about 260 MB of RAM from the first fallback on and 0.4-0.6 s of two cores per sentence; audio tags aren't
+performed (they are taken out).
+
 **Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
 but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio API list prices, read Dec 23 2026). Set
 your plan's own rate, or a model the list doesn't know, here; a model takes the price of the longest key it starts

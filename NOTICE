@@ -118,6 +118,16 @@ The Homespeak image includes, for speaker recognition (src/homespeak/voice/speak
   under the Creative Commons Attribution 4.0 International License (CC BY 4.0), used unmodified as the speech to text
   fallback when Scribe can't be reached (src/homespeak/voice/speech/local.py). It is not in this repository: the
   image build downloads it and checks the archive's and each kept file's SHA-256.
+- Supertone's Supertonic 3 text to speech model (https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026
+  Supertone Inc., as exported to ONNX and quantized to int8 by the k2-fsa project
+  (sherpa-onnx-supertonic-3-tts-int8-2026-05-11), licensed under the BigScience Open RAIL-M License, used unmodified
+  as the voice when ElevenLabs can't be reached (src/homespeak/voice/speech/local_tts.py, D154). It is not in this
+  repository: the image build downloads it and checks the archive's and each kept file's SHA-256. Its licence,
+  including the use restrictions of its Attachment A that apply to every use of the model (among them: no
+  impersonating anyone without their consent, and no content placed where it isn't disclosed as machine generated),
+  is in licenses/Supertonic-3-OpenRAIL-M.txt, and in the image at /app/licenses/ and beside the model
+  (/app/models/tts/LICENSE). Homespeak uses its preset voice 8; what it says is a home assistant's reply, spoken in
+  the room the request came from.
 The speaker eval's audio (evals/speakers/) is synthetic, made with espeak-ng's formant synthesis
 (tools/make_speaker_fixtures.py); it holds no recording of anyone's voice.
 

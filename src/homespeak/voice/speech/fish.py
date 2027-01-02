@@ -110,6 +110,14 @@ class FishTTS:
         if meter is not None:
             meter["model"] = billed_name(self.fallback)
 
+    def _fallback(self, text: str, meter: dict | None) -> AsyncIterator[bytes]:
+        """The fallback voice's audio; its meter too where it keeps one (ElevenLabs with the local voice behind it,
+        D154, says when the local one spoke)."""
+        self._fell_back(meter)
+        if meter is not None and getattr(self.fallback, "takes_meter", False):
+            return self.fallback.synthesize(text, meter=meter)
+        return self.fallback.synthesize(text)
+
     async def synthesize(self, text: str, meter: dict | None = None) -> AsyncIterator[bytes]:
         if meter is not None:
             meter["model"] = self.name
@@ -119,8 +127,7 @@ class FishTTS:
                 self._warned = True
             if self.fallback is None:
                 raise RuntimeError("FISH_AUDIO_API_KEY is not set")
-            self._fell_back(meter)
-            async for pcm in self.fallback.synthesize(text):
+            async for pcm in self._fallback(text, meter):
                 yield pcm
             return
         sent = False
@@ -132,8 +139,7 @@ class FishTTS:
             if sent or self.fallback is None:
                 raise
             log.warning("fish tts failed, using the fallback voice: %s", e)
-            self._fell_back(meter)
-            async for pcm in self.fallback.synthesize(text):
+            async for pcm in self._fallback(text, meter):
                 yield pcm
 
     async def _fish(self, text: str) -> AsyncIterator[bytes]:
