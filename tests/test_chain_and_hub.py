@@ -2379,7 +2379,9 @@ async def test_a_failed_reply_after_an_action_is_not_rerun_even_with_no_words(cf
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert asked["fallback"] == 0
     assert services.timers.list() == []                       # the fake tool_result set nothing; nor did a rerun
-    assert "turn_error" in link.types()
+    types = link.types()
+    assert "turn_error" in types
+    assert "reply_end" not in types[types.index("turn_error"):]   # an error ends the turn: no follow-up window
 
 
 async def test_both_voices_failing_still_sets_one_timer(cfg, services, toolset):
@@ -2395,5 +2397,31 @@ async def test_both_voices_failing_still_sets_one_timer(cfg, services, toolset):
     await asyncio.wait_for(hub.turn_done.wait(), 3)
     assert len(services.timers.list()) == 1
     assert asked["fallback"] == 0
-    assert "turn_error" in link.types()
+    types = link.types()
+    assert "turn_error" in types
+    assert "speaking" not in types                            # no voice came, so the device never heard "speaking"
+    assert "reply_end" not in types[types.index("turn_error"):]
     assert any(r.reply == "Kettle timer set for 5 minutes." for r in hub.turnlog.recent(5))
+
+
+async def test_a_failed_read_only_answer_is_still_answered_by_the_fallback(cfg, services, toolset):
+    """D153 keeps the fallback for a turn that only read (the weather, the time): it is asked again, as before."""
+    cfg.fallback_brain = "other"
+
+    class Heard(ChainBrain):
+        async def run_turn(self, turn):
+            turn.text = "what time is it"
+            return await super().run_turn(turn)
+
+    first = Heard("test", "S", ScriptedLLM([[tool("get_time", {}), DONE], [text("It's ten."), DONE]]), None,
+                  _QuotaTTS())
+    other = ChainBrain("other", "S", ScriptedLLM([[text("Ten o'clock."), DONE]]), None, FakeTTS())
+    brains = {"test": first, "other": other}
+    hub = Hub(cfg, services, toolset, lambda n: brains[n], TurnLog(None))
+    sat, link = await connect(hub)
+    await hub.start_turn(sat, tap=True)
+    hub.turn_done.clear()
+    await feed(hub, sat, [speech_frame()] * 12)
+    await asyncio.wait_for(hub.turn_done.wait(), 3)
+    assert any(r.brain == "other" and r.reply == "Ten o'clock." for r in hub.turnlog.recent(5))
+    assert link.audio
