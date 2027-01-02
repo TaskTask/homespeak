@@ -170,6 +170,15 @@ first audio took. A Fish voice's `fallback:` voice gets it too; the agent editor
 costs about 260 MB of RAM from the first fallback on and 0.4-0.6 s of two cores per sentence; audio tags aren't
 performed (they are taken out).
 
+**Local speech for testing** (D155): test traffic can be heard by Parakeet and spoken by Supertonic on the server, never by ElevenLabs or Scribe, so it costs no ElevenLabs credit. Agents and scripts testing Homespeak should always use it:
+
+* one typed command: `POST /api/devices/<id>/say {"text": "What time is it?", "local_speech": true}`; its answer has `"local_speech": "requested"`;
+* a device for a while: `POST /api/devices/<id>/test-mode {"minutes": 120}` (at most 120; `{"minutes": 0}` turns it off; the answer has `test_mode_until`, epoch seconds). Meanwhile every turn on that device, spoken (a Piper phrase played at it) or typed, and every announcement it plays, is local. It ends by itself, and a voice engine restart ends it; the Devices page shows it under the device's Voice link ("Local speech only until 3:45 PM", Turn off) and in the device list. Turn it off when done: the device also hears real requests;
+* web chat: the Talk page's **Local speech (testing)** box (kept in this browser), or open it with `?local_speech=1`; the API's `api/chat`, `api/chat/speak` and the stream's start message take `"local_speech": true`, `api/chat/audio` takes `?local_speech=1`;
+* a test process: `HOMESPEAK_LOCAL_SPEECH=1` in its environment, or `voice-eval run --local-speech` (`say:` steps are made by Supertonic and heard by Parakeet). Never set it on the live server.
+
+A turn under it has `wake.local_speech` in the turn log (`requested`, `test mode` or `the environment`), and its speech meters name `local/parakeet-tdt-0.6b-v3` and `local/supertonic-3` with `fallback: "local speech only (...)"`, priced at nothing. A voice with no local model behind it (the model missing, `local_fallback: false`) fails the line rather than use ElevenLabs. Setting test mode needs a person on the page or a whole-API token, as for `/say`.
+
 **Prices for Reports > Cost** (`costs:` in voice.yaml, #141; optional): the model's cost is what OpenRouter charged,
 but speech is priced from a list in `voice/turnlog/cost.py` (ElevenLabs and Fish Audio API list prices, read Dec 23 2026). Set
 your plan's own rate, or a model the list doesn't know, here; a model takes the price of the longest key it starts
@@ -533,7 +542,9 @@ Two ways in, same API:
   It answers when the turn is over with what was `heard`, the `reply`, the `tools` called (name and `ok`, never
   their results) and `ms`; it starts from no history and nobody is identified by voice. 409 when the
   device is not connected, is muted, is in a conversation, is hearing a wake or is taking a firmware update (`code`
-  says which). A scoped token can't, `agents` included. `--scope events` is
+  says which). A scoped token can't, `agents` included. Add `"local_speech": true` for test traffic, and
+  `POST /api/devices/<id>/test-mode {"minutes": n}` puts the device in test mode, both local speech only (D155,
+  [Local speech for testing](#the-config-directory)). `--scope events` is
   only `/api/events` (alerts on the screens, for a caller other than Home Assistant, which uses MQTT since D141; [events](design/events.md#alerts-built)):
   name the token after the caller (`weather-script`), since each alert's source line says "via Weather Script".
   `--scope timers` is only `/api/timers` (the house's timers and rings, Stop, Snooze and +1 min, for a screen

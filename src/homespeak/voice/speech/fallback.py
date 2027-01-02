@@ -20,6 +20,7 @@ import logging
 import time
 from typing import Any, AsyncIterator
 
+from . import mode
 from .base import OnPartial, Transcript
 from .local import LocalSTT
 
@@ -139,6 +140,9 @@ class FallbackSTT:
                          keyterms: list[str] | None = None) -> Transcript:
         tee = _Tee(audio)
         try:
+            local = mode.local_only()
+            if local:                           # test traffic (D155): never Scribe
+                return await self._local(tee, on_partial, f"local speech only ({local})")
             if self.breaker.is_open():
                 return await self._local(tee, on_partial, f"scribe skipped after {self.breaker.reason}")
             kw: dict[str, Any] = {}

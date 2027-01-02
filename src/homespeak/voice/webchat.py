@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from .audio import EnergyVAD, wav_bytes
 from .brains.base import Turn, TurnEvent
 from .brains.chain import language_tts, take_speak_in
+from .speech import mode as speech_mode
 from .devices.endings import ending
 from .devices.hub import SPEAKER_PROMPT_WAIT_S, DeviceConversation, keep_conversation, resume_conversation
 from .speakers import commands
@@ -262,7 +263,8 @@ class WebChat:
                          wake={"web": True, "user": user, "agent": agent,
                                "mic": pcm is not None or listening is not None,
                                **({"stream": True} if listening is not None else {}),
-                               "conversation": conversation[:12], **({"fallback": True} if fallback else {})})
+                               "conversation": conversation[:12], **({"fallback": True} if fallback else {}),
+                               **({"local_speech": speech_mode.local_only()} if speech_mode.local_only() else {})})
         recorder = Recorder(rec, log=self.hub.turnlog)     # the row is there from now on, kept up as it goes
         cancel = asyncio.Event()
         state: dict[str, Any] = {"ended": False, "text": False, "heard": text or "", "voice": None, "acted": False}

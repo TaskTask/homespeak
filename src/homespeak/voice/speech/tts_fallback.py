@@ -26,6 +26,7 @@ from typing import Any, AsyncIterator
 
 import aiohttp
 
+from . import mode
 from .base import billed_name
 from .fallback import _Breaker, _reason
 
@@ -88,6 +89,11 @@ class FallbackTTS:
     async def synthesize(self, text: str, meter: dict | None = None, **kw: Any) -> AsyncIterator[bytes]:
         if meter is not None:
             meter["model"] = billed_name(self.primary, kw.get("language"))
+        local = mode.local_only()
+        if local:                               # test traffic (D155): never ElevenLabs
+            async for pcm in self._local(text, meter, f"local speech only ({local})"):
+                yield pcm
+            return
         if self.breaker.is_open():
             async for pcm in self._local(text, meter, f"elevenlabs skipped after {self.breaker.reason}"):
                 yield pcm

@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable, Protocol
 
+from . import mode
+
 OnPartial = Callable[[str], Awaitable[None]]
 
 # Where a heard word, or a transcript's words on average, count as unsure (item 264): Scribe's per-word logprob,
@@ -135,6 +137,10 @@ def tts_usage(tts: object, text: str, language: str | None = None, used: str | N
     that fell back, or the local voice, D154) and its characters (previous_text and next_text aren't billed).
     `fallback`: why the local voice said it (speech/tts_fallback.py), in the turn log as usage.tts[].fallback."""
     u = {"model": used or billed_name(tts, language), "chars": len(text or "")}
+    local = mode.local_only()
+    if local and not u["model"].startswith("local/"):
+        # local speech only (D155): a paid voice refused the line (LocalOnly) or was never asked; nothing was billed
+        u["model"], fallback = "local/none", fallback or f"local speech only ({local}): not said"
     if fallback:
         u["fallback"] = fallback
     return u

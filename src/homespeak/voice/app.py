@@ -288,7 +288,10 @@ class Server:
                                 **self._caps_status(self.hub.satellites.get(n)),
                                 "diag": dict(getattr(self.hub.satellites.get(n), "diag", None) or {}),
                                 "links": links.status(n) if links is not None else {},
-                                "busy": n in talking} for n, d in self.cfg.devices.items()},
+                                "busy": n in talking,
+                                "test_mode_until": (self.hub.test_mode_until(n)
+                                                    if hasattr(self.hub, "test_mode_until") else 0.0)}
+                            for n, d in self.cfg.devices.items()},
                 "screens": sorted(self.hub.screens), "ha": bool(self.services.ha.connected),
                 "ha_version": str(getattr(self.ha_client, "version", "") or ""),
                 "entities": len(self.services.exposure.entities), "entity_error": self.entity_error,

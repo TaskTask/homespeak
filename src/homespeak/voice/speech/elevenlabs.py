@@ -18,6 +18,7 @@ import aiohttp
 
 from ..audio import EnergyVAD, wav_bytes
 from ..keys import key
+from . import mode
 from .base import UNSURE_MEAN_LOGPROB, UNSURE_WORD_LOGPROB, OnPartial, Transcript, Word, merge_keyterms, tokens
 
 log = logging.getLogger(__name__)
@@ -156,6 +157,7 @@ class ScribeRealtimeSTT:
         that ends the words waits up to STAMPS_WAIT_S for that commit's ones. `timings` is kept for the STT
         protocol: the timings now always come. `keyterms`: this session's own (an alert turn's timer words), first,
         then the configured ones."""
+        mode.refuse("Scribe")                           # D155
         q = {"model_id": self.model, "audio_format": "pcm_16000", "commit_strategy": "vad",
              "vad_silence_threshold_secs": self.silence_s, "include_timestamps": "true"}
         if self.language:
@@ -316,6 +318,7 @@ class ScribeBatchSTT:
         self.silence_frames = silence_ms // 20
 
     async def transcribe(self, audio: AsyncIterator[bytes], on_partial: OnPartial) -> Transcript:
+        mode.refuse("Scribe")                           # D155
         vad = EnergyVAD()
         pcm, heard, quiet, end = b"", False, 0, None
         async for frame in audio:
@@ -507,6 +510,7 @@ class ElevenLabsTTS:
     async def synthesize(self, text: str, previous_text: str = "", next_text: str = "",
                          language: str | None = None) -> AsyncIterator[bytes]:
         """`language`: as request() takes it."""
+        mode.refuse("ElevenLabs text to speech")        # D155: test traffic never spends ElevenLabs credit
         model = language_model(self.model, language) if language is not None else self.model
         url, body = self.request(text, previous_text, next_text, await self.voice_settings(model), language)
         async with _http().post(url, json=body, headers={"xi-api-key": _key()}) as r:

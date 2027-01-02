@@ -31,6 +31,7 @@ from ..agents import Agent, AgentError
 from ..config import load_config
 from ..ha.entities import EntityFile
 from ..ha.snapshot import Snapshot
+from ..speech import mode as speech_mode
 from .cases import load_cases
 from .judge import DEFAULT_MODEL, Judge
 from .report import diff, load_run, previous_run, save_run
@@ -109,6 +110,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="speak every text step (TTS -> STT) too: the whole set as an audio test")
     r.add_argument("--speech", choices=["batch", "live"], default="batch",
                    help="audio cases: batch Scribe STT and no TTS, or the brain's streaming STT and TTS in real time")
+    r.add_argument("--local-speech", action="store_true",
+                   help="local speech only (D155): Parakeet hears and Supertonic says; no ElevenLabs or Scribe")
     r.add_argument("-j", "--concurrency", type=int, default=4)
     r.add_argument("--out", help="where runs go (default <data_dir>/evals)")
     r.add_argument("--replay-dir", default="evals/replay",
@@ -176,6 +179,8 @@ def main(argv: list[str] | None = None) -> None:
                     st.say, st.text = st.text, None
     if not cases:
         sys.exit("no cases matched")
+    if args.local_speech:
+        os.environ[speech_mode.ENV] = "1"
     out = Path(args.out) if args.out else cfg.data_dir / "evals"
     mode = "replay" if args.replay else ("live" if args.live else "record")
     judge_model = args.judge_model or (cfg.raw.get("evals") or {}).get("judge_model") or DEFAULT_MODEL

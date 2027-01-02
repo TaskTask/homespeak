@@ -18,6 +18,7 @@ import aiohttp
 import numpy as np
 
 from ..keys import key
+from . import mode
 from .base import billed_name
 
 log = logging.getLogger(__name__)
@@ -121,6 +122,14 @@ class FishTTS:
     async def synthesize(self, text: str, meter: dict | None = None) -> AsyncIterator[bytes]:
         if meter is not None:
             meter["model"] = self.name
+        if mode.local_only():
+            # test traffic (D155): no Fish credit either; its fallback (ElevenLabs with the local voice behind it)
+            # goes straight to the local voice
+            if self.fallback is None:
+                mode.refuse("Fish Audio text to speech")
+            async for pcm in self._fallback(text, meter):
+                yield pcm
+            return
         if not key("fish"):
             if not self._warned:
                 log.warning("fish tts: FISH_AUDIO_API_KEY is not set; speaking with the brain's own voice")

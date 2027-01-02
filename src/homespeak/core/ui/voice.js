@@ -288,7 +288,8 @@ export function startVoice(opts) {
   const begin = () => {
     if (started || !ws || ws.readyState !== 1 || s.phase !== "listening") return;
     started = true;
-    sendJSON({ t: "start", csrf: opts.csrf(), agent: opts.agent(), conversation: opts.conversation() });
+    sendJSON({ t: "start", csrf: opts.csrf(), agent: opts.agent(), conversation: opts.conversation(),
+      ...(opts.localSpeech && opts.localSpeech() ? { local_speech: true } : {}) });
     for (const p of pending) ws.send(p.buffer);
     pending = [];
   };

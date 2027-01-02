@@ -145,9 +145,12 @@ export function deviceStatus(dev) {
   if (dev.voice.enabled && (dev.voice.links?.takeovers || dev.voice.links?.held_back)) {
     return { cls: "attn", text: "Needs attention: another connection is using its voice link" };
   }
-  if (links.every(Boolean)) return { cls: "ok", text: dev.voice.busy ? "Talking now" : "Online" };
+  // test mode (D155): local speech only for a while, said wherever the voice is online
+  const test = dev.voice.enabled && dev.voice.connected && (Number(dev.voice.test_mode_until) || 0) * 1000 > Date.now()
+    ? " · test mode (local speech)" : "";
+  if (links.every(Boolean)) return { cls: "ok", text: (dev.voice.busy ? "Talking now" : "Online") + test };
   if (links.some(Boolean)) {
-    return { cls: "attn", text: dev.voice.enabled && !dev.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" };
+    return { cls: "attn", text: dev.voice.enabled && !dev.voice.connected ? "Screen online, voice offline" : "Voice online, screen offline" + test };
   }
   return { cls: "off", text: "Offline" };
 }
@@ -1520,6 +1523,33 @@ export async function mountDeviceEditor({ h, api, toast, ask, main, navigate, de
       facts.append(h("dt", {}, "Voice link"), h("dd", {}, dev.voice.connected
         ? [dev.voice.secure ? "Encrypted" : "Not encrypted", dev.voice.fw ? `firmware ${dev.voice.fw}` : "", dev.voice.busy ? "talking now" : ""].filter(Boolean).join(" · ")
         : "Not connected"));
+      // Test mode (D155): for a while, this device hears and speaks with the local models only (Parakeet and
+      // Supertonic), so test traffic costs no ElevenLabs credit. It ends by itself, or on a restart.
+      const testBox = h("dd", {});
+      let until = Number(dev.voice.test_mode_until) || 0;
+      const setTest = async (minutes) => {
+        try {
+          const res = await api("POST", `api/devices/${encodeURIComponent(dev.id)}/test-mode`, { minutes });
+          until = Number(res.test_mode_until) || 0;
+          dev.voice.test_mode_until = until;
+          toast(minutes > 0 ? "Test mode on: local speech only" : "Test mode off");
+        } catch (e) {
+          toast(`Couldn't change test mode: ${e.message || e}`, true);
+        }
+        drawTest();
+        const head = root.querySelector(".editor-head");
+        if (head) { head.replaceWith(renderHeader()); watchHead(); }   // its status line says test mode too
+      };
+      const drawTest = () => {
+        const on = until * 1000 > Date.now();
+        testBox.replaceChildren(
+          on ? `Local speech only until ${new Date(until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ` : "Off ",
+          h("button", { type: "button", onclick: () => setTest(on ? 0 : 120) },
+            on ? "Turn off" : "Local speech for 2 hours"),
+          h("div", { class: "hint" }, "For testing: replies use the local voice and listening uses the local model, so no ElevenLabs credit is spent. It ends by itself."));
+      };
+      drawTest();
+      facts.append(h("dt", {}, "Test mode"), testBox);
     }
     if (dev.display.enabled) {
       facts.append(h("dt", {}, "Screen link"), h("dd", {}, dev.display.online
