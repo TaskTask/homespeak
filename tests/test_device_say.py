@@ -132,7 +132,7 @@ async def core_api(tmp_path, monkeypatch, aiohttp_client):
 
     async def control_json(method, path, body, timeout):
         calls.append((method, path, body))
-        return 200, {"ok": True, "heard": body["text"], "reply": "Done."}
+        return 200, {"ok": True, "heard": body.get("text", ""), "reply": "Done."}
 
     monkeypatch.setattr(core, "_control_json", control_json)
     api = await aiohttp_client(core.app())

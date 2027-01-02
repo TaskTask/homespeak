@@ -75,8 +75,9 @@ FIRMWARE_SETTINGS = "/api/firmware/settings"
 SETTINGS = "/api/settings/"
 # A typed command into a device's voice session (D134): a person on the page or a whole-API token (no `:scope`),
 # never a scoped one, though `agents` otherwise opens /api/devices: this is talking to the agent on that device.
-DEVICE_SAY = re.compile(r"/api/devices/[^/]+/say")
-DEVICE_SAY_ANY = re.compile(r"/api/devices/.+/say")    # what an encoded slash in the id decodes to
+# a typed command, and a device's test mode (D155): a person on the page or a whole-API token, never a scoped one
+DEVICE_SAY = re.compile(r"/api/devices/[^/]+/(?:say|test-mode)")
+DEVICE_SAY_ANY = re.compile(r"/api/devices/.+/(?:say|test-mode)")    # what an encoded slash in the id decodes to
 CONVERSATIONS_READ = re.compile(r"/api/conversations(/turns|/timers|/export|/(?!audio(/|$))[^/]+)?")
 CHAT_MAX_TEXT = 1000
 DEVICE_SAY_TIMEOUT_S = 180.0     # a typed command's turn: the answer, its tools and the reply played on the device
@@ -317,7 +318,8 @@ class Core:
         if not text.strip() or len(text) > CHAT_MAX_TEXT:
             raise web.HTTPBadRequest(text=f"a message is 1 to {CHAT_MAX_TEXT} characters")
         body = json.dumps({"user": req["user"], "agent": b.get("agent") or None, "text": text,
-                           "conversation": str(b.get("conversation") or "web")[:64]}).encode()
+                           "conversation": str(b.get("conversation") or "web")[:64],
+                           **({"local_speech": True} if b.get("local_speech") is True else {})}).encode()
         log.info("chat from %s to %s", req["user"], b.get("agent") or "the default agent")
         return await self._relay(req, "/chat", body, "application/json")
 
@@ -328,7 +330,8 @@ class Core:
         if not pcm or len(pcm) > CHAT_MAX_AUDIO or len(pcm) % 2:
             raise web.HTTPBadRequest(text="a recording is 16 kHz mono 16-bit PCM, at most 30 seconds")
         q = urlencode({"user": req["user"], "agent": req.query.get("agent") or "",
-                       "conversation": (req.query.get("conversation") or "web")[:64]})
+                       "conversation": (req.query.get("conversation") or "web")[:64],
+                       **({"local_speech": "1"} if req.query.get("local_speech") in ("1", "true") else {})})
         return await self._relay(req, f"/chat/audio?{q}", pcm, "application/octet-stream")
 
     async def chat_stream(self, req: web.Request) -> web.StreamResponse:
@@ -355,7 +358,8 @@ class Core:
         if not self.sessions.check_csrf(req.cookies.get(COOKIE), start.get("csrf")):
             return await fail("bad or missing CSRF token; reload the page")
         q = urlencode({"user": req["user"], "agent": str(start.get("agent") or ""),
-                       "conversation": str(start.get("conversation") or "web")[:64]})
+                       "conversation": str(start.get("conversation") or "web")[:64],
+                       **({"local_speech": "1"} if start.get("local_speech") is True else {})})
         log.info("voice chat from %s to %s", req["user"], start.get("agent") or "the default agent")
         session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10))
         try:
@@ -424,7 +428,8 @@ class Core:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as s:
                 async with s.post(self.control_url + "/speak", json={"agent": b.get("agent"), "text": b.get("text"),
-                                                                    "user": req["user"]},
+                                                                    "user": req["user"],
+                                                                    "local_speech": b.get("local_speech") is True},
                                   headers={"Authorization": f"Bearer {read_token()}"}) as r:
                     if r.status >= 400:
                         body = await r.json(content_type=None)
@@ -890,6 +895,8 @@ class Core:
             voice["links"] = dict(st.get("links") or {}) if isinstance(st.get("links"), dict) else {}
             voice["proto"] = str(st.get("proto") or "")
             voice["caps"] = dict(st.get("caps") or {}) if isinstance(st.get("caps"), dict) else {}
+            tm = st.get("test_mode_until")
+            voice["test_mode_until"] = float(tm) if isinstance(tm, (int, float)) and not isinstance(tm, bool) else 0.0
         else:
             voice["connected"] = False
             voice["secure"] = False
@@ -901,6 +908,7 @@ class Core:
             voice["links"] = {}
             voice["proto"] = ""
             voice["caps"] = {}
+            voice["test_mode_until"] = 0.0
 
         if display["enabled"]:
             sl = screens_live.get(display["screen_id"]) or {}
@@ -1342,8 +1350,30 @@ class Core:
         if not voice.get("enabled") or not voice.get("id"):
             return web.json_response({"ok": False, "error": f"{row['id']} has no voice"}, status=409)
         log.info("typed command from %s to %s", who, row["id"])
+        # `local_speech: true` (D155): test traffic, spoken by Supertonic, never ElevenLabs
+        body = {"text": text, "by": who, **({"local_speech": True} if b.get("local_speech") is True else {})}
         status, data = await self._control_json("POST", f"/devices/{quote(voice['id'], safe='')}/say",
-                                                {"text": text, "by": who}, DEVICE_SAY_TIMEOUT_S)
+                                                body, DEVICE_SAY_TIMEOUT_S)
+        return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
+
+    async def device_test_mode(self, req: web.Request) -> web.Response:
+        """POST {minutes}: the device's test mode (D155). For that long (at most 2 hours; 0 turns it off) every turn
+        on it, spoken or typed, and every announcement it plays, is heard by Parakeet and spoken by Supertonic on
+        the server, never by ElevenLabs. It ends by itself, and a voice engine restart ends it. A person on the page
+        or a whole-API token, as for a typed command."""
+        who = str(req.get("user") or "")
+        if not who:
+            raise web.HTTPUnauthorized(text="sign in")
+        if who.startswith("api:") and "*" not in (req.get("scopes") or set()):
+            raise web.HTTPForbidden(text="only a whole-API token can set a device's test mode")
+        b = await _json_object(req)
+        row = self._device_or_404(req.match_info["name"])
+        voice = row.get("voice") or {}
+        if not voice.get("enabled") or not voice.get("id"):
+            return web.json_response({"ok": False, "error": f"{row['id']} has no voice"}, status=409)
+        log.info("test mode on %s: %s minutes, from %s", row["id"], b.get("minutes"), who)
+        status, data = await self._control_json("POST", f"/devices/{quote(voice['id'], safe='')}/test-mode",
+                                                {"minutes": b.get("minutes"), "by": who}, 10.0)
         return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
 
     async def device_agent(self, req: web.Request) -> web.Response:
@@ -1960,6 +1990,7 @@ class Core:
         r.add_delete("/api/devices/{name}", self.delete_device)
         r.add_put("/api/devices/{name}/agent", self.device_agent)
         r.add_post("/api/devices/{name}/say", self.device_say)
+        r.add_post("/api/devices/{name}/test-mode", self.device_test_mode)
         r.add_put("/api/default-agent", self.default_agent)
         r.add_get("/api/firmware", self.firmware_status)
         r.add_post("/api/firmware/check", self.firmware_check)

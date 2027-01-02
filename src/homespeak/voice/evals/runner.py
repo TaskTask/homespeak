@@ -33,6 +33,7 @@ from ..devices.endings import closes_screen, closes_timer_view, ending
 from ..devices.hub import caps_for, rooms_of
 from ..bugreport.phrases import bug_command, draft_answer
 from ..speakers.commands import voice_command
+from ..speech import mode as speech_mode
 from ..ha.home import Home
 from ..travel.fake import FAKE_HOME, FakeTravel
 from ..ha.entities import EntityFile
@@ -338,6 +339,9 @@ def make_brain(ctx: RunContext, name: str, with_stt: bool):
             if ctx.speech == "live":
                 from ..brains.factory import make_stt, make_tts
                 stt, tts = make_stt(b["stt"]), make_tts(b.get("tts"))
+            elif speech_mode.local_only():
+                from ..speech.local import LocalSTT           # local speech only (D155): Parakeet, not Scribe
+                stt = LocalSTT()
             else:
                 from ..speech.elevenlabs import ScribeBatchSTT
                 stt = ScribeBatchSTT(model="scribe_v2")
@@ -351,13 +355,20 @@ def make_brain(ctx: RunContext, name: str, with_stt: bool):
 
 
 async def synth(text: str, cache: Path, voice: str) -> bytes:
-    """`say:` steps: ElevenLabs TTS once, cached on disk as 16 kHz WAV."""
-    from ..speech.elevenlabs import ElevenLabsTTS
-    h = hashlib.sha256(f"{voice}:{text}".encode()).hexdigest()[:16]
+    """`say:` steps: ElevenLabs TTS once, cached on disk as 16 kHz WAV. Under local speech only (D155) the local
+    voice (Supertonic) says it instead, cached under its own name so the two never mix."""
+    local = bool(speech_mode.local_only())
+    h = hashlib.sha256(f"{'local:' if local else ''}{voice}:{text}".encode()).hexdigest()[:16]
     p = cache / "tts" / f"{h}.wav"
     if p.exists():
         return read_wav(str(p))[0]
-    pcm = b"".join([c async for c in ElevenLabsTTS(voice=voice).synthesize(text)])
+    if local:
+        from ..speech.local_tts import LocalTTS
+        tts = LocalTTS()
+    else:
+        from ..speech.elevenlabs import ElevenLabsTTS
+        tts = ElevenLabsTTS(voice=voice)
+    pcm = b"".join([c async for c in tts.synthesize(text)])
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(wav_bytes(pcm))
     return pcm

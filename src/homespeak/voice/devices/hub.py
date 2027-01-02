@@ -42,6 +42,7 @@ from ..tools.music import local_stop
 from ..tools.timer_tools import say_duration, snooze
 from ..tools.base import READ_ONLY_TOOLS, Conversation, DeviceContext, ToolContext, ToolSet, keep_for_history
 from ..tools.phone import carry_over, remember_reply
+from ..speech import mode as speech_mode
 from ..speech.base import tokens, tts_usage
 from ..turnlog.store import Recorder, TurnLog, TurnRecord, metered_usage, new_session_id, new_turn_id
 
@@ -468,6 +469,7 @@ class Hub:
         self.firmware: Any = None              # voice/firmware.py FirmwareRelay, set by the server
         self.links = LinkWatch(now=services.now)    # link takeovers and the reconnect limit (#24)
         self.turn_ended_at: dict[str, float] = {}   # satellite -> monotonic time its last turn ended
+        self.test_mode: dict[str, float] = {}       # satellite -> when its test mode ends (time.time(); D155)
         self.bugs: Any = None                  # bugreport/report.py BugReporter ("report a bug", #160), set by the server
         services.timers.on_change = self._timers_changed
         if services.show_view is None:
@@ -1310,7 +1312,12 @@ class Hub:
         if sat.muted or sat.turn:
             return None
         sat.turn_no = sat.turn_no % 255 + 1          # 1..255; 0 is for announcements
-        at = ActiveTurn(number=sat.turn_no, sat=sat, tap=tap, wake=wake or {}, alert=alert)
+        at = ActiveTurn(number=sat.turn_no, sat=sat, tap=tap, wake=dict(wake or {}), alert=alert)
+        local = self.local_speech_for(sat.name, at.wake)
+        if local:
+            at.wake["local_speech"] = local       # the turn log says so; its speech is Parakeet's and Supertonic's
+        else:
+            at.wake.pop("local_speech", None)
         sat.turn = at
         at.typed = text is not None
         if self.firmware is not None and text is None:  # never update during a voice turn: stop a download under way
@@ -1319,7 +1326,7 @@ class Hub:
         if alert:
             at.phase = "alert"
             await sat.send(msg("turn_start", turn=at.number, alert=True))
-            at.task = asyncio.create_task(self._run_alert(at))
+            at.task = speech_mode.task(self._run_alert(at), local)
             return at
         self.last_room = sat.cfg.room
         if text is not None:
@@ -1337,7 +1344,7 @@ class Hub:
             await self.to_screen(sat.name, "state", phase="thinking", turn=at.number)
             if at.cancelled.is_set() or sat.turn is not at:
                 return None
-            at.task = asyncio.create_task(self._run_text(at, text))
+            at.task = speech_mode.task(self._run_text(at, text), local)
             return at
         # the held audio goes into the turn before anything is awaited: frames that arrive while a send waits
         # then come after it, in order (review on #100)
@@ -1359,13 +1366,49 @@ class Hub:
         await sat.send(msg("turn_start", turn=at.number, **({"tap": True} if tap else {})))
         await sat.send(msg("listening"))
         await self.to_screen(sat.name, "state", phase="listening", turn=at.number)
-        at.task = asyncio.create_task(self._run(at))
+        at.task = speech_mode.task(self._run(at), local)
         return at
 
-    async def text_turn(self, name: str, text: str, by: str = "") -> dict[str, Any]:
+    # ---- local speech only (D155): test traffic never reaches ElevenLabs
+    def set_test_mode(self, name: str, minutes: float) -> float:
+        """Test mode on a device for `minutes` (at most TEST_MODE_MAX_MIN; 0 or less turns it off): every turn that
+        starts on it meanwhile, spoken or typed, and every announcement it plays, is heard by Parakeet and spoken by
+        Supertonic. It ends by itself, and a restart ends it. Returns when it ends (time.time()), 0 for off."""
+        if minutes <= 0:
+            if self.test_mode.pop(name, None) is not None:
+                log.info("%s: test mode off (local speech only ends)", name)
+            return 0.0
+        minutes = min(float(minutes), float(speech_mode.TEST_MODE_MAX_MIN))
+        until = time.time() + minutes * 60
+        self.test_mode[name] = until
+        log.info("%s: test mode on for %.0f min: local speech only (Parakeet and Supertonic, never ElevenLabs)",
+                 name, minutes)
+        return until
+
+    def test_mode_until(self, name: str) -> float:
+        """When the device's test mode ends (time.time()), 0 when it is off; an ended one is forgotten here."""
+        until = self.test_mode.get(name, 0.0)
+        if until and until <= time.time():
+            self.test_mode.pop(name, None)
+            log.info("%s: test mode ended (its time was up)", name)
+            return 0.0
+        return until
+
+    def local_speech_for(self, name: str, wake: dict[str, Any] | None = None) -> str:
+        """Why a turn (or an announcement) on `name` must use local speech only, "" when it needn't: the turn asked
+        (a typed command's or an API's `local_speech`), or the device is in test mode."""
+        if (wake or {}).get("local_speech"):
+            v = (wake or {})["local_speech"]
+            return v if isinstance(v, str) else "requested"
+        if self.test_mode_until(name):
+            return "test mode"
+        return ""
+
+    async def text_turn(self, name: str, text: str, by: str = "", local_speech: bool = False) -> dict[str, Any]:
         """A typed command into a device's voice session, as if it had been said there (D134): one exchange on the
         device's agent and conversation, the reply spoken on the device and shown on its screen, then the turn ends
-        (no follow-up window). `by` (the API token's name) goes into the turn log's wake. Raises TextTurnRefused when
+        (no follow-up window). `by` (the API token's name) goes into the turn log's wake. `local_speech`: test traffic,
+        spoken by Supertonic and never ElevenLabs (D155), as in the device's test mode. Raises TextTurnRefused when
         the device is not linked, is muted, or has a turn open; returns what was heard, said and done."""
         sat = self.satellites.get(name)
         if sat is None or not sat.helloed:
@@ -1379,7 +1422,8 @@ class Hub:
             raise TextTurnRefused("updating", f"{name} is taking a firmware update")
         by = by[:64]
         t0 = time.monotonic()
-        at = await self.start_turn(sat, wake={"typed": True, **({"by": by} if by else {})}, text=text)
+        at = await self.start_turn(sat, wake={"typed": True, **({"by": by} if by else {}),
+                                              **({"local_speech": "requested"} if local_speech else {})}, text=text)
         if at is None:
             raise TextTurnRefused("busy", f"{name} couldn't start the turn (muted, gone or in a conversation)")
         log.info("%s: typed command%s (%d characters), turn %d", name, f" from {by}" if by else "", len(text),
@@ -1389,7 +1433,8 @@ class Hub:
         rec = at.recorder.rec if at.recorder is not None else None
         ended = at.end_reason or ""
         out: dict[str, Any] = {"ok": rec is not None and not rec.error and ended == "done", "device": name,
-                               "ended": ended, "ms": round((time.monotonic() - t0) * 1000)}
+                               "ended": ended, "ms": round((time.monotonic() - t0) * 1000),
+                               "local_speech": str(at.wake.get("local_speech") or "")}
         if rec is not None:
             # what was said aloud in the room and which tools ran, never their results: a whole-API token can't
             # read the turn log (D126), so it gets no more of a tool's answer than the room heard; an error is only
@@ -1726,10 +1771,16 @@ class Hub:
                                wake: dict[str, Any] | None = None) -> None:
         """Say something outside any turn (turn 0): on the screen, then as speech (after the reminder chime if
         asked). Logged as a turn record."""
+        local = self.local_speech_for(sat.name)
+        with speech_mode.local_speech(local):           # a device in test mode: its announcements too (D155)
+            await self._speak_unprompted(sat, text, chime, {**(wake or {}),
+                                                            **({"local_speech": local} if local else {})})
+
+    async def _speak_unprompted(self, sat: Satellite, text: str, chime: bool, wake: dict[str, Any]) -> None:
         log.info("%s: %s", sat.name, text)
         rec = TurnRecord(id=new_turn_id(), started_at=time.time(), session=self._session_of(sat.name),
                          device=sat.name, room=sat.cfg.room, brain="announce", fw=sat.fw, reply=text,
-                         wake={**(wake or {}), "announce": True})
+                         wake={**wake, "announce": True})
         tts = self._tts(sat.name)
         rec.usage = metered_usage([tts_usage(tts, text)] if tts is not None else [])
         self.turnlog.save(rec, progress=True)
@@ -2508,6 +2559,7 @@ class Hub:
                          entities_hash=self.services.exposure.file.text_hash,
                          toolset_version=self.toolset.version, fw=sat.fw,
                          wake={**({k: v for k, v in at.wake.items() if k in ("typed", "by")} if typed else {}),
+                               **({"local_speech": at.wake["local_speech"]} if at.wake.get("local_speech") else {}),
                                "fallback": True})
         recorder = Recorder(rec, log=self.turnlog)
         at.recorder = recorder              # the turn's answer is the fallback's now (a typed turn returns it)

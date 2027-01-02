@@ -24,6 +24,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from ..paths import run_dir
+from .speech import mode as speech_mode
 
 log = logging.getLogger(__name__)
 DEFAULT_PORT = 8790
@@ -68,6 +69,11 @@ def read_token(path: Path | None = None) -> str:
 # little longer than that, then restart anyway.
 RESTART_WAIT_S = 660.0
 RESTART_POLL_S = 0.25
+
+
+def _local_q(req: web.Request) -> str:
+    """A web chat recording's or stream's `local_speech=1` (D155): test traffic, local speech only."""
+    return "requested" if req.query.get("local_speech") in ("1", "true") else ""
 
 
 def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Application:
@@ -115,7 +121,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         task.add_done_callback(restart_tasks.discard)
         return web.json_response({"ok": True, "busy": busy, "waiting": bool(busy)})
 
-    async def _chat(req: web.Request, **kw: Any) -> web.StreamResponse:
+    async def _chat(req: web.Request, local: str = "", **kw: Any) -> web.StreamResponse:
         """One chat message; its events as NDJSON lines, sent as they happen."""
         from .webchat import ChatError
         chat = getattr(server, "webchat", None)
@@ -127,7 +133,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         async def send(ev: dict[str, Any]) -> None:
             await resp.write((json.dumps(ev) + "\n").encode())
         try:
-            await chat.run(send, **kw)
+            with speech_mode.local_speech(local):
+                await chat.run(send, **kw)
         except ChatError as e:
             await send({"t": "error", "message": str(e)})
         except Exception as e:  # noqa: BLE001
@@ -139,13 +146,15 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     async def chat_text(req: web.Request) -> web.StreamResponse:
         b = await req.json()
         return await _chat(req, user=str(b.get("user") or ""), agent=b.get("agent") or None,
-                           conversation=str(b.get("conversation") or "web"), text=str(b.get("text") or ""))
+                           conversation=str(b.get("conversation") or "web"), text=str(b.get("text") or ""),
+                           local="requested" if b.get("local_speech") is True else "")
 
     async def chat_audio(req: web.Request) -> web.StreamResponse:
         from .webchat import MAX_AUDIO_BYTES
         pcm = await req.content.read(MAX_AUDIO_BYTES + 1)
         return await _chat(req, user=req.query.get("user") or "", agent=req.query.get("agent") or None,
-                           conversation=req.query.get("conversation") or "web", pcm=pcm)
+                           conversation=req.query.get("conversation") or "web", pcm=pcm,
+                           local=_local_q(req))
 
     async def chat_stream(req: web.Request) -> web.StreamResponse:
         """Tap to talk: binary messages are the mic (16 kHz mono 16-bit PCM, any even size), text messages
@@ -169,8 +178,9 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
 
         async def run() -> None:
             try:
-                await chat.run(send, user=req.query.get("user") or "", agent=req.query.get("agent") or None,
-                               conversation=req.query.get("conversation") or "web", listening=listening)
+                with speech_mode.local_speech(_local_q(req)):
+                    await chat.run(send, user=req.query.get("user") or "", agent=req.query.get("agent") or None,
+                                   conversation=req.query.get("conversation") or "web", listening=listening)
             except ChatError as e:
                 await send({"t": "error", "message": str(e)})
             except asyncio.CancelledError:
@@ -225,7 +235,8 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
             return web.json_response({"ok": False, "error": "chat isn't available"}, status=503)
         b = await req.json()
         try:
-            wav = await chat.speak(b.get("agent") or None, str(b.get("text") or ""), user=b.get("user"))
+            with speech_mode.local_speech("requested" if b.get("local_speech") is True else ""):
+                wav = await chat.speak(b.get("agent") or None, str(b.get("text") or ""), user=b.get("user"))
         except ChatError as e:
             return web.json_response({"ok": False, "error": str(e)}, status=422)
         except Exception as e:  # noqa: BLE001
@@ -645,10 +656,34 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
         if not text or len(text) > TEXT_TURN_MAX:
             return web.json_response({"ok": False, "error": f"text is 1 to {TEXT_TURN_MAX} characters"}, status=400)
         try:
-            out = await server.hub.text_turn(req.match_info["name"], text, by=str(b.get("by") or ""))
+            out = await server.hub.text_turn(req.match_info["name"], text, by=str(b.get("by") or ""),
+                                             local_speech=b.get("local_speech") is True)
         except TextTurnRefused as e:
             return web.json_response({"ok": False, "error": str(e), "code": e.code}, status=409)
         return web.json_response(out)
+
+    async def device_test_mode(req: web.Request) -> web.Response:
+        """{"minutes": n, "by"}: the device's test mode (D155): local speech only for n minutes (at most 120), 0 turns
+        it off. Answers when it ends (epoch seconds, 0 for off)."""
+        from .speech.mode import TEST_MODE_MAX_MIN
+        try:
+            b = await req.json()
+        except ValueError:
+            b = None
+        if not isinstance(b, dict):
+            return web.json_response({"ok": False, "error": "a JSON object is needed"}, status=400)
+        name = req.match_info["name"]
+        if name not in server.cfg.devices:
+            return web.json_response({"ok": False, "error": f"{name} is not a voice device"}, status=404)
+        m = b.get("minutes")
+        if isinstance(m, bool) or not isinstance(m, (int, float)) or not (0 <= m <= TEST_MODE_MAX_MIN):
+            return web.json_response({"ok": False, "error": f"minutes is 0 (off) to {TEST_MODE_MAX_MIN}"},
+                                     status=400)
+        until = server.hub.set_test_mode(name, float(m))
+        if b.get("by"):
+            log.info("%s: test mode set by %s", name, str(b["by"])[:64])
+        return web.json_response({"ok": True, "device": name, "test_mode_until": until,
+                                  "max_minutes": TEST_MODE_MAX_MIN})
 
     async def firmware_offer(req: web.Request) -> web.Response:
         """Core asks for an update offer (core/firmware_updates.py): checked here again for a busy device."""
@@ -746,6 +781,7 @@ def control_app(server: Any, load: Callable[[], Any], token: str) -> web.Applica
     app.router.add_get("/costs", costs_get)
     app.router.add_get("/costs/sessions", cost_sessions_get)
     app.router.add_post("/devices/{name}/say", device_say)
+    app.router.add_post("/devices/{name}/test-mode", device_test_mode)
     app.router.add_post("/firmware/offer", firmware_offer)
     app.router.add_post("/firmware/cancel", firmware_cancel)
     app.router.add_post("/reload", reload)

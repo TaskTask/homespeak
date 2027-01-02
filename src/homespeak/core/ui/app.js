@@ -109,7 +109,12 @@ function ask({ title, text, items, label, value = "", pattern, hint, ok = "OK", 
 // and confirmations) and show in the turn log as web. Typed or by voice: tap the mic and talk (voice.js); the words
 // show as they are heard and it sends when you stop. Replies stream in as text and, with "Speak replies" (on unless
 // turned off), are spoken.
-const talk = { agent: null, conversation: null, log: [], speak: localStorage.getItem("hs.speak") !== "0", busy: false };
+const talk = { agent: null, conversation: null, log: [], speak: localStorage.getItem("hs.speak") !== "0", busy: false,
+  // "Local speech (testing)" (D155): this page's turns are heard and spoken on the server, never by ElevenLabs.
+  // Also on with ?local_speech=1 in the address (for an agent's test run); kept for this browser.
+  local: localStorage.getItem("hs.local_speech") === "1" || new URLSearchParams(location.search).get("local_speech") === "1" };
+if (talk.local) localStorage.setItem("hs.local_speech", "1");
+const localFlag = () => (talk.local ? { local_speech: true } : {});
 const newConversation = () => { talk.conversation = crypto.randomUUID(); talk.log = []; };
 
 async function showTalk() {
@@ -121,6 +126,8 @@ async function showTalk() {
     agents.map((a) => h("option", { value: a.name, selected: a.name === talk.agent }, a.name + (a.description ? ` · ${a.description}` : ""))));
   const speak = h("input", { type: "checkbox", id: "talk-speak", checked: talk.speak, onchange: (e) => {
     talk.speak = e.target.checked; localStorage.setItem("hs.speak", talk.speak ? "1" : "0"); } });
+  const local = h("input", { type: "checkbox", id: "talk-local", checked: talk.local, onchange: (e) => {
+    talk.local = e.target.checked; localStorage.setItem("hs.local_speech", talk.local ? "1" : "0"); } });
   const log = h("div", { class: "chat-log", role: "log", "aria-live": "polite" });
   const input = h("textarea", { id: "talk-text", rows: 1, placeholder: `Message ${talk.agent}`, maxlength: 1000,
     onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } },
@@ -135,6 +142,7 @@ async function showTalk() {
   const meter = (v) => bars.forEach((b, i) => (b.style.transform = v.phase === "listening" ? `scaleY(${0.35 + v.level * (i === 1 ? 1.6 : 1.1)})` : ""));
   const voice = startVoice({
     agent: () => talk.agent, conversation: () => talk.conversation, csrf: () => state.csrf, speak: () => talk.speak,
+    localSpeech: () => talk.local,
     fetchSpeech: (text) => speech(talk.agent, text),
     onSpeechError: (x) => toast(`Couldn't speak it: ${x.message}`, true),
     onEvent: (ev) => { if (me && it) { onEvent(ev, me, it); render(); } },
@@ -192,7 +200,7 @@ async function showTalk() {
       const r = await fetch("api/chat", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-Homespeak": "1", "X-CSRF-Token": state.csrf },
-        body: JSON.stringify({ agent: talk.agent, text, conversation: talk.conversation }),
+        body: JSON.stringify({ agent: talk.agent, text, conversation: talk.conversation, ...localFlag() }),
       });
       if (r.status === 401) { toSignIn(); return; }
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || await r.text().catch(() => r.statusText));
@@ -217,6 +225,7 @@ async function showTalk() {
     h("div", { class: "chat-head" },
       h("label", { for: "talk-agent" }, "Talk to"), pick,
       h("label", { class: "check" }, speak, "Speak replies"),
+      h("label", { class: "check", title: "For testing: what you say is heard, and replies are spoken, on the server (Parakeet and Supertonic), never by ElevenLabs, so tests spend no credit." }, local, "Local speech (testing)"),
       who ? h("span", { class: "hint signed-in", title: who.person ? "The agents take you as this person on this page, typed or spoken. Your voice is checked too, and shown under what you said." : "This sign-in isn't one of the people in voice.yaml (phones: people: logins:), so the agents only know you by voice here." },
         who.person ? `Signed in as ${who.say}` : `Signed in as ${who.user}, not linked to a person`) : null,
       h("button", { class: "quiet", onclick: () => { voice.cancel(); newConversation(); render(); input.focus(); } }, "New conversation")),
@@ -266,7 +275,7 @@ function bubble(m) {
 async function speech(agent, text) {
   const r = await fetch("api/chat/speak", { method: "POST", credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-Homespeak": "1", "X-CSRF-Token": state.csrf },
-    body: JSON.stringify({ agent, text }) });
+    body: JSON.stringify({ agent, text, ...localFlag() }) });
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
   return r.arrayBuffer();
 }
