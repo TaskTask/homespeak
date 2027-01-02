@@ -33,7 +33,7 @@ RUN homespeak stt fetch-model --dir /app/models/stt
 # Its licence and use restrictions ship beside it and in /app/licenses (NOTICE).
 RUN homespeak tts fetch-model --dir /app/models/tts
 COPY licenses ./licenses
-RUN cp licenses/Supertonic-3-OpenRAIL-M.txt /app/models/tts/LICENSE
+COPY licenses/Supertonic-3-OpenRAIL-M.txt /app/models/tts/LICENSE
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example

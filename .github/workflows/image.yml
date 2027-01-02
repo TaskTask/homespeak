@@ -92,6 +92,9 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha
+          # Homespeak is MIT; the image also carries the fallback voice's model under Open RAIL-M (NOTICE, D154)
+          labels: |
+            org.opencontainers.image.licenses=MIT AND LicenseRef-OpenRAIL-M
       - uses: docker/build-push-action@v6
         with:
           context: .

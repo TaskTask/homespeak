@@ -124,9 +124,11 @@ def available() -> tuple[bool, str]:
     if not installed():
         return False, "the fallback text to speech model isn't installed (`homespeak tts fetch-model`)"
     try:
-        import sherpa_onnx  # noqa: F401
+        import sherpa_onnx
     except ImportError:
         return False, "sherpa-onnx isn't installed (pip install '.[speakers]')"
+    if not hasattr(sherpa_onnx, "OfflineTtsSupertonicModelConfig"):
+        return False, f"sherpa-onnx {getattr(sherpa_onnx, '__version__', '?')} can't run Supertonic (2.0 or later can)"
     return True, ""
 
 
@@ -183,7 +185,7 @@ class Engine(Protocol):
 
     def load(self) -> None: ...
 
-    def speak(self, text: str, on_audio) -> None: ...
+    def speak(self, text: str, on_audio, stop: threading.Event | None = None) -> None: ...
 
 
 class Supertonic:
@@ -222,13 +224,16 @@ class Supertonic:
             log.info("loaded the fallback text to speech model (%s, voice %d) in %.1f s", ENGINE, self.voice,
                      time.monotonic() - t0)
 
-    def speak(self, text: str, on_audio) -> None:
+    def speak(self, text: str, on_audio, stop: threading.Event | None = None) -> None:
         """Synthesize `text` a sentence at a time (the model makes a whole line before it gives any of it), handing
         each sentence's audio to `on_audio(float32 samples, sample_rate)` as it is made, so the first plays while
-        the next is made."""
+        the next is made. `stop` set (the line was cancelled: a "stop", a barge-in): no more sentences are made, so
+        the lock frees after the one under way, not after the whole line (agy on #239)."""
         self.load()
         with self._lock:
             for s in sentences(text):
+                if stop is not None and stop.is_set():
+                    return
                 a = self._tts.generate(s, sid=self.voice, speed=self.speed)
                 if len(a.samples):
                     on_audio(np.asarray(a.samples, dtype=np.float32), a.sample_rate)
@@ -290,16 +295,27 @@ class LocalTTS:
         q: asyncio.Queue = asyncio.Queue()
         done = object()
 
+        stop = threading.Event()
+
+        def post(item: Any) -> None:
+            if stop.is_set():
+                return                          # no one reads any more
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, item)
+            except RuntimeError:                # the event loop has closed under a cancelled line
+                stop.set()
+
         def on_audio(samples: np.ndarray, sr: int) -> None:
-            loop.call_soon_threadsafe(q.put_nowait, (samples, sr))
+            # resampled here, in the worker thread, not on the event loop that paces every device's audio
+            post((samples, resample(samples, sr, RATE)))
 
         def run() -> None:
             try:
-                self.engine.speak(text, on_audio)
+                self.engine.speak(text, on_audio, stop)
             except BaseException as e:  # noqa: BLE001 - handed to the reader below
-                loop.call_soon_threadsafe(q.put_nowait, e)
+                post(e)
             else:
-                loop.call_soon_threadsafe(q.put_nowait, done)
+                post(done)
 
         job = loop.run_in_executor(None, run)
         lev = Leveler(self.level) if self.level else None
@@ -311,8 +327,7 @@ class LocalTTS:
                     break
                 if isinstance(item, BaseException):
                     raise item
-                samples, sr = item
-                y = resample(samples, sr, RATE)
+                _, y = item
                 pcm = carry + (np.clip(y, -1.0, 1.0) * 32767).astype("<i2").tobytes()
                 cut = len(pcm) - len(pcm) % CHUNK
                 carry = pcm[cut:]
@@ -322,6 +337,6 @@ class LocalTTS:
             if carry:
                 yield lev.process(carry) if lev else carry
         finally:
+            stop.set()                          # cancelled mid-line: the thread stops after the sentence under way
             if not job.done():
-                # cancelled mid-line (the turn was stopped): the thread runs its synthesis out, then the lock frees
                 job.add_done_callback(lambda f: f.cancelled() or f.exception())

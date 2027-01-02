@@ -52,7 +52,7 @@ def classify(e: BaseException) -> tuple[str, float | None]:
         return _reason(e), NETWORK_S
     s = str(e)
     low = s.lower()
-    if "quota_exceeded" in low or "is not set" in low or "invalid_api_key" in low:
+    if "quota_exceeded" in low or "elevenlabs_api_key is not set" in low or "invalid_api_key" in low:
         return _reason(e), QUOTA_S
     m = _STATUS.search(s)
     if m:

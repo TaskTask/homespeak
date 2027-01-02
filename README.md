@@ -4,7 +4,10 @@ One app for our voice agents and, from phase 2, our custom-firmware screens: a v
 satellites, clients and the screens' voice overlay, Home Assistant and the cloud models, and a web page to edit the
 agents and pick which one answers on each device. Home: [homespeak.app](https://homespeak.app) (nothing is
 served there yet). Copyright (c) 2026 TaskTask LLC, MIT ([LICENSE](LICENSE); Rocky's persona and the Fish Audio
-handling are adapted from cgro00/desk-robot, see [NOTICE](NOTICE)).
+handling are adapted from cgro00/desk-robot, see [NOTICE](NOTICE)). The image also carries third-party models under
+their own licences (NOTICE), among them the fallback voice's Supertonic 3 under the Open RAIL-M licence, whose use
+restrictions bind anyone who uses or passes on the image
+([licenses/Supertonic-3-OpenRAIL-M.txt](licenses/Supertonic-3-OpenRAIL-M.txt)).
 
 It grew out of `rgregg/nightstand-voice` (seeded from its `e02ba6b`; that repo stays as the record of the history
 until it is archived, #1). The plan: `rgregg/nspanel-lovelace-ui`, `docs/plans/2026-12-14-unified-app.md`. What was

@@ -476,12 +476,16 @@ class WebChat:
                         usage.append(tts_usage(tts, part, used=meter.get("model"), fallback=meter.get("fallback")))
                     continue
                 other = language_tts(tts)
-                kw = {"language": language} if getattr(other, "takes_language", False) else {}
+                kw: dict[str, Any] = {"language": language} if getattr(other, "takes_language", False) else {}
+                meter = {}
+                if getattr(other, "takes_meter", False):
+                    kw["meter"] = meter             # the local voice may say it (D154): billed as what spoke
                 try:
                     async for chunk in other.synthesize(part, **kw):
                         pcm += chunk
                 finally:
-                    usage.append(tts_usage(other, part, language))
+                    usage.append(tts_usage(other, part, language, used=meter.get("model"),
+                                           fallback=meter.get("fallback")))
         finally:
             self._spent("speak", usage, user)
         return wav_bytes(bytes(pcm))

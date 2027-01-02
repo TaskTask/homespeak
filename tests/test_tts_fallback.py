@@ -100,6 +100,10 @@ async def test_a_bad_or_missing_key_counts_as_the_quota():
         assert classify(e)[1] == QUOTA_S
 
 
+def test_a_request_error_that_mentions_a_setting_is_not_a_key_error():
+    assert classify(RuntimeError('tts 400: {"detail":"voice_settings.style is not set"}'))[1] is None
+
+
 async def test_a_network_error_falls_back_for_60_seconds():
     b = _Breaker()
     loc = Local()
@@ -242,6 +246,9 @@ def test_make_tts_puts_the_local_voice_behind_elevenlabs_when_the_model_is_there
     assert not isinstance(factory.make_tts({"voice": "v1"}, local_fallback=False), FallbackTTS)   # the preview
     fish = factory.make_tts({"vendor": "fish", "voice": "rocky", "fallback": {"voice": "v1"}})
     assert isinstance(fish, FishTTS) and isinstance(fish.fallback, FallbackTTS)
+    fish = factory.make_tts({"vendor": "fish", "voice": "rocky", "local_fallback": False,
+                             "fallback": {"voice": "v1"}})
+    assert not isinstance(fish.fallback, FallbackTTS)                 # the Fish block's own setting counts
     monkeypatch.setattr(local_tts, "available", lambda: (False, "not installed"))
     assert not isinstance(factory.make_tts({"voice": "v1"}), FallbackTTS)
 
@@ -259,17 +266,22 @@ class _FakeEngine:
     name = "local/supertonic-3"
     loaded = True
 
-    def __init__(self, sr=44100):
-        self.sr = sr
+    def __init__(self, sr=44100, delay=0.0):
+        self.sr, self.delay = sr, delay
         self.spoken: list[str] = []
+        self.made = 0
 
     def load(self):
         pass
 
-    def speak(self, text, on_audio):
+    def speak(self, text, on_audio, stop=None):
         self.spoken.append(text)
         for s in sentences(text):
+            if stop is not None and stop.is_set():
+                return
+            time.sleep(self.delay)
             t = np.arange(int(self.sr * 0.25)) / self.sr
+            self.made += 1
             on_audio((0.08 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), self.sr)
 
 
@@ -280,6 +292,18 @@ async def test_the_local_voice_gives_16khz_chunks_without_audio_tags():
     assert len(pcm) == 2 * 2 * 4000                                    # two sentences of 0.25 s at 16 kHz, PCM16
     x = np.frombuffer(pcm, "<i2") / 32768
     assert 0.08 < float(np.sqrt(np.mean(x[2000:-2000] ** 2))) < 0.2     # held near its level, not left quiet
+
+
+async def test_a_stopped_line_makes_no_more_sentences():
+    """agy on #239: a "stop" during the first sentence of a long local line frees the engine after that sentence,
+    not after the whole line (the next turn would wait for it)."""
+    eng = _FakeEngine(delay=0.05)
+    line = " ".join(f"This is sentence number {i} of the line." for i in range(6))
+    gen = LocalTTS(eng).synthesize(line)
+    await gen.__anext__()
+    await gen.aclose()
+    await asyncio.sleep(0.3)
+    assert eng.made <= 2
 
 
 def test_the_resampler_keeps_the_voice_band_and_drops_what_would_alias():

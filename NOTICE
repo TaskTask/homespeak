@@ -102,7 +102,7 @@ the laptop client downloads them from openWakeWord's releases, and they are lice
 
 ---
 
-The Homespeak image includes, for speaker recognition (src/homespeak/voice/speakers/):
+The Homespeak image includes, for speaker recognition, the wake check and the speech fallbacks (src/homespeak/voice/):
 - sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx), installed as a Python package, licensed under the Apache
   License, Version 2.0.
 - The CAM++ speaker-verification model trained on VoxCeleb from 3D-Speaker (https://github.com/modelscope/3D-Speaker,
@@ -121,13 +121,19 @@ The Homespeak image includes, for speaker recognition (src/homespeak/voice/speak
 - Supertone's Supertonic 3 text to speech model (https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026
   Supertone Inc., as exported to ONNX and quantized to int8 by the k2-fsa project
   (sherpa-onnx-supertonic-3-tts-int8-2026-05-11), licensed under the BigScience Open RAIL-M License, used unmodified
-  as the voice when ElevenLabs can't be reached (src/homespeak/voice/speech/local_tts.py, D154). It is not in this
-  repository: the image build downloads it and checks the archive's and each kept file's SHA-256. Its licence,
-  including the use restrictions of its Attachment A that apply to every use of the model (among them: no
-  impersonating anyone without their consent, and no content placed where it isn't disclosed as machine generated),
-  is in licenses/Supertonic-3-OpenRAIL-M.txt, and in the image at /app/licenses/ and beside the model
-  (/app/models/tts/LICENSE). Homespeak uses its preset voice 8; what it says is a home assistant's reply, spoken in
-  the room the request came from.
+  as the voice when ElevenLabs can't be reached (src/homespeak/voice/speech/local_tts.py, D154; preset voice 8). It
+  is not in this repository: the image build downloads it and checks the archive's and each kept file's SHA-256.
+  The MIT License of Homespeak does not cover the model. The model, in the image or taken from it, is licensed to
+  you only under the Open RAIL-M License, in full in licenses/Supertonic-3-OpenRAIL-M.txt (in the image at
+  /app/licenses/ and beside the model, /app/models/tts/LICENSE). As its paragraphs 4 and 5 require: you may use the
+  model, and use or redistribute the image or the model, only if you comply with, and pass on to anyone you give
+  either to, all of the use-based restrictions of its paragraph 5 and Attachment A, (a) to (m), not only those
+  listed here as examples: no use that breaks the law, harms minors, spreads verifiably false information to harm
+  others or personal information to harm someone, places generated content where it isn't disclosed as machine
+  generated, defames or harasses, impersonates anyone without their consent, makes fully automated decisions that
+  affect someone's legal rights, discriminates, exploits a group's vulnerabilities, gives medical advice or
+  interprets medical results, or serves law enforcement, justice, immigration or asylum profiling. Homespeak uses it
+  only to speak a home assistant's replies aloud, in the room the request came from.
 The speaker eval's audio (evals/speakers/) is synthetic, made with espeak-ng's formant synthesis
 (tools/make_speaker_fixtures.py); it holds no recording of anyone's voice.
 

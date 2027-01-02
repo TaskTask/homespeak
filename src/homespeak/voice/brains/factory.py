@@ -83,7 +83,9 @@ def make_tts(cfg: dict[str, Any] | None, local_fallback: bool = True) -> TTS | N
     if vendor == "fish":                      # a persona's voice (#27); its fallback is the brain's own tts
         from ..speech.fish import FishTTS
         opts = {k: cfg[k] for k in ("model", "latency", "temperature", "top_p", "level", "max_gain") if k in cfg}
-        return FishTTS(voice=cfg["voice"], fallback=make_tts(cfg.get("fallback"), local_fallback), **opts)
+        return FishTTS(voice=cfg["voice"], fallback=make_tts(cfg.get("fallback"),
+                                                                  local_fallback and cfg.get("local_fallback", True)
+                                                                  is not False), **opts)
     if vendor != "elevenlabs":
         raise ValueError(f"unknown tts vendor {vendor}")
     from ..speech import elevenlabs
