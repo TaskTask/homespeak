@@ -17,6 +17,7 @@
     homespeak speakers eval [--dir evals/speakers]   the model on the synthetic voices (dev: needs soundfile)
     homespeak wake fetch-model [--dir DIR]       download the wake check model (#81; each file hash-checked)
     homespeak stt fetch-model [--dir DIR]        download the local speech to text fallback (#34; hash-checked)
+    homespeak tts fetch-model [--dir DIR]        download the local text to speech fallback (D154; hash-checked)
     homespeak mdns-avahi       the _homespeak._tcp advert as an avahi service file, for a host that advertises for
                                a container on a bridge network (docs/deploy.md)
 
@@ -101,6 +102,9 @@ def main(argv: list[str] | None = None) -> None:
     st = sub.add_parser("stt")
     st.add_argument("action", choices=["fetch-model"])
     st.add_argument("--dir", help="where to put it (default: the app's models/stt)")
+    ts = sub.add_parser("tts")
+    ts.add_argument("action", choices=["fetch-model"])
+    ts.add_argument("--dir", help="where to put it (default: the app's models/tts)")
     sub.add_parser("mdns-avahi")
     pho = sub.add_parser("photos", help="the photo screensaver's frame cache")
     pho.add_argument("action", choices=["clear-cache", "status"])
@@ -128,6 +132,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "stt":
         from .voice.speech.local import fetch_model as fetch_stt_model
         print(fetch_stt_model(Path(args.dir) if args.dir else None))
+        return
+    if args.cmd == "tts":
+        from .voice.speech.local_tts import fetch_model as fetch_tts_model
+        print(fetch_tts_model(Path(args.dir) if args.dir else None))
         return
 
     if args.cmd == "photos":

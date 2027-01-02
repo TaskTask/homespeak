@@ -473,15 +473,19 @@ class WebChat:
                         async for chunk in self._synth(tts, part, meter):
                             pcm += chunk
                     finally:
-                        usage.append(tts_usage(tts, part, used=meter.get("model")))
+                        usage.append(tts_usage(tts, part, used=meter.get("model"), fallback=meter.get("fallback")))
                     continue
                 other = language_tts(tts)
-                kw = {"language": language} if getattr(other, "takes_language", False) else {}
+                kw: dict[str, Any] = {"language": language} if getattr(other, "takes_language", False) else {}
+                meter = {}
+                if getattr(other, "takes_meter", False):
+                    kw["meter"] = meter             # the local voice may say it (D154): billed as what spoke
                 try:
                     async for chunk in other.synthesize(part, **kw):
                         pcm += chunk
                 finally:
-                    usage.append(tts_usage(other, part, language))
+                    usage.append(tts_usage(other, part, language, used=meter.get("model"),
+                                           fallback=meter.get("fallback")))
         finally:
             self._spent("speak", usage, user)
         return wav_bytes(bytes(pcm))
@@ -504,13 +508,13 @@ class WebChat:
         if len(text) > MAX_PREVIEW_CHARS:
             raise ChatError(f"a preview is at most {MAX_PREVIEW_CHARS} characters")
         if tts_cfg:
-            tts = make_tts(tts_cfg)
+            tts = make_tts(tts_cfg, local_fallback=False)
         else:
             tts = None
             for b in dict.fromkeys([self.cfg.agents.agents[agent].brain or self.cfg.brain, self.cfg.fallback_brain]):
                 own = (self.cfg.brains.get(b) or {}).get("tts") if b else None
                 if own:
-                    tts = make_tts({k: v for k, v in own.items() if k != "fallback"})
+                    tts = make_tts({k: v for k, v in own.items() if k != "fallback"}, local_fallback=False)
                     break
             if tts is None:
                 raise ChatError("this agent's brain has no voice of its own; choose a speech provider")

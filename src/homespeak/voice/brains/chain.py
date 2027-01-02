@@ -598,7 +598,8 @@ class ChainBrain:
                 finally:                                # billed once sent, whether or not it all played
                     try:
                         await turn.emit(TurnEvent("tts_usage", tts_usage(tts, text, kw.get("language"),
-                                                                         meter.get("model"))))
+                                                                         meter.get("model"),
+                                                                         meter.get("fallback"))))
                     except Exception:  # noqa: BLE001 - the meter never fails the turn
                         pass
                 if carry:

@@ -55,7 +55,8 @@ async def test_engine_preview_speaks_in_the_unsaved_voice_without_a_fallback(mak
     chat = make_chat([])
     made = []
 
-    def fake_make_tts(cfg):
+    def fake_make_tts(cfg, local_fallback=True):
+        assert local_fallback is False                  # nor the local voice behind it (D154)
         made.append(cfg)
         return FakeTTS()
     monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", fake_make_tts)
@@ -74,7 +75,7 @@ async def test_engine_preview_speaks_in_the_unsaved_voice_without_a_fallback(mak
 async def test_engine_preview_server_default_is_the_brains_own_voice(make_chat, cfg, monkeypatch):  # noqa: F811
     chat = make_chat([])
     made = []
-    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c: made.append(c) or FakeTTS())
+    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c, **_: made.append(c) or FakeTTS())
     with pytest.raises(ChatError, match="no voice of its own"):
         await chat.preview(None, {}, "Hi.")
     cfg.brains[cfg.brain] = {**cfg.brains[cfg.brain], "tts": {"vendor": "elevenlabs", "voice": "own",
@@ -90,7 +91,7 @@ async def test_engine_preview_provider_failure_is_raised(make_chat, monkeypatch)
         async def synthesize(self, text):
             raise RuntimeError("tts 401: invalid_api_key")
             yield b""
-    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c: Broken())
+    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c, **_: Broken())
     with pytest.raises(RuntimeError, match="401"):
         await chat.preview(None, {"vendor": "elevenlabs", "voice": "abc"}, "Hi.")
 
@@ -239,7 +240,7 @@ async def test_control_speak_preview(make_chat, monkeypatch, aiohttp_client):  #
 
     from homespeak.voice.control import control_app
     chat = make_chat([])
-    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c: FakeTTS())
+    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c, **_: FakeTTS())
     app = control_app(SimpleNamespace(webchat=chat), lambda: None, "tok")
     c = await aiohttp_client(app)
     A = {"Authorization": "Bearer tok"}
@@ -253,6 +254,6 @@ async def test_control_speak_preview(make_chat, monkeypatch, aiohttp_client):  #
         async def synthesize(self, text):
             raise RuntimeError("fish tts 402: no credit")
             yield b""
-    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c: Broken())
+    monkeypatch.setattr("homespeak.voice.brains.factory.make_tts", lambda c, **_: Broken())
     r = await c.post("/speak/preview", json={"tts": FISH, "text": "Hi."}, headers=A)
     assert r.status == 502 and "402" in (await r.json())["error"]

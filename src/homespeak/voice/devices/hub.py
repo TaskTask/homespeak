@@ -1688,7 +1688,7 @@ class Hub:
             except Exception as e:  # noqa: BLE001
                 log.warning("announcement TTS failed: %s", e)
                 rec.error = f"tts: {e}"
-            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"))])
+            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"), fallback=meter.get("fallback"))])
             left = clock["start"] + clock["samples"] / 16000 - time.monotonic()
             if left > 0 and not at.cancelled.is_set():
                 await asyncio.sleep(left)
@@ -1743,7 +1743,7 @@ class Hub:
             except Exception as e:  # noqa: BLE001 - the chime and the screen still tell them
                 log.warning("announcement TTS failed: %s", e)
                 rec.error = f"tts: {e}"
-            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"))])
+            rec.usage = metered_usage([tts_usage(tts, text, used=meter.get("model"), fallback=meter.get("fallback"))])
         await self._send_unprompted(sat, bytes(spk))
         self.turnlog.save(rec, b"", bytes(spk))
 
@@ -2395,7 +2395,8 @@ class Hub:
                 await self._send_speaker(at, pcm, clock)
         except Exception as e2:  # noqa: BLE001
             log.warning("saying the written answer in the fallback's voice failed too: %s", e2)
-        recorder.event(TurnEvent("tts_usage", tts_usage(tts, said, used=meter.get("model"))))
+        recorder.event(TurnEvent("tts_usage", tts_usage(tts, said, used=meter.get("model"),
+                                                          fallback=meter.get("fallback"))))
         return played
 
     async def _say_server(self, at: ActiveTurn, say: str, recorder: Recorder, clock: dict[str, float],
@@ -2422,7 +2423,8 @@ class Hub:
                     await self._send_speaker(at, pcm, clock)
             except Exception as e:  # noqa: BLE001
                 log.warning("%s TTS failed: %s", what, e)
-            recorder.event(TurnEvent("tts_usage", tts_usage(tts, say, used=meter.get("model"))))
+            recorder.event(TurnEvent("tts_usage", tts_usage(tts, say, used=meter.get("model"),
+                                                              fallback=meter.get("fallback"))))
 
     async def _voice_id_step(self, sat: Satellite, dc: DeviceConversation,
                              act: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:

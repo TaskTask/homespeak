@@ -28,6 +28,12 @@ RUN homespeak wake fetch-model --dir /app/models/wake
 # The speech to text fallback (#34: NVIDIA's Parakeet TDT 0.6B v3, int8, CC-BY-4.0, 671 MB kept), each file checked
 # against its pinned SHA-256 (voice/speech/local.py). Loaded only when Scribe fails: then about 620 MB resident.
 RUN homespeak stt fetch-model --dir /app/models/stt
+# The text to speech fallback (D154: Supertone's Supertonic 3, int8, OpenRAIL-M, 141 MB kept), each file checked
+# against its pinned SHA-256 (voice/speech/local_tts.py). Loaded only when ElevenLabs fails: then about 260 MB.
+# Its licence and use restrictions ship beside it and in /app/licenses (NOTICE).
+RUN homespeak tts fetch-model --dir /app/models/tts
+COPY licenses ./licenses
+COPY licenses/Supertonic-3-OpenRAIL-M.txt /app/models/tts/LICENSE
 COPY sounds.yaml NOTICE ./
 COPY prompts ./prompts
 COPY config.example ./config.example

@@ -48,6 +48,7 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
     "tts_per_1k_chars": {
         "elevenlabs/eleven_flash": 0.04, "elevenlabs/eleven_turbo": 0.04, "elevenlabs/eleven": 0.08,
         "fish/": 0.015, "fish/s2.1-pro-free": 0.0, "fake": 0.0,      # the free model needs no credit
+        "local/": 0.0,          # the fallback voice on our own machine (speech/local_tts.py, D154)
     },
 }
 PARTS = ("llm", "stt", "keyterms", "tts")

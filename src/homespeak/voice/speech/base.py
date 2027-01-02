@@ -128,8 +128,13 @@ def billed_name(tts: object, language: str | None = None) -> str:
     return str((billed(language) if callable(billed) else getattr(tts, "name", "")) or "")
 
 
-def tts_usage(tts: object, text: str, language: str | None = None, used: str | None = None) -> dict:
+def tts_usage(tts: object, text: str, language: str | None = None, used: str | None = None,
+              fallback: str | None = None) -> dict:
     """What one request to `tts` is billed on, for the turn's cost (turnlog/cost.py): the model it goes to (a line
     in another language may go to another one; `used`: the one it went to, when the voice said, e.g. a Fish voice
-    that fell back) and its characters (previous_text and next_text aren't billed)."""
-    return {"model": used or billed_name(tts, language), "chars": len(text or "")}
+    that fell back, or the local voice, D154) and its characters (previous_text and next_text aren't billed).
+    `fallback`: why the local voice said it (speech/tts_fallback.py), in the turn log as usage.tts[].fallback."""
+    u = {"model": used or billed_name(tts, language), "chars": len(text or "")}
+    if fallback:
+        u["fallback"] = fallback
+    return u
